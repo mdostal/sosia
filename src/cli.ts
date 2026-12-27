@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 
 import { openTwin, twinHome } from "./home.ts";
 import { importGigradar } from "./import-gigradar.ts";
-import { addWriting, dropBoilerplate, KINDS, openWriting, recheck, writingStatus, type WritingInput } from "./writing.ts";
+import { addWriting, dropBoilerplate, KINDS, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { find, open, prove, status } from "./twin.ts";
 
 const USAGE = `sosia import gigradar --db <gigs.db> --owner "<name>" [--owner "<other spelling>"]
@@ -14,15 +14,17 @@ sosia prove <skill>
 sosia status
 sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
 sosia writing status
+sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
 sosia mcp
 
 The twin lives in SOSIA_HOME.`;
 
-async function writing(home: string, action: string | undefined): Promise<unknown> {
-  if (action !== "add" && action !== "status") throw new Error(USAGE);
+async function writing(home: string, action: string | undefined, said: string | undefined, which: { kind?: string; reason?: string }): Promise<unknown> {
+  if (action !== "add" && action !== "status" && !(action === "say" && (said === "own" || said === "held"))) throw new Error(USAGE);
   const db = openWriting(home);
   try {
     if (action === "status") return writingStatus(db);
+    if (action === "say") return { changed: ownerSays(db, said as "own" | "held", which) };
     let line = 0;
     db.exec("BEGIN");
     for await (const text of createInterface({ input: process.stdin })) {
@@ -43,12 +45,12 @@ async function writing(home: string, action: string | undefined): Promise<unknow
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" } } });
   const [command, ...rest] = positionals;
   const home = twinHome();
   const text = rest.join(" ");
   if (command === "mcp") return (await import("./mcp.ts")).serve(home);
-  if (command === "writing") return writing(home, rest[0]);
+  if (command === "writing") return writing(home, rest[0], rest[1], { ...(values.kind ? { kind: values.kind } : {}), ...(values.reason ? { reason: values.reason } : {}) });
   if (command === "import" && rest[0] === "gigradar" && values.db) return importGigradar({ source: values.db, home, ownerNames: values.owner ?? [] });
   const reads: Record<string, (db: ReturnType<typeof openTwin>) => unknown> = {
     find: (db) => {

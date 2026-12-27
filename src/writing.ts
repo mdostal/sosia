@@ -183,6 +183,13 @@ export function dropBoilerplate(db: DatabaseSync, atLeast = 5): number {
   return cut;
 }
 
+/** Records what the owner said about every waiting piece of one kind or one reason. It holds through later imports. */
+export function ownerSays(db: DatabaseSync, state: "own" | "held", which: { kind?: string; reason?: string }): number {
+  if (!which.kind && !which.reason) throw new Error("Name a kind or a reason");
+  return Number(db.prepare("UPDATE pieces SET state = ?, owner_said = 1 WHERE state IN ('ask', 'held') AND (? IS NULL OR kind = ?) AND (? IS NULL OR reason = ?)")
+    .run(state, which.kind ?? null, which.kind ?? null, which.reason ?? null, which.reason ?? null).changes);
+}
+
 /** Applies today's rules to what an earlier version let in. It only ever makes a piece wait; the owner's own decisions stay. */
 export function recheck(db: DatabaseSync): number {
   const rows = db.prepare("SELECT id, source, external_id, kind, written_at, title, text FROM pieces WHERE state IN ('own', 'ask') AND owner_said = 0").all() as Array<{ id: number; source: string; external_id: string; kind: WritingKind; written_at: string | null; title: string | null; text: string }>;

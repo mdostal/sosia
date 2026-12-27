@@ -46,6 +46,7 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
   - `left out`: forwarded, automatic, too short, or the same text twice. The text is not stored.
 
   Quoted mail and signatures are cut. Mail and web addresses, phone numbers and the name in a greeting are replaced; **other names stay**, so the store is as private as the mail itself. One conversation in ten is kept from training for the blind test.
+- **One kind at a time.** Everyday mail first, then poems and stories, then letters to a partner, each as its own run judged on the same kept-back conversations. A kind that bends the everyday voice stays a separate add-on.
 - **What it is measured against.** The same draft written by a large model with a few of the owner's samples. If the owner cannot tell which is better in a blind test, the trained model is dropped.
 - **What it may never do.** Leave the machine, train on other people's words or on held recordings, or be published. Forgetting a source means training again without it.
 

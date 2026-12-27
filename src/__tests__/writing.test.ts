@@ -6,7 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { addWriting, dropBoilerplate, isHeldBack, mask, openWriting, recheck, typedPart, writingStatus, type WritingInput } from "../writing.ts";
+import { addWriting, dropBoilerplate, isHeldBack, mask, openWriting, ownerSays, recheck, typedPart, writingStatus, type WritingInput } from "../writing.ts";
 
 let home: string;
 let db: DatabaseSync;
@@ -78,6 +78,14 @@ describe("what may be learned from", () => {
     db.prepare("UPDATE pieces SET owner_said = 1 WHERE external_id = '2'").run();
     expect(recheck(db)).toBe(1);
     expect([row("1").state, row("2").state]).toEqual(["held", "own"]);
+  });
+  it("records the owner's word for one kind only, and keeps it", () => {
+    addWriting(db, piece({ id: "poem", kind: "poem", writtenAt: null }));
+    addWriting(db, piece({ id: "late", writtenAt: "2024-01-01", text: `${LONG} Late.` }));
+    expect(ownerSays(db, "own", { kind: "poem" })).toBe(1);
+    addWriting(db, piece({ id: "poem", kind: "poem", writtenAt: null }));
+    expect([row("poem").state, row("late").state]).toEqual(["own", "ask"]);
+    expect(() => ownerSays(db, "own", {})).toThrow();
   });
   it("cuts paragraphs that come back in many mails", () => {
     for (let i = 0; i < 6; i++) addWriting(db, piece({ id: `${i}`, text: `${LONG} Number ${i}.\n\nVale Kilns, 1 Clay Road, open all week for you` }));
