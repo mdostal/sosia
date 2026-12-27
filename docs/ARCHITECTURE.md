@@ -41,8 +41,8 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
 - **What is uncertain.** Speech is not writing, so spoken and written words are kept apart in training. AMD documents add-on training on Radeon cards; whether the memory-saving variant works on a given card has to be tried.
 - **What it learns from.** Its own store, `writing.db`, apart from the mirror so a new import never touches it. A program hands pieces in through `sosia writing add`; Sosia never opens a mailbox. Every piece gets one state:
   - `own`: dated before 30 November 2022, the day ChatGPT came out. Only these may be used.
-  - `ask`: later, or without a date. It may hold a machine's words, so the owner says.
-  - `held`: may be private or hold a secret.
+  - `ask`: later, without a date, or long and likely pasted. It may hold somebody else's words, so the owner says.
+  - `held`: may be private, a letter to a partner, or hold a secret.
   - `left out`: forwarded, automatic, too short, or the same text twice. The text is not stored.
 
   Quoted mail and signatures are cut. Mail and web addresses, phone numbers and the name in a greeting are replaced; **other names stay**, so the store is as private as the mail itself. One conversation in ten is kept from training for the blind test.

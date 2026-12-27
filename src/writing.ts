@@ -78,6 +78,16 @@ const SECRET = /\b(?:password|passcode|passwd|pin code|routing number|account nu
 export const countWords = (text: string): number => text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0;
 const MIN_WORDS: Record<WritingKind, number> = { email: 8, chat: 5, poem: 5, post: 50, document: 50 };
 
+/** Letters to a partner name another person's private life. The owner decides about them. */
+const INTIMATE = /\b(?:i (?:still |do |really )?love you|love you|love u|in love with|i miss you|miss you (?:so|too)|baby|babe|sweetheart|sweetie|honey|my love|kiss(?:es|ing)?|cuddl\w*|sexy|sexual\w*|naked|break(?:ing)? up with|broke up|our relationship)\b/i;
+
+/** Long mail that hardly ever says "I" is mostly a pasted log, code, list or somebody else's text. */
+export function looksPasted(text: string): boolean {
+  const words = countWords(text);
+  if (words >= 3000) return true;
+  return words >= 300 && ((text.match(/\bI\b/g)?.length ?? 0) / words) * 1000 < 10;
+}
+
 const DATE = /^\d{4}(?:-\d{2}(?:-\d{2})?)?/;
 /** The last day a date can mean, so "2022" is not taken to be before December 2022. */
 const lastDay = (date: string): string => date.length === 4 ? `${date}-12-31` : date.length === 7 ? `${date}-31` : date.slice(0, 10);
@@ -88,6 +98,10 @@ export function judge(input: WritingInput, typed: string): { state: WritingState
   if (countWords(typed) < MIN_WORDS[input.kind]) return { state: "left out", reason: "too short" };
   if (SECRET.test(typed)) return { state: "held", reason: "may hold a secret" };
   if (looksPrivate(input.title ?? "") || looksPrivate(typed)) return { state: "held", reason: "may be private" };
+  if (input.kind === "email" || input.kind === "chat") {
+    if (INTIMATE.test(typed)) return { state: "held", reason: "may be a personal letter" };
+    if (looksPasted(typed)) return { state: "ask", reason: "may be pasted" };
+  }
   const date = DATE.exec(input.writtenAt ?? "")?.[0];
   if (!date) return { state: "ask", reason: "no date" };
   if (lastDay(date) >= ASSISTANTS_SINCE) return { state: "ask", reason: "written since assistants" };
@@ -167,6 +181,18 @@ export function dropBoilerplate(db: DatabaseSync, atLeast = 5): number {
     else save.run(text, words, "own", null, row.id);
   }
   return cut;
+}
+
+/** Applies today's rules to what an earlier version let in. It only ever makes a piece wait; the owner's own decisions stay. */
+export function recheck(db: DatabaseSync): number {
+  const rows = db.prepare("SELECT id, source, external_id, kind, written_at, title, text FROM pieces WHERE state IN ('own', 'ask') AND owner_said = 0").all() as Array<{ id: number; source: string; external_id: string; kind: WritingKind; written_at: string | null; title: string | null; text: string }>;
+  const save = db.prepare("UPDATE pieces SET state = ?, reason = ? WHERE id = ? AND state <> ?");
+  let moved = 0;
+  for (const row of rows) {
+    const { state, reason } = judge({ source: row.source, id: row.external_id, kind: row.kind, writtenAt: row.written_at, title: row.title, text: row.text }, row.text);
+    if (state === "held" || state === "ask") moved += Number(save.run(state, reason, row.id, state).changes);
+  }
+  return moved;
 }
 
 export function writingStatus(db: DatabaseSync) {

@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 
 import { openTwin, twinHome } from "./home.ts";
 import { importGigradar } from "./import-gigradar.ts";
-import { addWriting, dropBoilerplate, KINDS, openWriting, writingStatus, type WritingInput } from "./writing.ts";
+import { addWriting, dropBoilerplate, KINDS, openWriting, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { find, open, prove, status } from "./twin.ts";
 
 const USAGE = `sosia import gigradar --db <gigs.db> --owner "<name>" [--owner "<other spelling>"]
@@ -34,8 +34,9 @@ async function writing(home: string, action: string | undefined): Promise<unknow
       addWriting(db, piece);
     }
     const boilerplate = dropBoilerplate(db);
+    const nowWaiting = recheck(db);
     db.exec("COMMIT");
-    return { read: line, boilerplateParagraphsCut: boilerplate, now: writingStatus(db) };
+    return { read: line, boilerplateParagraphsCut: boilerplate, nowWaiting, now: writingStatus(db) };
   } finally {
     db.close();
   }

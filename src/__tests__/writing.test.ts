@@ -6,7 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { addWriting, dropBoilerplate, isHeldBack, mask, openWriting, typedPart, writingStatus, type WritingInput } from "../writing.ts";
+import { addWriting, dropBoilerplate, isHeldBack, mask, openWriting, recheck, typedPart, writingStatus, type WritingInput } from "../writing.ts";
 
 let home: string;
 let db: DatabaseSync;
@@ -64,6 +64,20 @@ describe("what may be learned from", () => {
     db.exec("UPDATE pieces SET state = 'own', reason = NULL, owner_said = 1");
     addWriting(db, piece({ writtenAt: "2024-01-01" }));
     expect(row()).toMatchObject({ state: "own" });
+  });
+  it("lets the owner decide about letters to a partner and pasted text", () => {
+    addWriting(db, piece({ id: "letter", text: `${LONG} I love you.` }));
+    addWriting(db, piece({ id: "poem", kind: "poem", text: `${LONG} I still love you.` }));
+    addWriting(db, piece({ id: "log", text: "starting unit failed to open device. ".repeat(60) }));
+    addWriting(db, piece({ id: "told", text: `${LONG} I told them so. `.repeat(30) }));
+    expect(["letter", "poem", "log", "told"].map((id) => row(id).state)).toEqual(["held", "own", "ask", "own"]);
+  });
+  it("rechecks earlier pieces, but not what the owner decided", () => {
+    for (const id of ["1", "2"]) addWriting(db, piece({ id, text: `${LONG} ${id}` }));
+    db.prepare("UPDATE pieces SET text = text || ' I love you'").run();
+    db.prepare("UPDATE pieces SET owner_said = 1 WHERE external_id = '2'").run();
+    expect(recheck(db)).toBe(1);
+    expect([row("1").state, row("2").state]).toEqual(["held", "own"]);
   });
   it("cuts paragraphs that come back in many mails", () => {
     for (let i = 0; i < 6; i++) addWriting(db, piece({ id: `${i}`, text: `${LONG} Number ${i}.\n\nVale Kilns, 1 Clay Road, open all week for you` }));
