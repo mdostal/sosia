@@ -10,6 +10,6 @@ acceptance_criteria:
 - 'Given the training set, when listed, then it holds only the owner''s words from sources that are not held.'
 - 'Given twenty drafts, when the owner compares blind, then the winner is recorded, and a tie drops the model.'
 - 'Given a draft, when rewritten, then no name, number or claim was added.'
-- 'Given kinds of writing (everyday mail, poems and stories, letters to a partner), when trained, then each is added in its own run and compared on the same kept-back conversations, so its effect on the voice is seen. Letters to a partner come last and never join the everyday model by default.'
+- 'Given kinds of writing (everyday mail and chat, poems and stories, letters to a partner, posts an assistant helped with), when trained, then each is added in its own run and compared on the same kept-back conversations, so its effect on the voice is seen. Letters to a partner and assisted posts come last and never join the everyday model by default.'
 references:
 - path: docs/ARCHITECTURE.md
