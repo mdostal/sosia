@@ -39,6 +39,13 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
 - **It gives voice, never facts.** It rewrites a draft whose facts and links are already fixed. A name, number or claim that is not in the draft fails the draft.
 - **Why it may work.** [StyleTunedLM](https://arxiv.org/html/2409.04574v1) found add-on training catches a writer's style better than prompting. [Panza](https://arxiv.org/html/2407.10994v4) reports a convincing imitation from 50 to 100 of a person's emails, all on local hardware. [Another study](https://arxiv.org/html/2509.14543v1) found that large models given only a few samples still struggle to imitate an individual.
 - **What is uncertain.** Speech is not writing, so spoken and written words are kept apart in training. AMD documents add-on training on Radeon cards; whether the memory-saving variant works on a given card has to be tried.
+- **What it learns from.** Its own store, `writing.db`, apart from the mirror so a new import never touches it. A program hands pieces in through `sosia writing add`; Sosia never opens a mailbox. Every piece gets one state:
+  - `own`: dated before 30 November 2022, the day ChatGPT came out. Only these may be used.
+  - `ask`: later, or without a date. It may hold a machine's words, so the owner says.
+  - `held`: may be private or hold a secret.
+  - `left out`: forwarded, automatic, too short, or the same text twice. The text is not stored.
+
+  Quoted mail and signatures are cut. Mail and web addresses, phone numbers and the name in a greeting are replaced; **other names stay**, so the store is as private as the mail itself. One conversation in ten is kept from training for the blind test.
 - **What it is measured against.** The same draft written by a large model with a few of the owner's samples. If the owner cannot tell which is better in a blind test, the trained model is dropped.
 - **What it may never do.** Leave the machine, train on other people's words or on held recordings, or be published. Forgetting a source means training again without it.
 
