@@ -1,0 +1,13 @@
+id: so-13-cardea-and-suada
+epic: twin-of-its-own
+title: 'Adapters for Cardea and Suada'
+status: pending
+methodology: tdd
+repo: sosia, cardea, suada
+depends_on: [so-06-suggest]
+description: 'Cardea asks what may be said. Suada reads what is known and suggests test results.'
+acceptance_criteria:
+- 'Given a caller, when Cardea asks, then only pieces that may be shared come back.'
+- 'Given a passed Suada set, when suggested and accepted, then level and proof change and link to the test.'
+references:
+- path: docs/ARCHITECTURE.md

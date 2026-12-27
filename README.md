@@ -1,0 +1,35 @@
+# Sosia
+
+A digital twin that can prove what it says.
+
+Sosia keeps what one person has done, knows and said, with the source behind every piece. Ask it something and you get an answer with a link, down to the minute in a recording. Ask it something it does not know and it says "let me check", never "no".
+
+The name is Latin, from the double in Plautus' *Amphitryon*. In Italian a *sosia* is still somebody's exact look-alike. It is a working name.
+
+It is a product of its own. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
+
+## Status
+
+Version 0.1 reads. It copies the career graph and recordings out of a GigRadar database into its own, and answers from there. GigRadar still owns the records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar).
+
+## Use
+
+Needs Node 24 or newer. There is no build step.
+
+```sh
+npm ci
+export SOSIA_HOME=/path/to/a/private/folder
+node src/cli.ts import gigradar --db /path/to/gigs.db --owner "Your Name"   # as the transcripts spell it
+node src/cli.ts find "kiln controller"
+node src/cli.ts open "sosia:recording/1#turn=1"
+node src/cli.ts prove Soldering
+node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open, twin_prove, twin_status
+```
+
+## What it promises
+
+- **The source is never written to.** Import opens it read-only, compares every row, and only then replaces the previous copy.
+- **Only the owner's own words are searchable.** What others said can be read by opening the recording.
+- **A recording that may be private waits.** So does one where the owner's voice is not named.
+- **Being mentioned is not being true.** Level, proof, freshness and the owner's yes are four separate answers.
+- **Personal data never enters this repo.** Tests use made-up people.

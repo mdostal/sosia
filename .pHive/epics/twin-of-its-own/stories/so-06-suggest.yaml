@@ -1,0 +1,13 @@
+id: so-06-suggest
+epic: twin-of-its-own
+title: 'Others suggest, the owner says yes'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [so-03-who-may-see]
+description: 'twin_suggest takes a fact or level, its source, and where the owner said yes if they did.'
+acceptance_criteria:
+- 'Given a suggestion without a yes, when stored, then it is never used outside.'
+- 'Given one with a yes, when stored, then the yes can be opened.'
+references:
+- path: docs/ARCHITECTURE.md

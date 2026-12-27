@@ -1,0 +1,13 @@
+id: so-10-answers-like-the-owner
+epic: twin-of-its-own
+title: 'Held-back answers check'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [so-04-search-by-meaning]
+description: 'Four scores and a gate on changes.'
+acceptance_criteria:
+- 'Given held-back answers, when checked, then each is scored on right, link, voice and says let me check.'
+- 'Given a change that lowers a score, when checked, then it is not released.'
+references:
+- path: docs/ARCHITECTURE.md

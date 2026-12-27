@@ -1,0 +1,22 @@
+id: twin-of-its-own
+title: The digital twin as its own product
+methodology: tdd
+design: docs/ARCHITECTURE.md
+replaces: 'tw-01 to tw-08 of gigradar epic people-and-memory-split'
+stories:
+- {id: so-01-own-home, status: done}
+- {id: so-02-the-door, status: done}
+- {id: so-03-who-may-see, status: pending}
+- {id: so-04-search-by-meaning, status: pending}
+- {id: so-05-review-by-talking, status: pending}
+- {id: so-06-suggest, status: pending}
+- {id: so-07-gigradar-asks, status: pending}
+- {id: so-08-resume-builder, status: pending}
+- {id: so-09-intake, status: pending}
+- {id: so-10-answers-like-the-owner, status: pending}
+- {id: so-11-personal-model-trial, status: pending}
+- {id: so-12-panel-of-fifty, status: pending}
+- {id: so-13-cardea-and-suada, status: pending}
+- {id: so-14-updates-itself, status: pending}
+- {id: so-15-switch, status: pending}
+- {id: so-16-forget, status: pending}

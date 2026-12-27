@@ -1,0 +1,13 @@
+id: so-14-updates-itself
+epic: twin-of-its-own
+title: 'Releases and self-update'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [so-02-the-door]
+description: 'The shared update standard (vulcan#64): easy ones install, breaking ones ask, snapshot and can go back.'
+acceptance_criteria:
+- 'Given a good release, when out, then it installs without being asked.'
+- 'Given a broken one, when installed, then the previous version and data come back.'
+references:
+- path: docs/ARCHITECTURE.md

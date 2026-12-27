@@ -1,0 +1,15 @@
+id: so-08-resume-builder
+epic: twin-of-its-own
+title: 'The resume builder moves in'
+status: pending
+methodology: tdd
+repo: sosia, gigradar
+depends_on: [so-03-who-may-see, so-07-gigradar-asks]
+description: 'Base resumes, approved lines, tailoring, hygiene checks and rendering. GigRadar keeps the application and a link to the file sent.'
+acceptance_criteria:
+- 'Given a job, when a resume is made, then every line has a link that opens and says it.'
+- 'Given planted private lines, when made, then none appear in any file.'
+- 'Given a requirement without proof, when made, then it is left out and listed as not known.'
+- 'Given the same job and lines, when made in both places, then the text is the same.'
+references:
+- path: docs/ARCHITECTURE.md

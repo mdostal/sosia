@@ -1,0 +1,91 @@
+# Architecture
+
+## What Sosia is for
+
+One person, answered for truthfully, with proof. Three uses, in order:
+
+1. **Resumes and answers with evidence.** A job asks for X; every line that comes back opens its source.
+2. **The other tools know the owner.** An assistant can answer a call, a learning tool can see what is missing.
+3. **Sounding like the owner.** Drafts that need less rewriting.
+
+## Neighbours
+
+Each program owns its own record, memory and logs. They share only what a neighbour asks for, through an adapter.
+
+| Program | Asks Sosia for | Gives Sosia |
+| --- | --- | --- |
+| **GigRadar** (jobs, applications, outreach) | proven, related or unknown for each requirement; resume lines | what employers asked for, what got replies |
+| **Cardea** (calls, inboxes, booking) | what may be said about the owner, and how | recordings |
+| **Suada** (learning) | what is known, how fresh, what is missing | test results, as suggestions |
+| **Rolodex** (people really known) | nothing | nothing. People are links, not records, here |
+
+## Four ways of keeping things
+
+Each answers a different question. Only the first two are the truth. The other two can be deleted and rebuilt from them.
+
+| | Good at | Holds | State |
+| --- | --- | --- | --- |
+| **Files** | words the owner would edit: stories, positions, rules | plain text | planned |
+| **Database** (`twin.db`) | counting, joining, dates, proof | facts, links between them, evidence, recordings, decisions | **built** |
+| **Index** | "where did I say that?" | short entries with a link | word search **built**; search by meaning through Sosia's own Mnemosyne instance next |
+| **Personal model** | sounding like the owner | a small add-on trained on the owner's own words | trial |
+
+**An index says where, the record says what.** Anything sent, printed or decided is read from the record.
+
+### The personal model
+
+A small open model with an add-on (LoRA) trained on the owner's own words, on the owner's own machine.
+
+- **It gives voice, never facts.** It rewrites a draft whose facts and links are already fixed. A name, number or claim that is not in the draft fails the draft.
+- **Why it may work.** [StyleTunedLM](https://arxiv.org/html/2409.04574v1) found add-on training catches a writer's style better than prompting. [Panza](https://arxiv.org/html/2407.10994v4) reports a convincing imitation from 50 to 100 of a person's emails, all on local hardware. [Another study](https://arxiv.org/html/2509.14543v1) found that large models given only a few samples still struggle to imitate an individual.
+- **What is uncertain.** Speech is not writing, so spoken and written words are kept apart in training. AMD documents add-on training on Radeon cards; whether the memory-saving variant works on a given card has to be tried.
+- **What it is measured against.** The same draft written by a large model with a few of the owner's samples. If the owner cannot tell which is better in a blind test, the trained model is dropped.
+- **What it may never do.** Leave the machine, train on other people's words or on held recordings, or be published. Forgetting a source means training again without it.
+
+## The door
+
+`find`, `open`, `prove` and `status`. All four only read. `suggest` comes next, and it only suggests.
+
+Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3` or `sosia:recording/7#t=65` (seconds). A link outlives an import, because ids are kept.
+
+### What an answer about a skill carries
+
+| | Values | Set by |
+| --- | --- | --- |
+| **Level** | entry, intermediate, advanced, expert, or not set | the owner, or a test the owner accepts |
+| **Proof** | 0 only mentioned, 1 on a profile or in a document, 2 the owner said it, 3 there is something to show, 4 a result or another person confirms it (later) | the evidence |
+| **Fresh** | a score from the last date used, or unknown | dates |
+| **Confirmed** | yes or no | the owner |
+
+`proven` needs proof 2 or more **and** the owner's yes. Evidence that disagrees makes the skill `disputed`, and nothing is claimed until the owner settles it. A skill marked "rusty" has no level: rusty says it faded, not how good it was.
+
+## Recordings
+
+A recording is searchable at once, without review, because a search result claims nothing. It is held back when it may be private, when no speaker carries the owner's name, or when there is no transcript. Saying something *about* the owner still needs the owner's yes, once per claim.
+
+The private check is a short word list. It errs toward holding. It is a first net, not a guarantee, which is why everything Sosia returns is marked private.
+
+## The database file
+
+`twin.db` carries its own SQLite application id. A file without it is refused before any table is created, so a twin can never grow inside another program's database. The folder and file are readable by the owner only.
+
+A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (import refuses).
+
+## Moving out of GigRadar
+
+Slowly, with GigRadar working at every step.
+
+1. **Mirror.** Copy, compare, answer from the copy. *Done.*
+2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer.
+3. **Resume builder moves.** Base resumes, approved lines, tailoring and rendering. GigRadar keeps the application and the link to the file sent.
+4. **Interviews, review and intake move.** New recordings land here first.
+5. **Switch.** Only after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
+
+Going back is one setting until the end of step 5.
+
+## Checking the twin
+
+- **Held-back answers.** Questions the owner already answered, kept from the twin. Scored on right, link opens and says it, sounds like the owner, says "let me check".
+- **The panel.** Fifty made-up personas (recruiters, founders, sceptical engineers, a scammer, a reporter) question the twin and try to make it overclaim, leak or say "no" wrongly. It costs real money, so it runs by hand, on the owner's word, after the held-back check passes.
+
+A change that lowers a score is not released.

@@ -1,0 +1,13 @@
+id: so-16-forget
+epic: twin-of-its-own
+title: 'Forget by link'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [so-09-intake]
+description: 'One command removes a source from the record, index and training set, and stops it coming back.'
+acceptance_criteria:
+- 'Given a forgotten recording, when imported again, then it stays out.'
+- 'Given a trained model that used it, when forgotten, then the model is switched off until trained again.'
+references:
+- path: docs/ARCHITECTURE.md

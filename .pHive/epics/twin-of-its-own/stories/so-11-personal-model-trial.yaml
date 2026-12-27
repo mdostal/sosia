@@ -1,0 +1,14 @@
+id: so-11-personal-model-trial
+epic: twin-of-its-own
+title: 'A small model trained on the owner''s own words'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [so-10-answers-like-the-owner]
+description: 'A trial on the owner''s machine: which small model, whether the graphics card can train it, how much text is needed. Voice only, never facts.'
+acceptance_criteria:
+- 'Given the training set, when listed, then it holds only the owner''s words from sources that are not held.'
+- 'Given twenty drafts, when the owner compares blind, then the winner is recorded, and a tie drops the model.'
+- 'Given a draft, when rewritten, then no name, number or claim was added.'
+references:
+- path: docs/ARCHITECTURE.md

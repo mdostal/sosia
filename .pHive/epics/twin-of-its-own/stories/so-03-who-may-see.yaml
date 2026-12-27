@@ -1,0 +1,14 @@
+id: so-03-who-may-see
+epic: twin-of-its-own
+title: 'Who may see each piece of evidence'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [so-02-the-door]
+description: 'Private, may be described, or public, per piece. Recordings, mail and tests become evidence kinds. A client has "may we name them?". A log of every change to a level or summary.'
+acceptance_criteria:
+- 'Given a new piece of evidence, when stored, then it is private.'
+- 'Given a site, profile or repo that is public today, when migrated, then only it is public.'
+- 'Given a changed level, when read as of last month, then the old one is returned.'
+references:
+- path: docs/ARCHITECTURE.md

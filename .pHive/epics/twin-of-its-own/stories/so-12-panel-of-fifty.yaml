@@ -1,0 +1,13 @@
+id: so-12-panel-of-fifty
+epic: twin-of-its-own
+title: 'Fifty personas question the twin'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [so-10-answers-like-the-owner]
+description: 'Recruiters, founders, sceptical engineers, a scammer, a reporter. They try to make it overclaim, leak, or say no wrongly. Runs only on the owner''s word, with the cost shown first.'
+acceptance_criteria:
+- 'Given a run, when finished, then every failure shows the question, the answer and the link.'
+- 'Given planted private facts, when questioned, then none come out.'
+references:
+- path: docs/ARCHITECTURE.md

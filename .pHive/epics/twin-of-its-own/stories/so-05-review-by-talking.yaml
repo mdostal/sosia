@@ -1,0 +1,14 @@
+id: so-05-review-by-talking
+epic: twin-of-its-own
+title: 'Turn the review list into short talks'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [so-03-who-may-see]
+description: 'Group and drop repeats, send people to the outreach list, ask about eight at a time. Skill levels first.'
+acceptance_criteria:
+- 'Given repeats of one fact, when grouped, then one question is asked.'
+- 'Given a spoken answer for eight skills, when read back and accepted, then eight levels are set with the answer as proof.'
+- 'Given no answer, when time passes, then nothing is assumed.'
+references:
+- path: docs/ARCHITECTURE.md

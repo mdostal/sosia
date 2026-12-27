@@ -1,0 +1,13 @@
+node_modules
+.env*
+*.db
+*.db-wal
+*.db-shm
+*.db.new*
+coverage
+# A twin is personal data. None of it belongs in this repo.
+/twin/
+/sources/
+/files/
+*.gguf
+*.safetensors

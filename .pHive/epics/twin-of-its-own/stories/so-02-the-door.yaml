@@ -1,0 +1,14 @@
+id: so-02-the-door
+epic: twin-of-its-own
+title: 'find, open, prove, status'
+status: done
+methodology: tdd
+repo: sosia
+depends_on: [so-01-own-home]
+description: 'The command line and MCP give the same four reads.'
+acceptance_criteria:
+- 'Given the owner''s words in a recording, when searched, then the link opens at that minute.'
+- 'Given another speaker''s words, when searched, then nothing is found.'
+- 'Given a skill not on file, when asked, then the answer is let me check.'
+references:
+- path: docs/ARCHITECTURE.md

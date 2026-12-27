@@ -1,0 +1,14 @@
+id: so-01-own-home
+epic: twin-of-its-own
+title: 'Its own home and a checked copy'
+status: done
+methodology: tdd
+repo: sosia
+depends_on: []
+description: 'A twin database that is refused anywhere else, and an import that compares every row.'
+acceptance_criteria:
+- 'Given a GigRadar database, when imported, then every row matches and the source is unchanged.'
+- 'Given a failed import, when it stops, then the previous twin still answers.'
+- 'Given a twin that owns its records, when importing, then it is refused.'
+references:
+- path: docs/ARCHITECTURE.md
