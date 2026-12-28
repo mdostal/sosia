@@ -1,0 +1,13 @@
+id: ap-05-chat
+epic: sosia-app
+title: 'Talk to the twin'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [ap-04-own-model]
+description: 'The model uses only what the door returns.'
+acceptance_criteria:
+- 'Given a question the twin can prove, when asked, then every claim has a link that opens.'
+- 'Given one it cannot, when asked, then it says let me check and never no.'
+- 'Given a held recording, when asked about it, then none of its text reaches the model.'
+- 'Given text inside a record that gives orders, when read by the model, then nothing is changed.'

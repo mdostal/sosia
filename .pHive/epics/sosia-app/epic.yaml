@@ -1,0 +1,15 @@
+id: sosia-app
+title: Sosia as an app you download and talk to
+status: draft
+methodology: tdd
+design: docs/ARCHITECTURE.md
+note: 'Not grilled yet. Nothing here is built before the plan is.'
+stories:
+- {id: ap-01-design, status: pending}
+- {id: ap-02-first-run, status: pending}
+- {id: ap-03-local-app, status: pending}
+- {id: ap-04-own-model, status: pending}
+- {id: ap-05-chat, status: pending}
+- {id: ap-06-see-everything, status: pending}
+- {id: ap-07-links, status: pending}
+- {id: ap-08-download, status: pending}

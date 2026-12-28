@@ -8,6 +8,32 @@ One person, answered for truthfully, with proof. Three uses, in order:
 2. **The other tools know the owner.** An assistant can answer a call, a learning tool can see what is missing.
 3. **Sounding like the owner.** Drafts that need less rewriting.
 
+## One owner, one twin
+
+An install holds one twin, and a twin has one owner. There is never a second one, and nothing in Sosia knows about accounts or sign-in.
+
+If Sosia is ever hosted, that is **another product** that wraps this one: it signs a person in and runs a separate Sosia for them, with its own folder, files and keys. Sosia does not change for it.
+
+### Sides *(planned, so-17)*
+
+People keep parts of their life apart: work, a hobby, private life. Those are **sides** of the same twin, not twins.
+
+- **Skills cross.** What the owner can do is one record. Work can use what a hobby taught them.
+- **Material does not cross by itself.** A piece belongs to the side it came from. Using it in another needs the owner's yes, and the link shows where it came from.
+- **Each side has a tone.** Before a draft leaves, a check says when it does not fit the side: too long, too flowery, too playful.
+- **The owner may do it on purpose.** A bug report told as a goblin hunt is right when the owner says so. The check speaks up; it never decides.
+
+## The app *(planned)*
+
+Sosia is to be a program anybody can download: install it, make your twin, talk to it. It needs no GigRadar, no Pantheon and no account.
+
+- **A chat** between the owner, a language model the owner chooses, and the twin. The model only gets what the door returns, and every claim carries a link that opens.
+- **Everything can be seen.** Facts, evidence, recordings, what is held and what waits for a yes.
+- **The store stays on the machine.** With an online model, the app says what will be sent before the first message.
+- **Links are optional.** GigRadar, Cardea, Suada and others connect through adapters, and one page shows what each may read.
+
+The stories are in `.pHive/epics/sosia-app/`.
+
 ## Neighbours
 
 Each program owns its own record, memory and logs. They share only what a neighbour asks for, through an adapter.

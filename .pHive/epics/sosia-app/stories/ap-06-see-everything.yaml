@@ -1,0 +1,11 @@
+id: ap-06-see-everything
+epic: sosia-app
+title: 'Every record in view'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [ap-03-local-app]
+description: 'Facts, evidence, recordings, what is held and what waits.'
+acceptance_criteria:
+- 'Given any link, when opened, then the app shows the record it names.'
+- 'Given a level, when shown, then proof, freshness and the owner''s yes stand beside it, never as one number.'

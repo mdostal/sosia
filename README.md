@@ -6,7 +6,7 @@ Sosia keeps what one person has done, knows and said, with the source behind eve
 
 The name is Latin, from the double in Plautus' *Amphitryon*. In Italian a *sosia* is still somebody's exact look-alike. It is a working name.
 
-It is a product of its own. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
+It is a product of its own, for one person: one install, one owner, one twin. It is to become an app you download and talk to; today it is a command line and a door for agents. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
 
 ## Status
 

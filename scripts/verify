@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# The full check, run before every pull request, and the Pantheon merge gate.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+[ -d node_modules ] || npm ci --no-audit --no-fund
+npm run typecheck
+npm test
+echo "VERIFY OK $(git rev-parse HEAD)"
