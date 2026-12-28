@@ -1,0 +1,85 @@
+id: ap-19-windows
+epic: sosia-app
+title: Download for Windows
+status: pending
+complexity: medium
+methodology: tdd
+wave: W5
+action_id: AP-19
+repo: sosia
+depends_on:
+- ap-08-download
+description: |-
+  The same app for Windows, unsigned. File modes like 0600 do nothing there, so the folder gets its own access rule for the owner. Release 0.2 does not wait for this.
+
+  DO NOT: buy a signing certificate.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a clean Windows machine, when the page is followed, then first run opens.
+- Given another user of that computer, when they try to read the twin or the start page, then they cannot.
+- Given an import, a restore and an update, when done on Windows, then the twin is whole.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/home.ts
+    purpose: createTwin, openTwin, the application id and the format.
+  - path: desktop/
+    purpose: From ap-08.
+files_to_modify:
+- file: desktop/
+  change: the Windows target
+- file: src/home.ts
+  change: owner-only access on Windows
+- file: scripts/package
+  change: Windows
+- file: docs/install.md
+  change: the SmartScreen warning, and that Smart App Control can block it
+cross_cutting:
+- concern: documentation
+  action: docs/install.md.
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- severity: medium
+  description: A file cannot be replaced while it is open on Windows
+  mitigation: Close and open per request, and try again under the lock.
+metric:
+  applies: false
+  justification: The same app on one more system; it installs and protects the folder or it does not.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

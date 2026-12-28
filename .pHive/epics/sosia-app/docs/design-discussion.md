@@ -1,6 +1,6 @@
 # Design discussion: the rest of Sosia
 
-Covers the app (`sosia-app`) and how the open stories of `twin-of-its-own` fit around it. Third draft: after a review against the code and a [grill](grill-record.md). Section 9 answers each grill finding.
+Covers the app (`sosia-app`) and how the open stories of `twin-of-its-own` fit around it. Fourth draft: reviewed against the code, [grilled](grill-record.md), and with the owner's answers of 2026-12-28 (section 6). The detail is in [the outline](structured-outline.md).
 
 **North star.** Goal: a twin that can prove what it says. Audience: the one owner, and programs that ask on their behalf. Scale: one owner and one twin per install. Pain: GigRadar still owns the records; search misses meaning; a review backlog.
 
@@ -8,9 +8,11 @@ Covers the app (`sosia-app`) and how the open stories of `twin-of-its-own` fit a
 
 Turning Sosia from a command-line tool into a program anybody can download: install it, make your twin, talk to it. The chat is the owner, a model the owner picks, and the twin. Everything the twin holds can be seen. It runs without GigRadar, Pantheon or an account. GigRadar, Cardea and Suada can connect, and none is needed.
 
-Done means: on a clean computer without Node, somebody installs Sosia, puts in a resume, confirms a few skills, asks "what do I know about Python, and what shows it?", gets an answer whose every claim opens its source, has a work message checked for tone, and can back it all up.
+Done means: on a clean computer without Node, somebody installs Sosia, puts in a document, confirms a few skills, asks "what do I know about Python, and what shows it?", gets an answer whose every claim opens its source, has a work message checked for tone, and can back it all up.
 
-Not here: accounts, hosting, a second twin, a phone app.
+It is open source under MIT, built in the open with its plans in the repo.
+
+Not here: accounts, hosting, a second twin, a phone app, **and making resumes. That stays with GigRadar.**
 
 ## 2. What I found
 
@@ -22,56 +24,45 @@ Not here: accounts, hosting, a second twin, a phone app.
 - **A mirror cannot remember an answer.** Each import replaces the file, and GigRadar owns the records until so-15.
 - Suada gives us the shell, the packaging for Linux and macOS, and the "stop with the parent" guard. Its model code has no tools and no local models, and its page check covers only some routes, so those two are patterns, not parts.
 
-## 3. Proposed approach
+## 3. Approach
 
-Seven steps. After each one the product works.
+Each step leaves a working product.
 
-**Step 0. Keep the promises.** so-18 *(new)* fixes the leaks above.
+**Step 0. Keep the promises.** so-18 fixes the leaks above. In progress.
 
-**Step 1. See it.** The owner opens a window on the twin that exists today.
-- ap-01 look and first screens, ap-11 owner's reads *(new)*, ap-03 local app, ap-06 every record in view.
+**Step 1. See it.** ap-14 open-source checks, ap-15 a made-up twin, ap-01 look and screens, ap-11 owner's reads, ap-03 local server, ap-16 the window, ap-06 every record in view.
 - Works on the mirror, so it is useful on day one. No model, no writing.
-- `src/app/` holds the server: Node's own `http`, a few routes. `web/` holds the screens: React and Vite, built to plain files.
-- `src/owner.ts` holds the reads for the owner's own eyes: lists, a whole recording, a held piece after a deliberate "show". They are never offered to a model or a neighbour.
-- The twin is opened per request, as the MCP server does, so an import is seen at once. The window says when it happened.
+- A made-up twin comes early, because agents never open a real one and strangers need something to try.
 
-**Step 2. Talk to it.**
-- so-03 who may see, ap-04 the owner's model, ap-05 chat.
-- **Choices only Sosia knows live in their own file**, `choices.db`, by link: who may see a piece, local only, its side, forgotten. An import does not touch it, and links survive an import, so these work before the switch.
-- A model sees the twin through one function, `forModel()`: a fixed list of fields, each passage with its own link. What is not on the list does not go. Held pieces, titles of held recordings, web addresses and other people's words are not on it.
-- Providers: Anthropic, OpenAI, Google with the owner's key, or a local server (Ollama, LM Studio). The key sits in a file outside the twin, never in backups or logs.
-- **"Local" is proven, not assumed.** A model counts as online unless its address is this computer and the owner says it runs here. The yes belongs to one provider, address and model; change any and it is asked again.
-- No "sign in with Claude": Anthropic does not allow it in other people's apps. Owners with a Claude plan connect Claude's own app to `sosia mcp`; one screen shows how. `sosia mcp` then answers through the same `forModel()`, after its own yes. Today it returns everything.
-- The model has read tools only. An order hidden in a record has nothing to use.
-- Code, not the model, checks links: a link counts only when its text was sent in this conversation. A claim without one is shown as "not from your twin".
-- Under each answer: what was sent, and to whom.
+**Step 2. Talk to it.** ap-04 the owner's model, ap-05 the chat behind the screen, ap-17 the chat screen, ap-18 chats kept.
+- Frontier models are the normal case, and they may read what the twin holds. Held pieces stay out, as they do for every search.
+- Everything a model gets passes through one function, `forModel()`. Today it is generous. Locking down later (so-19) changes that one place.
+- The model only reads. An order hidden in a record has nothing to use.
+- Code checks links: a link counts only when its text was sent in this conversation. A claim without one is shown as "not from your twin".
+- Chats stay on this computer. The owner's own typed words go to the writing store, to train the owner's own model later. Old chats are never sent to a model; only the open one is.
 
-**Step 3. Fill it and say yes.**
-- ap-10 back up, move and upgrade *(new)*, ap-02 a twin of your own, so-06 suggest, ap-09 bring your material *(new)*, so-05 review by talking.
-- Backup and upgrade come first, because an own twin is the only copy and this step brings format 2.
-- Suggestions live in **their own table**, outside the facts and the search, until the yes. Then one function, `src/record.ts`, writes the fact and the index together.
-- **A yes is also proof.** Saying yes to "Python, from your resume" stores "the owner said it" (proof 2) with the date. Without that, a new owner would confirm everything and still hear "not proven yet".
-- Material to start with: a resume (PDF, Word, text), a LinkedIn export, a transcript file, pasted text, and answers typed in the app.
-- Code pulls the text out. The owner's model turns it into suggestions, after a yes that says the whole document goes to it. Without a model, the LinkedIn export still works, and the owner picks lines from the rest by hand.
+**Step 3. Fill it and say yes.** ap-10 back up and upgrade, ap-02 a twin of your own, so-06 one writer, ap-23 say yes, ap-09 documents and recordings, ap-21 the model reads them, ap-22 LinkedIn, so-05 review by talking.
+- Backup and upgrade come first, because an own twin is the only copy and this step changes the format.
+- Suggestions live in their own table, outside facts and search, until the yes. Then one function, `src/record.ts`, writes the fact and the index together.
+- A yes also stores "the owner said it" (proof 2). Otherwise a new owner confirms everything and still hears "not proven yet".
+- Material: a resume or paper (PDF, Word, text), a LinkedIn export, a transcript, pasted text. Code pulls the text out; the owner's model turns it into suggestions.
 - In a mirror this step is off, and the app says "GigRadar owns this; change it there".
 
-**Step 4. Sides and drafts.**
-- so-17 sides, ap-12 drafts and the tone check *(new)*.
-- A side is a limit and a tone. Skills cross. A piece crosses only with the owner's yes. When the only proof of a skill sits in another side, the answer says "shown in another side" and does not name the piece.
-- Sides are given to a whole source at once: "everything from GigRadar is work", one yes. Single pieces can be moved. What has no side stays out of drafts.
-- The owner asks for a draft in the chat and picks the side. Names, numbers and claims about the owner need a link. A joke or a goblin does not.
-- The tone check has two halves: plain rules (length, words this side avoids) and the owner's model reading the draft against the side's own written rules. It says what and why, and changes nothing. A set of made-up drafts, good and bad, tests it.
-- **"I mean it"** switches off the tone check for that draft. The checks on facts and private pieces stay on.
+**Step 4. Sides and drafts.** so-17 sides, ap-12 drafts and the tone check.
+- A side is a limit and a tone. Skills cross; a piece crosses with the owner's yes. Sides are given to a whole source at once.
+- What Sosia alone knows (side, later who may see) lives in `choices.db`, by link, so an import does not wipe it.
+- Names, numbers and claims in a draft need a link. A joke or a goblin does not.
+- "I mean it" switches off the tone check for that draft. The checks on facts and on pieces from other sides stay on.
 
-**Step 5. Hand it out.**
-- so-16 forget, ap-13 answer check *(new)*, so-14 updates, ap-08 packages.
-- The answer check asks a made-up twin 40 questions. The download does not go out when a held piece gets out, when a made-up link is accepted, or when more than 2 answers claim something their source does not say.
-- Linux and macOS first with a Tauri shell like Suada's, then Windows.
+**Step 5. Hand it out.** so-16 forget, ap-13 answer check, so-14 releases, ap-08 Linux and macOS, ap-20 updates that install themselves, ap-19 Windows.
+- Unsigned, with a plain page on how to open it anyway. Paid signing waits until somebody needs it.
 
-**Step 6. Neighbours.**
-- ap-07 links, so-13 Cardea and Suada. GigRadar comes through so-07.
+**Step 6. Neighbours.** so-03 who may see, ap-07 neighbours, so-13 what Cardea and Suada need, so-21 and so-22 their side.
+- Who may see what matters once somebody other than the owner asks, so so-03 moves here.
 
-**Beside this, on its own track:** so-04 search by meaning, so-07 to so-09 and so-15 (moving out of GigRadar), so-10 to so-12 (checks and the voice model). They share `twin.ts` and `home.ts` with the app, so one story at a time touches those files. so-16 waited for so-09 on this track; it now waits for ap-09.
+**Beside this, on its own track:** so-04 search by meaning, so-07 and so-09 (GigRadar asks, intake), so-15 the switch, so-10 to so-12 checks and the first voice-model trial. GigRadar keeps its own twin and memory until Sosia is solid enough to take over.
+
+**Later, on purpose:** so-19 lock down (what may leave, per piece or side, and models that run here), and so-20 the owner's own model from the twin, their writing, papers and chats.
 
 ### Who may call the server
 
@@ -88,9 +79,9 @@ The twin is more private than a learning log, and a computer can have other user
 
 ## 4. What could go wrong
 
-- **High: private things go to an online model.** One function decides what goes, and a test plants a marker in every other field.
+- **Accepted for now: private things go to an online model.** That includes what other people said in the owner's recordings. The owner allowed it. Held pieces stay out, and a test plants a marker to prove it.
 - **High: the model sounds right and is wrong.** A valid link does not prove the sentence. The app shows the passage next to the claim, and so-10 measures how often they disagree. I cannot promise zero.
-- **High: an empty twin is boring.** If the first ten minutes give nothing back, nobody returns. ap-09 decides this, and it is the least known part.
+- **High: an empty twin is boring.** If the first ten minutes give nothing back, nobody returns. ap-09 and ap-21 decide this, and it is the least known part.
 - **High: an update breaks the only copy.** Snapshot, upgrade, check, or go back.
 - **Medium: a choice outlives its piece.** If GigRadar changes what is behind a link, the choice still applies. The stricter reading wins, and the piece is shown for another look.
 - **Medium: reading resumes.** PDF text is messy. A bad reading must come out as a suggestion to fix, never as a fact.
@@ -107,16 +98,16 @@ The twin is more private than a learning log, and a computer can have other user
 - Nothing about usage leaves the owner's computer, so product numbers come from tests and from the owner, not from tracking.
 - One pull request per story, tests first, made-up people only.
 
-## 6. Open questions
+## 6. The owner's answers, 2026-12-28
 
-1. **Order: see it, talk, fill, sides and drafts, hand out, neighbours?** It serves you first, on the twin you have. The other way is to fill first, for strangers. *I recommend this order.*
-2. **What may go to an online model?** (a) Everything the model view allows, after one yes per provider, with a "local only" mark for single pieces. (b) Ask for each piece. (c) Local models only. *I recommend (a).*
-3. **Confirming facts and levels before the switch.** GigRadar owns them, so a yes given in Sosia would be lost at the next import. Sides, local only and who may see are Sosia's own and work now. *I recommend leaving facts and levels in GigRadar until so-15.* The other way is a file of answers replayed after each import, which means two places decide.
-4. **Is the chat kept?** *I recommend yes, on your computer, in its own file, with a delete button, left out of backups unless you add it, and never searched or trained on.*
-5. **Which computers first?** *I recommend Linux and macOS, then Windows.* A download without warnings needs a paid Apple account, and signing for Windows.
-6. **Does the app make resumes by itself?** It is the first use Sosia is for, and today it depends on moving GigRadar's builder (so-08). *I recommend yes, right after the first download.* The first download then answers and drafts, but makes no resume.
-7. **Version for the app?** `major`, `minor`, `patch` or `none`. *I recommend `minor`: 0.1 to 0.2.*
-8. **Keep the generated HTML copies of the plan in the repo?** `committed`, `transient` or `commit-docs-only`. *I recommend `transient`.*
+1. **Order:** yes: see, talk, fill, sides and drafts, hand out, neighbours.
+2. **Online models:** fine for now, and expected to do much of the reading. The data itself is kept locally. A way to lock down comes later.
+3. **Facts and levels before the switch:** confirmed in GigRadar, which keeps running until Sosia is solid. Sosia must also run elsewhere, without it. Later, a model of the owner's own.
+4. **Chats:** kept, used to train the owner's own model, not handed to Claude or others beyond the conversation itself.
+5. **Computers:** Linux and macOS, then Windows. Unpaid and unsigned everywhere until it matters.
+6. **Resumes:** not Sosia's job. GigRadar makes them.
+7. **Version:** `minor`.
+8. **Plans in the repo:** committed, HTML copies too. Prepare for open source under MIT as we go.
 
 ## 7. Verification
 
@@ -134,26 +125,29 @@ The twin is more private than a learning log, and a computer can have other user
     Subsystems: record and door, local server, screens, model, packaging, neighbours
     Migration required: yes (twin format 2, in step 3, after backup)
     Cross-team coordination: yes (GigRadar, Cardea, Suada, Vulcan)
-    Unknowns: 8
+    Unknowns: 2 (how well papers and resumes are read; Windows)
 
     RECOMMENDATION: Needs structured outline
-    RATIONALE: large as a whole. Outline steps 0 to 2 in full now; steps 3 to 6 get their detail when step 2 is in use.
+    RATIONALE: large as a whole. The outline covers steps 1 to 3 in full. Steps 4 to 6 are planned to the story and looked at again when step 2 is in use.
 
 ## 9. What the grill found, and the answer
 
 | Finding | Answer |
 | --- | --- |
-| H1 `sosia mcp` goes around the model view | It answers through `forModel()` too, after its own yes |
+| H1 `sosia mcp` goes around the model view | It answers through `forModel()` too |
 | H2 a confirmed resume stays "not proven" | A yes stores "the owner said it", proof 2 |
 | H3 a browser cannot read the key file | `sosia app` opens a page only the owner can read, with a code that works once |
-| H4 who reads the resume | Code pulls the text; the owner's model suggests, after a yes; by hand without a model |
+| H4 who reads the resume | Code pulls the text; the owner's model suggests; by hand without a model |
 | H5 nothing measures answers before the download | ap-13, with a result that stops the release |
 | U1 "done" needed sides | Sides move ahead of the download |
-| U2 a mirror loses every choice | `choices.db` survives imports; only facts and levels wait |
+| U2 a mirror loses every choice | `choices.db` survives imports; only facts and levels wait, and GigRadar keeps those |
 | U3 drafts had no writer and tone no method | ap-12 |
 | U4 everything starts "not sorted" | A side for a whole source, with one yes |
 | U5 upgrade came after the format change | ap-10 opens step 3 |
 | U6 GigRadar after the app | As suggestions, in a later story |
 | V1 a side as a label or a limit | Both |
-| P1 the app makes no resume | Question 6 |
+| P1 the app makes no resume | Right: resumes are GigRadar's |
 | P2 no recordings without GigRadar | ap-09 takes a transcript file |
+
+<figure data-placeholder="concept illustration: image generation unavailable">
+</figure>

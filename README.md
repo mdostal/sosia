@@ -33,3 +33,7 @@ node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open,
 - **A recording that may be private waits.** So does one where the owner's voice is not named.
 - **Being mentioned is not being true.** Level, proof, freshness and the owner's yes are four separate answers.
 - **Personal data never enters this repo.** Tests use made-up people.
+
+## Open source
+
+MIT, see [LICENSE](LICENSE). The plan is in the repo too: [the design](.pHive/epics/sosia-app/docs/design-discussion.md), [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) and one file per story.

@@ -1,0 +1,88 @@
+id: ap-14-open-source-ready
+epic: sosia-app
+title: Checks that keep the repo fit for the public
+status: pending
+complexity: small
+methodology: tdd
+wave: W1
+action_id: AP-14
+repo: sosia
+depends_on: []
+description: |-
+  The repo becomes public before the first download. From now on each change is checked for things that must not be public, and a stranger can find out how to run it, help, or report a hole.
+
+  DO NOT: make the repo public, rewrite git history, or put a list of private names in the repo.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a file with a home folder path, a private network host name, a private key or an API key shape, when scripts/check-public runs, then it fails and names the file and line.
+- Given the repo as it is, when scripts/check-public runs over the files and the git history, then every hit is fixed in the files or listed in docs/going-public.md for the owner by commit, file and rule, never with the value found.
+- Given a dependency that ships with the app and is not MIT, ISC, BSD or Apache-2.0, when scripts/verify runs, then it fails and names it. Development-only ones may also be MPL-2.0, as lightningcss and axe-core are.
+- Given a stranger with Node 24, when they follow README.md on a clean checkout, then the tests run.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: scripts/verify
+    purpose: The one local check; also the merge gate.
+files_to_modify:
+- file: scripts/check-public
+  change: 'new: scan tracked files; --history scans the history'
+- file: scripts/verify
+  change: call check-public
+- file: CONTRIBUTING.md
+  change: 'new: how to run, test, plan and send a change'
+- file: SECURITY.md
+  change: 'new: how to report a hole'
+- file: docs/going-public.md
+  change: 'new: what the owner does on the day'
+- file: README.md
+  change: licence, status, how to try it
+design_decisions:
+- decision: Plans, stories and their HTML copies stay in the repo
+  rationale: The owner wants the project public with all of its steps.
+- decision: Names of real people cannot be checked by a list in the repo
+  rationale: The list itself would be the leak. The check may read one from SOSIA_PRIVATE_WORDS.
+cross_cutting:
+- concern: documentation
+  action: README.md, CONTRIBUTING.md, SECURITY.md.
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: 'A repo check: planted examples decide whether it works, and no number is collected.'
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

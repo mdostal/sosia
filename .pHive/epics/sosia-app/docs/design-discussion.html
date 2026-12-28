@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Design discussion: the rest of Sosia</title>
+  <style>*, *::before, *::after { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.65;
+    color: #1a1a1a;
+    background: #f3f4f6;
+    margin: 0;
+    padding: 0;
+  }
+  .page-wrap {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 2rem;
+    display: flex;
+    gap: 2rem;
+    align-items: flex-start;
+  }
+  .content {
+    flex: 1;
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #e5e5e5;
+    border-radius: 6px;
+    padding: 2.5rem 3rem;
+  }
+  h1, h2, h3, h4 { margin-top: 2rem; margin-bottom: 0.5rem; font-weight: 600; }
+  h1 { font-size: 1.75rem; border-bottom: 2px solid #e5e5e5; padding-bottom: 0.5rem; }
+  h2 { font-size: 1.35rem; border-bottom: 1px solid #f0f0f0; padding-bottom: 0.25rem; }
+  p { margin: 0.75rem 0; }
+  pre {
+    background: #f6f6f6;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+    padding: 1rem;
+    overflow-x: auto;
+    font-size: 0.875em;
+  }
+  code { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 0.875em; background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  blockquote { border-left: 3px solid #ccc; margin: 1rem 0; padding: 0.5rem 1rem; color: #555; }
+  ul, ol { padding-left: 1.5rem; }
+  li { margin: 0.25rem 0; }
+  figure {
+    margin: 1.5rem 0;
+    padding: 1rem;
+    border: 1px dashed #ccc;
+    border-radius: 4px;
+    background: #f9f9f9;
+    text-align: center;
+  }
+  figure img { max-width: 100%; height: auto; border-radius: 3px; }
+  figure figcaption { font-size: 0.85em; color: #666; margin-top: 0.5rem; }
+  figure[data-placeholder]::before {
+    content: attr(data-placeholder);
+    display: block;
+    font-style: italic;
+    color: #888;
+    padding: 2rem;
+  }
+  .mermaid { margin: 1.5rem 0; }
+  hr { border: none; border-top: 1px solid #e5e5e5; margin: 2rem 0; }
+  a { color: #0066cc; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #ddd; padding: 0.5rem 0.75rem; text-align: left; }
+  th { background: #f5f5f5; font-weight: 600; }
+
+  /* ── Story cards ─────────────────────────────────────────── */
+  .story-card {
+    border: 1px solid #e0e7ef;
+    border-radius: 8px;
+    padding: 1.25rem 1.5rem 1rem;
+    margin: 1.5rem 0;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.07);
+  }
+  .story-card > h2:first-child { margin-top: 0; }
+  .complexity-low    { border-left: 4px solid #10b981; }
+  .complexity-medium { border-left: 4px solid #f59e0b; }
+  .complexity-high   { border-left: 4px solid #ef4444; }
+
+  /* ── Status badges ───────────────────────────────────────── */
+  .badge {
+    display: inline-block;
+    font-size: 0.7em;
+    font-weight: 700;
+    padding: 0.2em 0.65em;
+    border-radius: 12px;
+    vertical-align: middle;
+    margin-left: 0.6rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .badge-pending     { background: #fef3c7; color: #92400e; }
+  .badge-in-progress { background: #dbeafe; color: #1e40af; }
+  .badge-done        { background: #d1fae5; color: #065f46; }
+  .badge-blocked     { background: #fee2e2; color: #991b1b; }
+  .badge-todo        { background: #f3f4f6; color: #374151; }
+
+  /* ── Collapsible details ─────────────────────────────────── */
+  details {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    margin: 0.75rem 0;
+    overflow: hidden;
+  }
+  details > summary {
+    padding: 0.55rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: #f9fafb;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::before {
+    content: 'B6';
+    font-size: 0.6em;
+    transition: transform 0.15s;
+    flex-shrink: 0;
+    color: #9ca3af;
+  }
+  details[open] > summary::before { transform: rotate(90deg); }
+  details[open] > summary { border-bottom: 1px solid #e5e7eb; }
+  .details-body { padding: 0.75rem 1rem; }
+
+  /* ── Sticky TOC ──────────────────────────────────────────── */
+  .toc-nav {
+    position: sticky;
+    top: 1rem;
+    width: 210px;
+    flex-shrink: 0;
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 1rem;
+    font-size: 0.82em;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    line-height: 1.45;
+  }
+  .toc-nav h4 {
+    margin: 0 0 0.6rem;
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: #6b7280;
+  }
+  .toc-nav ol { padding-left: 1rem; margin: 0; list-style: none; padding-left: 0; }
+  .toc-nav li { margin: 0.25rem 0; }
+  .toc-nav li.toc-h3 { padding-left: 0.9rem; }
+  .toc-nav a { color: #374151; text-decoration: none; }
+  .toc-nav a:hover { color: #0066cc; text-decoration: underline; }
+
+  /* ── Syntax highlight ────────────────────────────────────── */
+  .hl-k { color: #7c3aed; font-weight: 600; }
+  .hl-s { color: #059669; }
+  .hl-c { color: #9ca3af; font-style: italic; }
+  .hl-n { color: #d97706; }
+
+  /* ── Dark mode ───────────────────────────────────────────── */
+  @media (prefers-color-scheme: dark) {
+    body { color: #e5e7eb; background: #0f172a; }
+    .content { background: #1e293b; border-color: #334155; }
+    h1 { border-bottom-color: #334155; }
+    h2 { border-bottom-color: #263045; }
+    pre { background: #0f172a; border-color: #334155; }
+    code { background: #334155; color: #e2e8f0; }
+    blockquote { border-color: #4b5563; color: #9ca3af; }
+    th { background: #334155; }
+    th, td { border-color: #4b5563; }
+    figure { border-color: #4b5563; background: #0f172a; }
+    figure figcaption { color: #9ca3af; }
+    a { color: #60a5fa; }
+    hr { border-color: #334155; }
+    .story-card { background: #1e293b; border-color: #334155; box-shadow: none; }
+    .toc-nav { background: #0f172a; border-color: #334155; }
+    .toc-nav h4 { color: #9ca3af; }
+    .toc-nav a { color: #d1d5db; }
+    .toc-nav a:hover { color: #60a5fa; }
+    details { border-color: #334155; }
+    details > summary { background: #0f172a; }
+    details[open] > summary { border-color: #334155; }
+    .badge-pending     { background: #451a03; color: #fde68a; }
+    .badge-in-progress { background: #1e3a5f; color: #93c5fd; }
+    .badge-done        { background: #064e3b; color: #6ee7b7; }
+    .badge-blocked     { background: #450a0a; color: #fca5a5; }
+    .badge-todo        { background: #1e293b; color: #9ca3af; }
+    .hl-k { color: #a78bfa; }
+    .hl-s { color: #34d399; }
+    .hl-c { color: #6b7280; }
+    .hl-n { color: #fbbf24; }
+  }
+
+  /* ── Print ───────────────────────────────────────────────── */
+  @media print {
+    body { background: #fff; color: #000; }
+    .page-wrap { display: block; padding: 0; max-width: 100%; }
+    .toc-nav { display: none; }
+    .content { border: none; box-shadow: none; border-radius: 0; padding: 0.5rem 0; }
+    .story-card { box-shadow: none; break-inside: avoid; border: 1px solid #ccc; }
+    details > :not(summary) { display: block !important; }
+    details { border: none; }
+    details > summary { background: none; border: none; cursor: default; }
+    details > summary::before { display: none; }
+    a { color: #000; text-decoration: underline; }
+    pre { white-space: pre-wrap; word-break: break-word; }
+  }</style>
+  
+</head>
+<body>
+  <div class="page-wrap">
+    <nav class="toc-nav"><h4>Contents</h4><ol><li><a href="#1-what-are-we-doing">1. What are we doing?</a></li><li><a href="#2-what-i-found">2. What I found</a></li><li><a href="#3-approach">3. Approach</a></li><li class="toc-h3"><a href="#who-may-call-the-server">Who may call the server</a></li><li class="toc-h3"><a href="#words-i-would-settle-now">Words I would settle now</a></li><li><a href="#4-what-could-go-wrong">4. What could go wrong</a></li><li><a href="#5-dependencies-and-constraints">5. Dependencies and constraints</a></li><li><a href="#6-the-owners-answers-2026-12-28">6. The owner's answers, 2026-12-28</a></li><li><a href="#7-verification">7. Verification</a></li><li><a href="#8-scale-assessment">8. Scale assessment</a></li><li><a href="#9-what-the-grill-found-and-the-answer">9. What the grill found, and the answer</a></li></ol></nav>
+    <div class="content">
+      <h1 id="design-discussion-the-rest-of-sosia">Design discussion: the rest of Sosia</h1>
+<p>Covers the app (<code>sosia-app</code>) and how the open stories of <code>twin-of-its-own</code> fit around it. Fourth draft: reviewed against the code, <a href="grill-record.md">grilled</a>, and with the owner's answers of 2026-12-28 (section 6). The detail is in <a href="structured-outline.md">the outline</a>.</p>
+<p><strong>North star.</strong> Goal: a twin that can prove what it says. Audience: the one owner, and programs that ask on their behalf. Scale: one owner and one twin per install. Pain: GigRadar still owns the records; search misses meaning; a review backlog.</p>
+<section class="story-card"><h2 id="1-what-are-we-doing">1. What are we doing?<span class="badge badge-done">done</span></h2>
+<p>Turning Sosia from a command-line tool into a program anybody can download: install it, make your twin, talk to it. The chat is the owner, a model the owner picks, and the twin. Everything the twin holds can be seen. It runs without GigRadar, Pantheon or an account. GigRadar, Cardea and Suada can connect, and none is needed.</p>
+<p>Done means: on a clean computer without Node, somebody installs Sosia, puts in a document, confirms a few skills, asks &quot;what do I know about Python, and what shows it?&quot;, gets an answer whose every claim opens its source, has a work message checked for tone, and can back it all up.</p>
+<p>It is open source under MIT, built in the open with its plans in the repo.</p>
+<p>Not here: accounts, hosting, a second twin, a phone app, <strong>and making resumes. That stays with GigRadar.</strong></p>
+</section><section class="story-card"><h2 id="2-what-i-found">2. What I found</h2>
+<ul>
+<li><strong>The door leaks today</strong> (<a href="https://github.com/mdostal/sosia/issues/4">sosia issue</a>). Evidence can carry words from a held recording, and a withdrawn skill still says &quot;proven&quot;. This is fixed before anything is built on it.</li>
+<li><strong>The door answers questions but cannot list.</strong> The app needs lists, whole recordings, held items and what waits. None exist.</li>
+<li><strong>There is no way to write.</strong> The graph has the writes (<code>src/graph/store.ts</code>), but search does not follow them, and used as they are they would let a suggestion turn into proof.</li>
+<li><strong>An empty twin is half made.</strong> Opening a recording link in one throws, because only the import creates that table.</li>
+<li><strong>The first plan forgot the filling.</strong> ap-02 makes an empty twin and no story puts anything in it without GigRadar. Nor did any story let the owner say yes in the app.</li>
+<li><strong>A mirror cannot remember an answer.</strong> Each import replaces the file, and GigRadar owns the records until so-15.</li>
+<li>Suada gives us the shell, the packaging for Linux and macOS, and the &quot;stop with the parent&quot; guard. Its model code has no tools and no local models, and its page check covers only some routes, so those two are patterns, not parts.</li>
+</ul>
+</section><section class="story-card"><h2 id="3-approach">3. Approach<span class="badge badge-in-progress">in-progress</span></h2>
+<p>Each step leaves a working product.</p>
+<p><strong>Step 0. Keep the promises.</strong> so-18 fixes the leaks above. In progress.</p>
+<p><strong>Step 1. See it.</strong> ap-14 open-source checks, ap-15 a made-up twin, ap-01 look and screens, ap-11 owner's reads, ap-03 local server, ap-16 the window, ap-06 every record in view.</p>
+<ul>
+<li>Works on the mirror, so it is useful on day one. No model, no writing.</li>
+<li>A made-up twin comes early, because agents never open a real one and strangers need something to try.</li>
+</ul>
+<p><strong>Step 2. Talk to it.</strong> ap-04 the owner's model, ap-05 the chat behind the screen, ap-17 the chat screen, ap-18 chats kept.</p>
+<ul>
+<li>Frontier models are the normal case, and they may read what the twin holds. Held pieces stay out, as they do for every search.</li>
+<li>Everything a model gets passes through one function, <code>forModel()</code>. Today it is generous. Locking down later (so-19) changes that one place.</li>
+<li>The model only reads. An order hidden in a record has nothing to use.</li>
+<li>Code checks links: a link counts only when its text was sent in this conversation. A claim without one is shown as &quot;not from your twin&quot;.</li>
+<li>Chats stay on this computer. The owner's own typed words go to the writing store, to train the owner's own model later. Old chats are never sent to a model; only the open one is.</li>
+</ul>
+<p><strong>Step 3. Fill it and say yes.</strong> ap-10 back up and upgrade, ap-02 a twin of your own, so-06 one writer, ap-23 say yes, ap-09 documents and recordings, ap-21 the model reads them, ap-22 LinkedIn, so-05 review by talking.</p>
+<ul>
+<li>Backup and upgrade come first, because an own twin is the only copy and this step changes the format.</li>
+<li>Suggestions live in their own table, outside facts and search, until the yes. Then one function, <code>src/record.ts</code>, writes the fact and the index together.</li>
+<li>A yes also stores &quot;the owner said it&quot; (proof 2). Otherwise a new owner confirms everything and still hears &quot;not proven yet&quot;.</li>
+<li>Material: a resume or paper (PDF, Word, text), a LinkedIn export, a transcript, pasted text. Code pulls the text out; the owner's model turns it into suggestions.</li>
+<li>In a mirror this step is off, and the app says &quot;GigRadar owns this; change it there&quot;.</li>
+</ul>
+<p><strong>Step 4. Sides and drafts.</strong> so-17 sides, ap-12 drafts and the tone check.</p>
+<ul>
+<li>A side is a limit and a tone. Skills cross; a piece crosses with the owner's yes. Sides are given to a whole source at once.</li>
+<li>What Sosia alone knows (side, later who may see) lives in <code>choices.db</code>, by link, so an import does not wipe it.</li>
+<li>Names, numbers and claims in a draft need a link. A joke or a goblin does not.</li>
+<li>&quot;I mean it&quot; switches off the tone check for that draft. The checks on facts and on pieces from other sides stay on.</li>
+</ul>
+<p><strong>Step 5. Hand it out.</strong> so-16 forget, ap-13 answer check, so-14 releases, ap-08 Linux and macOS, ap-20 updates that install themselves, ap-19 Windows.</p>
+<ul>
+<li>Unsigned, with a plain page on how to open it anyway. Paid signing waits until somebody needs it.</li>
+</ul>
+<p><strong>Step 6. Neighbours.</strong> so-03 who may see, ap-07 neighbours, so-13 what Cardea and Suada need, so-21 and so-22 their side.</p>
+<ul>
+<li>Who may see what matters once somebody other than the owner asks, so so-03 moves here.</li>
+</ul>
+<p><strong>Beside this, on its own track:</strong> so-04 search by meaning, so-07 and so-09 (GigRadar asks, intake), so-15 the switch, so-10 to so-12 checks and the first voice-model trial. GigRadar keeps its own twin and memory until Sosia is solid enough to take over.</p>
+<p><strong>Later, on purpose:</strong> so-19 lock down (what may leave, per piece or side, and models that run here), and so-20 the owner's own model from the twin, their writing, papers and chats.</p>
+<details open><summary id="who-may-call-the-server">Who may call the server</summary><div class="details-body">
+<p>The twin is more private than a learning log, and a computer can have other users.</p>
+<ul>
+<li>The server picks its own port on this computer and tells only the program that started it.</li>
+<li>One guard on every route: right Host, right Origin, and a key made at each start. The key is never in a command line or a cookie. Until there is a desktop shell, <code>sosia app</code> writes a small page only the owner can read and opens that; it passes a code that works once. Jupyter opens its notebook the same way.</li>
+<li>Strict page rules: no outside scripts, pictures or fonts. Record and model text is shown as text. An outside link opens only after a click that shows the address.</li>
+<li>What this cannot stop: a program running as the owner can read <code>twin.db</code> itself. Switching a neighbour off is a setting, not a wall, and the app says so.</li>
+</ul>
+</div></details><details open><summary id="words-i-would-settle-now">Words I would settle now</summary><div class="details-body">
+<ul>
+<li><strong>Private</strong> means not for outsiders. Whether a piece may go to an online model is a second, separate answer.</li>
+<li><strong>&quot;Let me check&quot;</strong> is what an outsider hears. The owner hears &quot;not on file&quot;, with a way to add it. <code>prove</code> returns the fact, and the caller picks the words. Neither ever hears &quot;no&quot;.</li>
+</ul>
+</div></details></section><section class="story-card"><h2 id="4-what-could-go-wrong">4. What could go wrong</h2>
+<ul>
+<li><strong>Accepted for now: private things go to an online model.</strong> That includes what other people said in the owner's recordings. The owner allowed it. Held pieces stay out, and a test plants a marker to prove it.</li>
+<li><strong>High: the model sounds right and is wrong.</strong> A valid link does not prove the sentence. The app shows the passage next to the claim, and so-10 measures how often they disagree. I cannot promise zero.</li>
+<li><strong>High: an empty twin is boring.</strong> If the first ten minutes give nothing back, nobody returns. ap-09 and ap-21 decide this, and it is the least known part.</li>
+<li><strong>High: an update breaks the only copy.</strong> Snapshot, upgrade, check, or go back.</li>
+<li><strong>Medium: a choice outlives its piece.</strong> If GigRadar changes what is behind a link, the choice still applies. The stricter reading wins, and the piece is shown for another look.</li>
+<li><strong>Medium: reading resumes.</strong> PDF text is messy. A bad reading must come out as a suggestion to fix, never as a fact.</li>
+<li><strong>Medium: import, restore and switch at the same time.</strong> One lock for all three, checked again right before the file is replaced. A mirror never uses a write-ahead log, which could be applied to the new file.</li>
+<li><strong>Medium: chats become a second copy of private things.</strong> A chat keeps links and the words said in it, not the records, and each piece is checked again before it is sent again.</li>
+<li><strong>Low: <code>node:sqlite</code> is a release candidate.</strong> The package ships its own Node, so the version is ours to pick.</li>
+</ul>
+</section><section class="story-card"><h2 id="5-dependencies-and-constraints">5. Dependencies and constraints</h2>
+<ul>
+<li>Pull requests 3 and 2 merge first, in that order. Then so-18.</li>
+<li>so-14 follows vulcan#64, which has no plan yet. Suada's <code>scripts/update</code> is the fallback.</li>
+<li>so-13 needs changes in Cardea and Suada. so-04 waits for mnemosyne#101.</li>
+<li>Somebody who starts with the app and adds GigRadar later gets its records as suggestions. That is a later story, not in the first download.</li>
+<li>Nothing about usage leaves the owner's computer, so product numbers come from tests and from the owner, not from tracking.</li>
+<li>One pull request per story, tests first, made-up people only.</li>
+</ul>
+</section><section class="story-card"><h2 id="6-the-owners-answers-2026-12-28">6. The owner's answers, 2026-12-28</h2>
+<ol>
+<li><strong>Order:</strong> yes: see, talk, fill, sides and drafts, hand out, neighbours.</li>
+<li><strong>Online models:</strong> fine for now, and expected to do much of the reading. The data itself is kept locally. A way to lock down comes later.</li>
+<li><strong>Facts and levels before the switch:</strong> confirmed in GigRadar, which keeps running until Sosia is solid. Sosia must also run elsewhere, without it. Later, a model of the owner's own.</li>
+<li><strong>Chats:</strong> kept, used to train the owner's own model, not handed to Claude or others beyond the conversation itself.</li>
+<li><strong>Computers:</strong> Linux and macOS, then Windows. Unpaid and unsigned everywhere until it matters.</li>
+<li><strong>Resumes:</strong> not Sosia's job. GigRadar makes them.</li>
+<li><strong>Version:</strong> <code>minor</code>.</li>
+<li><strong>Plans in the repo:</strong> committed, HTML copies too. Prepare for open source under MIT as we go.</li>
+</ol>
+</section><section class="story-card"><h2 id="7-verification">7. Verification<span class="badge badge-done">done</span></h2>
+<ul>
+<li><strong>vitest:</strong> the model view with a marker planted in every field, the index following writes, upgrades, an import while the app is open, the guard (wrong Host, wrong Origin, no key, another address), links the model made up, planted orders. A fake model stands in for the real one.</li>
+<li><strong>Playwright</strong> (new here): open a link, ask and open a source, by keyboard only, with an accessibility check on each screen.</li>
+<li><strong>States each screen must have:</strong> no twin, empty, nothing found, import running or done, newer format, session ended, no model, wrong key, offline, too many requests, local model not running, held.</li>
+<li><strong>Screen readers:</strong> a finished answer is announced once, not word by word; focus follows a source when it opens and closes; proof and held are never shown by colour alone.</li>
+<li><strong>Packages:</strong> install on a clean Linux machine without Node and reach the first screen; the same on a Mac, by hand.</li>
+<li><strong>By the owner:</strong> pick a direction in ap-01; try each step on their own twin. No agent opens a real one.</li>
+<li><strong>Not checked:</strong> real model quality before so-10; Windows before its story.</li>
+</ul>
+</section><section class="story-card"><h2 id="8-scale-assessment">8. Scale assessment</h2>
+<p>    Files affected: ~100, mostly new     Subsystems: record and door, local server, screens, model, packaging, neighbours     Migration required: yes (twin format 2, in step 3, after backup)     Cross-team coordination: yes (GigRadar, Cardea, Suada, Vulcan)     Unknowns: 2 (how well papers and resumes are read; Windows)</p>
+<p>    RECOMMENDATION: Needs structured outline     RATIONALE: large as a whole. The outline covers steps 1 to 3 in full. Steps 4 to 6 are planned to the story and looked at again when step 2 is in use.</p>
+</section><section class="story-card"><h2 id="9-what-the-grill-found-and-the-answer">9. What the grill found, and the answer<span class="badge badge-done">done</span></h2>
+<p>| Finding | Answer | | --- | --- | | H1 <code>sosia mcp</code> goes around the model view | It answers through <code>forModel()</code> too | | H2 a confirmed resume stays &quot;not proven&quot; | A yes stores &quot;the owner said it&quot;, proof 2 | | H3 a browser cannot read the key file | <code>sosia app</code> opens a page only the owner can read, with a code that works once | | H4 who reads the resume | Code pulls the text; the owner's model suggests; by hand without a model | | H5 nothing measures answers before the download | ap-13, with a result that stops the release | | U1 &quot;done&quot; needed sides | Sides move ahead of the download | | U2 a mirror loses every choice | <code>choices.db</code> survives imports; only facts and levels wait, and GigRadar keeps those | | U3 drafts had no writer and tone no method | ap-12 | | U4 everything starts &quot;not sorted&quot; | A side for a whole source, with one yes | | U5 upgrade came after the format change | ap-10 opens step 3 | | U6 GigRadar after the app | As suggestions, in a later story | | V1 a side as a label or a limit | Both | | P1 the app makes no resume | Right: resumes are GigRadar's | | P2 no recordings without GigRadar | ap-09 takes a transcript file |</p>
+<figure data-placeholder="concept illustration: image generation unavailable">
+  <figcaption>concept illustration: image generation unavailable</figcaption>
+</figure></section>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,92 @@
+id: ap-23-say-yes
+epic: sosia-app
+title: Say yes or no in the window
+status: pending
+complexity: small
+methodology: tdd
+wave: W3
+action_id: AP-23
+repo: sosia
+depends_on:
+- so-06-suggest
+- ap-06-see-everything
+description: |-
+  The waiting screen gets its buttons: yes, no, change it first, take it back. Two sources that disagree are shown side by side. twin_suggest lets an agent suggest over MCP.
+
+  DO NOT: offer a button that says yes to everything, or let MCP accept anything.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a waiting suggestion, when shown, then its passage stands beside it and opens its source.
+- Given a yes, when given, then the skill page shows it at once.
+- Given a disputed skill, when the owner picks one source, then the dispute is settled and the other still opens.
+- Given a mirror, when the screen is open, then there are no buttons and it says GigRadar owns this.
+- Given only a keyboard, when used, then ten suggestions can be settled without the mouse.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/record.ts
+    purpose: accept, refuse, takeBack.
+  - path: src/mcp.ts
+    purpose: Opens the twin per call, checks input with zod. Follow this for routes.
+files_to_modify:
+- file: src/owner.ts
+  change: listWaiting also reads suggestions
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: src/mcp.ts
+  change: twin_suggest
+- file: web/src/screens/Waiting.tsx
+  change: the buttons
+- file: web/e2e/waiting.spec.ts
+  change: new
+cross_cutting:
+- concern: documentation
+  action: 'README.md: what waits for you.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: Buttons on rules that so-06 already tests; a browser test decides that they do what they say.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

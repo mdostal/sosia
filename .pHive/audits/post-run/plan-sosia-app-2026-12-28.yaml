@@ -1,0 +1,10 @@
+run_id: plan-sosia-app-2026-12-28
+skill: plan
+timestamp: 2026-12-28T23:01:44Z
+gate_lift_fired: false
+methodology: tdd
+methodology_source: epic-yaml
+story_specs_produced: 34
+nonsensical_defaults: []
+warnings_emitted: 1
+warnings: ["No concept illustration: the image tool was not connected."]

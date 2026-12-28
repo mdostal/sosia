@@ -1,0 +1,87 @@
+id: ap-15-demo-twin
+epic: sosia-app
+title: A made-up twin to try and test on
+status: pending
+complexity: small
+methodology: tdd
+wave: W1
+action_id: AP-15
+repo: sosia
+depends_on:
+- so-18-door-keeps-its-promises
+description: |-
+  createTwin makes the recording and waiting tables (episodes, consolidation_proposals) as GigRadar defines them; today only an import does, so opening a recording in an empty twin throws. An import still builds its new file from GigRadar's own table definitions, so a new column there breaks nothing. Then `sosia demo` makes a complete twin of a made-up person in a folder of its own: skills at every level and proof, a disputed skill, a withdrawn one, recordings (one held), a mix of dates. Tests, screenshots, the answer check and strangers all use it.
+
+  DO NOT: write to a folder that already holds a twin, or base the person on anybody real.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given an empty twin that owns its records, when every read of the door runs, then none throws.
+- Given a GigRadar database whose episodes table has a column Sosia does not know, when imported, then the import still works.
+- Given sosia demo --mode own or --mode mirror, when made, then the twin has that mode; own is the default.
+- Given an empty folder, when sosia demo --home <folder> runs, then status shows skills, evidence, recordings and at least one held item.
+- Given a folder with a twin, when sosia demo runs, then it refuses and changes nothing.
+- Given the demo twin, when each answer of prove is looked for, then proven, not proven yet, disputed, denied and unknown all occur.
+- Given two runs, when compared, then the records are the same.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/home.ts
+    purpose: createTwin, openTwin, the application id and the format.
+  - path: src/graph/store.ts
+    purpose: 'Every write the graph needs: upsertCareerNode, addCareerEvidence, confirmCareerRows, invalidateCareerNode.'
+  - path: src/import-gigradar.ts
+    purpose: CARRIED_TABLES are created from the source file's SQL; indexRecordings fills the index.
+files_to_modify:
+- file: src/home.ts
+  change: createTwin makes every table the reads need
+- file: src/demo.ts
+  change: 'new: builds the made-up twin'
+- file: src/cli.ts
+  change: the demo command
+- file: src/__tests__/demo.test.ts
+  change: new
+cross_cutting:
+- concern: documentation
+  action: 'README.md: try it with the demo twin.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: A fixture for tests and tryouts; its content is checked by the tests that name each kind of answer.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

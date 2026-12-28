@@ -1,0 +1,81 @@
+id: ap-22-linkedin
+epic: sosia-app
+title: Add a LinkedIn export
+status: pending
+complexity: small
+methodology: tdd
+wave: W3
+action_id: AP-22
+repo: sosia
+depends_on:
+- ap-09-add-documents
+description: |-
+  LinkedIn gives its members a zip of their data. Code alone reads roles, skills, education and publications from it and suggests them. No model.
+
+  DO NOT: read messages or contacts from the export: those are other people's.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a made-up export, when added, then its roles, skills, education and publications are suggested, each with its line.
+- Given an export with messages and contacts, when added, then none of them is stored anywhere.
+- Given a newer export, when added, then only what is new is suggested.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/record.ts
+    purpose: suggest().
+files_to_modify:
+- file: src/material/linkedin.ts
+  change: new
+- file: web/src/screens/Add.tsx
+  change: the export
+cross_cutting:
+- concern: documentation
+  action: 'README.md: adding material.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: A reader for one file format; a made-up export with known contents decides it.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

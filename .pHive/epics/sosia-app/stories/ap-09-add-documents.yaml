@@ -1,0 +1,109 @@
+id: ap-09-add-documents
+epic: sosia-app
+title: Add documents and recordings
+status: pending
+complexity: medium
+methodology: tdd
+wave: W3
+action_id: AP-09
+repo: sosia
+depends_on:
+- so-06-suggest
+- ap-23-say-yes
+description: |-
+  Add a resume, a paper or another document (PDF, Word, text), pasted text, or a transcript. Code pulls the text out, keeps the file under SOSIA_HOME/files and writes a row in documents, so a sosia:document link opens it at the place. The owner marks lines and turns them into suggestions by hand; reading by a model is ap-21. A transcript becomes a recording with the same hold rules as an import. In an own twin the owner can name the speaker, or release a recording that is not private.
+
+  DO NOT: store a fact without a yes, copy the file name of a private folder into the twin, or make a resume.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given ten made-up documents, one a paper in two columns, when added, then their text comes out in reading order.
+- Given a line the owner marks, when suggested and accepted, then the evidence opens the document at that line.
+- Given the same file twice, when added, then there is one document.
+- Given a transcript, when added and found, then its link opens at the right turn.
+- Given a transcript with Speaker 1, when the owner says that is me, then their words are searchable; before that it is held.
+- Given a held recording in an own twin, when the owner releases it, then it is searchable, and can be held again.
+- Given a PDF without text, when added, then the app says so and keeps the file.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/twin.ts
+    purpose: LINK allows fact, evidence and recording only; open() asks for source = circleback.
+  - path: src/recordings.ts
+    purpose: parseTranscript, isOwner and holdReason.
+files_to_modify:
+- file: src/material/read.ts
+  change: 'new: text out of PDF, Word, text'
+- file: src/index-recordings.ts
+  change: 'new: indexRecordings, moved out of the import so both use it'
+- file: src/import-gigradar.ts
+  change: use it
+- file: src/twin.ts
+  change: open a sosia:document link, and a recording from any source
+- file: src/record.ts
+  change: documents, transcripts, speaker and release
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: web/src/screens/Add.tsx
+  change: new
+- file: src/__tests__/material/
+  change: 'new: ten made-up documents'
+design_decisions:
+- decision: pdfjs-dist reads PDF, mammoth reads Word
+  rationale: Both run in Node without other programs, and their licences fit MIT.
+- decision: The original file is kept
+  rationale: A source has to open, and the owner's own model learns from papers later (so-20).
+cross_cutting:
+- concern: documentation
+  action: 'README.md: adding material. docs/ARCHITECTURE.md: Four ways of keeping things (Files), Recordings.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- severity: medium
+  description: PDF text comes out in the wrong order
+  mitigation: Two-column papers are in the test set; the owner sees the text before anything is suggested.
+metric:
+  applies: false
+  justification: Reading files is checked against ten made-up documents with known text; the number that matters comes in ap-21.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

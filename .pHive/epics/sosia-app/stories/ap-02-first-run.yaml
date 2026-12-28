@@ -1,11 +1,100 @@
 id: ap-02-first-run
 epic: sosia-app
-title: 'Make a twin without GigRadar'
+title: Make a twin without GigRadar
 status: pending
+complexity: small
 methodology: tdd
+wave: W3
+action_id: AP-02
 repo: sosia
-depends_on: []
-description: 'Today a twin only comes from an import. A new owner makes an empty twin that owns its records.'
+depends_on:
+- ap-10-backup-and-upgrade
+description: |-
+  A new owner opens the app, gives the name their documents and transcripts use, and has an empty twin that owns its records. It then shows an empty twin and what can be done next. The other two ways in are a look at the demo twin, which lives in its own folder and can be left again, and a GigRadar import.
+
+  DO NOT: ask for an account, an address or a model before the twin exists, or make a second twin.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
-- 'Given a clean machine, when the owner finishes first run, then an empty twin exists in mode own.'
-- 'Given a twin already there, when first run starts, then it opens that one and makes no second.'
+- Given a clean computer, when first run ends, then there is one empty twin in mode own, and the window says what can be done next.
+- Given the demo twin, when the owner leaves it, then first run is back and the demo folder can be deleted.
+- Given a twin already there, when the app starts, then it opens that one.
+- Given first run stopped half way, when the app starts again, then it goes on and nothing is half made.
+- Given only a keyboard, when used, then first run can be finished.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/home.ts
+    purpose: createTwin, openTwin, the application id and the format.
+  - path: src/recordings.ts
+    purpose: isOwner compares exact names; why the name matters.
+files_to_modify:
+- file: src/home.ts
+  change: make a twin with mode own from the app
+- file: src/app/server.ts
+  change: the first-run route
+- file: web/src/screens/FirstRun.tsx
+  change: new
+- file: web/e2e/first-run.spec.ts
+  change: new
+cross_cutting:
+- concern: documentation
+  action: 'README.md: start without GigRadar.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: true
+  name: first_run.screens
+  direction: down
+  unit: count
+  baseline: null
+  target: 3
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: web/e2e/first-run.spec.ts counts screens until the twin exists
+  envelope_id: null
+  verify_at: integrate
+  owner: tester
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

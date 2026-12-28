@@ -1,11 +1,103 @@
 id: ap-08-download
 epic: sosia-app
-title: 'A download that updates itself'
+title: Download for Linux and macOS
 status: pending
+complexity: large
 methodology: tdd
+wave: W5
+action_id: AP-08
 repo: sosia
-depends_on: [ap-02-first-run, ap-05-chat, ap-06-see-everything]
-description: 'Packages for Linux, macOS and Windows, with the update standard of so-14.'
+depends_on:
+- ap-02-first-run
+- so-05-review-by-talking
+- ap-13-answer-check
+- ap-14-open-source-ready
+- so-14-updates-itself
+- so-16-forget
+description: |-
+  A desktop app like Suada's: a Tauri 2 shell with Node 24 inside, as AppImage, .deb and .app, on the GitHub release. Unsigned: macOS gets the free ad-hoc signature it needs to start at all. A plain page says what warning comes and how to open it anyway. The repo has to be public first; the owner does that.
+
+  DO NOT: buy or ask for a paid signing account, make the repo public, or change files in SOSIA_HOME while installing.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
-- 'Given a clean machine without Node, when installed, then the owner reaches the chat.'
-- 'Given an update or an uninstall, when done, then the twin is untouched.'
+- Given a clean Linux machine without Node, when the AppImage starts, then first run opens.
+- Given a clean Mac, when the page is followed, then first run opens.
+- Given the window is closed or killed, when a second has passed, then no Sosia process is left.
+- Given an update or an uninstall, when done, then the twin is the same byte for byte.
+- Given the package, when listed, then it holds no .pHive, tests or source of the machine it was built on.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: https://github.com/mdostal/suada/blob/dev/apps/desktop/src/lib.rs
+    purpose: The shell. It picks a port and gives it away before the server has it; here the server picks and reports back.
+  - path: https://github.com/mdostal/suada/blob/dev/scripts/package-desktop
+    purpose: Packaging.
+files_to_modify:
+- file: desktop/
+  change: 'new: Tauri shell'
+- file: scripts/package
+  change: 'new: build and check a package'
+- file: docs/install.md
+  change: 'new: the warnings and how to pass them'
+- file: README.md
+  change: download
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/install.md.
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- severity: high
+  description: Warnings scare people away
+  mitigation: docs/install.md with pictures; paid signing when somebody needs it.
+metric:
+  applies: true
+  name: install.minutes_to_first_answer
+  direction: down
+  unit: minutes
+  baseline: null
+  target: 10
+  window: release 0.2
+  source:
+    kind: manual
+    ref: the owner installs on a clean machine and times it to the first answer about their own document
+  envelope_id: null
+  verify_at: release 0.2
+  owner: owner
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

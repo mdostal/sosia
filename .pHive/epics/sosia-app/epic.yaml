@@ -1,15 +1,156 @@
+name: sosia-app
 id: sosia-app
 title: Sosia as an app you download and talk to
-status: draft
+status: planned, waiting for sign-off
+target_codebase: https://github.com/mdostal/sosia
 methodology: tdd
-design: docs/ARCHITECTURE.md
-note: 'Being planned. docs/design-discussion.md has the new order and six new stories (ap-09 to ap-13, so-18). The stories below are rewritten once the owner has answered its questions.'
+version_bump: minor
+sidecar_retention: committed
+git_flow: {base_branch: dev, branch_strategy: per-story}
+planning_team:
+  matched_tags: [architecture, ui, security, accessibility, data]
+  roster: [researcher, technical-writer, tpm, architect, ui-designer, security-reviewer, accessibility-specialist]
+  per_tag_reasoning: {architecture: 'A local server, a model client and a desktop package are new parts.', ui: Ten new screens., security: 'Private records, a model key and a server on the owner''s computer.', accessibility: Every screen must work by keyboard and screen reader., data: 'A new format, choices, chats, backup and restore.'}
+  confidence: matched
+  gate_decisions: {architecture: included, ui: included, security: included, accessibility: included, data: included}
+design: .pHive/epics/sosia-app/docs/
+note: Slices also hold stories of twin-of-its-own (so-*). docs/vertical-plan.md has the order.
 stories:
-- {id: ap-01-design, status: pending}
-- {id: ap-02-first-run, status: pending}
-- {id: ap-03-local-app, status: pending}
-- {id: ap-04-own-model, status: pending}
-- {id: ap-05-chat, status: pending}
-- {id: ap-06-see-everything, status: pending}
-- {id: ap-07-links, status: pending}
-- {id: ap-08-download, status: pending}
+- id: ap-14-open-source-ready
+  title: Checks that keep the repo fit for the public
+  complexity: small
+  wave: W1
+  depends_on: []
+  status: pending
+- id: ap-15-demo-twin
+  title: A made-up twin to try and test on
+  complexity: small
+  wave: W1
+  depends_on: [so-18-door-keeps-its-promises]
+  status: pending
+- id: ap-01-design
+  title: Look, name and first screens
+  complexity: medium
+  wave: W1
+  depends_on: []
+  status: pending
+- id: ap-11-owner-reads
+  title: Reads for the owner's own eyes
+  complexity: medium
+  wave: W1
+  depends_on: [so-18-door-keeps-its-promises, ap-15-demo-twin]
+  status: pending
+- id: ap-03-local-server
+  title: A server for this computer only
+  complexity: medium
+  wave: W1
+  depends_on: [ap-11-owner-reads]
+  status: pending
+- id: ap-16-window
+  title: 'The window: frame, home and states'
+  complexity: medium
+  wave: W1
+  depends_on: [ap-01-design, ap-03-local-server]
+  status: pending
+- id: ap-06-see-everything
+  title: Every record in view
+  complexity: medium
+  wave: W1
+  depends_on: [ap-16-window]
+  status: pending
+- id: ap-04-own-model
+  title: The owner's language model
+  complexity: medium
+  wave: W2
+  depends_on: [ap-16-window]
+  status: pending
+- id: ap-05-chat-engine
+  title: An answer whose claims can be opened
+  complexity: medium
+  wave: W2
+  depends_on: [ap-04-own-model]
+  status: pending
+- id: ap-17-chat-screen
+  title: Talk to the twin
+  complexity: medium
+  wave: W2
+  depends_on: [ap-05-chat-engine, ap-06-see-everything]
+  status: pending
+- id: ap-18-chats-kept
+  title: Chats stay here, and teach the owner's own model
+  complexity: small
+  wave: W2
+  depends_on: [ap-17-chat-screen]
+  status: pending
+- id: ap-10-backup-and-upgrade
+  title: Back up, move and upgrade
+  complexity: medium
+  wave: W3
+  depends_on: [ap-18-chats-kept]
+  status: pending
+- id: ap-02-first-run
+  title: Make a twin without GigRadar
+  complexity: small
+  wave: W3
+  depends_on: [ap-10-backup-and-upgrade]
+  status: pending
+- id: ap-09-add-documents
+  title: Add documents and recordings
+  complexity: medium
+  wave: W3
+  depends_on: [so-06-suggest, ap-23-say-yes]
+  status: pending
+- id: ap-21-suggest-from-documents
+  title: The model reads a document and suggests
+  complexity: medium
+  wave: W3
+  depends_on: [ap-09-add-documents, ap-04-own-model]
+  status: pending
+- id: ap-22-linkedin
+  title: Add a LinkedIn export
+  complexity: small
+  wave: W3
+  depends_on: [ap-09-add-documents]
+  status: pending
+- id: ap-23-say-yes
+  title: Say yes or no in the window
+  complexity: small
+  wave: W3
+  depends_on: [so-06-suggest, ap-06-see-everything]
+  status: pending
+- id: ap-20-updates-install
+  title: Updates that install themselves
+  complexity: medium
+  wave: W5
+  depends_on: [ap-08-download]
+  status: pending
+- id: ap-12-drafts-and-tone
+  title: Drafts that fit, and goblins on purpose
+  complexity: medium
+  wave: W4
+  depends_on: [so-17-sides]
+  status: pending
+- id: ap-13-answer-check
+  title: Forty questions before a release
+  complexity: medium
+  wave: W5
+  depends_on: [ap-05-chat-engine, ap-12-drafts-and-tone]
+  status: pending
+- id: ap-08-download
+  title: Download for Linux and macOS
+  complexity: large
+  wave: W5
+  depends_on: [ap-02-first-run, so-05-review-by-talking, ap-13-answer-check, ap-14-open-source-ready, so-14-updates-itself, so-16-forget]
+  status: pending
+- id: ap-19-windows
+  title: Download for Windows
+  complexity: medium
+  wave: W5
+  depends_on: [ap-08-download]
+  status: pending
+- id: ap-07-neighbours
+  title: Connect other programs
+  complexity: medium
+  wave: W6
+  depends_on: [so-03-who-may-see, ap-16-window]
+  status: pending

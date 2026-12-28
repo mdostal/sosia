@@ -1,14 +1,15 @@
 id: so-07-gigradar-asks
 epic: twin-of-its-own
-title: 'GigRadar asks Sosia, and differences are logged'
+title: GigRadar asks Sosia, and differences are logged
 status: pending
 methodology: tdd
 repo: gigradar
-depends_on: [so-02-the-door]
-description: 'An adapter behind a setting. GigRadar keeps using its own answer and writes down where Sosia differs.'
+depends_on:
+- so-18-door-keeps-its-promises
+description: An adapter behind a setting. GigRadar keeps using its own answer and writes down where Sosia differs.
 acceptance_criteria:
-- 'Given the setting is off, when a draft is made, then nothing changed.'
-- 'Given it is on and Sosia is down, when a draft is made, then GigRadar uses its own answer and says so.'
-- 'Given npm run eval:apply, when run, then it exits 0.'
+- Given the setting is off, when a draft is made, then nothing changed.
+- Given it is on and Sosia is down, when a draft is made, then GigRadar uses its own answer and says so.
+- Given npm run eval:apply, when run, then it exits 0.
 references:
 - path: docs/ARCHITECTURE.md

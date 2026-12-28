@@ -1,13 +1,86 @@
 id: so-06-suggest
 epic: twin-of-its-own
-title: 'Others suggest, the owner says yes'
+title: One writer, and suggestions that wait
 status: pending
+complexity: medium
 methodology: tdd
+wave: W3
+action_id: SO-06
 repo: sosia
-depends_on: [so-03-who-may-see]
-description: 'twin_suggest takes a fact or level, its source, and where the owner said yes if they did.'
+depends_on:
+- ap-02-first-run
+description: |-
+  Others suggest, the owner says yes or no. Format 2, through the upgrade of ap-10, adds two tables: suggestions and documents. src/record.ts is the only writer. On a yes it writes the fact, the passage it came from, "the owner said it" with the date, and the index, in one transaction and under the lock. The shapes and the fingerprint are in the outline. The graph's own writes never clear a withdrawal, so record.ts sets those columns itself and keeps what was there before in undo. The window comes in ap-23.
+
+  DO NOT: write to a mirror, change src/graph/, or let a suggestion change an answer before the yes.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
-- 'Given a suggestion without a yes, when stored, then it is never used outside.'
-- 'Given one with a yes, when stored, then the yes can be opened.'
+- Given a suggestion without a yes, when every read runs, then level, proof and answer are as before.
+- Given a yes, when proven, then the skill has proof 2 or more, is confirmed, and is found by search at once.
+- Given a skill that was withdrawn, when the owner says yes again, then it is proven again.
+- Given a disputed skill, when the owner picks one source, then the other no longer counts but still opens.
+- Given a no, when the same is suggested again in other words from the same source, then it does not come back.
+- Given a yes that is taken back, when proven, then every row is as before the yes.
+- Given a mirror, when a yes is tried, then it is refused.
+- Given a restore that runs, when a yes is given, then it waits or is refused, and is never lost.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/graph/store.ts
+    purpose: 'Every write the graph needs: upsertCareerNode, addCareerEvidence, confirmCareerRows, invalidateCareerNode.'
+  - path: src/twin.ts
+    purpose: 'The door: plain functions that take the database and only read.'
+  - path: src/graph/schema.ts
+    purpose: 'CAREER_EVIDENCE_KINDS: a document is proof 1, owner is proof 2.'
+files_to_modify:
+- file: src/record.ts
+  change: 'new: the only writer'
+- file: src/home.ts
+  change: format 2
+- file: src/upgrade.ts
+  change: from 1 to 2
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: The door, The database file.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: A write path with rules; tests on every read decide that nothing changes without a yes.
 references:
 - path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

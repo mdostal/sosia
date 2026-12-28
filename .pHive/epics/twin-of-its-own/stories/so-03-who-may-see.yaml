@@ -1,14 +1,92 @@
 id: so-03-who-may-see
 epic: twin-of-its-own
-title: 'Who may see each piece of evidence'
+title: Who may see each piece
 status: pending
+complexity: medium
 methodology: tdd
+wave: W6
+action_id: SO-03
 repo: sosia
-depends_on: [so-02-the-door]
-description: 'Private, may be described, or public, per piece. Recordings, mail and tests become evidence kinds. A client has "may we name them?". A log of every change to a level or summary.'
+depends_on:
+- so-17-sides
+description: |-
+  For anybody but the owner: private, may be described, or public, per piece or per source, kept in choices.db. New pieces are private. A client has "may we name them?".
+
+  DO NOT: treat this as a rule for the owner's own model; that is so-19.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
-- 'Given a new piece of evidence, when stored, then it is private.'
-- 'Given a site, profile or repo that is public today, when migrated, then only it is public.'
-- 'Given a changed level, when read as of last month, then the old one is returned.'
+- Given a new piece, when stored, then it is private.
+- Given a site, profile or repo that is public today, when first read, then only it is public.
+- Given a piece that may be described, when a neighbour asks, then the skill and proof come back and the words do not.
+- Given a client without a yes, when a neighbour asks, then the client is not named anywhere in the answer.
+- Given an import, when done, then every choice is still there.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/choices.ts
+    purpose: From so-17.
+  - path: src/mcp.ts
+    purpose: Opens the twin per call, checks input with zod. Follow this for routes.
+files_to_modify:
+- file: src/choices.ts
+  change: who may see
+- file: src/for-others.ts
+  change: 'new: what a neighbour sees'
+- file: src/mcp.ts
+  change: answer through it
+- file: web/src/parts/SourcePanel.tsx
+  change: show and change
+design_decisions:
+- decision: Moved behind the chat and sides
+  rationale: The owner is the only reader until neighbours come. The history of levels waits for the switch, when Sosia owns them.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: The door, Neighbours.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: 'Access rules: planted private pieces and client names in tests decide whether they hold.'
 references:
 - path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md
