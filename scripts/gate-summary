@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Runs scripts/verify and prints the gate block for the pull request body.
+# Merge origin/dev, commit and push first: the block names both commits.
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+if [ -n "$(git status --porcelain)" ]; then echo "gate-summary: commit your changes first" >&2; exit 1; fi
+git fetch --quiet origin dev || exit 1
+if ! git merge-base --is-ancestor origin/dev HEAD; then echo "gate-summary: merge origin/dev first" >&2; exit 1; fi
+if scripts/verify >&2; then word=GATE-PASS result=pass; else word=GATE-FAIL result=fail; fi
+cat <<BLOCK
+<!-- pantheon-gate -->
+$word base=$(git rev-parse origin/dev) head=$(git rev-parse HEAD)
+| step | result |
+|---|---|
+| verify | $result |
+<!-- /pantheon-gate -->
+BLOCK
+[ "$result" = pass ]

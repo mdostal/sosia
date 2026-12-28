@@ -1,0 +1,11 @@
+id: ap-01-design
+epic: sosia-app
+title: 'Look, name and first screens'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: []
+description: 'Brand, wireframes for first run, chat, record and links. The owner picks before any screen is built.'
+acceptance_criteria:
+- 'Given the wireframes, when the owner reviews them, then one direction is accepted or sent back.'
+- 'Given each screen, when checked, then it works by keyboard and meets contrast rules.'

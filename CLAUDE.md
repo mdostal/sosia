@@ -7,8 +7,10 @@ Read `docs/ARCHITECTURE.md` before changing anything under `src/`.
 - **Unknown is never "no".**
 - **A program that plugs in goes through an adapter.** Sosia never opens another program's database except in `import-gigradar.ts`, read-only, until the switch.
 - `src/graph/` came from GigRadar's `src/lib/experience-graph`. Until the switch, fix a bug in both.
-- Before a change is done: `npm run typecheck` and `npm test`.
-- Work goes to a branch and a pull request. Mark a breaking change with `!` in the subject (`feat!: ...`); updaters hold those back.
+- **One twin per install, one owner per twin.** No accounts, no sign-in, no second twin. Parts of a life are sides of the same twin.
+- **No agent opens a real twin.** Never read `SOSIA_HOME`; tests make their own.
+- Before a change is done: `scripts/verify`. The pull request carries the output of `scripts/gate-summary`.
+- Work goes to a branch from `dev` and a pull request to `dev`. `main` takes releases only. Mark a breaking change with `!` in the subject (`feat!: ...`); updaters hold those back.
 
 ## Pantheon Ways of Working
 
