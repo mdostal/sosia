@@ -26,6 +26,8 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open, twin_prove, twin_status
 ```
 
+`sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
+
 ## What it promises
 
 - **The source is never written to.** Import opens it read-only, compares every row, and only then replaces the previous copy.

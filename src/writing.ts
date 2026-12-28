@@ -1,0 +1,207 @@
+// The owner's own writing: the text a personal model may learn a voice from.
+// Kept in its own file (writing.db), so replacing the mirror never loses it.
+//
+// The rule that matters most: only text the owner surely wrote alone is
+// "own". Anything written after assistants became common waits, because a
+// model trained on machine-written drafts learns the machine's voice.
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import { looksPrivate } from "./recordings.ts";
+
+/** ChatGPT's public release. Text dated before this day was not written by a chat assistant. */
+export const ASSISTANTS_SINCE = "2022-11-30";
+export const WRITING_APPLICATION_ID = 0x534f5357; // "SOSW"
+
+export const KINDS = ["email", "poem", "post", "chat", "document"] as const;
+export type WritingKind = (typeof KINDS)[number];
+
+export interface WritingInput {
+  source: string;
+  id: string;
+  kind: WritingKind;
+  /** When it was written, ISO, partial allowed ("2009"). Null when unknown. */
+  writtenAt: string | null;
+  title?: string | null;
+  text: string;
+  /** Pieces of one conversation share it, so a check never sees half of what was trained on. */
+  thread?: string | null;
+}
+
+/**
+ * - own: may be used.
+ * - ask: may be machine-written; the owner says.
+ * - held: may be private.
+ * - left out: not the owner's words, or nothing to learn from.
+ */
+export type WritingState = "own" | "ask" | "held" | "left out";
+
+const QUOTE_STARTS = [
+  /^\s*On\b.{0,200}\bwrote:\s*$/i,
+  /^\s*-{2,}\s*(?:Original|Forwarded) Message\s*-{2,}/i,
+  /^\s*-{5,}\s*Forwarded message/i,
+  /^\s*Begin forwarded message:/i,
+  /^\s*_{10,}\s*$/,
+  /^\s*(?:\*)?From:(?:\*)?\s.+@/i,
+];
+const SIGNATURE = /^(?:--\s?|—\s?|Sent from my .{2,40}|Sent via .{2,40}|Get Outlook for .+)$/i;
+const FORWARD_TITLE = /^\s*(?:fwd?|fw)\s*:/i;
+const AUTOMATIC_TITLE = /^\s*(?:accepted|declined|tentative|canceled|cancelled|updated invitation|invitation|automatic reply|out of office|unsubscribe|read)\s*:|^\s*unsubscribe\s*$/i;
+
+/** Only what the sender typed: no quoted mail, no signature block. "On ... wrote:" may be wrapped over two lines. */
+export function typedPart(raw: string): string {
+  const lines = raw.replace(/\r\n?/g, "\n").replace(/[​﻿]/g, "").split("\n");
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const joined = `${line.trimEnd()} ${(lines[i + 1] ?? "").trim()}`;
+    if (QUOTE_STARTS.some((start) => start.test(line)) || (/^\s*On\b/.test(line) && QUOTE_STARTS[0]!.test(joined))) break;
+    if (SIGNATURE.test(line.trim())) break;
+    if (/^\s*>/.test(line)) continue;
+    kept.push(line.trimEnd());
+  }
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** Details a model could repeat are replaced before anything is stored. */
+export function mask(text: string): string {
+  return text
+    .replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, "[link]")
+    .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "[email]")
+    .replace(/(?<![\w$.,])\+?(?:\d[\s().-]{0,2}){9,18}\d(?!\w)/g, "[number]")
+    .replace(/^(\s*(?:[Hh]i|HI|[Hh]ey|[Hh]ello|[Dd]ear|[Gg]ood (?:[Mm]orning|[Aa]fternoon|[Ee]vening))\s+)\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’.-]*){0,2}(?=\s*[,!.:—-]|\s*$)/gmu, "$1[name]");
+}
+
+const SECRET = /\b(?:password|passcode|passwd|pin code|routing number|account number|security code|ssn)\b|\b\d{3}-\d{2}-\d{4}\b/i;
+export const countWords = (text: string): number => text.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu)?.length ?? 0;
+const MIN_WORDS: Record<WritingKind, number> = { email: 8, chat: 5, poem: 5, post: 50, document: 50 };
+
+/** Letters to a partner name another person's private life. The owner decides about them. */
+const INTIMATE = /\b(?:i (?:still |do |really )?love you|love you|love u|in love with|i miss you|miss you (?:so|too)|baby|babe|sweetheart|sweetie|honey|my love|kiss(?:es|ing)?|cuddl\w*|sexy|sexual\w*|naked|break(?:ing)? up with|broke up|our relationship)\b/i;
+
+/** Long mail that hardly ever says "I" is mostly a pasted log, code, list or somebody else's text. */
+export function looksPasted(text: string): boolean {
+  const words = countWords(text);
+  if (words >= 3000) return true;
+  return words >= 300 && ((text.match(/\bI\b/g)?.length ?? 0) / words) * 1000 < 10;
+}
+
+const DATE = /^\d{4}(?:-\d{2}(?:-\d{2})?)?/;
+/** The last day a date can mean, so "2022" is not taken to be before December 2022. */
+const lastDay = (date: string): string => date.length === 4 ? `${date}-12-31` : date.length === 7 ? `${date}-31` : date.slice(0, 10);
+
+export function judge(input: WritingInput, typed: string): { state: WritingState; reason: string | null } {
+  if (input.kind === "email" && FORWARD_TITLE.test(input.title ?? "")) return { state: "left out", reason: "forwarded" };
+  if (input.kind === "email" && AUTOMATIC_TITLE.test(input.title ?? "")) return { state: "left out", reason: "automatic" };
+  if (countWords(typed) < MIN_WORDS[input.kind]) return { state: "left out", reason: "too short" };
+  if (SECRET.test(typed)) return { state: "held", reason: "may hold a secret" };
+  if (looksPrivate(input.title ?? "") || looksPrivate(typed)) return { state: "held", reason: "may be private" };
+  if (input.kind === "email" || input.kind === "chat") {
+    if (INTIMATE.test(typed)) return { state: "held", reason: "may be a personal letter" };
+    if (looksPasted(typed)) return { state: "ask", reason: "may be pasted" };
+  }
+  const date = DATE.exec(input.writtenAt ?? "")?.[0];
+  if (!date) return { state: "ask", reason: "no date" };
+  if (lastDay(date) >= ASSISTANTS_SINCE) return { state: "ask", reason: "written since assistants" };
+  return { state: "own", reason: null };
+}
+
+/** One conversation in ten is kept from training, always the same ones. */
+export const isHeldBack = (thread: string): boolean => createHash("sha256").update(thread).digest()[0]! < 26;
+
+export function openWriting(home: string): DatabaseSync {
+  const file = path.join(home, "writing.db");
+  if (!fs.existsSync(file)) {
+    fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+    fs.closeSync(fs.openSync(file, "wx", 0o600));
+    const created = new DatabaseSync(file);
+    created.exec(`
+      PRAGMA application_id = ${WRITING_APPLICATION_ID}; PRAGMA user_version = 1;
+      CREATE TABLE pieces (
+        id INTEGER PRIMARY KEY, source TEXT NOT NULL, external_id TEXT NOT NULL, kind TEXT NOT NULL,
+        written_at TEXT, title TEXT, text TEXT NOT NULL, words INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('own', 'ask', 'held', 'left out')), reason TEXT,
+        owner_said INTEGER NOT NULL DEFAULT 0, held_back INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+        UNIQUE (source, external_id)
+      );
+      CREATE INDEX pieces_fingerprint ON pieces (fingerprint);
+    `);
+    return created;
+  }
+  const db = new DatabaseSync(file);
+  if (Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id) !== WRITING_APPLICATION_ID) {
+    db.close();
+    throw new Error(`${file} is not a writing store; nothing was changed`);
+  }
+  return db;
+}
+
+/** Adds or refreshes one piece. What the owner decided about it stays. Text that is left out is not stored. */
+export function addWriting(db: DatabaseSync, input: WritingInput): WritingState {
+  const typed = input.kind === "email" ? typedPart(input.text) : input.text.trim();
+  let { state, reason } = judge(input, typed);
+  const text = mask(typed);
+  const fingerprint = createHash("sha256").update(text.toLowerCase().replace(/\s+/g, " ")).digest("hex");
+  const twin = db.prepare("SELECT 1 FROM pieces WHERE fingerprint = ? AND state <> 'left out' AND NOT (source = ? AND external_id = ?)").get(fingerprint, input.source, input.id);
+  if (twin && state !== "left out") [state, reason] = ["left out", "same text twice"];
+  const keep = state !== "left out";
+  db.prepare(
+    `INSERT INTO pieces (source, external_id, kind, written_at, title, text, words, state, reason, held_back, fingerprint)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (source, external_id) DO UPDATE SET kind = excluded.kind, written_at = excluded.written_at, title = excluded.title,
+       text = excluded.text, words = excluded.words, held_back = excluded.held_back, fingerprint = excluded.fingerprint,
+       state = CASE WHEN owner_said = 1 THEN state ELSE excluded.state END, reason = CASE WHEN owner_said = 1 THEN reason ELSE excluded.reason END`,
+  ).run(input.source, input.id, input.kind, input.writtenAt, keep && input.kind !== "email" ? (input.title ?? null) : null, keep ? text : "", keep ? countWords(text) : 0, state, reason, isHeldBack(input.thread ?? `${input.source}/${input.id}`) ? 1 : 0, fingerprint);
+  return state;
+}
+
+/**
+ * Paragraphs that come back in many pieces (signatures, address blocks,
+ * application boilerplate) say nothing about how the owner writes a
+ * message. They are cut; a piece with too little left is left out.
+ */
+export function dropBoilerplate(db: DatabaseSync, atLeast = 5): number {
+  const rows = db.prepare("SELECT id, kind, text, words FROM pieces WHERE state = 'own' AND kind IN ('email', 'chat')").all() as Array<{ id: number; kind: WritingKind; text: string; words: number }>;
+  const paragraphs = (text: string) => text.split(/\n\s*\n/).map((part) => part.trim()).filter(Boolean);
+  const key = (part: string) => part.toLowerCase().replace(/\s+/g, " ");
+  const seen = new Map<string, number>();
+  for (const row of rows) for (const part of new Set(paragraphs(row.text).map(key))) seen.set(part, (seen.get(part) ?? 0) + 1);
+  const save = db.prepare("UPDATE pieces SET text = ?, words = ?, state = ?, reason = ? WHERE id = ?");
+  let cut = 0;
+  for (const row of rows) {
+    const parts = paragraphs(row.text);
+    const kept = parts.filter((part) => seen.get(key(part))! < atLeast);
+    if (kept.length === parts.length) continue;
+    cut += parts.length - kept.length;
+    const text = kept.join("\n\n");
+    const words = countWords(text);
+    if (words < MIN_WORDS[row.kind]) save.run("", 0, "left out", "only boilerplate", row.id);
+    else save.run(text, words, "own", null, row.id);
+  }
+  return cut;
+}
+
+/** Records what the owner said about every waiting piece of one kind or one reason. It holds through later imports. */
+export function ownerSays(db: DatabaseSync, state: "own" | "held", which: { kind?: string; reason?: string }): number {
+  if (!which.kind && !which.reason) throw new Error("Name a kind or a reason");
+  return Number(db.prepare("UPDATE pieces SET state = ?, owner_said = 1 WHERE state IN ('ask', 'held') AND (? IS NULL OR kind = ?) AND (? IS NULL OR reason = ?)")
+    .run(state, which.kind ?? null, which.kind ?? null, which.reason ?? null, which.reason ?? null).changes);
+}
+
+/** Applies today's rules to what an earlier version let in. It only ever makes a piece wait; the owner's own decisions stay. */
+export function recheck(db: DatabaseSync): number {
+  const rows = db.prepare("SELECT id, source, external_id, kind, written_at, title, text FROM pieces WHERE state IN ('own', 'ask') AND owner_said = 0").all() as Array<{ id: number; source: string; external_id: string; kind: WritingKind; written_at: string | null; title: string | null; text: string }>;
+  const save = db.prepare("UPDATE pieces SET state = ?, reason = ? WHERE id = ? AND state <> ?");
+  let moved = 0;
+  for (const row of rows) {
+    const { state, reason } = judge({ source: row.source, id: row.external_id, kind: row.kind, writtenAt: row.written_at, title: row.title, text: row.text }, row.text);
+    if (state === "held" || state === "ask") moved += Number(save.run(state, reason, row.id, state).changes);
+  }
+  return moved;
+}
+
+export function writingStatus(db: DatabaseSync) {
+  return db.prepare("SELECT kind, state, reason, count(*) AS pieces, sum(words) AS words, min(written_at) AS first, max(written_at) AS last FROM pieces GROUP BY kind, state, reason ORDER BY kind, state, pieces DESC").all().map((row) => ({ ...row }));
+}

@@ -34,13 +34,15 @@ export function isOwner(speaker: string, ownerNames: readonly string[]): boolean
 const PRIVATE_SIGNS =
   /\b(diagnos(?:is|ed|es)|biops(?:y|ies)|chemo(?:therapy)?|oncolog(?:y|ist)|hospice|surgeon|prescri(?:bed|ption)|therapist|pediatrician|custody|divorce|social security number)\b/i;
 
+export const looksPrivate = (text: string): boolean => PRIVATE_SIGNS.test(text);
+
 /**
  * Why a recording waits for the owner, or null when it may be searched.
  * Wrongly holding one costs a question; wrongly indexing one can leak.
  */
 export function holdReason(title: string, turns: readonly Turn[], ownerNames: readonly string[]): string | null {
   if (!turns.length) return "no transcript";
-  if (PRIVATE_SIGNS.test(title) || turns.some((turn) => PRIVATE_SIGNS.test(turn.text))) return "may be private";
+  if (looksPrivate(title) || turns.some((turn) => looksPrivate(turn.text))) return "may be private";
   if (!turns.some((turn) => isOwner(turn.speaker, ownerNames))) return "owner's voice not named";
   return null;
 }
