@@ -53,11 +53,10 @@ export type Look = { looked: false; why: "off" | "no_update_key" } | { looked: t
 export type UpdateCode = "bad_signature" | "bad_manifest" | "other_product" | "not_checked" | "older" | "too_old" | "tampered" | "unreachable";
 
 export class UpdateError extends Error {
-  constructor(
-    readonly code: UpdateCode,
-    message: string,
-  ) {
+  readonly code: UpdateCode;
+  constructor(code: UpdateCode, message: string) {
     super(message);
+    this.code = code;
   }
 }
 
