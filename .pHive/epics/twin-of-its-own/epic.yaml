@@ -20,3 +20,4 @@ stories:
 - {id: so-14-updates-itself, status: pending}
 - {id: so-15-switch, status: pending}
 - {id: so-16-forget, status: pending}
+- {id: so-17-sides, status: pending}

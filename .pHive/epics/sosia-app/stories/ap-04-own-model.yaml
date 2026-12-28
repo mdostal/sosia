@@ -1,0 +1,11 @@
+id: ap-04-own-model
+epic: sosia-app
+title: 'The owner''s own language model'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [ap-03-local-app]
+description: 'A local model or an online one with the owner''s key. The key is never in the twin or the logs.'
+acceptance_criteria:
+- 'Given an online model, when chosen, then the app says what will be sent before the first message.'
+- 'Given no model, when the app opens, then search and every record still work.'

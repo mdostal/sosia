@@ -1,0 +1,33 @@
+# Hive settings for Sosia. Only overrides live here; everything else falls
+# through to the plugin's baseline. Project rules live in CLAUDE.md.
+schema_version: "1.2"
+
+paths:
+  state_dir: .pHive
+
+# Opted in at kickoff, 2026-12-28.
+metrics:
+  enabled: true
+
+execution:
+  default_methodology: tdd       # as in the twin-of-its-own epic
+
+developer:
+  pr_style: single-commit
+  commit_granularity: medium     # one commit per task
+  review_depth: thorough
+  notes: null
+
+planning:
+  collaborative_review: true
+
+meta_team:
+  github_forwarding: false
+
+git_flow:
+  default_pr_base: dev          # main takes releases only
+  branch_strategy: per-story     # one pull request per story
+
+task_tracking:
+  adapter: multica
+  gate_mode: warning

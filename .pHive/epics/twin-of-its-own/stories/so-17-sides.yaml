@@ -1,0 +1,14 @@
+id: so-17-sides
+epic: twin-of-its-own
+title: 'Sides of one life, and a tone check'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [so-03-who-may-see]
+description: 'Work, a hobby and private life are sides of one twin. Skills cross; material crosses only with the owner''s yes. A check says when a draft does not fit the side''s tone.'
+acceptance_criteria:
+- 'Given a skill learned in one side, when another side asks, then it is found.'
+- 'Given a private piece from one side, when a draft for another side is made, then it stays out until the owner says yes.'
+- 'Given a work draft that is too long or too flowery, when checked, then the check says what and why, and changes nothing.'
+- 'Given a playful work draft the owner marked as meant, when checked, then it passes.'
+- 'Given any number of sides, when the twin is opened, then there is one twin.db.'

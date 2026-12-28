@@ -1,0 +1,11 @@
+id: ap-02-first-run
+epic: sosia-app
+title: 'Make a twin without GigRadar'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: []
+description: 'Today a twin only comes from an import. A new owner makes an empty twin that owns its records.'
+acceptance_criteria:
+- 'Given a clean machine, when the owner finishes first run, then an empty twin exists in mode own.'
+- 'Given a twin already there, when first run starts, then it opens that one and makes no second.'

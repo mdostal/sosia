@@ -1,0 +1,11 @@
+id: ap-08-download
+epic: sosia-app
+title: 'A download that updates itself'
+status: pending
+methodology: tdd
+repo: sosia
+depends_on: [ap-02-first-run, ap-05-chat, ap-06-see-everything]
+description: 'Packages for Linux, macOS and Windows, with the update standard of so-14.'
+acceptance_criteria:
+- 'Given a clean machine without Node, when installed, then the owner reaches the chat.'
+- 'Given an update or an uninstall, when done, then the twin is untouched.'

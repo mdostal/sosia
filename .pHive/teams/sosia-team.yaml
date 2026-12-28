@@ -1,0 +1,44 @@
+name: sosia-team
+description: Builds and checks the twin, its door and its adapters
+lead: team-lead
+methodology: tdd
+
+members:
+  - agent: backend-developer
+    role: The record, the door, import, adapters and the command line
+    domain:
+      - {path: "src/**", read: true, write: true, delete: false}
+      - {path: "docs/**", read: true, write: true, delete: false}
+  - agent: tester
+    role: Failing tests first, with made-up people only
+    domain:
+      - {path: "src/__tests__/**", read: true, write: true, delete: false}
+  - agent: ui-designer
+    role: Designs the app; no UI code exists yet
+    tool_access: [frame0]
+    domain:
+      - {path: ".pHive/design/**", read: true, write: true, delete: false}
+  - agent: frontend-developer
+    role: The app and its chat, once its design is accepted
+    domain:
+      - {path: "apps/**", read: true, write: true, delete: false}
+  - agent: security-reviewer
+    role: Looks for private data leaving the twin or entering the repo
+  - agent: reviewer
+    role: Thorough code review
+
+context:
+  tech_stack:
+    backend: typescript on node 24, no build step
+    database: sqlite (node:sqlite, FTS5)
+    agents: mcp over stdio
+  lint_commands: []
+  commit_granularity: medium
+  pr_style: single-commit
+  review_depth: thorough
+  notes: |
+    Before a change is done: scripts/verify. Before a pull request: scripts/gate-summary.
+    A bug fixed in src/graph/ is fixed in GigRadar too, until the switch.
+    Never open a real twin: no agent reads SOSIA_HOME. Tests use made-up people.
+
+team_memory_path: .pHive/team-memories/sosia-team/
