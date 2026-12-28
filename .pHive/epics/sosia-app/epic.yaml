@@ -3,7 +3,7 @@ title: Sosia as an app you download and talk to
 status: draft
 methodology: tdd
 design: docs/ARCHITECTURE.md
-note: 'Not grilled yet. Nothing here is built before the plan is.'
+note: 'Being planned. docs/design-discussion.md has the new order and six new stories (ap-09 to ap-13, so-18). The stories below are rewritten once the owner has answered its questions.'
 stories:
 - {id: ap-01-design, status: pending}
 - {id: ap-02-first-run, status: pending}
