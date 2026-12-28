@@ -60,7 +60,7 @@ Each step leaves a working product.
 **Step 6. Neighbours.** so-03 who may see, ap-07 neighbours, so-13 what Cardea and Suada need, so-21 and so-22 their side.
 - Who may see what matters once somebody other than the owner asks, so so-03 moves here.
 
-**Beside this, on its own track:** so-04 search by meaning, so-07 and so-09 (GigRadar asks, intake), so-15 the switch, so-10 to so-12 checks and the first voice-model trial. GigRadar keeps its own twin and memory until Sosia is solid enough to take over.
+**Beside this, on its own track:** so-04 search by meaning, so-07 (GigRadar asks; done, behind a setting), so-09 intake, so-15 the switch, so-10 to so-12 checks and the first voice-model trial. GigRadar keeps its own twin and memory until Sosia is solid enough to take over.
 
 **Later, on purpose:** so-19 lock down (what may leave, per piece or side, and models that run here), and so-20 the owner's own model from the twin, their writing, papers and chats.
 

@@ -404,7 +404,7 @@ graph TD
 | 4 | ap-12 | so-17 |
 | 5 | ap-13, ap-08, ap-20, ap-19 | so-16, so-14 |
 | 6 | ap-07 | so-03, so-13, so-21, so-22 |
-| Beside | | so-04, so-07, so-09, so-10, so-11, so-12, so-15 |
+| Beside | | so-07 (done, setting off), so-04, so-09, so-10, so-11, so-12, so-15 |
 | Later | | so-19, so-20 |
 | Parked | | so-08 |
 

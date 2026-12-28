@@ -105,7 +105,7 @@ A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (
 Slowly, with GigRadar working at every step.
 
 1. **Mirror.** Copy, compare, answer from the copy. *Done.*
-2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer.
+2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer. *Built; the setting is off.*
 3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar.
 4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
 

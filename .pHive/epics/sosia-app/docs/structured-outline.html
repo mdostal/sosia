@@ -476,8 +476,8 @@ takeBack(db, id: number): <span class="hl-k">void</span></code></pre>
 <li><strong>[Trade]</strong> The chat needs an API key or a local model. Owners with only a Claude plan connect Claude's own app to <code>sosia mcp</code>.</li>
 <li><strong>[Trade]</strong> Unsigned downloads, with a warning on each system.</li>
 </ol>
-</section><section class="story-card"><h2 id="part-9-the-two-epics">Part 9: The two epics</h2>
-<p>| Slice | <code>sosia-app</code> | <code>twin-of-its-own</code> | | --- | --- | --- | | 0 | | so-18 | | 1 | ap-14, ap-15, ap-01, ap-11, ap-03, ap-16, ap-06 | | | 2 | ap-04, ap-05, ap-17, ap-18 | | | 3 | ap-10, ap-02, ap-23, ap-09, ap-21, ap-22 | so-06, so-05 | | 4 | ap-12 | so-17 | | 5 | ap-13, ap-08, ap-20, ap-19 | so-16, so-14 | | 6 | ap-07 | so-03, so-13, so-21, so-22 | | Beside | | so-04, so-07, so-09, so-10, so-11, so-12, so-15 | | Later | | so-19, so-20 | | Parked | | so-08 |</p>
+</section><section class="story-card"><h2 id="part-9-the-two-epics">Part 9: The two epics<span class="badge badge-done">done</span></h2>
+<p>| Slice | <code>sosia-app</code> | <code>twin-of-its-own</code> | | --- | --- | --- | | 0 | | so-18 | | 1 | ap-14, ap-15, ap-01, ap-11, ap-03, ap-16, ap-06 | | | 2 | ap-04, ap-05, ap-17, ap-18 | | | 3 | ap-10, ap-02, ap-23, ap-09, ap-21, ap-22 | so-06, so-05 | | 4 | ap-12 | so-17 | | 5 | ap-13, ap-08, ap-20, ap-19 | so-16, so-14 | | 6 | ap-07 | so-03, so-13, so-21, so-22 | | Beside | | so-07 (done, setting off), so-04, so-09, so-10, so-11, so-12, so-15 | | Later | | so-19, so-20 | | Parked | | so-08 |</p>
 <ul>
 <li><strong>Shared:</strong> <code>twin.db</code> is written by the import and by <code>src/record.ts</code>, and by nothing else. <code>choices.db</code> by <code>src/choices.ts</code>. <code>writing.db</code> by <code>src/writing.ts</code>.</li>
 <li><strong>Handed over:</strong> so-18 before slice 1, but for ap-14 and ap-01, which need nothing; pull request 2 (<code>writing.db</code>) before so-18; ap-10 before so-06; ap-09's document reader before so-09; ap-10's lock and upgrade before so-15.</li>

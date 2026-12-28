@@ -1,7 +1,7 @@
 id: so-07-gigradar-asks
 epic: twin-of-its-own
 title: GigRadar asks Sosia, and differences are logged
-status: pending
+status: done
 methodology: tdd
 repo: gigradar
 depends_on:
