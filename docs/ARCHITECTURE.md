@@ -4,9 +4,11 @@
 
 One person, answered for truthfully, with proof. Three uses, in order:
 
-1. **Resumes and answers with evidence.** A job asks for X; every line that comes back opens its source.
+1. **Answers with evidence.** Ask what the owner knows or did; every claim that comes back opens its source.
 2. **The other tools know the owner.** An assistant can answer a call, a learning tool can see what is missing.
 3. **Sounding like the owner.** Drafts that need less rewriting.
+
+Making resumes is not one of them. GigRadar does that, and may ask Sosia for the facts.
 
 ## One owner, one twin
 
@@ -20,7 +22,7 @@ People keep parts of their life apart: work, a hobby, private life. Those are **
 
 - **Skills cross.** What the owner can do is one record. Work can use what a hobby taught them.
 - **Material does not cross by itself.** A piece belongs to the side it came from. Using it in another needs the owner's yes, and the link shows where it came from.
-- **Each side has a tone.** Before a draft leaves, a check says when it does not fit the side: too long, too flowery, too playful.
+- **Each side has a tone.** A check says when a draft does not fit the side: too long, too flowery, too playful.
 - **The owner may do it on purpose.** A bug report told as a goblin hunt is right when the owner says so. The check speaks up; it never decides.
 
 ## The app *(planned)*
@@ -29,7 +31,8 @@ Sosia is to be a program anybody can download: install it, make your twin, talk 
 
 - **A chat** between the owner, a language model the owner chooses, and the twin. The model only gets what the door returns, and every claim carries a link that opens.
 - **Everything can be seen.** Facts, evidence, recordings, what is held and what waits for a yes.
-- **The store stays on the machine.** With an online model, the app says what will be sent before the first message.
+- **The store stays on the machine.** The model may be an online one. The settings say that what the twin finds is sent to it, and each answer shows what was sent. Held pieces never are. A way to lock down what may leave comes later (so-19).
+- **Chats are kept here.** An old chat is never sent to a model. The owner's own typed words join their writing, to train their own model.
 - **Links are optional.** GigRadar, Cardea, Suada and others connect through adapters, and one page shows what each may read.
 
 The stories are in `.pHive/epics/sosia-app/`.
@@ -40,7 +43,7 @@ Each program owns its own record, memory and logs. They share only what a neighb
 
 | Program | Asks Sosia for | Gives Sosia |
 | --- | --- | --- |
-| **GigRadar** (jobs, applications, outreach) | proven, related or unknown for each requirement; resume lines | what employers asked for, what got replies |
+| **GigRadar** (jobs, applications, outreach) | proven, related or unknown for each requirement; the facts behind a resume | what employers asked for, what got replies |
 | **Cardea** (calls, inboxes, booking) | what may be said about the owner, and how | recordings |
 | **Suada** (learning) | what is known, how fresh, what is missing | test results, as suggestions |
 | **Rolodex** (people really known) | nothing | nothing. People are links, not records, here |
@@ -110,12 +113,11 @@ A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (
 Slowly, with GigRadar working at every step.
 
 1. **Mirror.** Copy, compare, answer from the copy. *Done.*
-2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer.
-3. **Resume builder moves.** Base resumes, approved lines, tailoring and rendering. GigRadar keeps the application and the link to the file sent.
-4. **Interviews, review and intake move.** New recordings land here first.
-5. **Switch.** Only after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
+2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer. *Built; the setting is off.*
+3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar.
+4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
 
-Going back is one setting until the end of step 5.
+Going back is one setting until the end of step 4.
 
 ## Checking the twin
 

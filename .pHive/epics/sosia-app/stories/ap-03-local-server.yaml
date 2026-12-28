@@ -1,0 +1,100 @@
+id: ap-03-local-server
+epic: sosia-app
+title: A server for this computer only
+status: pending
+complexity: medium
+methodology: tdd
+wave: W1
+action_id: AP-03
+repo: sosia
+depends_on:
+- ap-11-owner-reads
+description: |-
+  `sosia app` starts a server on 127.0.0.1 with a port the system picks, and opens the window. One guard checks Host and Origin on every route, and a key made at each start on every route but two: GET of the window's own files, which hold nothing private, and POST /api/start, which trades the code for the key. The key reaches the browser through a page only the owner can read, holding a code that works once. The twin is opened per request.
+
+  DO NOT: use a cookie or put the key in a command line, listen on another address, or write to the twin.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a request with a wrong Host, a foreign Origin, or no key, when any route is called, then it is refused; the only calls without a key are the window's files and POST /api/start. A GET without an Origin is allowed, a foreign Origin never.
+- Given a browser that cannot open the start page, when the app starts, then the command line also shows a code that works once and can be typed in.
+- Given the start code, when used a second time, then it is refused.
+- Given the process list, when read while the app starts, then neither key nor code is in it.
+- Given an import while the app runs, when the next request comes, then it answers from the new file and tells when it was imported.
+- Given no twin, when the app starts, then the server answers with that state and does not stop.
+- Given any answer, when its headers are read, then there is a strict content policy, no-store and no-referrer.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/mcp.ts
+    purpose: Opens the twin per call, checks input with zod. Follow this for routes.
+  - path: src/twin.ts
+    purpose: 'The door: plain functions that take the database and only read.'
+  - path: https://github.com/mdostal/suada/blob/dev/apps/suada/src/local-access.ts
+    purpose: Host and Origin check to follow. It covers only some routes there; here it covers all.
+  - path: https://github.com/mdostal/suada/blob/dev/apps/suada/src/parent.ts
+    purpose: Stop with the parent.
+files_to_modify:
+- file: src/app/server.ts
+  change: 'new: routes for status, list, open, find, prove, recording'
+- file: src/app/guard.ts
+  change: new
+- file: src/app/launch.ts
+  change: 'new: start page and code'
+- file: src/app/parent.ts
+  change: 'new: stop when the desktop shell is gone'
+- file: src/cli.ts
+  change: the app command
+design_decisions:
+- decision: The key lives in sessionStorage of that tab
+  rationale: A reload keeps working; closing the tab forgets it. The port changes at each start, so an old key is worth nothing.
+- decision: Node's own http, no framework
+  rationale: About fifteen routes for one user; one dependency less to ship and check.
+cross_cutting:
+- concern: documentation
+  action: 'README.md: sosia app. docs/ARCHITECTURE.md: who may call the server.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- severity: medium
+  description: Other programs run by the owner can read twin.db anyway
+  mitigation: Say so in the docs; the guard is for web pages and other users of the computer.
+metric:
+  applies: false
+  justification: 'A safety boundary: it either refuses or it does not, and the tests decide.'
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

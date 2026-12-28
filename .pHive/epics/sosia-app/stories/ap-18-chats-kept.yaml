@@ -1,0 +1,87 @@
+id: ap-18-chats-kept
+epic: sosia-app
+title: Chats stay here, and teach the owner's own model
+status: pending
+complexity: small
+methodology: tdd
+wave: W2
+action_id: AP-18
+repo: sosia
+depends_on:
+- ap-17-chat-screen
+description: |-
+  Chats are kept in chats.db: what was said, with links instead of copies of records. The owner can go on with one, or delete it. The owner's own typed words go to writing.db as kind chat, for the voice model.
+
+  DO NOT: send an old chat to a model unless the owner goes on with it, put the model's words into training, or copy record text into chats.db.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a finished chat, when the app restarts, then it is there and its links open.
+- Given a new chat, when it sends its first request, then no word of an older chat is in it.
+- Given a chat, when training writing is listed, then only the owner's typed words are there. A message with anything pasted into it, however short, waits as ask.
+- Given an old chat the owner goes on with, when its passages are needed, then they are read again, and one that is held by now stays out.
+- Given a deleted chat, when chats.db and writing.db are searched, then its words are gone from both.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/writing.ts
+    purpose: addWriting, judge and looksPasted. It is in pull request 2. By date alone, writing since late 2022 waits as ask. looksPasted misses short pastes, so the window has to say it.
+files_to_modify:
+- file: src/app/chats.ts
+  change: new
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: src/writing.ts
+  change: accept words typed in Sosia as the owner's own, whatever the date
+- file: web/src/screens/Chat.tsx
+  change: list, go on, delete; notes a paste
+cross_cutting:
+- concern: documentation
+  action: 'README.md: what is kept. docs/ARCHITECTURE.md: The personal model.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: Storage with clear rules; tests search both files for words that must or must not be there.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

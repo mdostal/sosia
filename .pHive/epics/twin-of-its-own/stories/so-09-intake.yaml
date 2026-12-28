@@ -1,14 +1,16 @@
 id: so-09-intake
 epic: twin-of-its-own
-title: 'New recordings, mail and documents land here'
+title: New recordings, mail and documents land here
 status: pending
 methodology: tdd
 repo: sosia, gigradar
-depends_on: [so-03-who-may-see]
-description: 'Circleback sync, documents, repos and the career interview move over.'
+depends_on:
+- so-18-door-keeps-its-promises
+- ap-09-add-documents
+description: Circleback sync, mail, documents, repos and the career interview move over. Documents use what ap-09 built.
 acceptance_criteria:
-- 'Given a new work recording, when synced, then it is searchable the same day.'
-- 'Given a folder on the refuse list, when read, then nothing is taken from it.'
-- 'Given an unnamed voice, when the owner names it once, then that recording opens up.'
+- Given a new work recording, when synced, then it is searchable the same day.
+- Given a folder on the refuse list, when read, then nothing is taken from it.
+- Given an unnamed voice, when the owner names it once, then that recording opens up.
 references:
 - path: docs/ARCHITECTURE.md

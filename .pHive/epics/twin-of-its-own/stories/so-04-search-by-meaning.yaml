@@ -1,14 +1,15 @@
 id: so-04-search-by-meaning
 epic: twin-of-its-own
-title: 'Sosia''s own Mnemosyne instance'
+title: Sosia's own Mnemosyne instance
 status: pending
 methodology: tdd
 repo: sosia
-depends_on: [so-03-who-may-see]
+depends_on:
+- so-18-door-keeps-its-promises
 description: 'Four levels: quick, subject index, links, record. Local embedder only. Waits for the repairs in https://github.com/mdostal/mnemosyne/issues/101.'
 acceptance_criteria:
-- 'Given different words for the same thing, when searched, then the passage is found.'
-- 'Given a changed record, when searched, then only the new version comes back.'
-- 'Given the instance is off, when searched, then word search still answers and says so.'
+- Given different words for the same thing, when searched, then the passage is found.
+- Given a changed record, when searched, then only the new version comes back.
+- Given the instance is off, when searched, then word search still answers and says so.
 references:
 - path: docs/ARCHITECTURE.md

@@ -1,0 +1,89 @@
+id: ap-07-neighbours
+epic: sosia-app
+title: Connect other programs
+status: pending
+complexity: medium
+methodology: tdd
+wave: W6
+action_id: AP-07
+repo: sosia
+depends_on:
+- so-03-who-may-see
+- ap-16-window
+description: |-
+  One page for GigRadar, Cardea, Suada and others. Each gets a name and a token, a list of what it may read, and a switch. The page shows how to connect it and when it last asked.
+
+  DO NOT: make any neighbour necessary, or call the switch a wall: a program run by the owner can read twin.db itself, and the page says so.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given no neighbour, when the app is used, then nothing is missing or broken.
+- Given a neighbour that is switched off, when it asks through sosia mcp, then it gets nothing and is told why.
+- Given two made-up neighbours with different limits, when both ask the same, then each gets only what it may.
+- Given a caller without a name, when it asks, then it gets only public pieces once the owner has turned names on.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/mcp.ts
+    purpose: Opens the twin per call, checks input with zod. Follow this for routes.
+  - path: src/choices.ts
+    purpose: 'From so-17: choices that outlive an import.'
+files_to_modify:
+- file: src/neighbours.ts
+  change: new
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: src/mcp.ts
+  change: --as <name> and its token
+- file: web/src/screens/Neighbours.tsx
+  change: new
+cross_cutting:
+- concern: documentation
+  action: 'README.md and docs/ARCHITECTURE.md: Neighbours.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: 'Access rules: made-up neighbours in tests decide whether each gets only its own.'
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

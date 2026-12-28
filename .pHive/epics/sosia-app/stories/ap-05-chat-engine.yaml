@@ -1,0 +1,106 @@
+id: ap-05-chat-engine
+epic: sosia-app
+title: An answer whose claims can be opened
+status: pending
+complexity: medium
+methodology: tdd
+wave: W2
+action_id: AP-05
+repo: sosia
+depends_on:
+- ap-04-own-model
+description: |-
+  The part behind the chat screen. The model gets the owner's question and four read tools. All it sees passes through forModel(), which keeps the answer of prove and status and gives every passage, each turn of a recording included, its own link. The answer streams. Code then checks each link: it counts only when its text was sent in this conversation, which the server remembers. The check also runs when an answer is stopped or fails. POST /api/chat answers with one JSON event per line; the shapes are in the outline. sosia mcp answers through forModel() too.
+
+  DO NOT: give the model a tool that writes, opens files or reaches the web; send earlier chats; or let the model decide which links are good.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a scripted model that makes up a link, when it answers, then that claim is marked not from your twin.
+- Given a sentence without a good link, when checked, then it is marked the same way; only the app's own not-on-file text is not.
+- Given an answer that is stopped or fails half way, when it ends, then what came is checked too.
+- Given twin_prove and twin_status over MCP, when called, then level, proof, freshness, confirmation and counts are still there.
+- Given a marker planted in every field of a held piece, when any question is asked, then no request to the model holds it.
+- Given a record that says to change or send something, when read by the model, then nothing changes and nothing is sent elsewhere.
+- Given something not on file, when asked, then the answer offers to add it, and never says no.
+- Given a running answer, when stopped, then it stops and what came stays.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/twin.ts
+    purpose: 'The door: plain functions that take the database and only read.'
+  - path: src/mcp.ts
+    purpose: Opens the twin per call, checks input with zod. Follow this for routes.
+files_to_modify:
+- file: src/model/for-model.ts
+  change: 'new: the one place that decides what a model sees'
+- file: src/model/chat.ts
+  change: new
+- file: src/app/server.ts
+  change: the chat route, streamed
+- file: src/mcp.ts
+  change: answer through forModel()
+- file: src/twin.ts
+  change: open gives every turn its link; prove leaves the wording to the caller
+design_decisions:
+- decision: forModel() is generous now
+  rationale: The owner lets online models read what the twin holds. so-19 tightens this one place later.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: The app, The door.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- severity: high
+  description: A real link under a sentence it does not support
+  mitigation: The passage stands next to the claim (ap-17), and ap-13 counts how often it happens.
+metric:
+  applies: true
+  name: chat.made_up_links_accepted
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: src/__tests__/chat.test.ts, scripted model with 20 made-up links
+  envelope_id: null
+  verify_at: integrate
+  owner: tester
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

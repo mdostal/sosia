@@ -1,0 +1,109 @@
+id: ap-12-drafts-and-tone
+epic: sosia-app
+title: Drafts that fit, and goblins on purpose
+status: pending
+complexity: medium
+methodology: tdd
+wave: W4
+action_id: AP-12
+repo: sosia
+depends_on:
+- so-17-sides
+description: |-
+  In the chat the owner asks for a draft and picks the side it is for. Names, numbers and claims about the owner need a link; jokes and stories do not. A tone check then says what does not fit: plain rules (length, words this side avoids) and the owner's model reading the draft against the side's own written rules. "I mean it" switches the tone check off for that draft.
+
+  DO NOT: change the draft by itself, switch off the checks on facts and on pieces from other sides, or send anything anywhere.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given twenty made-up drafts marked fits or does not fit, when checked by the rules alone, then the too long and avoided-word ones are found.
+- Given a draft that is too flowery for work, when checked, then it says which sentence and why, and the draft is unchanged.
+- Given a sprint report told as a goblin hunt and marked I mean it, when checked, then the tone passes.
+- Given that same report with a number the twin does not hold, when checked, then the number is still marked.
+- Given a piece from another side without a yes, when drafting, then it is not in the draft or the request.
+- Given no model, when a draft is pasted in, then the plain rules still work.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/model/for-model.ts
+    purpose: What a model may see.
+  - path: src/model/chat.ts
+    purpose: The link check.
+files_to_modify:
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: src/draft/tone.ts
+  change: 'new: rules and the model''s reading'
+- file: src/draft/claims.ts
+  change: 'new: names, numbers and claims that need a link'
+- file: src/model/chat.ts
+  change: drafts for a side
+- file: web/src/screens/Chat.tsx
+  change: side, check, I mean it, copy
+- file: src/__tests__/tone/
+  change: 'new: twenty made-up drafts'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: Sides.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- severity: medium
+  description: A check that nags is ignored
+  mitigation: At most three remarks per draft, worst first.
+metric:
+  applies: true
+  name: tone.false_alarms
+  direction: down
+  unit: ratio
+  baseline: null
+  target: 0.1
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: share of the made-up drafts marked fits that the full check objects to, three runs with the owner's model
+  envelope_id: null
+  verify_at: integrate
+  owner: tester
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

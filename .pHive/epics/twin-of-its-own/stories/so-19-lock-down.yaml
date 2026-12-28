@@ -1,0 +1,86 @@
+id: so-19-lock-down
+epic: twin-of-its-own
+title: Decide what may leave
+status: pending
+complexity: medium
+methodology: tdd
+wave: later
+action_id: SO-19
+repo: sosia
+depends_on:
+- ap-05-chat-engine
+- so-17-sides
+description: |-
+  Later, on the owner's word. Until then online models may read what the twin holds. This adds "local only" for a piece or a side, leaves out what other people said if the owner wants, and proves that a local model really is local (this computer, no cloud model behind it). All of it in forModel().
+
+  DO NOT: start before the owner asks for it.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a piece or side marked local only, when an online model is used, then nothing of it is sent.
+- Given other people's words switched off, when an online model is used, then only the owner's words are sent.
+- Given a local address that passes to a cloud model, when chosen, then it counts as online.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/model/for-model.ts
+    purpose: The one place.
+files_to_modify:
+- file: src/model/for-model.ts
+  change: the rules
+- file: src/choices.ts
+  change: local only
+- file: src/model/config.ts
+  change: is it really here
+- file: web/src/screens/Settings.tsx
+  change: the switches
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: The app.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: A limit on what leaves; planted markers in requests decide whether it holds.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

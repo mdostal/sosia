@@ -131,9 +131,9 @@ code_quality:
 project_maturity: early
 
 north_star:
-  goal: "A digital twin that can prove what it says: one person, answered for truthfully, with the source behind every piece. In order: resumes and answers with evidence, other tools that know the owner, drafts that sound like the owner. (README, ARCHITECTURE)"
+  goal: "A digital twin that can prove what it says: one person, answered for truthfully, with the source behind every piece. In order: answers with evidence, other tools that know the owner, drafts that sound like the owner. (README, ARCHITECTURE)"
   audience: "The one person the twin is about, and the programs that ask on their behalf: job tools, assistants, learning tools. (README, ARCHITECTURE)"
   expected_scale: "One owner and one twin per install, always. A hosted offer would be another product that wraps separate installs."
   pain_points: "GigRadar still owns the records, so graph bugs are fixed twice. Search misses meaning: only words match. A backlog of facts, levels and recordings waits for the owner's yes."
-  success: "Resumes with proof: every line opens its source and nothing is overclaimed."
-  avoid: "More than one twin in an install, accounts or sign-in here; personal data in the repo; anything true without the owner's yes; unknown turned into no. (CLAUDE.md)"
+  success: "Somebody downloads it, fills it, asks it, and every claim opens its source. Nothing is overclaimed."
+  avoid: "Making resumes (GigRadar does); more than one twin in an install, accounts or sign-in here; personal data in the repo; anything true without the owner's yes; unknown turned into no. (CLAUDE.md)"

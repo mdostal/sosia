@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Grill Record — sosia-app</title>
+  <style>*, *::before, *::after { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.65;
+    color: #1a1a1a;
+    background: #f3f4f6;
+    margin: 0;
+    padding: 0;
+  }
+  .page-wrap {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 2rem;
+    display: flex;
+    gap: 2rem;
+    align-items: flex-start;
+  }
+  .content {
+    flex: 1;
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #e5e5e5;
+    border-radius: 6px;
+    padding: 2.5rem 3rem;
+  }
+  h1, h2, h3, h4 { margin-top: 2rem; margin-bottom: 0.5rem; font-weight: 600; }
+  h1 { font-size: 1.75rem; border-bottom: 2px solid #e5e5e5; padding-bottom: 0.5rem; }
+  h2 { font-size: 1.35rem; border-bottom: 1px solid #f0f0f0; padding-bottom: 0.25rem; }
+  p { margin: 0.75rem 0; }
+  pre {
+    background: #f6f6f6;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+    padding: 1rem;
+    overflow-x: auto;
+    font-size: 0.875em;
+  }
+  code { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 0.875em; background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  blockquote { border-left: 3px solid #ccc; margin: 1rem 0; padding: 0.5rem 1rem; color: #555; }
+  ul, ol { padding-left: 1.5rem; }
+  li { margin: 0.25rem 0; }
+  figure {
+    margin: 1.5rem 0;
+    padding: 1rem;
+    border: 1px dashed #ccc;
+    border-radius: 4px;
+    background: #f9f9f9;
+    text-align: center;
+  }
+  figure img { max-width: 100%; height: auto; border-radius: 3px; }
+  figure figcaption { font-size: 0.85em; color: #666; margin-top: 0.5rem; }
+  figure[data-placeholder]::before {
+    content: attr(data-placeholder);
+    display: block;
+    font-style: italic;
+    color: #888;
+    padding: 2rem;
+  }
+  .mermaid { margin: 1.5rem 0; }
+  hr { border: none; border-top: 1px solid #e5e5e5; margin: 2rem 0; }
+  a { color: #0066cc; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #ddd; padding: 0.5rem 0.75rem; text-align: left; }
+  th { background: #f5f5f5; font-weight: 600; }
+
+  /* ── Story cards ─────────────────────────────────────────── */
+  .story-card {
+    border: 1px solid #e0e7ef;
+    border-radius: 8px;
+    padding: 1.25rem 1.5rem 1rem;
+    margin: 1.5rem 0;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.07);
+  }
+  .story-card > h2:first-child { margin-top: 0; }
+  .complexity-low    { border-left: 4px solid #10b981; }
+  .complexity-medium { border-left: 4px solid #f59e0b; }
+  .complexity-high   { border-left: 4px solid #ef4444; }
+
+  /* ── Status badges ───────────────────────────────────────── */
+  .badge {
+    display: inline-block;
+    font-size: 0.7em;
+    font-weight: 700;
+    padding: 0.2em 0.65em;
+    border-radius: 12px;
+    vertical-align: middle;
+    margin-left: 0.6rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .badge-pending     { background: #fef3c7; color: #92400e; }
+  .badge-in-progress { background: #dbeafe; color: #1e40af; }
+  .badge-done        { background: #d1fae5; color: #065f46; }
+  .badge-blocked     { background: #fee2e2; color: #991b1b; }
+  .badge-todo        { background: #f3f4f6; color: #374151; }
+
+  /* ── Collapsible details ─────────────────────────────────── */
+  details {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    margin: 0.75rem 0;
+    overflow: hidden;
+  }
+  details > summary {
+    padding: 0.55rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: #f9fafb;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::before {
+    content: 'B6';
+    font-size: 0.6em;
+    transition: transform 0.15s;
+    flex-shrink: 0;
+    color: #9ca3af;
+  }
+  details[open] > summary::before { transform: rotate(90deg); }
+  details[open] > summary { border-bottom: 1px solid #e5e7eb; }
+  .details-body { padding: 0.75rem 1rem; }
+
+  /* ── Sticky TOC ──────────────────────────────────────────── */
+  .toc-nav {
+    position: sticky;
+    top: 1rem;
+    width: 210px;
+    flex-shrink: 0;
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 1rem;
+    font-size: 0.82em;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    line-height: 1.45;
+  }
+  .toc-nav h4 {
+    margin: 0 0 0.6rem;
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: #6b7280;
+  }
+  .toc-nav ol { padding-left: 1rem; margin: 0; list-style: none; padding-left: 0; }
+  .toc-nav li { margin: 0.25rem 0; }
+  .toc-nav li.toc-h3 { padding-left: 0.9rem; }
+  .toc-nav a { color: #374151; text-decoration: none; }
+  .toc-nav a:hover { color: #0066cc; text-decoration: underline; }
+
+  /* ── Syntax highlight ────────────────────────────────────── */
+  .hl-k { color: #7c3aed; font-weight: 600; }
+  .hl-s { color: #059669; }
+  .hl-c { color: #9ca3af; font-style: italic; }
+  .hl-n { color: #d97706; }
+
+  /* ── Dark mode ───────────────────────────────────────────── */
+  @media (prefers-color-scheme: dark) {
+    body { color: #e5e7eb; background: #0f172a; }
+    .content { background: #1e293b; border-color: #334155; }
+    h1 { border-bottom-color: #334155; }
+    h2 { border-bottom-color: #263045; }
+    pre { background: #0f172a; border-color: #334155; }
+    code { background: #334155; color: #e2e8f0; }
+    blockquote { border-color: #4b5563; color: #9ca3af; }
+    th { background: #334155; }
+    th, td { border-color: #4b5563; }
+    figure { border-color: #4b5563; background: #0f172a; }
+    figure figcaption { color: #9ca3af; }
+    a { color: #60a5fa; }
+    hr { border-color: #334155; }
+    .story-card { background: #1e293b; border-color: #334155; box-shadow: none; }
+    .toc-nav { background: #0f172a; border-color: #334155; }
+    .toc-nav h4 { color: #9ca3af; }
+    .toc-nav a { color: #d1d5db; }
+    .toc-nav a:hover { color: #60a5fa; }
+    details { border-color: #334155; }
+    details > summary { background: #0f172a; }
+    details[open] > summary { border-color: #334155; }
+    .badge-pending     { background: #451a03; color: #fde68a; }
+    .badge-in-progress { background: #1e3a5f; color: #93c5fd; }
+    .badge-done        { background: #064e3b; color: #6ee7b7; }
+    .badge-blocked     { background: #450a0a; color: #fca5a5; }
+    .badge-todo        { background: #1e293b; color: #9ca3af; }
+    .hl-k { color: #a78bfa; }
+    .hl-s { color: #34d399; }
+    .hl-c { color: #6b7280; }
+    .hl-n { color: #fbbf24; }
+  }
+
+  /* ── Print ───────────────────────────────────────────────── */
+  @media print {
+    body { background: #fff; color: #000; }
+    .page-wrap { display: block; padding: 0; max-width: 100%; }
+    .toc-nav { display: none; }
+    .content { border: none; box-shadow: none; border-radius: 0; padding: 0.5rem 0; }
+    .story-card { box-shadow: none; break-inside: avoid; border: 1px solid #ccc; }
+    details > :not(summary) { display: block !important; }
+    details { border: none; }
+    details > summary { background: none; border: none; cursor: default; }
+    details > summary::before { display: none; }
+    a { color: #000; text-decoration: underline; }
+    pre { white-space: pre-wrap; word-break: break-word; }
+  }</style>
+  
+</head>
+<body>
+  <div class="page-wrap">
+    <nav class="toc-nav"><h4>Contents</h4><ol><li><a href="#summary">Summary</a></li><li><a href="#vocabulary-mismatches">Vocabulary mismatches</a></li><li><a href="#hidden-assumptions">Hidden assumptions</a></li><li><a href="#unresolved-tensions">Unresolved tensions</a></li><li><a href="#convention-violations">Convention violations</a></li><li><a href="#posture-mismatches">Posture mismatches</a></li><li><a href="#notes">Notes</a></li><li><a href="#out-of-scope-this-pass">Out of scope (this pass)</a></li></ol></nav>
+    <div class="content">
+      <h1 id="grill-record-sosia-app">Grill Record — sosia-app</h1>
+<p><strong>Source draft:</strong> .pHive/epics/sosia-app/docs/design-discussion.md (second draft) <strong>CONTEXT.md substrate:</strong> present <strong>inconsistency_risk_signals:</strong> present <strong>round_number:</strong> 1 <strong>unresolved_count:</strong> 14 <strong>Generated:</strong> 2026-12-28T16:05:15-06:00</p>
+<section class="story-card"><h2 id="summary">Summary</h2>
+<ul>
+<li>Vocabulary mismatches: 1 finding</li>
+<li>Hidden assumptions: 5 findings</li>
+<li>Unresolved tensions: 6 findings</li>
+<li>Convention violations: clean</li>
+<li>Posture mismatches: 2 findings</li>
+</ul>
+<p>The ones that change the plan most: H1, H2, U1, U2 and U3.</p>
+<p>&quot;The draft&quot; is the design discussion. Line numbers are its lines.</p>
+</section><section class="story-card"><h2 id="vocabulary-mismatches">Vocabulary mismatches</h2>
+<ul>
+<li><strong>V1</strong> — &quot;Side&quot; is smaller in the draft than in the glossary.</li>
+</ul>
+<p>  - Draft location: line 61 (&quot;A side is a label on a piece and a tone for a draft&quot;)   - Reference: <code>.pHive/CONTEXT.md</code> gives a side &quot;its own limit on what may come out&quot;. <code>docs/ARCHITECTURE.md</code> says using a piece in another side needs the owner's yes, and the link shows where it came from.   - Why this matters: the draft has a yes for sorting a piece, but none for letting it cross. It also does not say what happens when a skill crosses and its proof does not. If Python is proven only by a hobby project, work may hear about the skill, but the evidence behind it is hobby material.   - Question for planner: is a side also a limit, and when a skill's only proof sits in another side, what does the answer show: the proof, &quot;proven, from another side&quot;, or a request for a yes?</p>
+</section><section class="story-card"><h2 id="hidden-assumptions">Hidden assumptions<span class="badge badge-done">done</span></h2>
+<ul>
+<li><strong>H1</strong> — The draft assumes every model goes through <code>forModel()</code>, but it also sends owners to a path that does not.</li>
+</ul>
+<p>  - Draft location: line 40 (&quot;A model sees the twin through one function&quot;) and line 43 (owners with a Claude plan connect Claude's app to <code>sosia mcp</code>)   - Why this matters: Claude's app uses an online model. <code>sosia mcp</code> returns the raw door answers: whole evidence rows, titles, web addresses, and two turns either side in a recording, including other people's words. All of that is on the draft's &quot;does not go&quot; list. This path also has no yes per provider and no &quot;what was sent&quot; line. so-18 fixes held material only.   - Question for planner: does <code>sosia mcp</code> also answer through the model view, with its own yes, or is it a stated exception that the screen explains?</p>
+<ul>
+<li><strong>H2</strong> — &quot;Done&quot; assumes that a resume plus the owner's yes makes a skill provable. Under today's rule it does not.</li>
+</ul>
+<p>  - Draft location: line 11 (&quot;puts in a resume, confirms a few skills, asks ... gets an answer whose every claim opens its source&quot;)   - Why this matters: in <code>src/twin.ts</code> a document or LinkedIn export is proof 1, and &quot;proven&quot; needs proof 2 <strong>and</strong> the yes. <code>confirmCareerRows</code> records the yes but adds no evidence. So a new owner who does exactly what line 11 says is told &quot;not proven yet&quot; about everything. That is the first ten minutes the draft rates as a high risk.   - Question for planner: does a yes in the app also store &quot;the owner said it&quot; as evidence (proof 2), or does the first run ask for something stronger, or does the app have a useful answer for confirmed but thinly backed skills?</p>
+<ul>
+<li><strong>H3</strong> — Steps 1 to 3 assume a window that can receive the start key, but the shell arrives in step 4.</li>
+</ul>
+<p>  - Draft location: line 71 (the key goes through a file only the owner can read, never a command line or a cookie), line 57 (Tauri shell in step 4)   - Why this matters: until then the window is presumably a normal browser tab, and a web page cannot read that file. &quot;Useful on day one&quot; (line 33) depends on this, and so do the Playwright tests.   - Question for planner: what opens the window in steps 1 to 3 and how does it get the key, or does the shell move to step 1?</p>
+<ul>
+<li><strong>H4</strong> — The draft does not say who reads a resume or a spoken answer.</li>
+</ul>
+<p>  - Draft location: line 51 (material to start with), line 86 (&quot;reading resumes&quot;), line 44 (&quot;read tools only&quot;), line 49 (so-05)   - Why this matters: if a model reads them, the whole raw document leaves the machine before anything is in the twin, so neither <code>forModel()</code> nor &quot;what was sent&quot; covers it. A LinkedIn export can also hold other people's names and messages. If plain code reads them, the results are weaker, and so-05 (one spoken answer sets eight levels) looks out of reach. A model with read tools only cannot offer a suggestion either.   - Question for planner: does code or a model turn material into suggestions, what is asked before a raw document is sent, and what does an owner without a model get?</p>
+<ul>
+<li><strong>H5</strong> — so-10 is named as the check on a high risk, but nothing makes it happen before strangers get the app.</li>
+</ul>
+<p>  - Draft location: line 83 (&quot;so-10 measures how often they disagree&quot;), line 118 (&quot;real model quality before so-10&quot;), line 65 (so-10 on its own track)   - Why this matters: so-10 depends on so-04, which waits for mnemosyne#101. The download in step 4 could ship with nobody having measured how often the chat is wrong, and weak local models are among the choices. <code>docs/ARCHITECTURE.md</code> says a change that lowers a score is not released, which needs a first score.   - Question for planner: is there a small check of chat answers on a made-up twin before step 4, free of so-04, and what result stops the release?</p>
+</section><section class="story-card"><h2 id="unresolved-tensions">Unresolved tensions<span class="badge badge-done">done</span></h2>
+<ul>
+<li><strong>U1</strong> — &quot;Done&quot; needs sides, and sides come after the download.</li>
+</ul>
+<p>  - Draft location: line 11 (&quot;can I show Python at work?&quot;), lines 55 and 60   - Tension: the test question is about a side, so step 4 hands out an app that cannot answer it as meant. Sides are also a core part of what the owner asked for, yet they are last.   - Question for planner: do sides, at least the label and the choice in the chat, come before the hand-out, or does the definition of done change?</p>
+<ul>
+<li><strong>U2</strong> — Most of what the owner decides cannot be kept in the owner's own twin until so-15.</li>
+</ul>
+<p>  - Draft location: lines 22, 49 to 52, 60 to 63, 103 (question 2, &quot;local only&quot; mark), 104 (question 3), 117 (&quot;try each step on their own twin&quot;)   - Tension: line 22 says a mirror cannot remember an answer. Question 3 admits this for yes and no only. The same holds for the &quot;local only&quot; mark recommended in question 2, side labels, who-may-see choices and &quot;forget, and stay forgotten&quot;. A lost &quot;local only&quot; mark means a piece goes online after the next import. so-15 waits for three GigRadar stories, and there can be no second twin to try on. So steps 3 and 5 are closed to the owner, and the review backlog in the north star stays.   - Question for planner: which of the owner's choices are kept outside the replaced file from step 2 on, and is it accepted that steps 3 and 5 are first used by strangers, or does so-15 move forward?</p>
+<ul>
+<li><strong>U3</strong> — Drafts are checked, but no story writes them, and the check itself is hardly planned.</li>
+</ul>
+<p>  - Draft location: line 61 (the check, and &quot;I mean it&quot;), line 45 (a claim without a link is &quot;not from your twin&quot;), section 7 (nothing about tone)   - Tension: the owner asked for a lot of validation of phrasing and professionalism, and for playful work on purpose. The app's chat only answers questions. so-17 checks a draft that no story produces. A sprint report told as goblins would have &quot;not from your twin&quot; on nearly every line, because the link rule is made for answers. The draft does not say whether &quot;I mean it&quot; switches off only tone, or facts and privacy as well.   - Question for planner: which story writes drafts in the chat, what does the tone check (rules, the model, or both) and how is it tested, and does &quot;I mean it&quot; leave the fact and privacy checks on?</p>
+<ul>
+<li><strong>U4</strong> — On the day sides arrive, everything is &quot;not sorted&quot;, so every side is empty.</li>
+</ul>
+<p>  - Draft location: line 62   - Tension: keeping unsorted material out is safe, but all existing recordings, evidence and writing are unsorted at that moment. Drafts lose their material until the owner sorts it by hand, on top of the review backlog.   - Question for planner: how does existing material get a side without a piece-by-piece job, for example a suggested side per source that the owner accepts once?</p>
+<ul>
+<li><strong>U5</strong> — The way to upgrade comes after the changes that need it.</li>
+</ul>
+<p>  - Draft location: line 55 (ap-10 &quot;back up, move and upgrade&quot;, step 4), line 124 (format 2, in step 3), line 39 (so-03a, step 2)   - Tension: format 2 is planned in step 3 and there is no upgrade path today. so-03a may need its own stored field a step earlier. Own twins made in step 3 also have no backup until step 4.   - Question for planner: does the upgrade and snapshot part of ap-10 move ahead of the first format change, and which step makes that change?</p>
+<ul>
+<li><strong>U6</strong> — A person who starts with the app cannot bring in GigRadar later.</li>
+</ul>
+<p>  - Draft location: lines 9 (&quot;GigRadar, Cardea and Suada can connect&quot;), 49, 60   - Tension: a twin that owns its records refuses import, and there is never a second twin. so-07 lets GigRadar ask, and so-15 turns a mirror into an own twin. Nothing covers an own twin plus a GigRadar that already holds records.   - Question for planner: do GigRadar's records come in as suggestions, or is this left out and said on the links page?</p>
+</section><section class="story-card"><h2 id="convention-violations">Convention violations</h2>
+<p>Clean. The older stories differ from the draft in places, but the draft settles those.</p>
+</section><section class="story-card"><h2 id="posture-mismatches">Posture mismatches</h2>
+<ul>
+<li><strong>P1</strong> — The first use of the product is not in the app.</li>
+</ul>
+<p>  - Draft location: lines 11, 65 (so-08 on its own track)   - Posture reference: <code>docs/ARCHITECTURE.md</code>, &quot;What Sosia is for&quot;: resumes with evidence come first, of three uses &quot;in order&quot;   - Why this matters: so-08 depends on so-07 and on changes in GigRadar. Somebody who downloads Sosia alone puts a resume in and can never get one out, although the app is meant to need no other program.   - Question for planner: does the app get a resume with sources of its own, and when, or is that use for GigRadar owners only and the architecture page corrected?</p>
+<ul>
+<li><strong>P2</strong> — Without GigRadar there is no way to bring in a recording.</li>
+</ul>
+<p>  - Draft location: line 51 (resume, LinkedIn export, pasted text, typed answers), line 65 (so-09 on the GigRadar track)   - Posture reference: <code>README.md</code> (&quot;down to the minute in a recording&quot;) and line 9 (&quot;It runs without GigRadar&quot;)   - Why this matters: the recordings view, the hold rules and minute links stay empty for every downloaded twin until so-09 or so-13.   - Question for planner: does ap-09 take a transcript file, or does the first download say that recordings come later?</p>
+</section><section class="story-card"><h2 id="notes">Notes</h2>
+<ul>
+<li>H1, H2 and U6 were checked against <code>src/mcp.ts</code>, <code>src/twin.ts</code>, <code>src/graph/store.ts</code> and <code>src/home.ts</code>. Nothing was run and no twin was opened.</li>
+<li>One owner and one twin per install, no accounts, and hosting as a separate product are consistent throughout the draft.</li>
+</ul>
+</section><section class="story-card"><h2 id="out-of-scope-this-pass">Out of scope (this pass)<span class="badge badge-done">done</span></h2>
+<p>No solutions, scores or priorities. The code and security review was done separately and is not repeated here.</p></section>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,13 +1,87 @@
 id: so-13-cardea-and-suada
 epic: twin-of-its-own
-title: 'Adapters for Cardea and Suada'
+title: What Cardea and Suada need from the door
 status: pending
+complexity: medium
 methodology: tdd
-repo: sosia, cardea, suada
-depends_on: [so-06-suggest]
-description: 'Cardea asks what may be said. Suada reads what is known and suggests test results.'
+wave: W6
+action_id: SO-13
+repo: sosia
+depends_on:
+- so-03-who-may-see
+- ap-23-say-yes
+- ap-07-neighbours
+description: |-
+  Sosia's side of two adapters. Cardea asks what may be said about the owner, and how. Suada reads what is known and how fresh, and suggests test results. A passed test becomes a new kind of evidence, test, which needs format 3 through the upgrade of ap-10. docs/neighbours.md says how any program plugs in.
+
+  DO NOT: open another program's database, or let a neighbour accept its own suggestion.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
-- 'Given a caller, when Cardea asks, then only pieces that may be shared come back.'
-- 'Given a passed Suada set, when suggested and accepted, then level and proof change and link to the test.'
+- Given a made-up Cardea, when it asks, then only pieces that may be shared come back, with the tone of the side.
+- Given a passed test, when suggested and accepted, then level and proof change and the evidence links to the test.
+- Given docs/neighbours.md, when its examples run as tests, then they pass.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/mcp.ts
+    purpose: Opens the twin per call, checks input with zod. Follow this for routes.
+  - path: src/neighbours.ts
+    purpose: From ap-07.
+  - path: src/graph/schema.ts
+    purpose: CAREER_EVIDENCE_KINDS has six kinds and none is a test.
+files_to_modify:
+- file: src/mcp.ts
+  change: what the two need and is missing
+- file: src/home.ts
+  change: format 3
+- file: src/upgrade.ts
+  change: from 2 to 3
+- file: src/twin.ts
+  change: proof of a test
+- file: docs/neighbours.md
+  change: new
+cross_cutting:
+- concern: documentation
+  action: docs/neighbours.md.
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: A contract for other programs; the examples in its page run as tests and decide it.
 references:
 - path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

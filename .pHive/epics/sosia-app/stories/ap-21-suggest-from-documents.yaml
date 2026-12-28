@@ -1,0 +1,105 @@
+id: ap-21-suggest-from-documents
+epic: sosia-app
+title: The model reads a document and suggests
+status: pending
+complexity: medium
+methodology: tdd
+wave: W3
+action_id: AP-21
+repo: sosia
+depends_on:
+- ap-09-add-documents
+- ap-04-own-model
+description: |-
+  The owner's model reads the text of a document and suggests facts, each with the passage it came from. Code keeps a suggestion only when its passage is in the document word for word, apart from spaces and line breaks.
+
+  DO NOT: give the model a tool, store a fact, or keep a suggestion whose passage is not in the document.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given ten made-up documents and a scripted model, when read, then each suggestion's passage is found in its document.
+- Given a scripted model that suggests something not in the document, when read, then it is dropped and counted.
+- Given a document that gives the model orders, when read, then only suggestions come out.
+- Given the same document read twice, when the model words it differently, then nothing the owner refused comes back.
+- Given no model, when a document is added, then marking by hand still works.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/record.ts
+    purpose: suggest() and the fingerprint.
+  - path: src/model/client.ts
+    purpose: The owner's model.
+  - path: src/model/fake.ts
+    purpose: The scripted one.
+files_to_modify:
+- file: src/material/suggest.ts
+  change: new
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: web/src/screens/Add.tsx
+  change: read it for me
+cross_cutting:
+- concern: documentation
+  action: 'README.md: adding material.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- severity: high
+  description: Many weak suggestions tire the owner
+  mitigation: Group repeats, best proof first; so-05 asks in small batches.
+metric:
+  applies: true
+  name: material.suggestions_kept
+  direction: up
+  unit: ratio
+  baseline: null
+  target: 0.7
+  window: first document of the owner
+  source:
+    kind: manual
+    ref: the owner adds one own document and counts yes answers out of all suggestions; only the ratio is noted
+  envelope_id: null
+  verify_at: slice 3 close
+  owner: owner
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

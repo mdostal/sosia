@@ -2,22 +2,141 @@ id: twin-of-its-own
 title: The digital twin as its own product
 methodology: tdd
 design: docs/ARCHITECTURE.md
-replaces: 'tw-01 to tw-08 of gigradar epic people-and-memory-split'
+replaces: tw-01 to tw-08 of gigradar epic people-and-memory-split
+version_bump: minor
+sidecar_retention: committed
+git_flow: {base_branch: dev, branch_strategy: per-story}
+planning: so-04, so-09, so-10, so-11, so-12 and so-15 are still in short form. Each is planned in full before it starts. The order of the rest is in .pHive/epics/sosia-app/docs/vertical-plan.md.
 stories:
-- {id: so-01-own-home, status: done}
-- {id: so-02-the-door, status: done}
-- {id: so-03-who-may-see, status: pending}
-- {id: so-04-search-by-meaning, status: pending}
-- {id: so-05-review-by-talking, status: pending}
-- {id: so-06-suggest, status: pending}
-- {id: so-07-gigradar-asks, status: pending}
-- {id: so-08-resume-builder, status: pending}
-- {id: so-09-intake, status: pending}
-- {id: so-10-answers-like-the-owner, status: pending}
-- {id: so-11-personal-model-trial, status: pending}
-- {id: so-12-panel-of-fifty, status: pending}
-- {id: so-13-cardea-and-suada, status: pending}
-- {id: so-14-updates-itself, status: pending}
-- {id: so-15-switch, status: pending}
-- {id: so-16-forget, status: pending}
-- {id: so-17-sides, status: pending}
+- id: so-01-own-home
+  title: Its own home and a checked copy
+  complexity: medium
+  wave: beside
+  depends_on: []
+  status: done
+- id: so-02-the-door
+  title: find, open, prove, status
+  complexity: medium
+  wave: beside
+  depends_on: [so-01-own-home]
+  status: done
+- id: so-03-who-may-see
+  title: Who may see each piece
+  complexity: medium
+  wave: W6
+  depends_on: [so-17-sides]
+  status: pending
+- id: so-04-search-by-meaning
+  title: Sosia's own Mnemosyne instance
+  complexity: medium
+  wave: beside
+  depends_on: [so-18-door-keeps-its-promises]
+  status: pending
+- id: so-05-review-by-talking
+  title: Turn the waiting list into short talks
+  complexity: medium
+  wave: W3
+  depends_on: [ap-21-suggest-from-documents, ap-17-chat-screen]
+  status: pending
+- id: so-06-suggest
+  title: One writer, and suggestions that wait
+  complexity: medium
+  wave: W3
+  depends_on: [ap-02-first-run]
+  status: pending
+- id: so-07-gigradar-asks
+  title: GigRadar asks Sosia, and differences are logged
+  complexity: medium
+  wave: beside
+  depends_on: [so-18-door-keeps-its-promises]
+  status: done
+- id: so-08-resume-builder
+  title: The resume builder moves in
+  complexity: medium
+  wave: parked
+  depends_on: [so-03-who-may-see, so-07-gigradar-asks]
+  status: deferred
+- id: so-09-intake
+  title: New recordings, mail and documents land here
+  complexity: medium
+  wave: beside
+  depends_on: [so-18-door-keeps-its-promises, ap-09-add-documents]
+  status: pending
+- id: so-10-answers-like-the-owner
+  title: Held-back answers check
+  complexity: medium
+  wave: beside
+  depends_on: [so-04-search-by-meaning]
+  status: pending
+- id: so-11-personal-model-trial
+  title: A small model trained on the owner's own words
+  complexity: medium
+  wave: beside
+  depends_on: [so-10-answers-like-the-owner]
+  status: pending
+- id: so-12-panel-of-fifty
+  title: Fifty personas question the twin
+  complexity: medium
+  wave: beside
+  depends_on: [so-10-answers-like-the-owner]
+  status: pending
+- id: so-13-cardea-and-suada
+  title: What Cardea and Suada need from the door
+  complexity: medium
+  wave: W6
+  depends_on: [so-03-who-may-see, ap-23-say-yes, ap-07-neighbours]
+  status: pending
+- id: so-14-updates-itself
+  title: Releases, and looking for them
+  complexity: medium
+  wave: W5
+  depends_on: [ap-10-backup-and-upgrade, ap-14-open-source-ready]
+  status: pending
+- id: so-15-switch
+  title: Sosia owns the records
+  complexity: medium
+  wave: beside
+  depends_on: [so-07-gigradar-asks, so-09-intake, so-06-suggest, ap-10-backup-and-upgrade]
+  status: pending
+- id: so-16-forget
+  title: Forget by link
+  complexity: medium
+  wave: W5
+  depends_on: [ap-09-add-documents, ap-18-chats-kept, so-17-sides]
+  status: pending
+- id: so-17-sides
+  title: Sides of one life
+  complexity: medium
+  wave: W4
+  depends_on: [ap-17-chat-screen]
+  status: pending
+- id: so-18-door-keeps-its-promises
+  title: Held words stay held, and a withdrawn skill proves nothing
+  complexity: medium
+  wave: W0
+  depends_on: [so-02-the-door]
+  status: pending
+- id: so-19-lock-down
+  title: Decide what may leave
+  complexity: medium
+  wave: later
+  depends_on: [ap-05-chat-engine, so-17-sides]
+  status: pending
+- id: so-20-own-model
+  title: The owner's own model
+  complexity: large
+  wave: later
+  depends_on: [so-11-personal-model-trial, so-15-switch]
+  status: pending
+- id: so-21-cardea-asks
+  title: Cardea asks Sosia
+  complexity: small
+  wave: W6
+  depends_on: [so-13-cardea-and-suada]
+  status: pending
+- id: so-22-suada-asks
+  title: Suada asks Sosia, and suggests results
+  complexity: small
+  wave: W6
+  depends_on: [so-13-cardea-and-suada]
+  status: pending

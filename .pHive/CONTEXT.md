@@ -27,6 +27,8 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Personal model** — a small model trained on the owner's words. It gives voice, never facts.
 - **The switch** — the day Sosia owns the records instead of GigRadar.
 - **The app** — the planned download: the owner's own twin with a chat and every record in view.
+- **Chat** — the owner talking to their twin through a model they chose. Kept in `chats.db`, on their computer.
+- **Choices** — what only Sosia knows about a piece: its side and, later, who may see it. Kept in `choices.db`, so an import does not wipe it.
 - **Neighbour** — a program that asks Sosia or gives to it through an adapter: GigRadar, Cardea, Suada.
 - **Panel** — fifty made-up personas that try to make the twin overclaim or leak.
 
@@ -39,7 +41,7 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - `src/recordings.ts` — turns, speakers and what is held.
 - `src/writing.ts` — the owner's writing, in its own `writing.db`.
 - `src/graph/` — the career graph, shared with GigRadar until the switch.
-- `.pHive/epics/twin-of-its-own/` — the plan.
+- `.pHive/epics/twin-of-its-own/`, `.pHive/epics/sosia-app/` — the plan.
 
 ## Conventions
 
