@@ -6,6 +6,7 @@ import { openTwin, twinHome } from "./home.ts";
 import { importGigradar } from "./import-gigradar.ts";
 import { addWriting, dropBoilerplate, KINDS, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { find, open, prove, status } from "./twin.ts";
+import { installedVersion, look, readUpdateKey, setUpdates, updatesOn } from "./app/update.ts";
 
 const USAGE = `sosia import gigradar --db <gigs.db> --owner "<name>" [--owner "<other spelling>"]
 sosia find <words> [--kind fact|evidence|recording]
@@ -15,6 +16,7 @@ sosia status
 sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
 sosia writing status
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
+sosia update [check|on|off]   looks for a new release, or turns looking on or off
 sosia mcp
 
 The twin lives in SOSIA_HOME.`;
@@ -44,12 +46,25 @@ async function writing(home: string, action: string | undefined, said: string | 
   }
 }
 
+async function update(home: string, action = "check"): Promise<unknown> {
+  if (action === "on" || action === "off") {
+    setUpdates(home, action === "on");
+    return { updates: action };
+  }
+  if (action !== "check") throw new Error(USAGE);
+  const found = await look({ installed: installedVersion(), on: updatesOn(home), key: readUpdateKey() });
+  if (!found.looked || found.upToDate) return found;
+  const { manifest: _signed, ...offer } = found.offer;
+  return { ...found, offer };
+}
+
 async function main(): Promise<unknown> {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" } } });
   const [command, ...rest] = positionals;
   const home = twinHome();
   const text = rest.join(" ");
   if (command === "mcp") return (await import("./mcp.ts")).serve(home);
+  if (command === "update") return update(home, rest[0]);
   if (command === "writing") return writing(home, rest[0], rest[1], { ...(values.kind ? { kind: values.kind } : {}), ...(values.reason ? { reason: values.reason } : {}) });
   if (command === "import" && rest[0] === "gigradar" && values.db) return importGigradar({ source: values.db, home, ownerNames: values.owner ?? [] });
   const reads: Record<string, (db: ReturnType<typeof openTwin>) => unknown> = {
