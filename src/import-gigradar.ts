@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { assertTwin, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts";
+import { holdEvidence } from "./held.ts";
 import { holdReason, isOwner, parseTranscript } from "./recordings.ts";
 
 /** Parents first, so foreign keys hold while copying. */
@@ -19,6 +20,7 @@ export interface ImportReport {
   tables: Record<string, number>;
   recordings: { searchable: number; held: Record<string, number> };
   ownPassages: number;
+  heldEvidence: number;
 }
 
 type Row = Record<string, null | number | bigint | string | Uint8Array>;
@@ -76,24 +78,62 @@ function indexRecordings(db: DatabaseSync, ownerNames: readonly string[]): Pick<
   return { recordings: { searchable, held }, ownPassages };
 }
 
+/** Current facts, and evidence that is not held and does not hang on a withdrawn fact. */
 function indexFacts(db: DatabaseSync): void {
   db.exec(`
     INSERT INTO find_index (text, link, kind)
       SELECT name || ' ' || COALESCE(summary, ''), 'sosia:fact/' || id, 'fact' FROM career_nodes WHERE invalidated_at IS NULL;
     INSERT INTO find_index (text, link, kind)
-      SELECT passage, 'sosia:evidence/' || id, 'evidence' FROM career_evidence;
+      SELECT e.passage, 'sosia:evidence/' || e.id, 'evidence' FROM career_evidence e
+      WHERE e.id NOT IN (SELECT evidence_id FROM held_evidence)
+        AND NOT EXISTS (SELECT 1 FROM career_nodes n WHERE e.target = 'node:' || n.id AND n.invalidated_at IS NOT NULL);
   `);
 }
 
-export function importGigradar(input: { source: string; home: string; ownerNames: readonly string[]; now?: string }): ImportReport {
+/** Refuses anything at `file` that is not a mirror twin. A twin from an older Sosia may be replaced. */
+function assertReplaceable(db: DatabaseSync, file: string): void {
+  assertTwin(db, file, { olderIsFine: true });
+  if (getMeta(db, "mode") !== "mirror") throw new Error("This twin owns its records now; importing would overwrite them");
+}
+
+/**
+ * Puts the new file in place of the old one. The old one is locked and its
+ * mode read again first, so a twin that came to own its records while this
+ * import ran is never replaced.
+ */
+function replace(building: string, file: string): void {
+  if (!fs.existsSync(file)) {
+    // link fails when a file appeared meanwhile, where rename would replace it.
+    fs.linkSync(building, file);
+    fs.rmSync(building);
+    return;
+  }
+  const current = new DatabaseSync(file);
+  try {
+    current.exec("BEGIN EXCLUSIVE");
+    assertReplaceable(current, file);
+    fs.renameSync(building, file);
+  } finally {
+    if (current.isTransaction) current.exec("ROLLBACK");
+    current.close();
+  }
+}
+
+export function importGigradar(input: {
+  source: string;
+  home: string;
+  ownerNames: readonly string[];
+  now?: string;
+  /** Called once the new twin is built and before it replaces the old one. For tests. */
+  beforeReplace?: () => void;
+}): ImportReport {
   if (!input.ownerNames.some((name) => name.trim())) throw new Error("Name the owner as the transcripts spell it, or nobody's words can be told apart");
   if (!fs.existsSync(input.source)) throw new Error(`${input.source} does not exist`);
   const file = twinDbPath(input.home);
   if (fs.existsSync(file)) {
     const current = new DatabaseSync(file, { readOnly: true });
     try {
-      assertTwin(current, file);
-      if (getMeta(current, "mode") !== "mirror") throw new Error("This twin owns its records now; importing would overwrite them");
+      assertReplaceable(current, file);
     } finally {
       current.close();
     }
@@ -115,15 +155,17 @@ export function importGigradar(input: { source: string; home: string; ownerNames
       twin.exec(sql);
       tables[table] = copyTable(source, twin, table);
     }
-    indexFacts(twin);
     const spoken = indexRecordings(twin, input.ownerNames);
+    const heldEvidence = holdEvidence(twin);
+    indexFacts(twin);
     setMeta(twin, "imported_at", input.now ?? new Date().toISOString());
     setMeta(twin, "owner_names", JSON.stringify(input.ownerNames));
     twin.exec("COMMIT");
     twin.close();
     twin = null;
-    fs.renameSync(building, file);
-    return { file, tables, ...spoken };
+    input.beforeReplace?.();
+    replace(building, file);
+    return { file, tables, ...spoken, heldEvidence };
   } catch (error) {
     twin?.close();
     fs.rmSync(building, { force: true });
