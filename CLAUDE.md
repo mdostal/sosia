@@ -9,3 +9,7 @@ Read `docs/ARCHITECTURE.md` before changing anything under `src/`.
 - `src/graph/` came from GigRadar's `src/lib/experience-graph`. Until the switch, fix a bug in both.
 - Before a change is done: `npm run typecheck` and `npm test`.
 - Work goes to a branch and a pull request. Mark a breaking change with `!` in the subject (`feat!: ...`); updaters hold those back.
+
+## Pantheon Ways of Working
+
+Follow `.claude/rules/pantheon-ways-of-working.md` (full Hive loop: plan → grill → execute → test → verify → ship; local tests before every PR; Pantheon gate steps as the merge gate; GitHub Actions not used; Multica + Mnemosyne + Portunus rules).
