@@ -28,6 +28,10 @@ node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open,
 
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 
+## Updates
+
+`sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again. Installing updates comes with the downloadable app. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
+
 ## What it promises
 
 - **The source is never written to.** Import opens it read-only, compares every row, and only then replaces the previous copy.
