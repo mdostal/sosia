@@ -93,9 +93,13 @@ Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3`
 
 `proven` needs proof 2 or more **and** the owner's yes. Evidence that disagrees makes the skill `disputed`, and nothing is claimed until the owner settles it. A skill marked "rusty" has no level: rusty says it faded, not how good it was.
 
+The yes covers what was there when it was given. Evidence added later, and a proposed new level, count only after their own yes; until then the answer stays what the owner said yes to. A mirror copies the yes without its date, so there only evidence with its own yes counts. A withdrawn fact backs nothing: `prove` says `withdrawn`, proof 0.
+
 ## Recordings
 
 A recording is searchable at once, without review, because a search result claims nothing. It is held back when it may be private, when no speaker carries the owner's name, or when there is no transcript. Saying something *about* the owner still needs the owner's yes, once per claim.
+
+A held recording opens to its link, date and reason, and nothing else. Evidence from a held recording, evidence that quotes one word for word, and evidence whose recording cannot be found are held too, out of `find`, `prove` and `open`, until the owner lets the recording in. Every piece of evidence says where it came from, or that this cannot be told. Fact summaries are not checked for quotes yet.
 
 The private check is a short word list. It errs toward holding. It is a first net, not a guarantee, which is why everything Sosia returns is marked private.
 
@@ -103,7 +107,7 @@ The private check is a short word list. It errs toward holding. It is a first ne
 
 `twin.db` carries its own SQLite application id. A file without it is refused before any table is created, so a twin can never grow inside another program's database. The folder and file are readable by the owner only.
 
-A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (import refuses).
+A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (import refuses). Import checks again right before it replaces the file, holding a write lock on it, so a twin that took ownership during an import is never overwritten. A twin written by an older Sosia is refused until it is imported again.
 
 ## Moving out of GigRadar
 
