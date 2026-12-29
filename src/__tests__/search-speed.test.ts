@@ -1,4 +1,4 @@
-// A made-up twin with 100,000 spoken passages answers a search within 200 ms (ap-06).
+// A made-up twin with 100,000 spoken passages answers a search within 200 ms of CPU, through its index (ap-06).
 // Every word here is made up; nothing comes from anybody's twin.
 import fs from "node:fs";
 import os from "node:os";
@@ -59,22 +59,31 @@ describe("search on a big twin", () => {
       // A busy host stretches the clock on the wall (on a shared runner a query took 296 ms with load 40 to 65),
       // so the main thread's CPU time is what counts: a search by words runs there, synchronously, and that is
       // the time a quiet machine would take. The best of five tries counts, so one unlucky moment on a shared
-      // core does not fail it. A search that scans every passage costs that time on every try.
-      for (const query of ["jig weld", "brass flux torch", "nothing-like-this-on-file", "spoke"]) {
-        let best = Infinity;
-        let wall = Infinity;
-        let answer!: Awaited<ReturnType<typeof search>>;
+      // core does not fail it. Without a meaning instance search() never waits on anything, so nothing else runs
+      // on the thread while it is timed.
+      const cpuMs = async <T>(run: () => T | Promise<T>): Promise<{ ms: number; wallMs: number; value: T }> => {
+        let best = { ms: Infinity, wallMs: Infinity, value: undefined as T };
         for (let attempt = 0; attempt < 5; attempt += 1) {
           const [cpu, started] = [process.threadCpuUsage(), performance.now()];
-          answer = await search(db, query, { limit: 50 });
+          const value = await run();
           const used = process.threadCpuUsage(cpu);
-          wall = Math.min(wall, performance.now() - started);
-          best = Math.min(best, (used.user + used.system) / 1000);
+          const ms = (used.user + used.system) / 1000;
+          if (ms < best.ms) best = { ms, wallMs: performance.now() - started, value };
         }
-        expect(best, `${query} took ${best.toFixed(1)} ms of CPU (${wall.toFixed(1)} ms on the wall)`).toBeLessThan(200);
-        if (query.startsWith("nothing")) expect(answer.hits).toEqual([]);
-        else expect(answer.hits.length).toBeGreaterThan(0);
+        return best;
+      };
+      for (const query of ["jig weld", "brass flux torch", "nothing-like-this-on-file", "spoke"]) {
+        const took = await cpuMs(() => search(db, query, { limit: 50 }));
+        expect(took.ms, `${query} took ${took.ms.toFixed(1)} ms of CPU (${took.wallMs.toFixed(1)} ms on the wall)`).toBeLessThan(200);
+        if (query.startsWith("nothing")) expect(took.value.hits).toEqual([]);
+        else expect(took.value.hits.length).toBeGreaterThan(0);
       }
+      // A fast machine reads all 100,000 passages in well under 200 ms, so the limit alone lets a scan through.
+      // A word on no passage tells them apart: the index answers it at once, a scan reads every passage first.
+      // One plain pass over the passages, timed the same way on the same twin, is the yardstick.
+      const scan = await cpuMs(() => db.prepare("SELECT count(*) AS n FROM passages WHERE text LIKE ?").get("%nothing-like-this-on-file%"));
+      const miss = await cpuMs(() => search(db, "nothing-like-this-on-file", { limit: 50 }));
+      expect(miss.ms, `a miss took ${miss.ms.toFixed(2)} ms of CPU, one pass over the passages ${scan.ms.toFixed(2)} ms`).toBeLessThan(scan.ms / 10);
       // Past the ranking bound the fact is still found, with or without a kind.
       expect((await search(db, "spoke", { kind: "fact" })).hits.map((hit) => hit.title)).toEqual(["skill: Spoke lacing"]);
       expect((await search(db, "spoke lacing")).hits.map((hit) => hit.kind)).toContain("fact");
