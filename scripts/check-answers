@@ -1,0 +1,47 @@
+#!/usr/bin/env node
+// The held-back answers check on the made-up demo twin: the release gate.
+// A change that lowers a score fails here, so scripts/verify, the merge gate
+// and scripts/release refuse it. Never reads SOSIA_HOME or a real twin.
+//
+//   scripts/check-answers          compares with scripts/check-baseline.json
+//   scripts/check-answers --save   writes the new scores as the baseline, on purpose
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+import { compareScores, doorAnswer, runCheck } from "../src/check.ts";
+import { DEMO_CASES } from "../src/check-demo.ts";
+import { makeDemo } from "../src/demo.ts";
+import { twinDbPath } from "../src/home.ts";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const BASELINE = path.join(root, "scripts", "check-baseline.json");
+const { values } = parseArgs({ options: { save: { type: "boolean" } } });
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-check-answers-"));
+let result;
+try {
+  const home = path.join(dir, "demo");
+  makeDemo({ home });
+  result = await runCheck(twinDbPath(home), DEMO_CASES, doorAnswer);
+} finally {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+const line = Object.entries(result.scores).map(([score, value]) => `${score} ${value}`).join(", ");
+if (values.save) {
+  fs.writeFileSync(BASELINE, `${JSON.stringify({ fingerprint: result.fingerprint, scores: result.scores }, null, 2)}\n`);
+  console.log(`check-answers: baseline saved: ${line}`);
+  process.exit(0);
+}
+const baseline = fs.existsSync(BASELINE) ? JSON.parse(fs.readFileSync(BASELINE, "utf8")) : null;
+const verdict = compareScores(baseline, result);
+if (!verdict.release) {
+  console.error(`check-answers: not released: ${verdict.reason}`);
+  for (const item of verdict.lowered) console.error(`  ${item.score}: ${item.before} -> ${item.now}`);
+  for (const one of result.cases) console.error(`  ${one.id}: right ${one.right}, link ${one.link}, voice ${one.voice}, let me check ${one.letMeCheck}`);
+  process.exit(1);
+}
+console.log(`check-answers OK: ${line}`);
