@@ -1,0 +1,93 @@
+// The public copy (story ap-30), in the window. Every piece and person is made up.
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { readRoute } from "../route.ts";
+import { Public } from "../screens/Public.tsx";
+import { fakeServer, type Reply } from "./fake-server.ts";
+
+beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
+afterEach(() => vi.unstubAllGlobals());
+
+const body = (init: RequestInit) => JSON.parse(String(init.body ?? "null")) as Record<string, unknown>;
+
+const PRINT = "a".repeat(64);
+const PLAN = {
+  print: PRINT,
+  about: { name: "Made-up Maker", offers: "", reach: "" },
+  skills: [{ name: "Lug brazing", link: "sosia:fact/1", kind: "skill", answer: "proven", level: "advanced", proof: "documented", proofMeans: "shown in public pieces", confirmed: true, pieces: ["sosia:evidence/2"] }],
+  pieces: [
+    { link: "sosia:evidence/2", kind: "evidence", title: "Made-up frame notes", words: "Brazed a frame with Zara Quill.", date: null, from: "In the owner's words", where: null, skills: ["Lug brazing"], people: ["Zara Quill"] },
+  ],
+  out: { private: 3, described: 1, unmarked: 4, changed: 0, held: 2, unnamedClient: 1 },
+  changes: null,
+  copies: [],
+};
+
+describe("the public copy", () => {
+  it("lives at #/public", () => {
+    expect(readRoute("#/public")).toEqual({ screen: "public" });
+  });
+
+  it("shows what would go, points out other people's names, and writes only on yes to that print", async () => {
+    const written = { ...PLAN, changes: { added: [], removed: [], changed: [], skillsAdded: [], skillsRemoved: [], about: false }, copies: [{ file: "/made-up/public.db", madeAt: "2026-12-01T10:00:00Z", state: "current", goes: 0, new: 0, missing: false }] };
+    const { calls } = fakeServer({
+      "/api/public": (_url, init): Reply => ({ body: init.method === "POST" ? { written: true, plan: written } : PLAN }),
+    });
+    render(<Public onSessionEnded={() => {}} />);
+    const pieces = await screen.findByRole("region", { name: /Pieces that would go/ });
+    expect(within(pieces).getByText("Brazed a frame with Zara Quill.")).toBeTruthy();
+    expect(within(pieces).getByText("Names somebody else: Zara Quill")).toBeTruthy();
+    expect(screen.getByText("4 pieces you have not marked public")).toBeTruthy();
+    expect(calls.some((c) => c.init.method === "POST")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Yes, write the copy" }));
+    expect(body(calls.find((c) => c.init.method === "POST")!.init)).toEqual({ print: PRINT });
+    expect(await screen.findByText("Up to date")).toBeTruthy();
+  });
+
+  it("shows the difference from the last copy and which copies must be replaced", async () => {
+    fakeServer({
+      "/api/public": {
+        body: {
+          ...PLAN,
+          changes: { added: [], removed: [{ link: "sosia:evidence/7", title: "Made-up kiln notes" }], changed: [], skillsAdded: [], skillsRemoved: ["Kiln firing"], about: false },
+          copies: [{ file: "/made-up/site/public.db", madeAt: "2026-12-01T10:00:00Z", state: "replace", goes: 2, new: 0, missing: false }],
+        },
+      },
+    });
+    render(<Public onSessionEnded={() => {}} />);
+    const changes = await screen.findByRole("region", { name: "What changed since your last copy" });
+    expect(within(changes).getByText("Made-up kiln notes")).toBeTruthy();
+    expect(within(changes).getByText("Kiln firing")).toBeTruthy();
+    expect(screen.getByText("Must be replaced")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/1 copy holds what may no longer go/);
+    expect(screen.getByRole("button", { name: "Yes, write a new copy" })).toBeTruthy();
+  });
+
+  it("shows the plan again when it changed under the owner, and writes nothing", async () => {
+    let gets = 0;
+    fakeServer({
+      "/api/public": (_url, init): Reply => {
+        if (init.method === "POST") return { status: 409, body: { error: { code: "not_seen", message: "Look again." } } };
+        gets++;
+        return { body: gets === 1 ? PLAN : { ...PLAN, print: "b".repeat(64), pieces: [] } };
+      },
+    });
+    render(<Public onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, write the copy" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/nothing was written/);
+    expect(await screen.findByText("No piece would go.")).toBeTruthy();
+  });
+
+  it("saves what the owner offers and how to reach them", async () => {
+    const { calls } = fakeServer({
+      "/api/public": { body: PLAN },
+      "/api/public/about": (_url, init): Reply => ({ body: { ...PLAN, print: "c".repeat(64), about: body(init) } }),
+    });
+    render(<Public onSessionEnded={() => {}} />);
+    await userEvent.type(await screen.findByLabelText("How to reach you"), "maker@example.test");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(body(calls.find((c) => c.init.method === "PUT")!.init)).toEqual({ name: "Made-up Maker", offers: "", reach: "maker@example.test" });
+  });
+});

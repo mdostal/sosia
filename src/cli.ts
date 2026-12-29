@@ -14,6 +14,7 @@ import { addFolder, allowFolder, FOLDER_KINDS, type FolderKind, readIntake, refu
 import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
 import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
+import { makeCopy, planCopy, setAbout } from "./public-copy.ts";
 import { switchBack, switchCheck, switchOver, switchState } from "./switch.ts";
 import { named, open, prove, status } from "./twin.ts";
 import { twinFormat, upgradeTwin } from "./upgrade.ts";
@@ -34,6 +35,10 @@ sosia writing status
 sosia writing list       every piece, with its link (sosia:writing/<n>), not its words
 sosia forget <link> [--yes]   says what goes with a document, recording or piece of writing; --yes removes it from
                          the record, the index, the files, the chats, the training set and this folder's backups, and keeps it out
+sosia public             what a public copy would hold, what stays out, the other people it names, and how each copy made stands
+sosia public write <print> [--to <file>]   writes the copy you said yes to, its print from "sosia public"; <home>/public.db by default.
+                         It is only written: Sosia sends it nowhere. A website reads it; the twin stays on this computer
+sosia public name | offers | reach <words>   what the copy says about you: your name, what you offer, how to reach you
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
 sosia intake list | sync   the folders new material is read from, and the ones never read; sync takes what is new in them
 sosia intake add <folder> [--kind any|recordings|documents|mail] | remove <folder>   names a folder to read, or stops reading it
@@ -157,6 +162,17 @@ function repo(home: string, action: string | undefined, arg: string | undefined,
   throw new Error(USAGE);
 }
 
+function publicCopy(home: string, rest: string[], to: string | undefined): unknown {
+  const [action, ...words] = rest;
+  if (action === undefined) {
+    const plan = planCopy(home);
+    return { ...plan, toWrite: `sosia public write ${plan.print}` };
+  }
+  if (action === "write" && words[0]) return makeCopy(home, { yes: words[0], ...(to ? { to: path.resolve(to) } : {}) });
+  if ((action === "name" || action === "offers" || action === "reach") && words.length) return setAbout(home, { [action]: words.join(" ") });
+  throw new Error(USAGE);
+}
+
 function switchCommand(home: string, action = "state", db: string | undefined, solid: boolean, yes: boolean): unknown {
   if (action === "state") return switchState(home);
   if (action === "back") return switchBack({ home, yes });
@@ -213,6 +229,7 @@ async function main(): Promise<unknown> {
     if (!values.yes) return { goes: whatGoes(home, rest[0]), forgotten: false, toForget: `sosia forget ${rest[0]} --yes` };
     return { goes: forget(home, rest[0]), forgotten: true };
   }
+  if (command === "public") return publicCopy(home, rest, values.to);
   if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false);
   if (command === "upgrade") {
     const done = upgradeTwin(home);

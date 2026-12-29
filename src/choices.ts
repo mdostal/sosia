@@ -8,7 +8,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export const CHOICES_APPLICATION_ID = 0x534f5343; // "SOSC"
-export const CHOICES_FORMAT = 3;
+export const CHOICES_FORMAT = 4;
 
 /** A choice the owner cannot make as asked: a name taken, a side that is not there. Its message is for the owner. */
 export class ChoiceError extends Error {}
@@ -50,6 +50,21 @@ const FORGOTTEN_SCHEMA = `
   );
 `;
 
+/**
+ * Added in format 4 (ap-30). What the public copy says about the owner, as the
+ * owner wrote it, and each copy made: where it went, when, and by link with a
+ * print of each piece and skill it holds. Never a word of them, so a forgotten
+ * piece leaves only a link and a hash here.
+ */
+const PUBLIC_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS public_about (
+    id INTEGER PRIMARY KEY CHECK (id = 1), name TEXT NOT NULL DEFAULT '', offers TEXT NOT NULL DEFAULT '', reach TEXT NOT NULL DEFAULT '', set_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS public_copies (
+    file TEXT PRIMARY KEY, made_at TEXT NOT NULL, print TEXT NOT NULL, pieces TEXT NOT NULL, skills TEXT NOT NULL, about TEXT NOT NULL
+  );
+`;
+
 const SCHEMA = `
   PRAGMA application_id = ${CHOICES_APPLICATION_ID}; PRAGMA user_version = ${CHOICES_FORMAT};
   CREATE TABLE sides (
@@ -70,6 +85,7 @@ const SCHEMA = `
   );
   ${SEEN_SCHEMA}
   ${FORGOTTEN_SCHEMA}
+  ${PUBLIC_SCHEMA}
 `;
 
 /** Opens choices.db in the twin's folder, making it the first time. A newer or a foreign file is refused and left as it is. */
@@ -92,7 +108,7 @@ export function openChoices(home: string, opts: { readOnly?: boolean } = {}): Da
   if (version > CHOICES_FORMAT) throw new ChoiceError(`${file} was written by a newer Sosia; update Sosia to use it. Nothing was changed`);
   const open = new DatabaseSync(file);
   // An older file only gains empty tables, so even a reader may bring it forward: every choice in it stays.
-  if (version < CHOICES_FORMAT) open.exec(`BEGIN; ${SEEN_SCHEMA} ${FORGOTTEN_SCHEMA} PRAGMA user_version = ${CHOICES_FORMAT}; COMMIT;`);
+  if (version < CHOICES_FORMAT) open.exec(`BEGIN; ${SEEN_SCHEMA} ${FORGOTTEN_SCHEMA} ${PUBLIC_SCHEMA} PRAGMA user_version = ${CHOICES_FORMAT}; COMMIT;`);
   if (opts.readOnly) {
     open.close();
     return new DatabaseSync(file, { readOnly: true });
@@ -292,4 +308,64 @@ export function forgottenIn(home: string): Set<string> {
   } finally {
     db.close();
   }
+}
+
+/** What the public copy says about the owner (ap-30). Empty until the owner writes it. */
+export interface PublicAbout {
+  name: string;
+  offers: string;
+  reach: string;
+}
+
+export function publicAbout(db: DatabaseSync): PublicAbout {
+  const row = db.prepare("SELECT name, offers, reach FROM public_about WHERE id = 1").get() as PublicAbout | undefined;
+  return row ? { name: row.name, offers: row.offers, reach: row.reach } : { name: "", offers: "", reach: "" };
+}
+
+const ABOUT_MAX = { name: 120, offers: 2000, reach: 500 } as const;
+
+/** Writes what the copy says about the owner. Fields left out stay as they are. */
+export function setPublicAbout(db: DatabaseSync, input: Partial<PublicAbout>, at = now()): PublicAbout {
+  const about = { ...publicAbout(db) };
+  for (const key of ["name", "offers", "reach"] as const) {
+    const value = input[key];
+    if (value === undefined) continue;
+    const clean = value.trim();
+    if (clean.length > ABOUT_MAX[key]) throw new ChoiceError(`Keep it to ${ABOUT_MAX[key]} characters.`);
+    about[key] = clean;
+  }
+  db.prepare(
+    "INSERT INTO public_about (id, name, offers, reach, set_at) VALUES (1, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, offers = excluded.offers, reach = excluded.reach, set_at = excluded.set_at",
+  ).run(about.name, about.offers, about.reach, at);
+  return about;
+}
+
+/** One public copy that was made: what it holds, by link and print only. */
+export interface PublicCopyRecord {
+  file: string;
+  madeAt: string;
+  print: string;
+  /** [link, print] of each piece. */
+  pieces: Array<[string, string]>;
+  /** [link, print] of each skill. */
+  skills: Array<[string, string]>;
+  /** A print of what it says about the owner. */
+  about: string;
+}
+
+export function publicCopies(db: DatabaseSync): PublicCopyRecord[] {
+  return (db.prepare("SELECT file, made_at, print, pieces, skills, about FROM public_copies ORDER BY made_at DESC, file").all() as Array<{ file: string; made_at: string; print: string; pieces: string; skills: string; about: string }>).map(
+    (row) => ({ file: row.file, madeAt: row.made_at, print: row.print, pieces: JSON.parse(row.pieces) as Array<[string, string]>, skills: JSON.parse(row.skills) as Array<[string, string]>, about: row.about }),
+  );
+}
+
+export function recordPublicCopy(db: DatabaseSync, copy: PublicCopyRecord): void {
+  db.prepare(
+    "INSERT INTO public_copies (file, made_at, print, pieces, skills, about) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (file) DO UPDATE SET made_at = excluded.made_at, print = excluded.print, pieces = excluded.pieces, skills = excluded.skills, about = excluded.about",
+  ).run(copy.file, copy.madeAt, copy.print, JSON.stringify(copy.pieces), JSON.stringify(copy.skills), copy.about);
+}
+
+/** Forgets that a copy was made, for one the owner removed. */
+export function dropPublicCopy(db: DatabaseSync, file: string): boolean {
+  return Number(db.prepare("DELETE FROM public_copies WHERE file = ?").run(file).changes) > 0;
 }
