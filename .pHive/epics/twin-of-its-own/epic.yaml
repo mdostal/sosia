@@ -97,7 +97,7 @@ stories:
   complexity: medium
   wave: beside
   depends_on: [so-07-gigradar-asks, so-09-intake, so-06-suggest, ap-10-backup-and-upgrade]
-  status: pending
+  status: done
 - id: so-16-forget
   title: Forget by link
   complexity: medium

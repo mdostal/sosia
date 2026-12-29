@@ -1,7 +1,7 @@
 id: so-15-switch
 epic: twin-of-its-own
 title: Sosia owns the records
-status: in_review
+status: done
 complexity: medium
 methodology: tdd
 wave: beside
