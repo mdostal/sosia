@@ -2,7 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { openWindow, test } from "./fixture.ts";
+import { openWindow, still, test } from "./fixture.ts";
 
 /** What a link must make the panel show. */
 type Sign = { link: string; kind: "fact" | "evidence" | "recording" | "turn"; text: string; held: string | null };
@@ -10,18 +10,6 @@ type Sign = { link: string; kind: "fact" | "evidence" | "recording" | "turn"; te
 async function ready(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await page.waitForFunction(() => sessionStorage.getItem("sosia-key") !== null);
-}
-
-/** Wait until nothing is still fading or sliding in, so axe measures the colours as they end up. */
-async function still(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
-        .map((a) => a.finished.catch(() => undefined)),
-    ),
-  );
 }
 
 /** Every link in the twin, read through the window's own API with the session key. */
