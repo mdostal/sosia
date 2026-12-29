@@ -2,19 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
-import { openWindow, test } from "./fixture.ts";
-
-/** Wait until nothing is still fading or sliding in, so axe measures the colours as they end up. */
-async function still(page: Page): Promise<void> {
-  await page.evaluate(() =>
-    Promise.all(
-      document
-        .getAnimations()
-        .filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
-        .map((a) => a.finished.catch(() => undefined)),
-    ),
-  );
-}
+import { openWindow, still, test } from "./fixture.ts";
 
 async function counts(page: Page) {
   const list = page.getByRole("list", { name: "In your twin" });
