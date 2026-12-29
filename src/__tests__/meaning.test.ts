@@ -256,7 +256,7 @@ describe("what is sent", () => {
 describe("on this computer only", () => {
   it("accepts a loopback address and refuses any other", () => {
     for (const ok of ["http://127.0.0.1:8090", "http://localhost:8090", "http://[::1]:8090"]) expect(checkAddress(ok), ok).toBeNull();
-    for (const bad of ["http://10.0.0.5:8090", "https://memory.example", "http://127.0.0.1.example:80", "ftp://127.0.0.1", "nonsense", "http://user@192.168.1.2"]) expect(checkAddress(bad), bad).toMatch(/this computer|address/);
+    for (const bad of ["http://198.51.100.5:8090", "https://memory.example", "http://127.0.0.1.example:80", "ftp://127.0.0.1", "nonsense", "http://user@203.0.113.2"]) expect(checkAddress(bad), bad).toMatch(/this computer|address/);
   });
 
   it("refuses to keep an address that is not on this computer", () => {
