@@ -1015,6 +1015,8 @@ async function hardlyShownRoute(req: IncomingMessage, res: ServerResponse, opts:
     const input = schema.safeParse(await readJson(req, 4096, what));
     if (!input.success) return fail(res, 400, "bad_request", `That is not ${what}.`);
     try {
+      // A mirror is never changed here, its choices included: GigRadar owns it.
+      if (withTwin(opts.home, (db) => getMeta(db, "mode")).value !== "own") throw new MirrorError();
       const said = change(input.data);
       return json(res, 200, { ...(typeof said === "string" && { suggestion: said }), ...list().value });
     } catch (error) {

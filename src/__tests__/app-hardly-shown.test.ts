@@ -83,6 +83,15 @@ describe("/api/hardly-shown", () => {
     expect((await send(port, key, "DELETE", "/api/hardly-shown")).status).toBe(404);
   });
 
+  it("reads a mirror and changes nothing in it, its choices included", async () => {
+    const { port, key, home } = await start("mirror");
+    expect((await send(port, key, "GET", "/api/hardly-shown")).status).toBe(200);
+    const refused = await send(port, key, "POST", "/api/hardly-shown/refuse", { word: "Lighthouse" });
+    expect(refused.status).toBe(409);
+    expect(refused.json().error.code).toBe("mirror");
+    expect(fs.existsSync(path.join(home, "hardly-shown.json"))).toBe(false);
+  });
+
   it("asks for the key like every other route", async () => {
     const { port } = await start();
     expect((await call(port, { path: "/api/hardly-shown", headers: { origin: `http://127.0.0.1:${port}` } })).status).toBe(401);
