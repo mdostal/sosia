@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -12,7 +12,7 @@ import { addSide, openChoices } from "../../choices.ts";
 import { makeDemo } from "../../demo.ts";
 import { checkDraftClaims, lookInTwin, needsLink, type LinkLook } from "../../draft/claims.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../graph/index.ts";
-import { openTwin } from "../../home.ts";
+import { twinDbPath } from "../../home.ts";
 import { chooseSide, sideLimit } from "../../sides.ts";
 
 describe("what needs a link", () => {
@@ -62,7 +62,7 @@ describe("in a made-up twin", () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-claims-"));
     const home = path.join(dir, "demo");
     makeDemo({ home, mode: "own" });
-    db = openTwin(home);
+    db = new DatabaseSync(twinDbPath(home));
     const at = { db, now: "2026-12-01T00:00:00.000Z" };
     const node = upsertCareerNode({ kind: "project", name: "Queue rewrite" }, at);
     held = `sosia:evidence/${addCareerEvidence({ nodeId: node.id }, { sourceKind: "owner", source: "owner:queue", passage: "The rewrite cut queue time by 35 percent in the first month." }, at).id}`;
