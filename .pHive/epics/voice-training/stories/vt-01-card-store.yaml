@@ -1,0 +1,93 @@
+id: vt-01-card-store
+epic: voice-training
+title: The card store, the deck command and its routes
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+description: |-
+  The owner's answers must never be lost again: the first test page lost them on every reopen.
+
+  A new store `voice.db` beside the twin (mode 0600, application id SOSV, a format number, an upgrade path, secure_delete), made on first use. It holds decks, cards, answers, fixes, the place in the deck and words being typed. An answer is a new row, never an overwrite: undo and change add rows too, so history stays.
+
+  `sosia voice cards add <file>` reads a deck once, prints counts only, and deletes the file when the store has it. Deck file, as `training/voice.py cards` writes it: a list of `{id, to, about, plain, versions: [{voice, text}, {voice, text}], teaches: true}`.
+
+  Routes for the window: the round (five cards, at the place it was left), answer (first, second, neither, later), fix, undo, change an earlier answer, the list of earlier answers. Which voice wrote which version stays on the server until the round has ended; the order of the two versions is random per card and kept.
+
+  Put the words of the design discussion ("Words") into .pHive/CONTEXT.md, and `voice.db` into docs/ARCHITECTURE.md, the backup and its restore check.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME; tests make their own. No agent runs the trainer on real writing.
+acceptance_criteria:
+- Given an answer, when the server is killed right after its reply, then the answer is there after a restart and the round opens at the next card.
+- Given an undo or a change, when stored, then the earlier rows are still there and the latest one counts.
+- Given Later, when the round goes on, then the card comes back later and counts for nobody.
+- Given a deck file, when added twice, then its cards are in the store once and the file is gone.
+- Given any reply before the round ends, when read, then it names no voice.
+- Given a half-typed fix, when the window closes, then the words are there on return.
+- Given a backup and a restore, when done, then the answers are back.
+- Given a mirror twin, when cards are answered, then twin.db is not touched.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion, the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/writing.ts
+    purpose: A second store beside the twin; follow its open and permission pattern, but give this one an upgrade path.
+  - path: src/app/server.ts
+    purpose: Routes, the token and the owner check.
+  - path: src/backup.ts
+    purpose: What a backup holds.
+  - path: .pHive/design/voice-cards/brief.md
+    purpose: The saved record and the interactions.
+files_to_modify:
+- file: src/voice/store.ts
+  change: new
+- file: src/voice/cards.ts
+  change: new
+- file: src/cli.ts
+  change: sosia voice cards add
+- file: src/app/server.ts
+  change: the routes
+- file: src/backup.ts
+  change: voice.db
+- file: .pHive/CONTEXT.md
+  change: the words
+- file: docs/ARCHITECTURE.md
+  change: voice.db and the personal model
+cross_cutting:
+- concern: documentation
+  action: README.md and docs/ARCHITECTURE.md where behaviour changes.
+- concern: open-source
+  action: Nothing that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by browser and restart tests; whether owners use the cards is measured only on their own machine.
+references:
+- path: .pHive/epics/voice-training/docs/design-discussion.md
+  relevant_excerpt: Slices 1a and 1b, and the words.
+- path: .pHive/epics/voice-training/docs/requirement.md
+  relevant_excerpt: What the owner decided. Closed.
