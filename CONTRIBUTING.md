@@ -30,7 +30,7 @@ A story is built test first: tests from its criteria that fail, then the code th
 
 1. Branch from `dev`. `main` takes releases only.
 2. Keep your branch up to date with `git merge origin/dev`. Do not rebase a branch others have seen.
-3. Run `scripts/verify`. It runs `scripts/check-public --history`, which fails on anything that must not be public (home folders, private network names, keys, real email addresses), `scripts/check-licences`, the type check and the tests. [docs/going-public.md](docs/going-public.md) says what each rule finds.
+3. Run `scripts/verify`. It runs `scripts/check-public --history`, which fails on anything that must not be public (home folders, private network names, keys, real email addresses), `scripts/check-licences`, the type check, the tests and `scripts/check-answers`, the held-back answers check on the demo twin: a change that lowers one of its scores fails. If the change is meant to move the scores, or changes the demo's held-back set, run `scripts/check-answers --save` and commit `scripts/check-baseline.json`, so the new baseline shows in the pull request. [docs/going-public.md](docs/going-public.md) says what each rule finds.
 4. Open a pull request to `dev`, with the output of `scripts/gate-summary` in its description.
 
 Mark a breaking change with `!` in the commit subject (`feat!: ...`). Releases read it, and updaters hold those back.

@@ -8,4 +8,5 @@ scripts/check-licences
 scripts/check-tokens
 npm run typecheck
 npm test
+scripts/check-answers
 echo "VERIFY OK $(git rev-parse HEAD)"

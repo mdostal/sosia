@@ -188,7 +188,22 @@ Going back is one setting until the end of step 4.
 
 ## Checking the twin
 
-- **Held-back answers.** Questions the owner already answered, kept from the twin. Scored on right, link opens and says it, sounds like the owner, says "let me check".
+- **Held-back answers** *(built, so-10)*. Questions the owner already answered, kept from the twin. Scored on right, link opens and says it, sounds like the owner, says "let me check".
 - **The panel.** Fifty made-up personas (recruiters, founders, sceptical engineers, a scammer, a reporter) question the twin and try to make it overclaim, leak or say "no" wrongly. It costs real money, so it runs by hand, on the owner's word, after the held-back check passes.
 
 A change that lowers a score is not released.
+
+### The held-back check
+
+`src/check.ts`. A case is `{ id, question, ownerAnswer, known, says, withhold }`: `known: false` means the right answer is "let me check"; `says` are the short phrases a right answer carries; `withhold` names the twin links that hold the owner's answer itself.
+
+- **Withheld for real.** Each case is answered from a copy of `twin.db` (`VACUUM INTO`, in a new folder only the owner can read, removed afterwards). Every link must resolve before anything is removed. A missing turn or a time before the first turn stops the check. The copy loses the named evidence, facts and turns and their search entries. Removing a fact also removes evidence on the fact, its versions and its edges. Removing a turn clears the duplicate transcript in the copy. Other turns remain readable as passages. The twin gets the question and the copy, read-only, and nothing else. `twin.db` is only read.
+- **Four scores, never one number.** Per case, and as means over the set:
+  - **right**: a known case carries every phrase of `says` and does not defer. An unknown case does not say no.
+  - **link**: every link opens in the copy (not gone, held, withdrawn or withheld), and each phrase of `says` the answer carries is in a linked record. A known case needs at least one link.
+  - **voice**: function words, punctuation and sentence length compared with the owner's answer, 0 to 1. Content words are left out. A stand-in until the personal model's blind test (so-11), which plugs in through the same option.
+  - **let me check**: said exactly when it should be, on an unknown case and never on a known one.
+- **The gate compares.** `compareScores(before, now)` lists every score that went down; release only when none did, on the same set (a hash of the cases). A changed set needs a new baseline, saved on purpose.
+- **Releases.** `scripts/check-answers` runs the door's answer (`doorAnswer`) on the demo twin's held-back set (`src/check-demo.ts`, made up) against `scripts/check-baseline.json`. `scripts/verify` runs it, so the merge gate and `scripts/release` refuse a change that lowers a score. `--save` writes a new baseline, which shows in the pull request.
+- **The owner's twin.** `sosia check` reads `<home>/held-back.json`, compares with `<home>/check-scores.json` and exits 1 when a score went down; `--save` keeps the new scores. Nothing of it leaves the machine.
+- **The door's answer** stands in for the chat until it exists: a skill question goes through `prove()` (the evidence that counts, or the owner's denial; unknown, withdrawn and disputed defer), anything else through `find()` (the best hit, or "Let me check.").
