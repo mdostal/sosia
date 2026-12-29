@@ -277,7 +277,8 @@ describe("the model routes", () => {
 
   async function start(opts: { ollamaAddress?: string; fetch?: typeof globalThis.fetch } = {}) {
     const session = new Session();
-    server = await startServer({ home, session, ollamaAddress: opts.ollamaAddress ?? `http://127.0.0.1:${await closedPort()}`, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+    // No claude command here (ap-24 tests it with a stand-in), so the real one is never asked.
+    server = await startServer({ home, session, ollamaAddress: opts.ollamaAddress ?? `http://127.0.0.1:${await closedPort()}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
     const origin = `http://127.0.0.1:${server.port}`;
     const traded = await fetch(`${origin}/api/start`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ code: session.pageCode }) });
     const { key } = (await traded.json()) as { key: string };

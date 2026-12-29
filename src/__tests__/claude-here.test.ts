@@ -9,6 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { Session } from "../app/launch.ts";
+import { startServer, type AppServer } from "../app/server.ts";
 import { makeDemo } from "../demo.ts";
 import { ask, type ChatEvent, type Conversation } from "../model/chat.ts";
 import { CLAUDE_TOOLS, claudeArgs, claudeEngine, claudeError, promptOf, smallEnv, type ClaudeCommand } from "../model/claude-here.ts";
@@ -366,4 +368,63 @@ describe("whose question it is", () => {
   it("still lets a neighbour or caller use a model with a key", () => {
     expect(engineFor({ provider: "anthropic", model: "made-up", key: "made-up-key" }, { home, asker: "caller" })).toBeDefined();
   });
+});
+
+describe("in the window", () => {
+  let server: AppServer | null = null;
+  afterEach(async () => {
+    await server?.close();
+    server = null;
+  });
+
+  async function start(command: ClaudeCommand, twin = home) {
+    const session = new Session();
+    server = await startServer({ home: twin, session, ollamaAddress: "http://127.0.0.1:9", claude: command });
+    const origin = `http://127.0.0.1:${server.port}`;
+    const traded = await fetch(`${origin}/api/start`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ code: session.pageCode }) });
+    const { key } = (await traded.json()) as { key: string };
+    return async (method: string, route: string, body?: unknown) => {
+      const res = await fetch(`${origin}${route}`, {
+        method,
+        headers: { authorization: `Bearer ${key}`, ...(method === "GET" ? {} : { origin, "content-type": "application/json" }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      return { status: res.status, text: await res.text() };
+    };
+  }
+
+  it("settings offer the signed-in command, save it, and try it with no tools at all", async () => {
+    const { command } = standIn({ auth: { loggedIn: true }, authExit: 0 });
+    const call = await start(command);
+    expect(JSON.parse((await call("GET", "/api/model")).text).here.claude).toEqual({ installed: true, signedIn: true });
+    const saved = await call("PUT", "/api/model", { provider: "claude", model: "default" });
+    expect(JSON.parse(saved.text).model).toMatchObject({ provider: "claude", to: "Anthropic", hasKey: false });
+
+    const trial = standIn({ lines: [{ type: "system", subtype: "init", tools: [], mcp_servers: [] }, delta("OK"), success("OK")] });
+    await server!.close();
+    const again = await start(trial.command);
+    expect(JSON.parse((await again("POST", "/api/model/try")).text)).toMatchObject({ ok: true });
+    const config = JSON.parse(trial.read().config!) as { mcpServers: object };
+    expect(config.mcpServers).toEqual({});
+    expect(trial.read().argv).not.toContain("--allowedTools");
+  });
+
+  it("a test call stops the command when it comes with a tool", async () => {
+    const { command } = standIn({ lines: [{ type: "system", subtype: "init", tools: ["Bash"], mcp_servers: [] }, success("OK")] });
+    saveModel(home, CLAUDE);
+    const call = await start(command);
+    expect(JSON.parse((await call("POST", "/api/model/try")).text)).toMatchObject({ ok: false, error: { code: "unsafe_tools" } });
+  });
+
+  it("the owner's chat is answered by the command, with the link check on what came back", async () => {
+    const demo = path.join(dir, "demo");
+    makeDemo({ home: demo });
+    saveModel(demo, CLAUDE);
+    const { command } = standIn({ live: { query: "brazing", extraLink: "sosia:fact/999999" } });
+    const call = await start(command, demo);
+    const answer = await call("POST", "/api/chat", { text: "What about brazing?" });
+    const events = answer.text.trim().split("\n").map((line) => JSON.parse(line) as ChatEvent);
+    expect(claimsOf(events).map((claim) => claim.good)).toEqual([true, false]);
+    expect(events.at(-1)).toEqual({ kind: "done" });
+  }, 30_000);
 });
