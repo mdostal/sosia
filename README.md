@@ -136,6 +136,18 @@ A twin written by an older Sosia is upgraded the first time it is opened, or wit
 
 Import, restore, backup and upgrade take one lock on the folder (`sosia.lock`), so two of them never run at once. The second one is refused and changes nothing, and the window says what runs.
 
+### Neighbours
+
+Other programs, such as GigRadar, Cardea or Suada, can ask your twin what you let them. None is needed: without one, everything here works the same. In the window, **Settings → Neighbours** adds one with a name and what it may read (search, open a link, what can be proven, how much is in it, quote words), and gives it a token, shown once. Each neighbour has a switch and shows when it last asked. The program connects with:
+
+```sh
+SOSIA_TOKEN=<its token> sosia mcp --as "Its name"
+```
+
+A neighbour switched off, or asking for what it may not, gets nothing and is told why. It only ever sees what others may see (**Who may see it**). Turn on **Every program gives a name** and a program that gives none gets only public pieces.
+
+This is not a wall. A program you run on this computer can read `twin.db` itself, as it can any of your files. The switch and the limits keep a program that asks through Sosia to its part.
+
 ## Updates
 
 `sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again. Installing updates comes with the downloadable app. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).

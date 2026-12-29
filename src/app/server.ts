@@ -37,6 +37,7 @@ import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, sav
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
 import { chooseSide, isSource, letCross, sideLimit, sidesView } from "../sides.ts";
 import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "../for-others.ts";
+import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
 import { checkKey, checkPlace } from "./guard.ts";
 import type { Session } from "./launch.ts";
 
@@ -424,6 +425,76 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   }
 }
 
+const neighbourReads = z.array(z.enum(NEIGHBOUR_READS)).max(NEIGHBOUR_READS.length);
+const NEIGHBOUR_INPUT = {
+  add: z.object({ name: z.string().max(200), reads: neighbourReads }),
+  change: z.object({ name: z.string().max(200).optional(), reads: neighbourReads.optional(), on: z.boolean().optional(), newToken: z.literal(true).optional() }),
+  names: z.object({ on: z.boolean() }),
+};
+
+/**
+ * Other programs that ask the twin (story ap-07): a name, a token, what each
+ * may read and a switch. GET never makes a file, so an owner with no
+ * neighbour has nothing new in the folder. A token is in the answer once, when
+ * it is made; after that only its print is kept. They write neighbours.db only.
+ */
+async function neighboursRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const one = /^\/api\/neighbours\/(\d+)$/.exec(pathname);
+  const take = <T extends z.ZodType>(schema: T, raw: unknown, words: string): z.infer<T> => {
+    const input = schema.safeParse(raw);
+    if (!input.success) throw badRequest(words);
+    return input.data;
+  };
+  const unusable = (error: unknown): never => {
+    if (error instanceof NeighbourError) {
+      if (error.message.includes("newer Sosia")) throw new AppError(409, "newer_format", "The neighbours were written by a newer Sosia. Update Sosia to use them.");
+      if (error.message.includes("not a neighbours store")) throw new AppError(409, "bad_request", "The neighbours file in the twin's folder is not one Sosia wrote.");
+      throw badRequest(error.message);
+    }
+    throw error;
+  };
+  const view = (): NeighboursView => {
+    try {
+      return neighboursView(opts.home);
+    } catch (error) {
+      return unusable(error);
+    }
+  };
+  const write = <T>(work: (db: DatabaseSync) => T): T => {
+    let db: DatabaseSync | undefined;
+    try {
+      db = openNeighbours(opts.home);
+      return work(db);
+    } catch (error) {
+      return unusable(error);
+    } finally {
+      db?.close();
+    }
+  };
+  if (pathname === "/api/neighbours" && req.method === "GET") return json(res, 200, view());
+  if (pathname === "/api/neighbours" && req.method === "POST") {
+    const input = take(NEIGHBOUR_INPUT.add, await readJson(req, 4096, "a neighbour"), "That is not a neighbour. Give it a name, and say what it may read.");
+    return json(res, 201, write((db) => addNeighbour(db, input)));
+  }
+  if (pathname === "/api/neighbours/names" && req.method === "PUT") {
+    const input = take(NEIGHBOUR_INPUT.names, await readJson(req, 1024, "names on or off"), "Say whether a caller must give a name.");
+    write((db) => setNames(db, input.on));
+    return json(res, 200, view());
+  }
+  if (one && (req.method === "PUT" || req.method === "DELETE")) {
+    const id = Number(one[1]);
+    if (req.method === "DELETE") {
+      if (!fs.existsSync(neighboursPath(opts.home)) || !write((db) => removeNeighbour(db, id))) throw notFound("That neighbour is not there any more.");
+      return json(res, 200, view());
+    }
+    const input = take(NEIGHBOUR_INPUT.change, await readJson(req, 4096, "a neighbour"), "That is not a change Sosia understands.");
+    const changed = fs.existsSync(neighboursPath(opts.home)) ? write((db) => changeNeighbour(db, id, defined(input))) : null;
+    if (!changed) throw notFound("That neighbour is not there any more.");
+    return json(res, 200, changed);
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
 const seenLevel = z.enum(["private", "described", "public"]);
 const SEEN_INPUT = {
   piece: z.object({ link: z.string().max(500), seen: seenLevel.nullable() }),
@@ -793,6 +864,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname);
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
+  if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 

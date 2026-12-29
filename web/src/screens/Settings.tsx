@@ -156,6 +156,15 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
           </a>
         </p>
       </section>
+      <section aria-labelledby="neighbours">
+        <h2 id="neighbours">Neighbours</h2>
+        <small className="soft">Other programs that may ask your twin, such as a job finder or a receptionist. None is needed.</small>
+        <p>
+          <a className="mo-link" href="#/neighbours">
+            Connect other programs
+          </a>
+        </p>
+      </section>
       <BackUp onSessionEnded={onSessionEnded} />
     </div>
   );
