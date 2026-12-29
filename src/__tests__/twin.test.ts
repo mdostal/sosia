@@ -153,13 +153,15 @@ describe("the door", () => {
     for (const link of links) expect(open(db, link), link).toBeTruthy();
     expect(() => open(db, "file:///etc/passwd")).toThrow(/Not a twin link/);
   });
-  it("answers the same over MCP, read-only", async () => {
+  it("answers the same over MCP, reading only, and can only suggest", async () => {
     const [a, b] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "test", version: "0" });
     await Promise.all([buildServer(home).connect(a), client.connect(b)]);
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(["twin_find", "twin_open", "twin_prove", "twin_status"]);
-    expect(tools.every((tool) => tool.annotations?.readOnlyHint)).toBe(true);
+    expect(tools.map((tool) => tool.name)).toEqual(["twin_find", "twin_open", "twin_prove", "twin_status", "twin_suggest"]);
+    // Every tool but twin_suggest reads; none says yes, no or takes back (ap-23).
+    expect(tools.filter((tool) => !tool.annotations?.readOnlyHint).map((tool) => tool.name)).toEqual(["twin_suggest"]);
+    expect(tools.map((tool) => tool.name).join(" ")).not.toMatch(/accept|refuse|take|yes|decide|confirm/i);
     const result = (await client.callTool({ name: "twin_find", arguments: { query: "kiln controller" } })) as { content: Array<{ text: string }> };
     const found = JSON.parse(result.content[0]!.text) as { passages: Array<{ link: string; found: string }>; meaning: { on: boolean } };
     expect(found.passages.map((passage) => passage.link)).toEqual(find(db, "kiln controller").map((hit) => hit.link));

@@ -153,6 +153,45 @@ describe("a yes", () => {
     });
   });
 
+  it("picks one of two waiting suggestions that disagree: one yes, the other no, together (ap-23)", () => {
+    const home = twin();
+    const against: NewSuggestion = { source: "https://notes.example/terraform", change: { do: "evidence", kind: "skill", name: "Terraform", stance: "denies" }, passage: "Never touched Terraform." };
+    suggest(home, terraform);
+    suggest(home, against);
+    const yes = idOf(home, terraform);
+    const no = idOf(home, against);
+    expect(() => accept(home, [yes], { refuse: [yes], now: NOW })).toThrow(/a yes and a no/);
+    accept(home, [yes], { refuse: [no], now: NOW });
+    const states = read(home, (db) => listSuggestions(db).map((row) => [row.id, row.state]));
+    expect(states).toEqual(expect.arrayContaining([[yes, "yes"], [no, "no"]]));
+    // A refuse that is not waiting stops the whole decision, and nothing changes.
+    suggest(home, fortran(REPO));
+    const other = idOf(home, fortran(REPO));
+    const before = rows(home);
+    expect(() => accept(home, [other], { refuse: [no], now: NOW })).toThrow(/decided/);
+    expect(rows(home)).toEqual(before);
+  });
+
+  it("waits a while for a busy twin, then says it is busy instead of failing", () => {
+    const home = twin();
+    const doc = notes(home);
+    suggest(home, laser(doc));
+    const id = idOf(home, laser(doc));
+    const holder = new DatabaseSync(twinDbPath(home));
+    holder.exec("BEGIN EXCLUSIVE");
+    try {
+      const started = Date.now();
+      expect(() => accept(home, [id], { now: NOW })).toThrow(BusyError);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(1000);
+      expect(() => openTwin(home)).toThrow(BusyError);
+    } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
+    accept(home, [id], { now: NOW });
+    read(home, (db) => expect(prove(db, "Laser cutting").answer).toBe("proven"));
+  }, 30_000);
+
   it("is refused on a mirror, and nothing is suggested there", () => {
     const home = twin("mirror");
     const before = rows(home);

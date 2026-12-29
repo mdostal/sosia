@@ -16,6 +16,8 @@ import { makeDemo } from "../demo.ts";
 import { openTwin, setMeta, twinDbPath } from "../home.ts";
 import { scriptedEngine, type Step } from "../model/fake.ts";
 import { saveModel } from "../model/config.ts";
+import { listSuggestions, suggest } from "../record.ts";
+import { prove } from "../twin.ts";
 
 let dir: string;
 let server: AppServer | null = null;
@@ -341,6 +343,118 @@ describe("the reads", () => {
     expect(fs.readFileSync(file).equals(before)).toBe(true);
     expect(fs.readdirSync(home).sort()).toEqual(["twin.db"]);
   });
+});
+
+describe("the owner's yes and no (ap-23)", () => {
+  const get = (port: number, key: string, route: string) => call(port, { path: route, headers: { authorization: `Bearer ${key}` } });
+  const decide = (port: number, key: string, what: string, body: unknown) =>
+    call(port, { method: "POST", path: `/api/suggestions/${what}`, headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
+  const ids = (home: string) => {
+    const db = openTwin(home);
+    try {
+      return Object.fromEntries(listSuggestions(db).map((row) => [row.change.name + (row.change.do === "evidence" && row.change.stance === "denies" ? "-" : ""), row]));
+    } finally {
+      db.close();
+    }
+  };
+  const proof = (home: string, skill: string) => {
+    const db = openTwin(home);
+    try {
+      return prove(db, skill) as { answer: string };
+    } finally {
+      db.close();
+    }
+  };
+  function suggested(): string {
+    const home = demoHome();
+    suggest(home, { source: "https://notes.example/a", change: { do: "fact", kind: "skill", name: "Brazing" }, passage: "I braze bike frames." });
+    suggest(home, { source: "https://notes.example/b", change: { do: "fact", kind: "skill", name: "Fortran" }, passage: "Fortran came back for the jig maths." });
+    suggest(home, { source: "https://code.example/site", change: { do: "evidence", kind: "skill", name: "Terraform", stance: "affirms" }, passage: "infra/main.tf" });
+    suggest(home, { source: "https://notes.example/c", change: { do: "evidence", kind: "skill", name: "Terraform", stance: "denies" }, passage: "Never touched Terraform." });
+    return home;
+  }
+
+  it("says yes, and the skill is proven at the next read; takes it back; says no", async () => {
+    const home = suggested();
+    const { server, key } = await start(home);
+    const { Brazing, Fortran } = ids(home);
+    const yes = await decide(server.port, key, "accept", { id: Brazing!.id });
+    expect(yes.status).toBe(200);
+    expect(yes.json()).toMatchObject({ id: Brazing!.id, state: "yes", fact: expect.stringMatching(/^sosia:fact\/\d+$/), refused: [] });
+    expect((await get(server.port, key, `/api/prove?skill=Brazing`)).json()).toMatchObject({ answer: "proven" });
+    expect((await decide(server.port, key, "accept", { id: Brazing!.id })).json()).toMatchObject({ error: { code: "decided" } });
+    expect((await decide(server.port, key, "take-back", { id: Brazing!.id })).json()).toEqual({ id: Brazing!.id, state: "waiting" });
+    expect(proof(home, "Brazing").answer).not.toBe("proven");
+    expect((await decide(server.port, key, "refuse", { id: Fortran!.id })).json()).toEqual({ id: Fortran!.id, state: "no" });
+    expect(ids(home).Fortran!.state).toBe("no");
+  });
+
+  it("takes the owner's own wording", async () => {
+    const home = suggested();
+    const { server, key } = await start(home);
+    const { Fortran } = ids(home);
+    const answer = await decide(server.port, key, "accept", { id: Fortran!.id, change: { do: "level", kind: "skill", name: "Fortran", level: "intermediate" } });
+    expect(answer.status).toBe(200);
+    expect(proof(home, "Fortran")).toMatchObject({ answer: "proven", level: "intermediate" });
+  });
+
+  it("settles a dispute: one side yes, the other no, and the set-aside evidence still opens", async () => {
+    const home = suggested();
+    const { server, key } = await start(home);
+    const before = (await get(server.port, key, "/api/waiting")).json().items.find((row: { label: string }) => row.label === "Terraform");
+    const onFile = before.against.find((side: { link: string }) => side.link.startsWith("sosia:evidence/"));
+    expect(onFile).toBeTruthy();
+    const other = ids(home)["Terraform-"]!;
+    const answer = await decide(server.port, key, "accept", { id: ids(home).Terraform!.id, refuse: [other.id] });
+    expect(answer.json()).toMatchObject({ state: "yes", refused: [other.id] });
+    expect(proof(home, "Terraform").answer).toBe("proven");
+    expect(ids(home)["Terraform-"]!.state).toBe("no");
+    expect((await get(server.port, key, `/api/open?link=${encodeURIComponent(onFile.link)}`)).status).toBe(200);
+  });
+
+  it("decides one suggestion per request: a list, an unknown field or a bad id is refused", async () => {
+    const home = suggested();
+    const { server, key } = await start(home);
+    const all = Object.values(ids(home)).map((row) => row.id);
+    for (const body of [{ id: all }, { ids: all }, { id: all[0], also: 1 }, { id: "1" }, { id: -1 }, "yes", null, { id: all[0], refuse: Array.from({ length: 21 }, (_, i) => i + 1) }]) {
+      const answer = await decide(server.port, key, "accept", body);
+      expect(answer.status, JSON.stringify(body)).toBe(400);
+      expect(answer.json().error.code).toBe("bad_request");
+    }
+    expect((await decide(server.port, key, "accept-all", {})).status).toBe(404);
+    expect((await decide(server.port, key, "accept", { id: 9999 })).json()).toMatchObject({ error: { code: "not_found" } });
+    expect(Object.values(ids(home)).every((row) => row.state === "waiting")).toBe(true);
+    // Only a POST decides.
+    expect((await get(server.port, key, `/api/suggestions/accept?id=${all[0]}`)).status).toBe(404);
+  });
+
+  it("refuses every decision on a mirror: GigRadar owns it", async () => {
+    const home = demoHome("mirror");
+    const before = fs.readFileSync(twinDbPath(home));
+    const { server, key } = await start(home);
+    for (const what of ["accept", "refuse", "take-back"]) {
+      const answer = await decide(server.port, key, what, { id: 1 });
+      expect(answer.status).toBe(409);
+      expect(answer.json().error).toMatchObject({ code: "mirror", message: expect.stringMatching(/GigRadar/) });
+    }
+    expect(fs.readFileSync(twinDbPath(home)).equals(before)).toBe(true);
+  });
+
+  it("says busy, not an error, while another program holds the twin", async () => {
+    const home = suggested();
+    const { server, key } = await start(home);
+    const id = ids(home).Brazing!.id;
+    const holder = new DatabaseSync(twinDbPath(home));
+    holder.exec("BEGIN EXCLUSIVE");
+    try {
+      const answer = await decide(server.port, key, "refuse", { id });
+      expect(answer.status).toBe(409);
+      expect(answer.json().error.code).toBe("busy");
+    } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
+  }, 30_000);
 });
 
 describe("no twin", () => {
