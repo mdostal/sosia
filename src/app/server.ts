@@ -28,6 +28,7 @@ import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } f
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
+import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, readDocument, status } from "../twin.ts";
@@ -890,6 +891,42 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
   return fail(res, 404, "not_found", "Nothing is here.");
 }
 
+const IntakeInput = z
+  .object({
+    folders: z.array(z.object({ path: z.string().trim().min(1).max(4096), as: z.enum(FOLDER_KINDS) }).strict()).max(200),
+    refuse: z.array(z.string().trim().min(1).max(4096)).max(200),
+  })
+  .strict();
+
+/**
+ * Story so-09, the folders new material lands from. The lists sit in the
+ * twin's folder, never in twin.db:
+ * - GET /api/intake: the folders read and the folders never read.
+ * - PUT /api/intake {folders, refuse}: the owner's lists, whole.
+ * - POST /api/intake/sync: reads what is new in them now ("Read now").
+ */
+async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  if (pathname === "/api/intake" && req.method === "GET") return json(res, 200, readIntake(opts.home));
+  if (pathname === "/api/intake" && req.method === "PUT") {
+    const input = IntakeInput.safeParse(await readJson(req, 256 * 1024, "the folder lists"));
+    if (!input.success) return fail(res, 400, "bad_request", "That is not a list of folders.");
+    try {
+      return json(res, 200, saveIntake(opts.home, input.data));
+    } catch (error) {
+      return fail(res, 400, "bad_request", error instanceof Error && /whole path|holds/.test(error.message) ? error.message : "Those folders could not be kept.");
+    }
+  }
+  if (pathname === "/api/intake/sync" && req.method === "POST") {
+    try {
+      return json(res, 200, await syncIntake(opts.home));
+    } catch (error) {
+      throw error instanceof AppError ? error : decisionError(error);
+    }
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
 /** While these run, the folder is being replaced: nothing but the status is answered. An import or a backup leaves the twin readable. */
 const HOLDS_THE_FOLDER: ReadonlySet<LockWhat> = new Set(["restore", "upgrade", "switch"]);
 /** The largest backup the window takes in. */
@@ -1113,6 +1150,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
+  if (pathname === "/api/intake" || pathname === "/api/intake/sync") return intakeRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
