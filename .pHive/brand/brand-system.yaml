@@ -1,8 +1,75 @@
+# The brand of Sosia. Consumed by /plugin-hive:logo-exploration and /plugin-hive:design-system.
 name: Sosia
-idea: One face in two halves. One is you, the other is your twin.
-logo: .pHive/brand/logo.svg
-tokens: web/src/tokens.css
-rules: .pHive/design/app-look/brief.md
-colors: {you: '#f6bb35', twin: '#0f4345', source: '#a0123c', ink: '#16211d', paper: '#f2f5f4'}
-typography: {somebodys_words: Alegreya, the_program: Alegreya Sans, license: OFL-1.1}
-voice: Plain and short. Says where it got something. Says "not on file" and never "no".
+story: >-
+  In a Roman comedy the servant Sosia comes home and meets his own double at the door.
+  The app is that double: a digital twin of one person that knows what they know and can
+  show where it got it.
+colors:
+  primary:
+    name: "Twin teal"
+    hex: "#0f4345"
+    rgb: "rgb(15, 67, 69)"
+    cmyk: "cmyk(78, 3, 0, 73)"
+    pms: "PMS 7476 C"  # nearest by eye, check against a swatch before print
+    usage: "The twin: its half of the logo, its words, main buttons. Text on it: #f3fbfa"
+  secondary:
+    name: "Mustard"
+    hex: "#f6bb35"
+    rgb: "rgb(246, 187, 53)"
+    cmyk: "cmyk(0, 24, 78, 4)"
+    pms: "PMS 142 C"  # nearest by eye, check against a swatch before print
+    usage: "You: your half of the logo, your words, what you give and decide. Text on it: #2b1d00"
+  accent:
+    name: "Madder"
+    hex: "#a0123c"
+    rgb: "rgb(160, 18, 60)"
+    cmyk: "cmyk(0, 89, 62, 37)"
+    pms: "PMS 7426 C"  # nearest by eye, check against a swatch before print
+    usage: "Sources and notes in the margin, and what needs a look. Never for errors alone: there is always a word"
+  neutral:
+    name: "Ink"
+    hex: "#16211d"
+    rgb: "rgb(22, 33, 29)"
+    cmyk: "cmyk(33, 0, 12, 87)"
+    pms: "PMS Black 3 C"  # nearest by eye, check against a swatch before print
+    usage: "Text. Softer text is #4f5e58"
+  surface:
+    name: "Paper"
+    hex: "#f2f5f4"
+    rgb: "rgb(242, 245, 244)"
+    cmyk: "cmyk(1, 0, 0, 4)"
+    pms: "PMS 7541 C (tint)"  # nearest by eye, check against a swatch before print
+    usage: "Background. Raised parts are #ffffff, lines #c5cfca"
+  dark:  # the same roles on a dark screen
+    surface: "#131a18"
+    neutral: "#e8eeeb"
+    primary: "#1d5a5c"
+    primary_line: "#8fd0cb"
+    secondary: "#5f460b"
+    on_secondary: "#ffedc0"
+    accent: "#ff8fa9"
+typography:
+  heading_font: "Alegreya"
+  body_font: "Alegreya Sans"
+  scale: [14.5, 16.5, 21, 30, 46]
+  weights:
+    - {weight: 400, name: "Regular", usage: "Reading text; italic for a question somebody asked"}
+    - {weight: 500, name: "Medium", usage: "Names in lists"}
+    - {weight: 700, name: "Bold", usage: "Headings, buttons, where you are"}
+  usage_guidance: "Alegreya for words that belong to somebody: a question, an answer, a quote. Alegreya Sans for the program itself. Both are OFL-1.1 and shipped with the app."
+spacing:
+  base: 4
+  scale: [4, 8, 12, 16, 24, 40]
+radius: {small: 4, medium: 8, large: 14, full: 9999}
+personality:
+  statement: "Your double, with good manners: it knows you well and always says where it got it."
+  tone: "warm, exact, a little playful"
+  voice_principles:
+    - "Short and plain. No jargon."
+    - "Say where it comes from."
+    - "Unknown is 'not on file', never 'no'."
+    - "The owner decides; Sosia only asks."
+concept_directions:
+  - "one friendly theatre mask made of two halves, the left half mustard and the right half deep teal, a nod to Roman comedy; the two halves are the same face but not quite identical"
+  - "a letter S built from two identical interlocking shapes, one mustard and one deep teal, so that it looks the same when turned upside down: the S is its own double"
+  - "two quotation marks that face each other like two heads in profile talking, one mustard and one deep teal: the twin that quotes you"

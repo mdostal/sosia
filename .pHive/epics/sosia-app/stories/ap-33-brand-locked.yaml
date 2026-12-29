@@ -1,0 +1,87 @@
+id: ap-33-brand-locked
+epic: sosia-app
+title: The logo, the brand and the design tokens, locked
+status: pending
+complexity: small
+methodology: tdd
+wave: W1
+action_id: AP-33
+repo: sosia
+depends_on:
+- ap-01-design
+description: |-
+  The owner picks one logo and one set of colours from .pHive/brand/logo-explorations/. From that come the logo files, the brand guide and the tokens every screen uses.
+
+  DO NOT: build a screen, or lock anything the owner has not picked.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given the options, when the owner has picked, then selected.yaml says which logo and which colours.
+- Given the pick, when made final, then .pHive/brand/logo/ has it in colour, in one colour, as app icon, favicon and share picture, with a page on how to use it.
+- Given the tokens, when made, then tokens.json and web/src/tokens.css hold the same values, checked by a script in scripts/verify.
+- Given every text and background pair in light and dark, when measured, then contrast meets WCAG AA.
+- Given the drawings of ap-01, when the pick changes logo or colours, then they are drawn again.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: https://github.com/mdostal/suada/blob/dev/apps/web/src/App.tsx
+    purpose: 'The same shape: React 19, Vite, plain CSS tokens.'
+  - path: src/app/server.ts
+    purpose: The routes.
+files_to_modify:
+- file: .pHive/brand/
+  change: brand-system.yaml, brand-guide.html, tokens.json, tokens-preview.html, logo/
+- file: web/src/tokens.css
+  change: from tokens.json
+- file: scripts/verify
+  change: checks that both hold the same
+cross_cutting:
+- concern: documentation
+  action: 'README.md: running the app from source.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: 'The criteria hold the numbers of this story: contrast, steps and scores are recorded in its own report.'
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

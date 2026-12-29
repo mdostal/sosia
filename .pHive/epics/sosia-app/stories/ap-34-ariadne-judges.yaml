@@ -1,0 +1,89 @@
+id: ap-34-ariadne-judges
+epic: sosia-app
+title: Ariadne goes through the whole app and judges it
+status: pending
+complexity: large
+methodology: tdd
+wave: W5
+action_id: AP-34
+repo: sosia
+depends_on:
+- ap-12-drafts-and-tone
+- ap-26-timeline
+- ap-28-map
+- ap-29-hardly-shown
+- so-05-review-by-talking
+description: |-
+  When the screens are done, run the skill ariadne-ui-overhaul on the app with the made-up twin: three measured passes, each a crawl on desktop and phone, contrast in light and dark, complexity and steps, and thirty made-up people who judge it. What they find is fixed between the passes. The download (ap-08) waits for this.
+
+  DO NOT: run it on a real twin, change the judges' prompt between passes, or make a number better by hiding a feature.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given three passes, when done, then each has its numbers and its scores in .pHive/audits/ui-audit/.
+- Given the last pass, when read, then there is no contrast failure, no dead end and no text that is cut off, at 1440 and at 390 wide.
+- Given the main paths (ask and open a source, add a document, say yes, find a skill on the map, write a message), when measured, then none takes more steps than in the first pass.
+- Given the thirty judges, when the first and the last pass are compared, then no group scores lower and the overall score is higher.
+- Given a finding that is not fixed, when the story ends, then it is a ticket with a reason.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: https://github.com/mdostal/suada/blob/dev/apps/web/src/App.tsx
+    purpose: 'The same shape: React 19, Vite, plain CSS tokens.'
+  - path: src/app/server.ts
+    purpose: The routes.
+files_to_modify:
+- file: .pHive/audits/ui-audit/
+  change: 'new: Ariadne configs, numbers and scores'
+- file: web/
+  change: what the passes find
+cross_cutting:
+- concern: documentation
+  action: 'README.md: running the app from source.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: 'The criteria hold the numbers of this story: contrast, steps and scores are recorded in its own report.'
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md
