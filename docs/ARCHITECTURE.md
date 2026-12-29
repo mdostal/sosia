@@ -370,7 +370,7 @@ Routes: `GET /api/forget?link=` (what goes) and `POST /api/forget` `{ link }`. T
 
 ## One lock on the folder (ap-10)
 
-`src/lock.ts`. Import, restore, upgrade, backup, forget, a write from `src/record.ts` and (later) the switch take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
+`src/lock.ts`. Import, restore, upgrade, backup, forget, a write from `src/record.ts` and the switch (both ways) take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
 
 ## Moving out of GigRadar
 
@@ -379,9 +379,17 @@ Slowly, with GigRadar working at every step.
 1. **Mirror.** Copy, compare, answer from the copy. *Done.*
 2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer. *Built; the setting is off.*
 3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar. *Intake of recordings, mail and documents from folders is built (so-09), and of the owner's commits in repositories (so-23); the career interview is planned in so-24: code picks the questions, the owner's model only reads the answers, and what they show waits for the owner's yes.*
-4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
+4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go. *Sosia's half is built (so-15) and refuses while GigRadar holds interviews, until so-24 lets them move; GigRadar's tables turning read-only and its resumes reading facts from Sosia have their own ticket.*
 
 Going back is one setting until the end of step 4.
+
+### The switch (`src/switch.ts`)
+
+`sosia switch check --db <gigs.db>` changes nothing. It compares every table the import copies with the twin's copy, by count and by a fingerprint of every row (`readForSwitch` in `src/import-gigradar.ts`, the one place that opens GigRadar's database, read-only). It opens every link: each piece of evidence to its fact, edge or version, edges and versions to their facts, what a fact or edge replaced, passages and holds to their recording or evidence, every link in the search index, and every `sosia_link` GigRadar logged for a difference. And it reads the two quiet weeks from GigRadar's own log of asking (so-07): Sosia answered an ask at least two weeks old and one in the last two weeks, and no difference that matters was logged in the last two weeks. An ask Sosia did not answer counts as not asked; no log at all is no quiet weeks. Differences that do not matter are counted, not held against it. Until the interview runs in Sosia (so-24), any interview session or interview proposal in GigRadar's database stops it too: at the switch each session is to become an interview recording and each waiting proposal a waiting suggestion, and neither exists yet.
+
+`sosia switch go --db <gigs.db> --solid` runs the same check under the folder lock and refuses unless it passes and the owner gave the word (`--solid`). It keeps the mirror as `twin.db.before-switch-<time>` (copied while it holds the file, readable by the owner only), then sets `mode` to `own` with `switched_at`, `way_back_until` (two weeks on) and the snapshot's name in `twin_meta`. From then on the twin takes the owner's yes and an import refuses.
+
+`sosia switch back` names everything written since the switch: every row added, changed or removed, compared with the snapshot, by its twin link where it has one (`sosia:document/…`, `sosia:fact/…`, `sosia:evidence/…`, `sosia:suggestion/…`). It changes nothing. With `--yes` it keeps the twin as it is as `twin.db.after-switch-<time>`, puts the mirror back, and GigRadar owns the records again; the next import replaces the mirror. After two weeks there is no way back. The window shows none of this yet.
 
 ## Checking the twin
 

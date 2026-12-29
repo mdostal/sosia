@@ -2,18 +2,128 @@ id: so-15-switch
 epic: twin-of-its-own
 title: Sosia owns the records
 status: pending
+complexity: medium
 methodology: tdd
-repo: sosia, gigradar
+wave: beside
+repo: sosia
 depends_on:
 - so-07-gigradar-asks
 - so-09-intake
 - so-24-career-interview
 - so-06-suggest
 - ap-10-backup-and-upgrade
-description: After two weeks without a difference that matters, and only when the owner calls Sosia solid. GigRadar keeps making resumes and asks Sosia for the facts. The old tables turn read-only for two weeks.
+description: |-
+  After two weeks without a difference that matters, and only when the owner calls Sosia solid. GigRadar keeps making resumes and asks Sosia for the facts. The old tables turn read-only for two weeks.
+
+  This story is Sosia's half: `sosia switch check | go | back`. The switch reads GigRadar's own log of differences (so-07) and compares every table and link with GigRadar's database, read-only. Only when all of it holds does the twin come to own its records, with a snapshot of the mirror kept beside it. For two weeks one command goes back, and it names everything written in Sosia since the switch before it does anything.
+
+  so-24 (the career interview in Sosia) is not built yet. Until it is, the switch refuses while GigRadar holds any interview session or interview proposal, with a reason that names so-24. The criterion on carried interviews is the part left: once so-24 lands, the switch turns each carried session into an interview recording and settles the proposals, and this story is done.
+
+  GigRadar's half (its tables read-only for two weeks, its resumes reading the facts from Sosia, then the tables go) is in GigRadar's own repository and has its own ticket.
+
+  DO NOT: switch without the owner's word, change anything when one count or link differs, or go back without naming what was written since.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
 - Given the switch, when compared, then every count and link matches, or it does not happen.
 - Given carried GigRadar interviews, when switched, then each session is an interview recording (so-24), taken-back turns left out, and every proposal still waiting is a waiting suggestion or named.
 - Given the way back within two weeks, when used, then anything written since is named.
+- Given no word from the owner, when the switch is asked for, then it refuses and nothing changes.
+- Given a difference that matters in GigRadar's log in the last two weeks, or fewer than two weeks of answered asks, when the switch is asked for, then it refuses, says why and nothing changes.
+- Given a switched twin, when GigRadar is imported again, then the import refuses; when the owner says yes to a suggestion, then it is written.
+- Given the switch running, when another import, restore, backup or write comes, then it is refused as busy.
+- Given more than two weeks after the switch, when the way back is asked for, then it refuses.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md (Moving out of GigRadar, The database file, One lock on the folder), src/import-gigradar.ts and GigRadar's so-07 log (sosia_differences, sosia_asks).
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/import-gigradar.ts
+    purpose: the only code that opens GigRadar's database, read-only; the tables it copies and how they are fingerprinted
+  - path: src/home.ts
+    purpose: the twin's mode (mirror or own) in twin_meta
+  - path: src/lock.ts
+    purpose: the one lock; "switch" is already one of its kinds
+  - path: src/record.ts
+    purpose: refuses every write on a mirror and writes on an own twin
+files_to_modify:
+- file: src/import-gigradar.ts
+  change: readForSwitch(source, twin) compares every copied table (count and fingerprint) with the twin, and reads GigRadar's sosia_asks and sosia_differences; still read-only
+- file: src/switch.ts
+  change: 'new: switchCheck, switchOver, switchBack, switchState'
+- file: src/cli.ts
+  change: sosia switch check | go --solid | back [--yes], with --db for GigRadar's database
+- file: src/__tests__/switch.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: Moving out of GigRadar, step 4, says what is built
+- file: README.md
+  change: sosia switch
+design_decisions:
+- decision: The owner's word is a flag the owner types, --solid
+  rationale: '"Only when the owner calls Sosia solid" is a decision no count can make. Without it the switch refuses before it opens anything. `sosia switch check` runs every other test and changes nothing, so the owner can look first.'
+- decision: Two quiet weeks are read from GigRadar's own log
+  rationale: 'so-07 writes every ask (sosia_asks) and every difference (sosia_differences, with matters). The switch needs an answered ask at least fourteen days old, an answered ask in the last fourteen days, and no difference that matters in the last fourteen days. A Sosia that was never asked has not been checked, so no log or an empty log refuses. Differences that do not matter are counted in the report and do not stop it.'
+- decision: Every table GigRadar's import copies is compared, by count and by a fingerprint of every row
+  rationale: 'The same fingerprint as the import: the source''s columns, every row in order, hashed. Ids are in the rows, so a link that points elsewhere changes the fingerprint. A twin that is behind GigRadar fails here and the report says to import again first.'
+- decision: Every link in the twin, and every link GigRadar holds to the twin, must open
+  rationale: 'Evidence on a fact, edge or version; an edge''s two facts; a version''s skill; a superseded row; turns, held recordings, held evidence and yeses on their rows; every entry of the index through open(); and every sosia_link in GigRadar''s log through open(). One that does not open is named and nothing changes.'
+- decision: The switch keeps the mirror as a snapshot and only then changes one setting
+  rationale: 'twin.db is copied with a read holding it still to twin.db.before-switch-<time>, as the upgrade does. Then, in one exclusive transaction that reads the mode again, twin_meta mode becomes own, with switched_at, way_back_until (fourteen days on) and the snapshot''s name. "Going back is one setting until the end of step 4."'
+- decision: The way back names before it acts
+  rationale: '`sosia switch back` compares every table of the twin with the snapshot, row by row, and names each row added, changed or removed since, as a link (sosia:fact/12, sosia:evidence/40, sosia:recording/7, sosia:document/3, sosia:commit/<hash>, sosia:suggestion/5) or as table and id. It changes nothing. `--yes` does it: the twin as it stands is kept whole as twin.db.after-switch-<time>, the mode becomes mirror again, and GigRadar owns. The next import replaces the twin, so nothing written since is lost without its name and its file.'
+- decision: After fourteen days there is no way back
+  rationale: The story gives two weeks. After them GigRadar's tables go; going back would point at tables that are no longer kept.
+- decision: The switch takes the folder's lock as "switch"
+  rationale: ap-10 already reserved it. During the switch and the way back, import, restore, upgrade, backup and writes are refused as busy, and /api/status says the switch runs.
+- decision: GigRadar's database is opened only in import-gigradar.ts, read-only
+  rationale: CLAUDE.md allows it there and nowhere else until the switch. After the switch the import refuses, and the way back does not open it either.
+- decision: Until so-24, GigRadar's interviews stop the switch
+  rationale: 'so-24 says a carried session becomes an interview recording at the switch and a waiting proposal a waiting suggestion. Neither exists before so-24, and after the switch GigRadar would have nowhere to interview. So readForSwitch counts interview_sessions and interview_proposals in GigRadar''s database, and any row refuses: "or it does not happen". The move itself is built once so-24 lands.'
+- decision: No window yet
+  rationale: The switch is done once, by the owner, on purpose; the command line says what it checked. A Settings screen part is its own ticket, so this one stays reviewable.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: step 4 of Moving out of GigRadar says what is built and how. README.md: sosia switch.'
+- concern: open-source
+  action: GigRadar databases in tests are made up and made in temporary folders. scripts/check-public passes.
+risks:
+- severity: high
+  description: The twin owns records that differ from GigRadar's, and the difference is found only after GigRadar's tables are gone
+  mitigation: Every copied table is compared by count and fingerprint, and every link is opened, before anything changes; any difference refuses.
+- severity: high
+  description: The way back loses what the owner said yes to in Sosia since the switch
+  mitigation: It names every row written since before it does anything, and keeps the twin whole beside the mirror.
+- severity: medium
+  description: The switch happens while an import or a write runs
+  mitigation: The lock, and the mode read again inside an exclusive transaction.
+metric:
+  applies: false
+  justification: The switch is checked against made-up GigRadar databases with known rows and logs. No number is collected from a twin.
 references:
 - path: docs/ARCHITECTURE.md
+  relevant_excerpt: 'Switch. Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar''s tables turn read-only for two weeks, then go. Going back is one setting until the end of step 4.'
+- path: .pHive/epics/twin-of-its-own/stories/so-07-gigradar-asks.yaml
