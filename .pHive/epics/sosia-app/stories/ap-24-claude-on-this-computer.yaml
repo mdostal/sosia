@@ -21,6 +21,7 @@ acceptance_criteria:
 - Given the first event of an answer, when it lists any tool but the four reads of the twin, then the command is stopped and nothing is shown. Without --no-chrome, browser tools came in even with --tools "".
 - Given a question, when the command starts, then the question goes in through stdin and the twin folder through a file only the owner can read, so neither is in the process list.
 - Given what the tools returned in the stream, when the answer ends, then the same link check as for every other model runs on it.
+- Given a question that comes from a neighbour or a caller and not from the owner in the window, when a model is needed, then this command is never used for it. A plan is for its owner only.
 - Given the owner presses stop or closes the window, when a second has passed, then the command is gone.
 - Given the plan is used up or the sign-in ran out, when asked, then the window says which, and what else can be used.
 - Given the answer is done, when the disk is searched, then Claude Code kept no transcript of it.
