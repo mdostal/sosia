@@ -14,6 +14,8 @@ import { Session } from "../app/launch.ts";
 import { connections, themes } from "../connections.ts";
 import { makeDemo } from "../demo.ts";
 import { openTwin, setMeta, twinDbPath } from "../home.ts";
+import { scriptedEngine, type Step } from "../model/fake.ts";
+import { saveModel } from "../model/config.ts";
 
 let dir: string;
 let server: AppServer | null = null;
@@ -407,5 +409,89 @@ describe("every answer's headers", () => {
       expect(answer.headers["x-content-type-options"]).toBe("nosniff");
       expect(answer.headers["access-control-allow-origin"]).toBeUndefined();
     }
+  });
+});
+
+describe("the chat route (ap-05)", () => {
+  const begin = async (home: string, engines: Step[][]) => {
+    const session = new Session();
+    const made: ReturnType<typeof scriptedEngine>[] = [];
+    server = await startServer({ home, session, chatEngine: () => {
+      const engine = scriptedEngine(engines[made.length] ?? ["Nothing more."]);
+      made.push(engine);
+      return engine;
+    } });
+    const traded = await call(server.port, { method: "POST", path: "/api/start", headers: { origin: `http://127.0.0.1:${server.port}`, "content-type": "application/json" }, body: JSON.stringify({ code: session.pageCode }) });
+    const key = traded.json().key as string;
+    const port = server.port;
+    const chat = (body: unknown) => call(port, { method: "POST", path: "/api/chat", headers: { origin: `http://127.0.0.1:${port}`, authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { made, chat, key, port };
+  };
+  const lines = (body: string) => body.trim().split("\n").map((line) => JSON.parse(line));
+
+  it("answers with one event per line, keeps the chat and its links, and checks the claims", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    const { made, chat } = await begin(home, [[{ call: "find", input: { query: "jig" } }, "It is a jig (sosia:fact/1)."], ["Still about it (sosia:fact/1)."]]);
+    const first = await chat({ text: "What is the jig planner?" });
+    expect(first.status).toBe(200);
+    expect(first.headers["content-type"]).toMatch(/^application\/x-ndjson/);
+    expect(first.headers["content-security-policy"]).toBeTruthy();
+    const id = first.headers["sosia-chat-id"] as string;
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    const events = lines(first.body);
+    expect(events.map((event) => event.kind)).toEqual(["looked", "text", "claims", "done"]);
+    const sentLinks = events[0].passages.map((passage: { link: string }) => passage.link);
+    expect(events[2].claims[0].good).toBe(sentLinks.includes("sosia:fact/1"));
+
+    // The same chat goes on: the model sees the earlier turns, and the links sent before still count.
+    const second = await chat({ id, text: "And more?" });
+    expect(second.headers["sosia-chat-id"]).toBe(id);
+    expect(made[1]!.seen[0]!.input.said.map((turn) => turn.by)).toEqual(["owner", "model", "owner"]);
+    expect(lines(second.body).at(-2).claims[0].good).toBe(sentLinks.includes("sosia:fact/1"));
+    // A new chat starts empty.
+    await chat({ text: "Fresh start" });
+    expect(made[2]!.seen[0]!.input.said).toEqual([{ by: "owner", text: "Fresh start" }]);
+  });
+
+  it("says no_model when none is chosen, and refuses what is not a question", async () => {
+    const home = demoHome();
+    const { chat, port, key } = await begin(home, []);
+    expect(lines((await chat({ text: "Hi" })).body)).toEqual([{ kind: "claims", claims: [] }, { kind: "error", code: "no_model", message: expect.any(String) }]);
+    expect((await chat({ text: "" })).status).toBe(400);
+    expect((await chat({ id: "00000000-0000-4000-8000-000000000000", text: "Hi" })).status).toBe(404);
+    expect((await call(port, { method: "POST", path: "/api/chat", headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" }, body: "{}" })).status).toBe(401);
+    expect((await call(port, { method: "POST", path: "/api/chat", headers: { origin: `http://127.0.0.1:${port}`, authorization: `Bearer ${key}`, "content-type": "text/plain" }, body: "Hi" })).status).toBe(415);
+  });
+
+  it("stops when the window lets go; what came is kept for the chat", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    const { made, chat, key, port } = await begin(home, [["The first part came. ", "hang"], ["Next."]]);
+    const id = await new Promise<string>((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, method: "POST", path: "/api/chat", headers: { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, authorization: `Bearer ${key}`, "content-type": "application/json" } }, (res) => {
+        res.setEncoding("utf8");
+        res.once("data", (chunk: string) => {
+          expect(JSON.parse(chunk.split("\n")[0]!)).toEqual({ kind: "text", text: "The first part came. " });
+          resolve(res.headers["sosia-chat-id"] as string);
+          req.destroy();
+        });
+      });
+      req.on("error", () => {});
+      req.end(JSON.stringify({ text: "Tell me all" }));
+      setTimeout(() => reject(new Error("no first line")), 5000);
+    });
+    // The stopped chat is free again, and holds what came.
+    let next = await chat({ id, text: "Go on" });
+    for (let i = 0; next.status === 409 && i < 50; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      next = await chat({ id, text: "Go on" });
+    }
+    expect(next.status).toBe(200);
+    expect(made[1]!.seen[0]!.input.said).toEqual([
+      { by: "owner", text: "Tell me all" },
+      { by: "model", text: "The first part came. " },
+      { by: "owner", text: "Go on" },
+    ]);
   });
 });

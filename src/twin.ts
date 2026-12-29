@@ -76,7 +76,7 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
 
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
-/** The full record behind a link. A recording opens at the turn (or second), with the two turns around it. */
+/** The full record behind a link. A recording opens at the turn (or second), with the two turns around it, each with its own link. */
 export function open(db: DatabaseSync, link: string) {
   const match = LINK.exec(link.trim());
   if (!match) throw new Error(`Not a twin link: ${link}`);
@@ -112,7 +112,7 @@ export function open(db: DatabaseSync, link: string) {
   else if (unit === "t") seq = (db.prepare("SELECT max(seq) AS seq FROM passages WHERE recording_id = ? AND at_seconds <= ?").get(id, Number(place)) as { seq: number | null }).seq ?? 0;
   const turns = db.prepare(`${PASSAGE} WHERE p.recording_id = ? AND p.seq BETWEEN ? AND ? ORDER BY p.seq`).all(id, seq - 2, seq + 2) as unknown as PassageRow[];
   if (!turns.some((turn) => turn.seq === seq)) return null;
-  return { ...base, held: null, turns: turns.map((turn) => ({ at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
+  return { ...base, held: null, turns: turns.map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
 }
 
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
@@ -191,14 +191,15 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
 /**
  * What the twin can prove about one skill. Level, proof, freshness and
  * confirmation are separate answers and are never mixed into one number.
- * A skill that is not on file is "unknown", which never means "no".
+ * A skill that is not on file is "unknown", which never means "no". The
+ * wording is left to the caller (the chat's is NOT_ON_FILE in model/for-model.ts).
  */
 export function prove(db: DatabaseSync, name: string) {
   const mentions = find(db, name, { kind: "recording", limit: 5 });
   const node = findSkill(db, name);
-  if (!node) return { skill: name, answer: "unknown" as const, say: "Let me check with the team.", mentions };
+  if (!node) return { skill: name, answer: "unknown" as const, mentions };
   // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
-  if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, say: "Let me check with the team.", level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
+  if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
   const { attached, all, confirmed, counts, denied, backing, proof, conflict, tier } = standingOf(db, node);
   const detail = getCareerNodeDetail(node.id, { db })!;
   return {

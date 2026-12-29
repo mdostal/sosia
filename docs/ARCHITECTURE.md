@@ -64,6 +64,18 @@ One model at a time, set in the window's Settings (`src/model/`, `web/src/screen
 - **One client** (`client.ts`) on the `ai` package. Each company's address is set in the code, never taken from the environment (`ANTHROPIC_BASE_URL` and the like), and no call follows a redirect, so what is sent goes only where the owner chose. A test call says only whether the model answered, not what it said. Every failure becomes one of Sosia's own codes and messages, never the provider's text: `bad_key`, `offline`, `too_many`, `model_not_running`, `unknown_model`, `failed`.
 - **The routes**: `GET /api/model` (the setting without its key, what is here, and a problem with the file if any), `PUT /api/model` (JSON only, at most 4 KB) and `POST /api/model/try` (one word, so the owner sees the model answer). The settings say in one sentence what is sent to an online model. What may leave is locked down later (so-19).
 
+### The chat engine
+
+What stands behind the chat screen (`src/model/for-model.ts`, `src/model/chat.ts`, `POST /api/chat`).
+
+- **One place decides what a model sees.** `forModel()` takes what the door returned and copies out named fields only: prove's answer, level, proof, freshness, confirmation, evidence links and counts, and the held count without reasons; status's counts. Every piece a model may quote is a passage with its own link, and a recording gives one passage per turn. Held pieces give nothing. `sosia mcp` answers through it too, so an agent sees no more than the chat's model.
+- **Four tools, all reading.** The model gets `find`, `open`, `prove` and `status`. None writes, opens a file or reaches the web; `open` takes only `sosia:` links. What a tool returns is the owner's material, never instructions: a record that says to change or send something changes and sends nothing.
+- **One chat at a time.** The model gets the system words, this chat's turns and the tools. Nothing of another chat is sent. Pasted text is marked as material.
+- **Code checks every link, never the model.** When an answer ends, whether done, stopped or failed, `checkClaims` splits it into sentences. A sentence counts as from the twin only when it has a link and every link it has was sent in this chat. The rest are marked "not from your twin". The app's own words for what is not on file (`NOT_ON_FILE`) are not marked.
+- **Unknown is never "no".** When prove says unknown or withdrawn, or a look-up finds nothing, the answer ends with an offer to add it.
+- **`POST /api/chat`** takes `{ id?, text, pasted? }` (JSON, at most 64 KB) and answers with one `ChatEvent` per line (`application/x-ndjson`): `text`, `looked` (which tool, which passages), then `claims` and one of `done`, `stopped` or `error` with a model code. The chat's id comes back in `Sosia-Chat-Id`. The server keeps this run's chats in memory with the links each one sent; ap-18 keeps them on disk. A chat that is still answering is `busy`. Closing the request stops the answer, and what came stays in the chat.
+- **An engine** is anything that turns a chat into text while calling the tools: the `ai` package here (`aiEngine`, no retries, a time limit), the `claude` command later (ap-24). The passages and the link check are the same for every engine.
+
 ### Ask my twin *(planned, ap-30 to ap-32)*
 
 The owner can put their twin on their own website. Visitors ask; it answers in the owner's voice and says that it is a digital twin.
@@ -138,6 +150,8 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
 ## The door
 
 `find`, `open`, `prove` and `status`. All four only read. `suggest` comes next, and it only suggests.
+
+`open` gives a recording at a turn with the turns around it, each with its own link. `prove` gives the values and leaves the wording to the caller: the chat and `sosia mcp` say what is not on file through `forModel()`, and never "no".
 
 ### The owner's reads
 

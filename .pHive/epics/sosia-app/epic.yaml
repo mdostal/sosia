@@ -69,7 +69,7 @@ stories:
   complexity: medium
   wave: W2
   depends_on: [ap-04-own-model]
-  status: pending
+  status: done
 - id: ap-24-claude-on-this-computer
   title: Use the claude command the owner is signed in to
   complexity: small
