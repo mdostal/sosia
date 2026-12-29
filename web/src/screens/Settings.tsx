@@ -1,0 +1,334 @@
+// Settings: who thinks with your twin (story ap-04). What is on this computer
+// comes first, the owner's own key second. Choosing here sends nothing: a
+// model is saved only with "Use", and asked only with "Try it".
+//
+// There is no sign-in to Claude or ChatGPT here, and never will be: Sosia
+// does not read or keep another program's sign-in.
+import { useCallback, useEffect, useId, useState } from "react";
+
+import { ApiError, get, send, type ModelAnswer, type ModelView, type Provider, type TryAnswer } from "../api.ts";
+
+type Picked = "ollama" | "own" | null;
+type Own = Exclude<Provider, "ollama">;
+
+const OWN: Array<{ id: Own; label: string; to: string }> = [
+  { id: "anthropic", label: "Anthropic", to: "Anthropic" },
+  { id: "openai", label: "OpenAI", to: "OpenAI" },
+  { id: "google", label: "Google", to: "Google" },
+  { id: "address", label: "Another address", to: "" },
+];
+
+const LOOPBACK = /^(localhost|\[::1\]|127(\.\d{1,3}){3})$/;
+
+/** Who would get what the twin finds, before anything is saved: a company, a host, or null for this computer. */
+function receiver(provider: Own, address: string): string | null {
+  if (provider !== "address") return OWN.find((o) => o.id === provider)!.to;
+  try {
+    const url = new URL(address.trim());
+    return LOOPBACK.test(url.hostname) ? null : url.host;
+  } catch {
+    return "the address you give";
+  }
+}
+
+const sends = (to: string) => `What your twin finds for a question is sent to ${to}; held pieces never are.`;
+
+const pickedFor = (model: ModelView | null): Picked => (model ? (model.provider === "ollama" ? "ollama" : "own") : null);
+
+export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
+  const [answer, setAnswer] = useState<ModelAnswer | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Picked>(null);
+
+  const ended = useCallback(
+    (error: unknown) => {
+      if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
+      return error instanceof ApiError ? error.message : "Something went wrong in Sosia.";
+    },
+    [onSessionEnded],
+  );
+
+  useEffect(() => {
+    let live = true;
+    get<ModelAnswer>("/api/model")
+      .then((found) => {
+        if (!live) return;
+        setAnswer(found);
+        setPicked(pickedFor(found.model));
+      })
+      .catch((error: unknown) => live && setLoadError(ended(error)));
+    return () => {
+      live = false;
+    };
+  }, [ended]);
+
+  const saved = (model: ModelView) => setAnswer((was) => (was ? { ...was, model, problem: undefined } : was));
+
+  if (loadError) {
+    return (
+      <>
+        <h1>Settings</h1>
+        <p role="alert">{loadError}</p>
+      </>
+    );
+  }
+  if (!answer) {
+    return (
+      <>
+        <h1>Settings</h1>
+        <p role="status">Looking at what is on this computer…</p>
+      </>
+    );
+  }
+
+  const { model, here } = answer;
+  const ollama = here.ollama;
+  const inUse = (which: Picked) => pickedFor(model) === which;
+
+  return (
+    <div className="settings">
+      <h1>Settings</h1>
+      <section aria-labelledby="who">
+        <h2 id="who">Who thinks with your twin</h2>
+        <small className="soft">What the twin finds for a question is sent to the one you pick. Held pieces never are.</small>
+        {answer.problem && <p role="alert">{answer.problem}</p>}
+        {!model && <p className="todo">No model is chosen yet. Search and your records work without one; talking to your twin needs one.</p>}
+        <div className="options">
+          <Option
+            title="Ollama"
+            pressed={picked === "ollama"}
+            inUse={inUse("ollama")}
+            onPress={() => setPicked("ollama")}
+            says={
+              ollama.running
+                ? `Found, ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"}. Nothing leaves this computer.`
+                : "Not running on this computer. Free, and nothing leaves this computer."
+            }
+          />
+          <Option
+            title="Your own key"
+            pressed={picked === "own"}
+            inUse={inUse("own")}
+            onPress={() => setPicked("own")}
+            says={inUse("own") && model ? `${model.model}, ${model.to}` : "Anthropic, OpenAI, Google or another address"}
+          />
+        </div>
+        {picked === "ollama" && <OllamaPart found={ollama} model={model} onSaved={saved} ended={ended} />}
+        {picked === "own" && <OwnPart model={model} onSaved={saved} ended={ended} />}
+        {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} ended={ended} />}
+      </section>
+    </div>
+  );
+}
+
+function Option({ title, says, pressed, inUse, onPress }: { title: string; says: string; pressed: boolean; inUse: boolean; onPress: () => void }) {
+  return (
+    <button type="button" className={`o mo-press${pressed ? " on" : ""}`} aria-pressed={pressed} onClick={onPress}>
+      <span>
+        <b>{title}</b>
+        {inUse && <span className="chip ok">In use</span>}
+      </span>
+      <small>{says}</small>
+    </button>
+  );
+}
+
+type Ended = (error: unknown) => string;
+
+function OllamaPart({ found, model, onSaved, ended }: { found: ModelAnswer["here"]["ollama"]; model: ModelView | null; onSaved: (m: ModelView) => void; ended: Ended }) {
+  const id = useId();
+  const [chosen, setChosen] = useState(model?.provider === "ollama" && found.models.includes(model.model) ? model.model : (found.models[0] ?? ""));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (!found.running) {
+    return (
+      <div className="pick" role="group" aria-label="Ollama">
+        <p>Ollama runs models on this computer, so nothing leaves it. To use it:</p>
+        <ol>
+          <li>Get Ollama from ollama.com and start it.</li>
+          <li>
+            Fetch a model, for example <code>ollama pull llama3.2</code>.
+          </li>
+          <li>Open these settings again. Its models show here.</li>
+        </ol>
+      </div>
+    );
+  }
+  if (found.models.length === 0) {
+    return (
+      <div className="pick" role="group" aria-label="Ollama">
+        <p>
+          Ollama runs, but has no model yet. Fetch one, for example <code>ollama pull llama3.2</code>, then open these settings again.
+        </p>
+      </div>
+    );
+  }
+
+  const use = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved((await send<{ model: ModelView }>("PUT", "/api/model", { provider: "ollama", model: chosen })).model);
+    } catch (e) {
+      setError(ended(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="pick"
+      aria-label="Ollama"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void use();
+      }}
+    >
+      <label htmlFor={id}>Model</label>
+      <select id={id} value={chosen} onChange={(event) => setChosen(event.target.value)}>
+        {found.models.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </select>
+      <p className="soft">Nothing leaves this computer. Sosia asks Ollama nothing until you use it.</p>
+      <button type="submit" className="btn mo-press" disabled={busy}>
+        Use this model
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+
+function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: (m: ModelView) => void; ended: Ended }) {
+  const ids = { provider: useId(), model: useId(), address: useId(), key: useId(), keyHint: useId() };
+  const own = model && model.provider !== "ollama" ? model : null;
+  const [provider, setProvider] = useState<Own>((own?.provider as Own | undefined) ?? "anthropic");
+  const [name, setName] = useState(own?.model ?? "");
+  const [address, setAddress] = useState(own?.address ?? "");
+  const [key, setKey] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // A kept key belongs to one provider and address; changing either drops it.
+  const keyKept = Boolean(own?.hasKey && own.provider === provider && (provider !== "address" || (own.address ?? "") === address.trim().replace(/\/+$/, "")));
+  const to = receiver(provider, address);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const body = { provider, model: name, ...(provider === "address" ? { address } : {}), ...(key.trim() ? { key } : {}) };
+      const saved = (await send<{ model: ModelView }>("PUT", "/api/model", body)).model;
+      setKey("");
+      onSaved(saved);
+    } catch (e) {
+      setError(ended(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="pick"
+      aria-label="Your own key"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      <label htmlFor={ids.provider}>Who</label>
+      <select id={ids.provider} value={provider} onChange={(event) => setProvider(event.target.value as Own)}>
+        {OWN.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <label htmlFor={ids.model}>Model</label>
+      <input id={ids.model} value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" spellCheck={false} required maxLength={200} />
+      {provider === "address" && (
+        <>
+          <label htmlFor={ids.address}>Address</label>
+          <input
+            id={ids.address}
+            type="url"
+            inputMode="url"
+            value={address}
+            onChange={(event) => setAddress(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            required
+            maxLength={500}
+          />
+          <p className="soft">It must speak OpenAI&rsquo;s format. An address on another computer must start with https://.</p>
+        </>
+      )}
+      <label htmlFor={ids.key}>{provider === "address" ? "Key, if it needs one" : "Your key"}</label>
+      <input
+        id={ids.key}
+        type="password"
+        value={key}
+        onChange={(event) => setKey(event.target.value)}
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={1000}
+        aria-describedby={ids.keyHint}
+      />
+      <p className="soft" id={ids.keyHint}>
+        {keyKept ? "A key is kept for this one. Leave the field empty to keep it. " : ""}
+        The key is kept in model.json beside your twin, readable by you only, and sent only to the one it is for. Sosia never shows it again.
+      </p>
+      {to && <p className="sends">{sends(to)}</p>}
+      <button type="submit" className="btn mo-press" disabled={busy}>
+        Use this model
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+
+function TryPart({ model, ended }: { model: ModelView; ended: Ended }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<TryAnswer | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const tryIt = async () => {
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      setResult(await send<TryAnswer>("POST", "/api/model/try"));
+    } catch (e) {
+      setError(ended(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="in-use" role="group" aria-label="In use">
+      <p>
+        In use: <b>{model.model}</b>, {model.online ? `at ${model.to}` : "on this computer"}.
+      </p>
+      {model.sends && <p className="sends">{model.sends}</p>}
+      <p className="soft">Trying asks it one short question that holds nothing from your twin.</p>
+      <button type="button" className="btn mo-press" onClick={() => void tryIt()} disabled={busy}>
+        {busy ? "Trying…" : "Try it"}
+      </button>
+      <div aria-live="polite">
+        {result?.ok && <p className="said">It answered. The model works.</p>}
+        {result && !result.ok && (
+          <p role="alert" data-code={result.error.code}>
+            {result.error.message}
+          </p>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </div>
+  );
+}

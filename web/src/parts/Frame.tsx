@@ -3,7 +3,10 @@
 import logoDark from "./logo-color-dark.svg";
 import logoLight from "./logo-color.svg";
 
-export const NAV = [{ id: "home", label: "Home", href: "#/" }] as const;
+export const NAV = [
+  { id: "home", label: "Home", href: "#/" },
+  { id: "settings", label: "Settings", href: "#/settings" },
+] as const;
 export type NavId = (typeof NAV)[number]["id"];
 
 /** Moves focus to the page without putting #main in the address, where a code would be looked for. */
