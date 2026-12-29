@@ -48,7 +48,7 @@ if (values.history) {
   const hits = scanDiff(git("log", "-p", "--no-color", "--no-ext-diff", "--no-renames", "--unified=0", "--format=%x00commit %H", ...range), { privateWords });
   const messages = git("log", "--format=%x00%H%x00%B", ...range).split("\0").slice(1);
   for (let i = 0; i + 1 < messages.length; i += 2) {
-    for (const hit of scanText("(commit message)", messages[i + 1], { privateWords })) hits.push({ ...hit, commit: messages[i] });
+    for (const hit of scanText("(commit message)", messages[i + 1], { privateWords, commitMessage: true })) hits.push({ ...hit, commit: messages[i] });
   }
   const page = path.join("docs", "going-public.md");
   const listed = listedInGoingPublic(fs.existsSync(page) ? fs.readFileSync(page, "utf8") : "");

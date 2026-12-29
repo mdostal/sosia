@@ -14,7 +14,11 @@ export interface Hit {
 export interface ScanOptions {
   /** The owner's own words, read from SOSIA_PRIVATE_WORDS. Never from the repo. */
   privateWords: string[];
+  /** A commit message: a trailer's address (Co-authored-by and the like) is as public as the author's. */
+  commitMessage?: boolean;
 }
+
+const TRAILER = /^\s*(?:co-authored-by|signed-off-by|reviewed-by|acked-by|helped-by):/i;
 
 /** Home folder names that stand for "yours", not for anybody. */
 const PLACEHOLDER_USERS = new Set(["user", "username", "you", "yourname", "your-name", "name", "me", "someone", "example"]);
@@ -43,9 +47,12 @@ const KEY_SHAPES = [
 ];
 const KEY_ASSIGNED = /(?:api[_-]?key|secret|token|passw(?:or)?d)["']?\s*[:=]\s*["']([A-Za-z0-9_\-+/=]{24,})["']/gi;
 
+/** A copyright notice names its holder on purpose. */
+const COPYRIGHT = /^\s*(?:copyright\b|\(c\)|©)/i;
+
 const escape = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-function lineRules(text: string, words: RegExp | undefined): Rule[] {
+function lineRules(text: string, words: RegExp | undefined, trailer = false): Rule[] {
   const rules = new Set<Rule>();
   for (const [, user] of text.matchAll(HOME)) if (!PLACEHOLDER_USERS.has(user!.toLowerCase())) rules.add("home-path");
   if (PRIVATE_NAME.test(text) || PRIVATE_IP.test(text)) rules.add("private-host");
@@ -54,8 +61,8 @@ function lineRules(text: string, words: RegExp | undefined): Rule[] {
   if (PRIVATE_KEY.test(text)) rules.add("private-key");
   if (KEY_SHAPES.some((shape) => shape.test(text))) rules.add("api-key");
   for (const [, value] of text.matchAll(KEY_ASSIGNED)) if (/\d/.test(value!) && /[A-Za-z]/.test(value!)) rules.add("api-key");
-  for (const [, local, domain] of text.matchAll(EMAIL)) if (!EXAMPLE_DOMAIN.test(domain!) && !NOBODY.test(local!)) rules.add("email");
-  if (words?.test(text)) rules.add("private-word");
+  if (!trailer) for (const [, local, domain] of text.matchAll(EMAIL)) if (!EXAMPLE_DOMAIN.test(domain!) && !NOBODY.test(local!)) rules.add("email");
+  if (words?.test(text) && !COPYRIGHT.test(text)) rules.add("private-word");
   return [...rules];
 }
 
@@ -64,7 +71,7 @@ const wordPattern = (words: string[]) => (words.length ? new RegExp(`(?<![\\p{L}
 /** Every hit in one file's text, one per line and rule. */
 export function scanText(file: string, text: string, options: ScanOptions): Hit[] {
   const words = wordPattern(options.privateWords);
-  return text.split("\n").flatMap((line, i) => lineRules(line, words).map((rule) => ({ file, line: i + 1, rule })));
+  return text.split("\n").flatMap((line, i) => lineRules(line, words, options.commitMessage === true && TRAILER.test(line)).map((rule) => ({ file, line: i + 1, rule })));
 }
 
 /**

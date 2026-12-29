@@ -67,9 +67,17 @@ describe("looking through one file", () => {
     expect(rulesOf(`mail ${planted.email}`)).toEqual(["email"]);
   });
 
+  it("lets the address in a commit trailer through, as public as the author's, but nothing else on that line", () => {
+    const trailer = `Co-authored-by: A Bot <${planted.email}>`;
+    expect(scanText("(commit message)", trailer, { privateWords: [], commitMessage: true })).toEqual([]);
+    expect(scanText("notes.md", trailer, { privateWords: [] }).map((hit) => hit.rule)).toEqual(["email"]);
+    expect(scanText("(commit message)", `Co-authored-by: ${planted.home}`, { privateWords: [], commitMessage: true }).map((hit) => hit.rule)).toEqual(["home-path"]);
+  });
+
   it("finds private words from the owner's own list, whatever their case", () => {
     expect(rulesOf("Worked with BARTHOLOMEW on the kiln", ["Bartholomew"])).toEqual(["private-word"]);
     expect(rulesOf("Bartholomewson is someone else", ["Bartholomew"])).toEqual([]);
+    expect(rulesOf("Copyright (c) 2026 Bartholomew Kiln", ["Bartholomew"])).toEqual([]);
   });
 
   it("names the line, never the value", () => {
