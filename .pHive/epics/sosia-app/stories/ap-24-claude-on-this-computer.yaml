@@ -1,0 +1,103 @@
+id: ap-24-claude-on-this-computer
+epic: sosia-app
+title: Use the claude command the owner is signed in to
+status: pending
+complexity: small
+methodology: tdd
+wave: W2
+action_id: AP-24
+repo: sosia
+depends_on:
+- ap-04-own-model
+- ap-05-chat-engine
+description: |-
+  Many owners have Claude Code installed and signed in. Sosia starts that same command for a question and reads its answer as a stream. It never sees the sign-in. The command gets the twin through sosia mcp and has no other tool. Tried on 2026-12-28 with version 2.1.358 on a made-up twin: 7 seconds, only the four reads.
+
+  DO NOT: change or ship the claude program, read its sign-in files, offer a sign-in, use the Claude Code name or logo as if Sosia were made by Anthropic, or go on when the command has a tool it should not have.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given claude is installed and signed in, when settings open, then it is offered; not signed in, then they say to run claude and sign in there.
+- Given the first event of an answer, when it lists any tool but the four reads of the twin, then the command is stopped and nothing is shown. Without --no-chrome, browser tools came in even with --tools "".
+- Given a question, when the command starts, then the question goes in through stdin and the twin folder through a file only the owner can read, so neither is in the process list.
+- Given what the tools returned in the stream, when the answer ends, then the same link check as for every other model runs on it.
+- Given a question that comes from a neighbour or a caller and not from the owner in the window, when a model is needed, then this command is never used for it. A plan is for its owner only.
+- Given the owner presses stop or closes the window, when a second has passed, then the command is gone.
+- Given the plan is used up or the sign-in ran out, when asked, then the window says which, and what else can be used.
+- Given the answer is done, when the disk is searched, then Claude Code kept no transcript of it.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/mcp.ts
+    purpose: The four reads the command gets.
+  - path: src/model/chat.ts
+    purpose: The events and the link check of ap-05.
+files_to_modify:
+- file: src/model/claude-here.ts
+  change: 'new: start, read the stream, stop'
+- file: src/model/on-this-computer.ts
+  change: claude auth status says signed in or not
+- file: src/__tests__/claude-here.test.ts
+  change: 'new: a stand-in command that plays recorded made-up streams, one with an extra tool'
+design_decisions:
+- decision: The owner's own unchanged command, not a sign-in in Sosia
+  rationale: 'Anthropic forbids apps to offer a Claude sign-in or pass plan sign-ins around, and says this does not stop somebody from signing in to the unchanged Claude Code with their own plan: https://code.claude.com/docs/en/legal-and-compliance. It also says products should use keys, so keys stay a full choice.'
+cross_cutting:
+- concern: documentation
+  action: 'README.md: choosing a model.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: One more way to reach a model; recorded streams, one of them with an extra tool, decide whether it is safe.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md
+code_examples:
+- title: The command that worked
+  file: tried by hand
+  snippet: |-
+    claude -p --tools "" --no-chrome --disable-slash-commands \
+      --strict-mcp-config --mcp-config <file> \
+      --allowedTools "mcp__sosia__twin_find,mcp__sosia__twin_open,mcp__sosia__twin_prove,mcp__sosia__twin_status" \
+      --setting-sources "" --no-session-persistence --system-prompt "<ours>" \
+      --output-format stream-json --include-partial-messages --verbose
+    # start it with a small environment (HOME, PATH), in an empty folder, question on stdin
+    # first event: {"type":"system","subtype":"init","tools":[...]}
+risks:
+- severity: medium
+  description: The flags or the rules change
+  mitigation: Check the tool list at every start. If the rules change, this lane can go without touching the others.

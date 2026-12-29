@@ -1,0 +1,71 @@
+// The window: trades the start page's code for a key, then shows the screen the address names.
+// A window without a key says so and takes the code the terminal shows.
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { getKey, start, takeCodeFromAddress } from "./api.ts";
+import { applyMotionChoice } from "./motion.ts";
+import { CodeForm } from "./parts/CodeForm.tsx";
+import { Frame, type NavId } from "./parts/Frame.tsx";
+import { State } from "./parts/State.tsx";
+import { useRoute, type Route } from "./route.ts";
+import { Home } from "./screens/Home.tsx";
+import { Record } from "./screens/Record.tsx";
+import { Recording } from "./screens/Recording.tsx";
+import { Settings } from "./screens/Settings.tsx";
+import { Waiting } from "./screens/Waiting.tsx";
+
+type Phase = "starting" | "ready" | "ended";
+
+export function App() {
+  const [phase, setPhase] = useState<Phase>("starting");
+  const [round, setRound] = useState(0);
+  const begun = useRef(false);
+  const route = useRoute();
+
+  useEffect(() => {
+    applyMotionChoice();
+    if (begun.current) return;
+    begun.current = true;
+    const code = takeCodeFromAddress();
+    if (!code) return setPhase(getKey() ? "ready" : "ended");
+    start(code)
+      .then(() => setPhase("ready"))
+      .catch(() => setPhase(getKey() ? "ready" : "ended"));
+  }, []);
+
+  const ended = useCallback(() => setPhase("ended"), []);
+  const started = useCallback(() => {
+    setRound((r) => r + 1);
+    setPhase("ready");
+  }, []);
+
+  return (
+    <Frame current={phase === "ready" ? navOf(route) : null}>
+      {phase === "starting" && (
+        <>
+          <h1>Your twin</h1>
+          <p role="status">Opening…</p>
+        </>
+      )}
+      {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} />}
+      {phase === "ended" && (
+        <>
+          <h1>Your twin</h1>
+          <State kind="session_ended">
+            <CodeForm onStarted={started} />
+          </State>
+        </>
+      )}
+    </Frame>
+  );
+}
+
+const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen);
+
+function Screen({ route, onSessionEnded }: { route: Route; onSessionEnded: () => void }) {
+  if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "waiting") return <Waiting onSessionEnded={onSessionEnded} />;
+  if (route.screen === "settings") return <Settings onSessionEnded={onSessionEnded} />;
+  if (route.screen === "recording") return <Recording key={route.id} id={route.id} turn={route.turn} onSessionEnded={onSessionEnded} />;
+  return <Home onSessionEnded={onSessionEnded} />;
+}

@@ -1,0 +1,165 @@
+// Every release here is made up, signed with a key made for the test.
+import { createPrivateKey, createPublicKey } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { checkFile, describeCommits, fileEntry, look, newUpdateKey, PRODUCT, SCHEMA, setUpdates, signManifest, updatesOn, UpdateError, type Get, type Manifest } from "../app/update.ts";
+
+const keys = newUpdateKey();
+const privateKey = createPrivateKey(keys.privatePem);
+const key = createPublicKey(keys.publicPem);
+const stranger = createPrivateKey(newUpdateKey().privatePem);
+const ADDRESS = "https://releases.example/sosia/";
+const PACKAGE = Buffer.from("the program, packed");
+
+const manifest = (over: Partial<Manifest> = {}): Manifest => ({
+  schema: SCHEMA,
+  product: PRODUCT,
+  version: "0.2.0",
+  kind: "easy",
+  commit: "0".repeat(40),
+  summary: "Faster search.",
+  changes: ["Search answers faster."],
+  breaks: [],
+  min_from: "0.1.0",
+  data_reversible: true,
+  checks: { gate: "passed", steps: ["verify"] },
+  breaking_versions: [],
+  files: [fileEntry("sosia-0.2.0.tgz", PACKAGE)],
+  ...over,
+});
+
+/** A release page that records every request made to it. */
+function page(files: Record<string, string | Buffer>) {
+  const requests: unknown[][] = [];
+  const get: Get = async (...args: unknown[]) => {
+    requests.push(args);
+    const body = files[String(args[0]).slice(ADDRESS.length)];
+    return { ok: body !== undefined, status: body === undefined ? 404 : 200, arrayBuffer: async () => new Uint8Array(Buffer.from(body ?? "")).buffer };
+  };
+  return { get, requests };
+}
+
+const published = (m: Manifest, by = privateKey) => {
+  const { bytes, signature } = signManifest(m, by);
+  return { "release.json": bytes, "release.json.sig": signature };
+};
+
+const lookAt = (files: Record<string, string | Buffer>, installed = "0.1.0") => look({ installed, on: true, key, get: page(files).get, address: ADDRESS });
+
+const refusal = async (promise: Promise<unknown>) => {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof UpdateError) return error.code;
+    throw error;
+  }
+  return "accepted";
+};
+
+describe("looking for a release", () => {
+  it("shows the version, easy or breaking, and what changes", async () => {
+    expect(await lookAt(published(manifest()))).toMatchObject({ looked: true, upToDate: false, offer: { version: "0.2.0", kind: "easy", summary: "Faster search.", changes: ["Search answers faster."], breaks: [] } });
+    const breaking = manifest({ kind: "breaking", breaks: [{ area: "behaviour", what: "feat!: new twin format", plain: "Older versions cannot open the twin afterwards." }], breaking_versions: ["0.2.0"] });
+    expect(await lookAt(published(breaking))).toMatchObject({ offer: { kind: "breaking", breaks: [{ plain: "Older versions cannot open the twin afterwards." }] } });
+  });
+
+  it("calls an update breaking when a breaking release in between is skipped", async () => {
+    const easyNow = manifest({ version: "0.4.0", breaking_versions: ["0.3.0"] });
+    expect(await lookAt(published(easyNow), "0.2.0")).toMatchObject({ offer: { kind: "breaking" } });
+    expect(await lookAt(published(easyNow), "0.3.0")).toMatchObject({ offer: { kind: "easy" } });
+  });
+
+  it("says when this is the newest", async () => {
+    expect(await lookAt(published(manifest()), "0.2.0")).toEqual({ looked: true, upToDate: true, version: "0.2.0" });
+  });
+
+  it("refuses a manifest changed after signing", async () => {
+    const files = published(manifest());
+    const changed = Buffer.from(files["release.json"].toString().replace("Faster search.", "Free upgrade."));
+    expect(await refusal(lookAt({ ...files, "release.json": changed }))).toBe("bad_signature");
+  });
+
+  it("refuses a release signed with somebody else's key, or not signed at all", async () => {
+    expect(await refusal(lookAt(published(manifest(), stranger)))).toBe("bad_signature");
+    expect(await refusal(lookAt({ ...published(manifest()), "release.json.sig": "" }))).toBe("bad_signature");
+  });
+
+  it("refuses an older release offered as new", async () => {
+    expect(await refusal(lookAt(published(manifest({ version: "0.1.4" })), "0.2.0"))).toBe("older");
+  });
+
+  it("refuses a release for another program, one that failed its checks, or one with no kind", async () => {
+    expect(await refusal(lookAt(published(manifest({ product: "someone/else" as typeof PRODUCT }))))).toBe("other_product");
+    expect(await refusal(lookAt(published(manifest({ checks: { gate: "failed" as "passed", steps: [] } }))))).toBe("not_checked");
+    expect(await refusal(lookAt(published(manifest({ kind: "maybe" as "easy" }))))).toBe("bad_manifest");
+    expect(await refusal(lookAt(published(manifest({ kind: "breaking", breaks: [] }))))).toBe("bad_manifest");
+  });
+
+  it("sends an install that is too old to the release in between", async () => {
+    expect(await refusal(lookAt(published(manifest({ version: "0.9.0", min_from: "0.5.0" })), "0.2.0"))).toBe("too_old");
+  });
+
+  it("says so when the page cannot be reached", async () => {
+    expect(await refusal(lookAt({}))).toBe("unreachable");
+  });
+
+  it("asks for nothing but the address of the release", async () => {
+    const { get, requests } = page(published(manifest()));
+    await look({ installed: "0.1.0", on: true, key, get, address: ADDRESS });
+    expect(requests).toEqual([[`${ADDRESS}release.json`], [`${ADDRESS}release.json.sig`]]);
+  });
+
+  it("does not look when the owner turned updates off, or before there is an update key", async () => {
+    const { get, requests } = page(published(manifest()));
+    expect(await look({ installed: "0.1.0", on: false, key, get, address: ADDRESS })).toEqual({ looked: false, why: "off" });
+    expect(await look({ installed: "0.1.0", on: true, key: null, get, address: ADDRESS })).toEqual({ looked: false, why: "no_update_key" });
+    expect(requests).toEqual([]);
+  });
+});
+
+describe("the file offered", () => {
+  it("is taken when it is the one signed, and refused when changed", () => {
+    const m = manifest();
+    expect(() => checkFile(m, "sosia-0.2.0.tgz", PACKAGE)).not.toThrow();
+    for (const [name, bytes] of [
+      ["sosia-0.2.0.tgz", Buffer.from("the program, packed!")],
+      ["sosia-0.2.0.tgz", Buffer.from("the program, pucked")],
+      ["other.tgz", PACKAGE],
+    ] as const) {
+      expect(() => checkFile(m, name, bytes)).toThrow(expect.objectContaining({ code: "tampered" }));
+    }
+  });
+});
+
+describe("the owner's switch", () => {
+  let home: string;
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-update-"));
+  });
+  afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
+
+  it("is on until turned off, and keeps other settings", () => {
+    expect(updatesOn(home)).toBe(true);
+    fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify({ other: 1 }));
+    setUpdates(home, false);
+    expect(updatesOn(home)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(home, "settings.json"), "utf8"))).toEqual({ other: 1, updates: false });
+    setUpdates(home, true);
+    expect(updatesOn(home)).toBe(true);
+  });
+});
+
+describe("making a release", () => {
+  it("reads easy or breaking and what changes from the commit subjects", () => {
+    expect(describeCommits(["feat: search by date", "fix(cli): a typo in the help", "chore: bump vitest", "docs: how to release"])).toEqual({ kind: "easy", changes: ["search by date", "a typo in the help"], breaks: [] });
+    expect(describeCommits(["feat!: twin format 2", "fix: a crash"])).toEqual({
+      kind: "breaking",
+      changes: ["twin format 2", "a crash"],
+      breaks: [{ area: "behaviour", what: "feat!: twin format 2", plain: "twin format 2" }],
+    });
+  });
+});

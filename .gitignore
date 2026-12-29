@@ -11,3 +11,16 @@ coverage
 /files/
 *.gguf
 *.safetensors
+# Hive's own run-time files. Plans, stories and the profile are committed.
+.pHive/session-effort.txt
+.pHive/agent-complete/
+.pHive/interrupts/
+.pHive/metrics/
+.pHive/respawn-summaries/
+.pHive/test-artifacts/
+
+# Releases are made here, then put on GitHub.
+/release/
+web/dist
+web/test-results
+web/playwright-report

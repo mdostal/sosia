@@ -1,0 +1,74 @@
+id: ap-01-design
+epic: sosia-app
+title: Look, name and first screens
+status: done
+complexity: medium
+methodology: tdd
+wave: W1
+action_id: AP-01
+repo: sosia
+depends_on: []
+description: |-
+  Brand direction and wireframes for: home, record, recording, chat with its source panel, waiting, add material, sides, settings, first run. The owner picks one direction before a screen is built.
+
+  DO NOT: build screens, or draw a resume.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given two or three directions, when the owner looks, then one is accepted or all are sent back.
+- 'Given each wireframe, when checked, then it shows its states: no twin, empty, nothing found, import running (from ap-10) or done, session ended, no model, wrong key, local model not running, newer format, offline, too many requests, held.'
+- Given text and marks, when checked in light and dark, then contrast meets WCAG AA and nothing is told by colour alone.
+- Given level, proof, freshness and the owner's yes, when drawn, then they are four marks and never one score.
+- Given the accepted direction, when exported, then web/src/tokens.css has its colours, type and spacing.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: explore
+  description: 'Run /plugin-hive:design with this brief: two or three directions, then wireframes for the one the owner picks.'
+  agent: ui-designer
+  delegates_to: design
+- id: owner-picks
+  description: The owner picks a direction. Nothing goes on without it.
+  agent: ui-designer
+  depends_on:
+  - explore
+- id: review
+  description: Check the wireframes against the criteria, contrast and keyboard order included.
+  agent: reviewer
+  depends_on:
+  - owner-picks
+- id: integrate
+  description: Commit, open the pull request to dev with the gate block.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: .pHive/CONTEXT.md
+    purpose: The words the screens use.
+files_to_modify:
+- file: .pHive/brand/
+  change: brand system and guide
+- file: .pHive/design/
+  change: wireframes and handoff
+- file: web/src/tokens.css
+  change: 'new: the accepted tokens'
+cross_cutting:
+- concern: documentation
+  action: 'README.md: the accepted name and mark, if they change.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: 'A design choice: the owner accepts or refuses it, and there is nothing to count.'
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

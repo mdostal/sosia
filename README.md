@@ -6,18 +6,28 @@ Sosia keeps what one person has done, knows and said, with the source behind eve
 
 The name is Latin, from the double in Plautus' *Amphitryon*. In Italian a *sosia* is still somebody's exact look-alike. It is a working name.
 
-It is a product of its own. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
+It is a product of its own, for one person: one install, one owner, one twin. It is to become an app you download and talk to; today it is a command line and a door for agents. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
 
 ## Status
 
-Version 0.1 reads. It copies the career graph and recordings out of a GigRadar database into its own, and answers from there. GigRadar still owns the records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar).
+Early, and not ready for anybody's real life yet. Version 0.1 reads. It copies the career graph and recordings out of a GigRadar database into its own, and answers from there. GigRadar still owns the records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar).
+
+## Try it
+
+Needs Node 24 or newer and git. The command line needs no build step; the window does (below).
+
+```sh
+git clone https://github.com/mdostal/sosia.git
+cd sosia
+npm ci
+npm test
+```
+
+The tests make up their own people and twins in temporary folders. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest: running every check, how the work is planned and how to send a change.
 
 ## Use
 
-Needs Node 24 or newer. There is no build step.
-
 ```sh
-npm ci
 export SOSIA_HOME=/path/to/a/private/folder
 node src/cli.ts import gigradar --db /path/to/gigs.db --owner "Your Name"   # as the transcripts spell it
 node src/cli.ts find "kiln controller"
@@ -26,6 +36,78 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open, twin_prove, twin_status
 ```
 
+`find` searches by words. To search by meaning too, give Sosia a Mnemosyne instance of its own on this computer. Nothing goes to any other address, and the instance's embedder must run here (none, or Ollama):
+
+```sh
+node src/cli.ts meaning layers > layers.json
+mnemosyne install --home /path/to/a/private/folder/mnemosyne --local-only --layer-file layers.json
+node src/cli.ts meaning use http://127.0.0.1:<port>   # --token-file <file> when the instance needs its admin token
+node src/cli.ts meaning sync     # sends what is searchable now; held and withdrawn things never go
+node src/cli.ts meaning status
+node src/cli.ts meaning off      # words alone again
+```
+
+Without it, or when it does not answer, `find` answers by words and says so.
+
+### Checking the twin
+
+Write questions you already answered into `held-back.json` in the twin's folder. The twin never sees your answers: each question is answered from a copy without the pieces you name in `withhold`.
+
+```json
+[
+  { "id": "orders", "question": "What do you keep the orders in?", "ownerAnswer": "In SQLite, and I write the reports by hand.", "known": true, "says": ["SQLite"], "withhold": ["sosia:evidence/40"] },
+  { "id": "rust", "question": "Have you worked with Rust?", "ownerAnswer": "Let me check.", "known": false }
+]
+```
+
+```sh
+node src/cli.ts check            # each answer scored on right, link, voice and "let me check"
+node src/cli.ts check --save     # keeps these scores; later runs exit 1 when one went down
+```
+
+### Try it with the demo twin
+
+`sosia demo` makes a twin of a made-up person in a folder of its own: skills at every level and proof, one disputed, one denied, one withdrawn, recordings (two of them held) and a suggestion that waits for a yes. It is the same every time, and it never goes into `SOSIA_HOME`.
+
+```sh
+node src/cli.ts demo --home /tmp/sosia-demo          # --mode mirror for a copy; own is the default
+node src/cli.ts status --home /tmp/sosia-demo
+node src/cli.ts prove Terraform --home /tmp/sosia-demo   # disputed
+node src/cli.ts find "jig planner" --home /tmp/sosia-demo
+```
+
+It refuses a folder that is not empty. Without `--home` it goes to `sosia-demo` beside the usual twin folder.
+
+### The window
+
+```sh
+npm run build:web       # once, and again after changing web/
+node src/cli.ts app      # or with --home <folder>
+```
+
+![The record in the window, with the made-up demo person: skills with their level, proof, last use and the owner's yes, and one source open beside them](docs/pictures/record.png)
+
+The window shows everything on file: skills with their level, proof, last use and your yes side by side, roles, projects, evidence, recordings and what is held, with search. Any `sosia:` link opens in one source panel, a recording at the turn it names. A held piece shows why it is held, and its words only when you ask. "Waiting" lists what waits for your yes; saying yes comes later. In a mirror, each screen says GigRadar owns the twin. The picture comes from the demo twin: `SOSIA_PICTURES=1 npx playwright test -g "README picture"` in `web/`.
+
+`sosia app` starts a server on this computer only (127.0.0.1, a port the system picks) and opens the window in your browser. It also prints a code: if no window opened, go to the address it shows and type the code. Each code works once, and a new start makes new ones. Ctrl-C stops it. Without a twin it still starts and says so. The window is built from `web/` (React and Vite) into plain files the server hands out; it loads nothing from anywhere else. Without `npm run build:web` the server still answers the same reads as the command line. To see it with the made-up person: `node src/cli.ts demo --home /tmp/sosia-demo`, then `node src/cli.ts app --home /tmp/sosia-demo`. `npm test -w web` runs the window's own tests and `npm run e2e -w web` drives it in a browser (Playwright's Chromium: `npx playwright install chromium` once). Set `SOSIA_BROWSER` to the browser to use, or to `none` to open nothing.
+
+### Choosing a model
+
+Talking to your twin needs a language model; search and your records work without one. In the window, **Settings** shows what is already on this computer first:
+
+- **Ollama.** If Ollama runs here, its models are offered with no key, and nothing leaves this computer. Without it, the settings say how to get it (ollama.com, then `ollama pull llama3.2`).
+- A signed-in `claude` command and Heimdall join this list later.
+
+Below that, **your own key** for Anthropic, OpenAI or Google, or any address that speaks OpenAI's format (with a key if it needs one). An address on another computer must use https. Sosia never shows a sign-in for Claude or ChatGPT and never reads another program's sign-in.
+
+Nothing is sent to any model until you choose it. When you choose an online one, the settings say in one sentence what will be sent to that company: what the twin finds for your question, never what you held back. The key is kept in `model.json` beside the twin, readable by you only, and never shown again, logged or put in an error. Choosing another company or address drops the old key. **Try it** asks the model for one word and says plainly if the key is wrong, the network is down, there were too many requests or the local model is off.
+
+`sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
+
+## Updates
+
+`sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again. Installing updates comes with the downloadable app. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
+
 ## What it promises
 
 - **The source is never written to.** Import opens it read-only, compares every row, and only then replaces the previous copy.
@@ -33,3 +115,17 @@ node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open,
 - **A recording that may be private waits.** So does one where the owner's voice is not named.
 - **Being mentioned is not being true.** Level, proof, freshness and the owner's yes are four separate answers.
 - **Personal data never enters this repo.** Tests use made-up people.
+
+## Open source
+
+MIT, see [LICENSE](LICENSE). Help is welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Found a hole? Please report it privately, as [SECURITY.md](SECURITY.md) says. The plan is in the repo too: [the design](.pHive/epics/sosia-app/docs/design-discussion.md), [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) and one file per story.
+
+## Colours
+
+| Colour | Light | Dark | What it is |
+| --- | --- | --- | --- |
+| Maroon | `#a0123c` | `#ff93ac` | the book, and the colour to know Sosia by |
+| Mustard | `#f6bb35` | `#f2b632` | you |
+| Teal | `#0d5257` | `#20696c` | the twin |
+
+The rest is in [the brand guide](.pHive/brand/brand-guide.html) and [brand-system.yaml](.pHive/brand/brand-system.yaml). They are right; a copy anywhere else may be old.

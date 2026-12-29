@@ -1,0 +1,196 @@
+/* Made from .pHive/brand/tokens.json by scripts/check-tokens --write. Do not edit by hand.
+   The theme follows the computer; data-theme="light" or "dark" overrides it, on <html> or on one part of a page.
+   The --mo- names are those of motion.css, which has the classes. */
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --paper: #f2f5f4;
+  --lift: #ffffff;
+  --ink: #16211d;
+  --soft: #4b5a54;
+  --line: #c5cfca;
+  --edge: #6d7d76;
+  --you: #f6bb35;
+  --on-you: #2b1d00;
+  --you-field: #f6bb35;
+  --on-you-field: #2b1d00;
+  --you-pale: #fdeec8;
+  --you-line: #f6bb35;
+  --twin: #0d5257;
+  --on-twin: #f3fbfa;
+  --twin-field: #d6e7e4;
+  --twin-text: #0d5257;
+  --source-on-twin: #ffc2d0;
+  --source: #a0123c;
+  --source-pale: #f7d9e1;
+  --done: #24633a;
+  --done-pale: #dcecdf;
+  --stopped: #963405;
+  --stopped-pale: #fbe3d6;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --paper: #111917;
+    --lift: #1b2522;
+    --ink: #e8eeeb;
+    --soft: #a9b7b1;
+    --line: #35433e;
+    --edge: #7d8d86;
+    --you: #f2b632;
+    --on-you: #2b1d00;
+    --you-field: #3b2c08;
+    --on-you-field: #ffe9b5;
+    --you-pale: #3b2c08;
+    --you-line: #f2b632;
+    --twin: #20696c;
+    --on-twin: #f3fbfa;
+    --twin-field: #17302f;
+    --twin-text: #8ad2cb;
+    --source-on-twin: #ffd3dd;
+    --source: #ff93ac;
+    --source-pale: #4a1c2b;
+    --done: #92d5a3;
+    --done-pale: #183322;
+    --stopped: #ffab85;
+    --stopped-pale: #43200f;
+  }
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --paper: #111917;
+  --lift: #1b2522;
+  --ink: #e8eeeb;
+  --soft: #a9b7b1;
+  --line: #35433e;
+  --edge: #7d8d86;
+  --you: #f2b632;
+  --on-you: #2b1d00;
+  --you-field: #3b2c08;
+  --on-you-field: #ffe9b5;
+  --you-pale: #3b2c08;
+  --you-line: #f2b632;
+  --twin: #20696c;
+  --on-twin: #f3fbfa;
+  --twin-field: #17302f;
+  --twin-text: #8ad2cb;
+  --source-on-twin: #ffd3dd;
+  --source: #ff93ac;
+  --source-pale: #4a1c2b;
+  --done: #92d5a3;
+  --done-pale: #183322;
+  --stopped: #ffab85;
+  --stopped-pale: #43200f;
+}
+
+:root {
+  --font-heading: "Alegreya", "Georgia", serif;
+  --font-body: "Alegreya Sans", system-ui, sans-serif;
+  --text-xs: 0.9375rem;
+  --text-sm: 1.0625rem;
+  --text-base: 1.3125rem;
+  --text-lg: 1.6875rem;
+  --text-xl: 2.25rem;
+  --text-2xl: 3.5rem;
+  --text-3xl: 5.5rem;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 700;
+  --weight-extrabold: 800;
+  --leading-small: 1.4;
+  --leading-text: 1.5;
+  --leading-answer: 1.6;
+  --leading-heading: 1.2;
+  --leading-display: 0.95;
+  --min-text: 0.8125rem;
+  --min-target: 44px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-10: 40px;
+  --space-16: 64px;
+  --space-24: 96px;
+  --radius-small: 4px;
+  --radius-medium: 8px;
+  --radius-large: 14px;
+  --radius-full: 9999px;
+  --mo-touch: 80ms;
+  --mo-quick: 160ms;
+  --mo-open: 420ms;
+  --mo-meet: 520ms;
+  --mo-wide: 600ms;
+  --mo-once: 900ms;
+  --mo-look: 2600ms;
+  --mo-beat: 90ms;
+  --mo-patience: 240ms;
+  --mo-arrive: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --mo-travel: cubic-bezier(0.4, 0.1, 0.3, 1);
+  --mo-soft: cubic-bezier(0.4, 0, 0.4, 1);
+  --mo-cross: cubic-bezier(0.65, 0, 0.35, 1);
+  --mo-fade: ease-out;
+  --mo-progress: linear;
+  --mo-settle: 4px;
+  --mo-aside: 5px;
+  --mo-near: 12px;
+  --mo-slide: 28px;
+  --mo-gap: min(44px, 8vw);
+  --mo-step: min(80px, 12vw);
+  --mo-press: 0.97;
+  --mo-closer: 0.74;
+  --mo-further: 1.26;
+  --mo-small: 0.6;
+  --mo-large: 1.15;
+  --mo-down: 0.95;
+  --mo-up: 1.04;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) {
+    --mo-touch: 0ms;
+    --mo-quick: 120ms;
+    --mo-open: 120ms;
+    --mo-meet: 120ms;
+    --mo-wide: 120ms;
+    --mo-once: 120ms;
+    --mo-beat: 0ms;
+    --mo-settle: 0px;
+    --mo-aside: 0px;
+    --mo-near: 0px;
+    --mo-slide: 0px;
+    --mo-gap: 0px;
+    --mo-step: 0px;
+    --mo-press: 1;
+    --mo-closer: 1;
+    --mo-further: 1;
+    --mo-small: 1;
+    --mo-large: 1;
+    --mo-down: 1;
+    --mo-up: 1;
+  }
+}
+
+:root[data-motion="reduce"] {
+  --mo-touch: 0ms;
+  --mo-quick: 120ms;
+  --mo-open: 120ms;
+  --mo-meet: 120ms;
+  --mo-wide: 120ms;
+  --mo-once: 120ms;
+  --mo-beat: 0ms;
+  --mo-settle: 0px;
+  --mo-aside: 0px;
+  --mo-near: 0px;
+  --mo-slide: 0px;
+  --mo-gap: 0px;
+  --mo-step: 0px;
+  --mo-press: 1;
+  --mo-closer: 1;
+  --mo-further: 1;
+  --mo-small: 1;
+  --mo-large: 1;
+  --mo-down: 1;
+  --mo-up: 1;
+}

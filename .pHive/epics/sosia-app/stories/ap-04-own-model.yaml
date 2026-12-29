@@ -1,0 +1,101 @@
+id: ap-04-own-model
+epic: sosia-app
+title: Whatever model the owner has
+status: done
+complexity: medium
+methodology: tdd
+wave: W2
+action_id: AP-04
+repo: sosia
+depends_on:
+- ap-16-window
+description: |-
+  A settings screen for one model at a time. It first shows what is already on this computer: a signed-in claude command (ap-24), a running Ollama, later Heimdall (ap-25). Below that: the owner's own key for Anthropic, OpenAI or Google, or any address that speaks OpenAI's format. A key sits in model.json beside the twin, readable by the owner only. This story builds the screen, the search for what is there, keys, and addresses; the two lanes plug into it.
+
+  Drawn in .pHive/design/app-look/9-settings.html, left side.
+
+  DO NOT: show a sign-in for Claude or ChatGPT, or read, copy or store another program's sign-in: Anthropic does not allow that. Send anything before the owner has chosen. Build rules about what may leave: that is so-19.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a computer with nothing set up, when settings open, then they say what can be used and how to get it, and search and every record still work.
+- Given a running Ollama, when settings open, then its models are offered without a key.
+- Given something found on this computer, when the owner has not chosen it, then nothing was sent to it.
+- Given a saved key, when settings answers, logs and errors are searched for it, then it is only in model.json.
+- Given a changed provider or address, when saved, then the old key is dropped and never sent to the new one.
+- Given an address on another computer without https, when saved, then it is refused.
+- Given a wrong key, no network, too many requests or a local model that is off, when tried, then each has its own message.
+- Given an online model, when chosen, then the screen says what the twin finds will be sent to that company, in one sentence.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: https://github.com/mdostal/suada/blob/dev/packages/core/src/model/config.ts
+    purpose: Provider, model and key in one file. It has no custom address and no tools; add both.
+files_to_modify:
+- file: src/model/config.ts
+  change: new
+- file: src/model/on-this-computer.ts
+  change: 'new: what can be used here without a key'
+- file: src/model/client.ts
+  change: 'new: one client for the four kinds'
+- file: src/model/fake.ts
+  change: 'new: a scripted model for tests'
+- file: src/app/server.ts
+  change: the model routes
+- file: web/src/screens/Settings.tsx
+  change: new
+design_decisions:
+- decision: The ai package with its Anthropic, OpenAI, Google and OpenAI-compatible providers
+  rationale: Suada uses the first three; it streams and handles tools.
+- decision: What is on the computer comes first, a key second
+  rationale: 'The owner said so: people use what they have, or bring a key.'
+cross_cutting:
+- concern: documentation
+  action: 'README.md: choosing a model. docs/ARCHITECTURE.md: The app.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: A setting the owner fills in once; the four failure messages are checked by tests.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

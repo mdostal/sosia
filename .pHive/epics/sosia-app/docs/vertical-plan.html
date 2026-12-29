@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vertical plan: the slices</title>
+  <style>*, *::before, *::after { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.65;
+    color: #1a1a1a;
+    background: #f3f4f6;
+    margin: 0;
+    padding: 0;
+  }
+  .page-wrap {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 2rem;
+    display: flex;
+    gap: 2rem;
+    align-items: flex-start;
+  }
+  .content {
+    flex: 1;
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #e5e5e5;
+    border-radius: 6px;
+    padding: 2.5rem 3rem;
+  }
+  h1, h2, h3, h4 { margin-top: 2rem; margin-bottom: 0.5rem; font-weight: 600; }
+  h1 { font-size: 1.75rem; border-bottom: 2px solid #e5e5e5; padding-bottom: 0.5rem; }
+  h2 { font-size: 1.35rem; border-bottom: 1px solid #f0f0f0; padding-bottom: 0.25rem; }
+  p { margin: 0.75rem 0; }
+  pre {
+    background: #f6f6f6;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+    padding: 1rem;
+    overflow-x: auto;
+    font-size: 0.875em;
+  }
+  code { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 0.875em; background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  blockquote { border-left: 3px solid #ccc; margin: 1rem 0; padding: 0.5rem 1rem; color: #555; }
+  ul, ol { padding-left: 1.5rem; }
+  li { margin: 0.25rem 0; }
+  figure {
+    margin: 1.5rem 0;
+    padding: 1rem;
+    border: 1px dashed #ccc;
+    border-radius: 4px;
+    background: #f9f9f9;
+    text-align: center;
+  }
+  figure img { max-width: 100%; height: auto; border-radius: 3px; }
+  figure figcaption { font-size: 0.85em; color: #666; margin-top: 0.5rem; }
+  figure[data-placeholder]::before {
+    content: attr(data-placeholder);
+    display: block;
+    font-style: italic;
+    color: #888;
+    padding: 2rem;
+  }
+  .mermaid { margin: 1.5rem 0; }
+  hr { border: none; border-top: 1px solid #e5e5e5; margin: 2rem 0; }
+  a { color: #0066cc; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #ddd; padding: 0.5rem 0.75rem; text-align: left; }
+  th { background: #f5f5f5; font-weight: 600; }
+
+  /* ── Story cards ─────────────────────────────────────────── */
+  .story-card {
+    border: 1px solid #e0e7ef;
+    border-radius: 8px;
+    padding: 1.25rem 1.5rem 1rem;
+    margin: 1.5rem 0;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.07);
+  }
+  .story-card > h2:first-child { margin-top: 0; }
+  .complexity-low    { border-left: 4px solid #10b981; }
+  .complexity-medium { border-left: 4px solid #f59e0b; }
+  .complexity-high   { border-left: 4px solid #ef4444; }
+
+  /* ── Status badges ───────────────────────────────────────── */
+  .badge {
+    display: inline-block;
+    font-size: 0.7em;
+    font-weight: 700;
+    padding: 0.2em 0.65em;
+    border-radius: 12px;
+    vertical-align: middle;
+    margin-left: 0.6rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .badge-pending     { background: #fef3c7; color: #92400e; }
+  .badge-in-progress { background: #dbeafe; color: #1e40af; }
+  .badge-done        { background: #d1fae5; color: #065f46; }
+  .badge-blocked     { background: #fee2e2; color: #991b1b; }
+  .badge-todo        { background: #f3f4f6; color: #374151; }
+
+  /* ── Collapsible details ─────────────────────────────────── */
+  details {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    margin: 0.75rem 0;
+    overflow: hidden;
+  }
+  details > summary {
+    padding: 0.55rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: #f9fafb;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::before {
+    content: 'B6';
+    font-size: 0.6em;
+    transition: transform 0.15s;
+    flex-shrink: 0;
+    color: #9ca3af;
+  }
+  details[open] > summary::before { transform: rotate(90deg); }
+  details[open] > summary { border-bottom: 1px solid #e5e7eb; }
+  .details-body { padding: 0.75rem 1rem; }
+
+  /* ── Sticky TOC ──────────────────────────────────────────── */
+  .toc-nav {
+    position: sticky;
+    top: 1rem;
+    width: 210px;
+    flex-shrink: 0;
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 1rem;
+    font-size: 0.82em;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    line-height: 1.45;
+  }
+  .toc-nav h4 {
+    margin: 0 0 0.6rem;
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: #6b7280;
+  }
+  .toc-nav ol { padding-left: 1rem; margin: 0; list-style: none; padding-left: 0; }
+  .toc-nav li { margin: 0.25rem 0; }
+  .toc-nav li.toc-h3 { padding-left: 0.9rem; }
+  .toc-nav a { color: #374151; text-decoration: none; }
+  .toc-nav a:hover { color: #0066cc; text-decoration: underline; }
+
+  /* ── Syntax highlight ────────────────────────────────────── */
+  .hl-k { color: #7c3aed; font-weight: 600; }
+  .hl-s { color: #059669; }
+  .hl-c { color: #9ca3af; font-style: italic; }
+  .hl-n { color: #d97706; }
+
+  /* ── Dark mode ───────────────────────────────────────────── */
+  @media (prefers-color-scheme: dark) {
+    body { color: #e5e7eb; background: #0f172a; }
+    .content { background: #1e293b; border-color: #334155; }
+    h1 { border-bottom-color: #334155; }
+    h2 { border-bottom-color: #263045; }
+    pre { background: #0f172a; border-color: #334155; }
+    code { background: #334155; color: #e2e8f0; }
+    blockquote { border-color: #4b5563; color: #9ca3af; }
+    th { background: #334155; }
+    th, td { border-color: #4b5563; }
+    figure { border-color: #4b5563; background: #0f172a; }
+    figure figcaption { color: #9ca3af; }
+    a { color: #60a5fa; }
+    hr { border-color: #334155; }
+    .story-card { background: #1e293b; border-color: #334155; box-shadow: none; }
+    .toc-nav { background: #0f172a; border-color: #334155; }
+    .toc-nav h4 { color: #9ca3af; }
+    .toc-nav a { color: #d1d5db; }
+    .toc-nav a:hover { color: #60a5fa; }
+    details { border-color: #334155; }
+    details > summary { background: #0f172a; }
+    details[open] > summary { border-color: #334155; }
+    .badge-pending     { background: #451a03; color: #fde68a; }
+    .badge-in-progress { background: #1e3a5f; color: #93c5fd; }
+    .badge-done        { background: #064e3b; color: #6ee7b7; }
+    .badge-blocked     { background: #450a0a; color: #fca5a5; }
+    .badge-todo        { background: #1e293b; color: #9ca3af; }
+    .hl-k { color: #a78bfa; }
+    .hl-s { color: #34d399; }
+    .hl-c { color: #6b7280; }
+    .hl-n { color: #fbbf24; }
+  }
+
+  /* ── Print ───────────────────────────────────────────────── */
+  @media print {
+    body { background: #fff; color: #000; }
+    .page-wrap { display: block; padding: 0; max-width: 100%; }
+    .toc-nav { display: none; }
+    .content { border: none; box-shadow: none; border-radius: 0; padding: 0.5rem 0; }
+    .story-card { box-shadow: none; break-inside: avoid; border: 1px solid #ccc; }
+    details > :not(summary) { display: block !important; }
+    details { border: none; }
+    details > summary { background: none; border: none; cursor: default; }
+    details > summary::before { display: none; }
+    a { color: #000; text-decoration: underline; }
+    pre { white-space: pre-wrap; word-break: break-word; }
+  }</style>
+  
+</head>
+<body>
+  <div class="page-wrap">
+    <nav class="toc-nav"><h4>Contents</h4><ol><li><a href="#1-how-it-is-cut">1. How it is cut</a></li><li><a href="#2-the-slices">2. The slices</a></li><li class="toc-h3"><a href="#slice-0-the-door-keeps-its-promises">Slice 0: the door keeps its promises</a></li><li class="toc-h3"><a href="#slice-1-see-it">Slice 1: see it</a></li><li class="toc-h3"><a href="#slice-2-talk-to-it">Slice 2: talk to it</a></li><li class="toc-h3"><a href="#slice-3-fill-it">Slice 3: fill it</a></li><li class="toc-h3"><a href="#slice-4-sides-and-drafts">Slice 4: sides and drafts</a></li><li class="toc-h3"><a href="#slice-5-hand-it-out">Slice 5: hand it out</a></li><li class="toc-h3"><a href="#slice-6-neighbours">Slice 6: neighbours</a></li><li class="toc-h3"><a href="#slice-7-ask-my-twin">Slice 7: ask my twin</a></li><li><a href="#3-overlay">3. Overlay</a></li><li><a href="#4-not-in-any-slice">4. Not in any slice</a></li><li><a href="#5-most-likely-trouble">5. Most likely trouble</a></li><li><a href="#6-what-can-move">6. What can move</a></li></ol></nav>
+    <div class="content">
+      <h1 id="vertical-plan-the-slices">Vertical plan: the slices</h1>
+<p>Built on <a href="horizontal-plan.md">the horizontal plan</a>. Every slice works when it lands.</p>
+<section class="story-card"><h2 id="1-how-it-is-cut">1. How it is cut<span class="badge badge-in-progress">in-progress</span></h2>
+<p>The first slice is the thinnest thing the owner can use: a window on the twin they already have. The chat follows, because it is the product. Writing comes third, because it needs backups first, and the owner's facts live in GigRadar until the switch anyway.</p>
+<p>    Slices: 8 (one is already in progress)     First slice: open a window, find something, open its source     Last slice: a stranger asks on the owner's website, and gets only what is public</p>
+</section><section class="story-card"><h2 id="2-the-slices">2. The slices</h2>
+<details open><summary id="slice-0-the-door-keeps-its-promises">Slice 0: the door keeps its promises</summary><div class="details-body">
+<ul>
+<li><strong>Works after:</strong> held words stay held; a withdrawn skill proves nothing.</li>
+<li><strong>Stories:</strong> so-18.</li>
+<li><strong>Checked by:</strong> vitest with a marker planted in every field.</li>
+<li><strong>Commit:</strong> the door is safe to build on.</li>
+</ul>
+</div></details><details open><summary id="slice-1-see-it">Slice 1: see it</summary><div class="details-body">
+<ul>
+<li><strong>Works after:</strong> <code>sosia app</code> opens a window. Every fact, source and recording can be found and opened, on the owner's twin or a made-up one.</li>
+<li><strong>Stories:</strong> ap-14, ap-15, ap-01, ap-11, ap-03, ap-16, ap-06.</li>
+<li><strong>Not yet:</strong> a model, any writing, an installer.</li>
+<li><strong>Checked by:</strong> vitest for reads and the guard; Playwright by keyboard; axe on each screen; the owner picks the look and tries their own twin.</li>
+<li><strong>Commit:</strong> a read-only window on a twin.</li>
+</ul>
+</div></details><details open><summary id="slice-2-talk-to-it">Slice 2: talk to it</summary><div class="details-body">
+<ul>
+<li><strong>Works after:</strong> the owner asks a question and gets an answer whose claims open their sources. They see their life on a timeline and their skills on a map, with what belongs together and why.</li>
+<li><strong>Stories:</strong> ap-04, ap-05, ap-24, ap-25, ap-17, ap-18 for the chat; ap-27, ap-26, ap-28 for the timeline and the map; so-04 for meaning. The two rows do not wait for each other, and ap-25 and so-04 hold nothing up.</li>
+<li><strong>Not yet:</strong> changing anything by talking, drafts, sides.</li>
+<li><strong>Checked by:</strong> vitest with a scripted model (made-up links, planted orders, held marker); Playwright; one live check by the owner.</li>
+<li><strong>Commit:</strong> a chat with the twin.</li>
+</ul>
+</div></details><details open><summary id="slice-3-fill-it">Slice 3: fill it</summary><div class="details-body">
+<ul>
+<li><strong>Works after:</strong> somebody without GigRadar makes a twin, adds a document, says yes to some skills and hears them proven. They learn which strong skills the world does not see.</li>
+<li><strong>Stories:</strong> ap-10, ap-02, so-06, ap-23, ap-09, ap-21, ap-22, so-05, ap-29.</li>
+<li><strong>Not yet:</strong> mail and recording sync (so-09), drafts.</li>
+<li><strong>Checked by:</strong> vitest for upgrade, restore and the write path; a set of made-up documents; Playwright from first run to a proven skill.</li>
+<li><strong>Commit:</strong> a twin that fills itself with the owner's yes.</li>
+</ul>
+</div></details><details open><summary id="slice-4-sides-and-drafts">Slice 4: sides and drafts</summary><div class="details-body">
+<ul>
+<li><strong>Works after:</strong> the owner asks for a work message, sees what does not fit, and can send a goblin on purpose.</li>
+<li><strong>Stories:</strong> so-17, ap-12.</li>
+<li><strong>Checked by:</strong> a set of made-up drafts, good and bad; a marker from another side that must not appear.</li>
+<li><strong>Commit:</strong> drafts that fit where they are going.</li>
+</ul>
+</div></details><details open><summary id="slice-5-hand-it-out">Slice 5: hand it out</summary><div class="details-body">
+<ul>
+<li><strong>Works after:</strong> a stranger downloads it, uses it, updates it and can delete anything.</li>
+<li><strong>Stories:</strong> so-16, ap-13, so-14, ap-08, ap-20, ap-19.</li>
+<li><strong>Needs the owner:</strong> making the repo public.</li>
+<li><strong>Checked by:</strong> installs on clean machines without Node; an update that is broken on purpose; the answer check.</li>
+<li><strong>Commit:</strong> version 0.2.</li>
+</ul>
+</div></details><details open><summary id="slice-6-neighbours">Slice 6: neighbours</summary><div class="details-body">
+<ul>
+<li><strong>Works after:</strong> Cardea and Suada ask, and get only what they may.</li>
+<li><strong>Stories:</strong> so-03, ap-07, so-13, so-21, so-22.</li>
+<li><strong>Checked by:</strong> two made-up neighbours with different limits.</li>
+<li><strong>Commit:</strong> other programs plug in.</li>
+</ul>
+</div></details><details open><summary id="slice-7-ask-my-twin">Slice 7: ask my twin</summary><div class="details-body">
+<ul>
+<li><strong>Works after:</strong> a visitor to the owner's website asks the twin and gets answers in the owner's voice, from public pieces only, and a way to work together.</li>
+<li><strong>Stories:</strong> ap-30, ap-31, ap-32.</li>
+<li><strong>Needs the owner:</strong> marking what is public, writing what they offer, a key or a server for the model, and the yes to go online.</li>
+<li><strong>Checked by:</strong> a marker in every private piece that must not be in the public file; sixty conversations that try to break it.</li>
+<li><strong>Commit:</strong> the twin meets visitors.</li>
+</ul>
+</div></details></section><section class="story-card"><h2 id="3-overlay">3. Overlay</h2>
+<figure class="diagram">
+<pre class="mermaid-fallback">graph LR
+  accTitle: Slices over layers
+  accDescr: Each slice in order with the layers it adds to
+  s0[0 Door fixed: door] --&gt; s1[1 See it: door, server, window, project]
+  s1 --&gt; s2[2 Talk: model, server, window]
+  s2 --&gt; s3[3 Fill: record, model, window]
+  s2 --&gt; s4[4 Sides: record, model, window]
+  s3 --&gt; s5[5 Hand out: package, record]
+  s4 --&gt; s5
+  s4 --&gt; s6[6 Neighbours: door, neighbours, window]
+  s3 --&gt; s6
+  s5 --&gt; s7[7 Ask my twin: public copy, site, model]
+  s6 --&gt; s7</pre>
+<figcaption><span class="diagram-title">3. Overlay</span></figcaption>
+</figure>
+</section><section class="story-card"><h2 id="4-not-in-any-slice">4. Not in any slice</h2>
+<ul>
+<li><strong>Resumes:</strong> GigRadar's (so-08 is parked).</li>
+<li><strong>Lock down (so-19) and the owner's own model (so-20):</strong> after Sosia is solid.</li>
+<li><strong>Mail and recording sync, the switch:</strong> on the GigRadar track.</li>
+<li><strong>Paid signing, phones, voice:</strong> nobody needs them yet.</li>
+</ul>
+</section><section class="story-card"><h2 id="5-most-likely-trouble">5. Most likely trouble</h2>
+<p>| Slice | Risk | What | | --- | --- | --- | | 1 | medium | The guard and the start page behave differently per browser | | 2 | high | Fluent answers whose source does not say it | | 3 | high | Bad suggestions tire the owner out | | 4 | medium | A tone check that nags is switched off | | 5 | high | Unsigned apps scare people; macOS and Windows warn | | 6 | low | Three repos to change | | 7 | high | A public twin that leaks, makes something up or runs up a bill |</p>
+</section><section class="story-card"><h2 id="6-what-can-move">6. What can move</h2>
+<ul>
+<li>Slices 3 and 4 can swap; both only need slice 2.</li>
+<li>Slice 7 needs only so-03 from slice 6, so-16 and ap-13 from slice 5 and ap-12 from slice 4. It can go ahead of the downloads.</li>
+<li>Slice 6 can go before 5 if GigRadar or Cardea needs it sooner.</li>
+<li>ap-19 Windows can drop out without stopping 0.2.</li>
+</ul></section>
+    </div>
+  </div>
+</body>
+</html>

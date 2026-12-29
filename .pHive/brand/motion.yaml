@@ -1,0 +1,338 @@
+# How Sosia moves. The code is in motion.css; see every moment live in motion-guide.html.
+# Every screen is built with this from the start. A movement that is not here needs a reason and an entry here first.
+idea:
+  name: "The twin comes to you"
+  statement: >-
+    You stay where you are. Your twin travels from the right, meets you, settles once, and the two share
+    one straight edge. That is the join from brand-system.yaml, seen being made.
+  direction: "Your side (left) is still. The twin and its proof come from the right. Where the halves are stacked, from below."
+  used_for: [work-join, waiting-yes, add-drop, first-run]  # and nothing else
+  small_echoes: "A note comes from the margin towards its line. The other theme is drawn from the twin's side. The waiting mark parts and closes."
+
+revised: >-
+  2026-12-28, after the owner saw the guide: slower, a little more motion, and the bounce is welcome. "was" beside
+  a moment is its first time. What is seen all day stayed quick.
+
+settle:  # the bounce
+  rule: "Once, soft, 4 px at most. Only when two halves meet, and for a picked dot, a picked word on the map and the new twin's number."
+  how: >-
+    The owner's half lies on top (mo-still, with a solid background). The twin's half goes 4 px on behind it and comes
+    back. So the edge between them never opens and never shifts; only the twin's words and outer edge show the settle.
+  never: "Errors, held parts, text being read, sources, pages, the timeline's scale"
+
+principles:
+  - "One idea, few places. If everything arrives, nothing does."
+  - "What moves is the twin and its proof. What the owner said, typed or is reading stands still."
+  - "The more often it is seen, the shorter it is."
+  - "Something always stays put: the menu, the picked moment, the words on the map."
+  - "What leaves is gone at once. There are no exit animations, so nothing waits and nothing can get stuck."
+  - "Only what happens now plays. A page opened with halves already joined shows them joined, without movement."
+  - "Nothing makes room for something else by sliding. Space is kept beforehand, or the new part lies on top."
+  - "Input is never delayed. A click, a key and the focus work before the movement has ended."
+  - "Movement never carries a meaning alone. There is a word, a line or a tick too."
+  - "Never playful when something went wrong."
+
+tokens:
+  duration:  # ms
+    touch: 80  # a button goes down. Was 80
+    quick: 160  # words, another page, pointing at something. Was 140
+    open: 420  # a source opens, a line is drawn, a note comes. Was 240
+    meet: 520  # two halves meet (at about 250) and settle. Was 240
+    wide: 600  # the whole chart or window changes. Was 320
+    once: 900  # making the twin. Was 480
+    look: 2600  # the waiting mark: out, look, back. Was 1600
+    beat: 90  # between parts that follow each other; the third is the last that waits. Was 50
+    patience: 240  # before saying that we wait
+  easing:
+    arrive: "cubic-bezier(0.2, 0.8, 0.2, 1)"  # lines and small things. The same curve as the shared kit
+    travel: "cubic-bezier(0.4, 0.1, 0.3, 1)"  # sets off gently, so the way can be seen: halves, sources, the chart
+    soft: "cubic-bezier(0.4, 0, 0.4, 1)"  # the settle after a meeting
+    cross: "cubic-bezier(0.65, 0, 0.35, 1)"  # the theme's edge and the waiting mark. Also the kit's
+    fade: "ease-out"  # opacity and colour alone
+    progress: "linear"  # real progress only
+  distance:  # px
+    settle: 4  # past its place, behind your half, once
+    aside: 5  # the waiting mark. Was 3
+    near: 12  # a note. Was 8
+    slide: 28  # a source. Was 8
+    gap: 44  # the twin's half; 8% of the window if that is less. Was 24
+    step: 80  # the first meeting only; 12% of the window if that is less. Was 40
+  scale:
+    press: 0.97
+    closer: 0.74  # where the chart starts when looking closer, sideways only. Was 0.86
+    further: 1.26  # and when stepping back. Was 1.14
+    small: 0.6  # where a picked dot or the new number starts
+    large: 1.15  # and goes to, once
+    down: 0.95  # the same for a picked word on the map
+    up: 1.04
+  less_motion:  # what the reduced block sets; the classes stay the same
+    duration: {touch: 0, quick: 120, open: 120, meet: 120, wide: 120, once: 120, beat: 0}
+    distance: 0
+    scale: 1
+    drawing: "off: lines are whole and fade in"
+    turned_on_by: "the computer's setting, or <html data-motion=\"reduce\"> from the switch in Settings; \"full\" overrides the computer"
+
+may_change: [transform, scale, opacity, clip-path, stroke-dashoffset, background-size, color, background-color, border-color, box-shadow]
+never_change: [width, height, top, left, right, bottom, margin, padding, inset, font-size, filter]
+
+moments:
+  - id: page-change
+    name: "Another page"
+    trigger: "Click or key in the menu"
+    moves: "The new page. The menu and its mark do not"
+    class: mo-appear
+    properties: [opacity]
+    duration: quick
+    was: "140 ms"
+    easing: fade
+    less_motion: "The same, 120 ms"
+    why: "Done many times a day, so it must not be something to watch."
+  - id: model-wait
+    name: "Waiting for the model"
+    trigger: "No answer 240 ms after asking"
+    moves: "The twin's half of a small mark, 48 px at most, steps 5 px aside and comes back. The words beside it name the real step"
+    class: [mo-wait, mo-wait-twin]
+    properties: [opacity, transform]
+    duration: "look (2600 ms), repeated only while waiting"
+    was: "1600 ms"
+    settle: "1 px on coming back"
+    easing: cross
+    less_motion: "The mark stands still. The words still change"
+    why: "It shows that the twin went to look, and the words say where."
+    build: "Inside role=status with aria-busy=true. Take it away the moment the first words come. The only repeating movement in Sosia."
+  - id: answer-stream
+    name: "An answer arrives"
+    trigger: "Each piece of text from the model"
+    moves: "Each piece appears in its place. Nothing slides"
+    class: mo-appear
+    properties: [opacity]
+    duration: quick
+    was: "140 ms"
+    easing: fade
+    less_motion: "The pieces appear in 120 ms"
+    why: "Reading can start at once, and the text never jumps."
+    build: >-
+      Break by words, not letters. Text is only added at the end. The field to type in is fixed at the bottom.
+      Do not scroll if the owner has scrolled. Say "Not checked yet" until it is. Join the pieces into plain text
+      when done. Announce the finished answer once.
+  - id: answer-checked
+    name: "The proof arrives"
+    trigger: "The answer has been checked"
+    moves: "A line is drawn under each claim; its note comes 12 px from the margin"
+    class: [mo-claim-drawn, mo-note]
+    properties: [background-size, opacity, transform]
+    duration: "open, 90 ms apart, three beats at most"
+    was: "240 ms, 50 apart"
+    easing: arrive
+    less_motion: "The lines are there; the notes fade in"
+    why: "You see which words are backed at the moment they become backed."
+  - id: claim-link
+    name: "A claim and its note"
+    trigger: "Pointing at a claim or its note, focus, or a tap"
+    moves: "The claim's line thickens, both are tinted, and the edge between text and margin turns maroon from the claim to its note"
+    class: [mo-claim, mo-noted, mo-tie]
+    properties: [background-color, background-size, box-shadow, clip-path, opacity]
+    duration: quick
+    was: "140 ms"
+    easing: arrive
+    less_motion: "The same, faded instead of drawn"
+    why: "The eye is led to the one note that belongs to the words."
+    build: "Measure the two heights once, when shown. In a narrow window there is no edge, so only the tint."
+  - id: source-open
+    name: "Opening a source"
+    trigger: "Click or Enter on a claim, a number or a note"
+    moves: "The source lies down over the margin from 28 px to the right; then the exact words are marked"
+    class: [mo-source, mo-exact]
+    properties: [transform, opacity, background-size]
+    duration: "open; the mark open, 180 ms later"
+    was: "240 ms, 100 later"
+    easing: travel
+    less_motion: "It fades in with the words already marked"
+    why: "The text beside it does not move, so the place in it is kept."
+    build: "Focus goes in, Escape closes, focus goes back to the claim. Narrow window: it opens under its claim and the space is there at once."
+  - id: work-join
+    name: "The two halves joining"
+    trigger: "A part of the draft is found to rest on something the owner said"
+    moves: "The twin's half, 44 px from the right. Its two left corners turn square just before it touches; then one soft settle"
+    class: mo-meet
+    properties: [transform, opacity, clip-path]
+    duration: "meet, 90 ms apart, three beats at most"
+    was: "240 ms, 50 apart"
+    settle: "4 px, once"
+    easing: "travel, then soft"
+    less_motion: "The halves fade in, already joined"
+    why: "Joined means backed. You see it happen, and see what does not join."
+    build: "The owner's half is on the page first, with its open side, and has mo-still. A held part has no partner: it only appears (mo-appear)."
+  - id: waiting-yes
+    name: "Saying yes in Waiting"
+    trigger: "Yes"
+    moves: "The twin's half takes the place of the buttons, beside the owner's words; then its tick is drawn"
+    class: [mo-meet, mo-tick]
+    properties: [transform, opacity, clip-path, stroke-dashoffset]
+    duration: "meet; the tick open, 286 ms later"
+    was: "240 ms, no tick drawn"
+    settle: "4 px, once"
+    easing: "travel, then soft"
+    less_motion: "The half fades in"
+    why: "Your yes is what puts it on file, and it looks like that."
+    build: >-
+      The card stays where it is with Undo until the page is left; the list never closes up under the pointer. Focus goes to the
+      receipt, never to the next Yes, so pressing Enter twice cannot say yes twice. After No: words appear, no half.
+  - id: add-drop
+    name: "A file dropped in Add"
+    trigger: "A file is held over the box; then let go"
+    moves: "Held: a 5 px line inside the box. Dropped: the file is in its place at once, and the twin's half meets it"
+    class: [mo-drop, mo-meet, mo-progress]
+    properties: [box-shadow, transform, opacity, clip-path]
+    duration: "quick while held, then meet"
+    was: "140 ms, then 240"
+    settle: "4 px, once, after the drop"
+    easing: "travel, then soft"
+    less_motion: "The line still comes; the half fades in"
+    why: "The box says it will take the file, and then that the twin has begun reading."
+    build: "The place for the file is there beforehand. The bar moves only when a page was read, with the number in words."
+  - id: timeline-zoom
+    name: "Timeline zoom"
+    trigger: "Years, Months or Days"
+    moves: "The ribbons open sideways around the picked moment (0.74 to 1), or close up (1.26 to 1). Labels fade. The picked line stays"
+    class: [mo-closer, mo-further, mo-appear]
+    properties: [transform, opacity]
+    duration: wide
+    was: "320 ms"
+    easing: travel
+    less_motion: "One view fades into the other. Nothing slides (ap-26)"
+    why: "The moment stays under your eye, so you know where you are in the larger view."
+    build: "Set --mo-x to the picked moment, or to the middle. Only the ribbons are stretched, never text or dots."
+  - id: timeline-pick
+    name: "Picking a moment"
+    trigger: "Click, Enter or arrow keys on a moment"
+    moves: "A maroon line is let down from the moment to its words; its dot settles; the words appear"
+    class: [mo-pin, mo-pop, mo-appear]
+    properties: [clip-path, scale, opacity]
+    duration: "open; the words quick"
+    was: "240 ms, words 140"
+    settle: "the dot only, 1.15 of its size, once"
+    easing: travel
+    less_motion: "Line and words fade in"
+    why: "It joins the moment to what was said. The line never slides over the years between."
+  - id: map-focus
+    name: "Map focus"
+    trigger: "Picking a word"
+    moves: "Lines are drawn from the picked word to its neighbours. The picked word turns mustard at once and settles around its own middle. Other words step back in colour. No word changes place"
+    class: [mo-map-word, mo-map-picked, mo-map-line]
+    properties: [stroke-dashoffset, scale, opacity, border-color]
+    duration: "the word open; the lines wide"
+    was: "140 ms, lines 240"
+    settle: "the picked word, 1.04 of its size, once"
+    easing: travel
+    less_motion: "Lines fade in whole; the colours change at once"
+    why: "A place that never changes can be learned."
+    build: "Step back by colour (soft), not opacity: it stays at 4.5:1. Making a word the centre, or moving the year, swaps one fixed layout for another with mo-appear. Draw the page with its word already picked, or the colours move on opening."
+  - id: theme-switch
+    name: "Light and dark"
+    trigger: "The switch in Settings. Not when the computer changes by itself: then it just changes"
+    moves: "The other theme is drawn over this one along one straight edge, from the right"
+    class: [mo-turning, mo-turn]
+    properties: [clip-path]
+    duration: wide
+    was: "320 ms"
+    easing: cross
+    less_motion: "A 120 ms fade"
+    why: "The same page twice, along one edge."
+    build: "document.startViewTransition; without it the theme changes at once. Take mo-turning off when it has finished."
+  - id: first-run
+    name: "Making the twin"
+    trigger: "Make my twin, once the twin exists"
+    moves: "The whole right half comes 80 px, joins and settles, with the same name; then a small 1 appears behind it"
+    class: [mo-meet-first, mo-pop]
+    properties: [transform, scale, opacity]
+    duration: "once; the 1 from 540 to 960 ms"
+    was: "480 ms"
+    settle: "4 px, once, and the 1 goes to 1.15 of its size"
+    easing: "travel, then soft"
+    less_motion: "The half fades in"
+    why: "The one time the double comes to the door. Seen once in its life."
+    build: "Never keep it back for show, and never replay it."
+  - id: opening
+    name: "The opening film"
+    trigger: "The first time Sosia is opened on a computer, before Make your twin. Also Play it again in Settings"
+    moves: "Dark green all over with the decanter in it. Maroon is poured in, you step in, light spreads and the twin is seen to stand there already, and the book rises out of the decanter. The last frame is the logo"
+    build: "logo/film/film.js: render(seconds), driven by requestAnimationFrame. Not in motion.css"
+    duration: "11.5 s, once"
+    easing: "inside film.js"
+    less_motion: "It is not played. The logo stands there from the start"
+    skip: "A Skip button is there from the first frame and has the focus; any key or press ends it. It ends on the logo of 10-first-run, in the same place and size, and never plays by itself again"
+    never: "Between the owner and their twin: from the second start on, the app opens at once. The film never hides loading"
+    why: "The owner picked it on 2026-12-28: everything is there from the beginning, and then it takes off."
+    settle: "4 px, once, when you have stepped in"
+  - id: error
+    name: "Something went wrong"
+    trigger: "Any failure"
+    moves: "The message appears where the result would have been"
+    class: mo-appear
+    properties: [opacity]
+    duration: quick
+    was: "140 ms"
+    easing: fade
+    less_motion: "The same, 120 ms"
+    why: "It says what happened and what is safe. No shaking, no jokes."
+    build: "role=alert, a cross and a word. A half that was on its way is taken away: a failure never looks joined."
+  - id: controls
+    name: "Buttons, links, menu"
+    trigger: "Pointing, pressing, focus"
+    moves: "A thicker line on pointing. A press goes to 0.97. The focus ring is there at once"
+    class: [mo-press, mo-link, mo-line]
+    properties: [transform, box-shadow, background-size, color]
+    duration: "touch for a press, quick for the rest"
+    was: "80 and 140 ms"
+    easing: arrive
+    less_motion: "The line still comes; nothing shrinks"
+    why: "Everything you can use answers you."
+
+never_moves:
+  - "Text somebody is reading"
+  - "The owner's words and the owner's half"
+  - "The menu and its mark"
+  - "Words on the map"
+  - "The place of a button"
+  - "The focus ring: it is there or it is not"
+  - "Numbers and counts: they change at once, they do not roll"
+  - "Anything held or waiting: it does not blink or pulse to be noticed"
+  - "The page itself: no smooth scrolling, no parallax, nothing that appears on scrolling"
+
+shared_kit:
+  package: "dostal-motion-kit 0.1.0, in dostal-tools/motion-kit (MIT, private, not on npm)"
+  note: "Nothing by the name @dostal/motion-transitions was found on this machine. This is the only motion kit in dostal-tools."
+  take:
+    - {piece: "reducedMotion() and data-motion", for: "one switch for less motion, in Settings and in code"}
+    - {piece: "its curves and --mk-* names", for: "motion.css sets them, so a piece of the kit keeps Sosia's time"}
+    - {piece: "imageViewer, open: zoom", for: "a scanned page or picture behind a source. 320 ms, at most 0.6 small, about 125 px: inside the limits. Not spring (520 ms)"}
+    - {piece: "how themeWipe uses View Transitions", for: "the theme switch, with a straight edge instead of a circle and 600 ms"}
+    - {piece: "the idea of thread edge and thread underline", for: "links. Not the classes: thread edge scales from 0 on hover (motion-wild) and both take 220 ms (motion-slow in lists)"}
+  leave: "drawCheck (mo-tick here has no ring and keeps the join's time), odometer, text decode, toasts, delete collapse, swipe, carousel, avatar fan, drag lift, bounce, fill sweep, scroll peek, title morph, navigation line"
+  new_here: "the join, the tie between claim and note, the exact words, the zoom around a moment, the map's lines, the waiting mark, the settle behind the owner's half"
+  worth_giving_back: "themeWipe with shape: edge; lines drawn with clip-path instead of scale(0)"
+
+ariadne:  # thresholds: Ariadne D22 and motion-grading design discussion, section 3.5
+  motion-reduced-motion: {limit: "1 px, scale 0.99-1.01, no turning", here: "distances 0 and scales 1 with less motion"}
+  motion-autoplay: {limit: "5 s or endless, unless role=status, busy, or 48 px at most", here: "one repeating mark, which is all three. The opening film is 11.5 s, once, on purpose: it has a Skip button, and is not played with less motion"}
+  motion-slow: {limit: "200 frequent, 400 occasional, 500 once", here: "160 on pointing and focus; nothing plays on load. Longer after a press: see past_the_limit"}
+  motion-far: {limit: "8 px on hover or focus", here: "0 px"}
+  motion-wild: {limit: "no turning, tilt, pointer following; 4 px overshoot; scale 0.9-1.1, all on hover or focus", here: "none on hover or focus. The settle comes after a press and is 4 px too"}
+  motion-snap: {limit: "no jump of transform or opacity beside a transition", here: "a press has its own transition"}
+  motion-layout: {limit: "no layout property; neighbours 4 px", here: "none; 0 px"}
+  motion-no-feedback: {limit: "hover and focus must show", here: "a thicker line, and a ring at once"}
+  motion-flight: {limit: "160 px, scale 0.5", here: "80 px, 0.6"}
+  past_the_limit:  # Ariadne applies motion-slow to load, hover and focus; for presses she checks only motion-flight
+    note: "So none of these gives a finding today. They do go past the 400 ms (occasional) and 500 ms (once) of motion-slow, on purpose, because the owner wants to see the halves meet. If presses are ever timed, record them as the owner's preference (D22 plans that, story motion-human-preference)."
+    work-join: "520 ms, 700 with three parts"
+    waiting-yes: "520 ms, 706 with the tick"
+    add-drop: "520 ms"
+    source-open: "420 ms, 600 with the marked words"
+    answer-checked: "420 ms, 600 with three notes"
+    timeline-zoom: "600 ms"
+    timeline-pick: "420 ms"
+    map-focus: "600 ms"
+    theme-switch: "600 ms"
+    first-run: "960 ms, once in a lifetime"
+    in_every_case: "Buttons, keys and focus work from the first moment; nothing waits for the end."

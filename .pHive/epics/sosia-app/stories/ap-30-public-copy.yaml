@@ -1,0 +1,105 @@
+id: ap-30-public-copy
+epic: sosia-app
+title: A public copy with only what the owner made public
+status: pending
+complexity: medium
+methodology: tdd
+wave: W7
+action_id: AP-30
+repo: sosia
+depends_on:
+- so-03-who-may-see
+- so-16-forget
+description: |-
+  sosia public writes public.db, a new file with only the pieces the owner marked public, the words the owner allows for each, what the owner offers, and how to reach them. Everything else is absent, not hidden. The website reads this file. The twin itself is never reachable from the internet.
+
+  Before the first copy, and whenever it would change, the owner sees what goes in, what goes out and what would be said for each piece. Taking something back or forgetting it makes a new copy and says the old one must be replaced.
+
+  DO NOT: copy twin.db and delete from it, include a piece that is merely not marked, or send the copy anywhere without the owner's yes.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a marker in every private, held and unmarked piece, when the copy is made, then no byte of the file holds it.
+- Given a public skill backed by a private recording, when copied, then the skill is there and the recording, its title and its link are not.
+- Given a changed set, when making a copy, then the owner sees the difference and says yes before it is written.
+- Given a forgotten piece, when the next copy is made, then it is gone and the app says which copies are out of date.
+- Given a piece naming another person, when shown for the yes, then the name is pointed out.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/for-others.ts
+    purpose: What another may see, from so-03.
+  - path: src/held.ts
+    purpose: What is held.
+files_to_modify:
+- file: src/public-copy.ts
+  change: new
+- file: src/cli.ts
+  change: sosia public
+- file: web/src/screens/Public.tsx
+  change: 'new: what goes in'
+design_decisions:
+- 'A new file beats a filter: a mistake in the website cannot reach what is not there.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: the public copy. docs/public.md: what leaves.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- SQLite keeps deleted text in free pages. The file is written new and never cut down from the private one.
+metric:
+  applies: true
+  name: public_copy.private_markers_found
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: src/__tests__/public-copy.test.ts searches the bytes of the file
+  envelope_id: null
+  verify_at: integrate
+  owner: reviewer
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

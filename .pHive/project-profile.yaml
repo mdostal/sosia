@@ -1,0 +1,139 @@
+project_name: sosia
+type: brownfield
+discovered: "2026-12-28T21:44:49Z"
+source: "CLAUDE.md + README.md + docs/ARCHITECTURE.md + codebase scan + owner's kickoff answers"
+
+project_type: consumer-app
+has_ui: true   # a downloadable app with a chat, planned in .pHive/epics/sosia-app/. Today: command line and MCP only.
+
+ship_target:
+  kind: github-release
+  notes: "GitHub release on the sosia repo. No tags or releases yet; story so-14-updates-itself builds releases and self-update."
+
+claude_md_summary: |
+  CLAUDE.md is authoritative; read it and docs/ARCHITECTURE.md before changing src/.
+  - No personal data in code, tests, docs, commits, issues or Hive files. A twin lives in SOSIA_HOME, outside the repo.
+  - Nothing becomes true without the owner's yes. Tools may suggest.
+  - Unknown is never "no".
+  - Other programs plug in through an adapter. Only import-gigradar.ts opens another program's database, read-only, until the switch.
+  - src/graph/ came from GigRadar: until the switch, fix a bug in both.
+  - Before a change is done: npm run typecheck and npm test.
+  - Work goes to a branch and a pull request. Mark a breaking change with "!" in the subject.
+
+tech_stack:
+  languages: [typescript]
+  frameworks: ["@modelcontextprotocol/sdk", zod]
+  build_tools: []              # no build step; Node runs the .ts files directly
+  package_managers: [npm]
+  versions:
+    node: ">=24"
+    typescript: "^5.9.0"
+    vitest: "^4.0.0"
+    zod: "^4.4.3"
+    "@modelcontextprotocol/sdk": "^1.30.0"
+
+structure:
+  modules:
+    - {name: door, purpose: "find, open, prove, status; all read-only", source: src/twin.ts, tests: src/__tests__/twin.test.ts}
+    - {name: mcp, purpose: "The same four reads for agents, over stdio", source: src/mcp.ts, tests: src/__tests__/twin.test.ts}
+    - {name: home, purpose: "Where a twin lives; creates it and refuses any other database", source: src/home.ts, tests: src/__tests__/twin.test.ts}
+    - {name: import-gigradar, purpose: "Copies GigRadar's records into a mirror and compares every row", source: src/import-gigradar.ts, tests: src/__tests__/twin.test.ts}
+    - {name: recordings, purpose: "Transcript to turns; whose words they are; what is held back", source: src/recordings.ts, tests: src/__tests__/twin.test.ts}
+    - {name: writing, purpose: "The owner's own writing for the voice model, in writing.db", source: src/writing.ts, tests: src/__tests__/writing.test.ts}
+    - {name: graph, purpose: "Career graph: facts, links, evidence, freshness, interviewer. Shared with GigRadar until the switch", source: src/graph/, tests: src/__tests__/}
+  entry_points: [src/cli.ts, src/mcp.ts]
+
+architecture:
+  pattern: "Small modules of plain functions over SQLite; a read-only door in front of the record"
+  di_framework: "manual: the database is passed as an argument"
+  state_management: "SQLite (node:sqlite): twin.db and writing.db in SOSIA_HOME"
+  navigation: "none yet (command line and MCP tools)"
+  data_layer: "Record tables are the truth; the FTS5 index can be deleted and rebuilt"
+
+conventions:
+  naming: "kebab-case files, camelCase functions, plain words over jargon; snake_case tables and columns"
+  file_organization: "One module per concern in src/, tests in src/__tests__/, carried-over graph in src/graph/"
+  branching: "<ticket-id>-<slug> from dev, pull request to dev; dev to main is a release"
+  commit_messages: "Conventional commits; ! marks a breaking change"
+
+test_infrastructure:
+  unit:
+    framework: vitest
+    location: src/__tests__/
+    count: "5 files, 66 tests at kickoff, with the writing store of pull request 2"
+    coverage_tool: none
+  integration:
+    framework: vitest
+    location: "src/__tests__/twin.test.ts (import and MCP over an in-memory transport)"
+  e2e:
+    framework: none
+    location: null
+    count: "0"
+  mocking: "none; temporary databases and made-up people"
+  test_commands: ["scripts/verify"]
+  gaps:
+    - "No test of src/cli.ts as a command"
+    - "No coverage report"
+    - "No linter or formatter"
+
+ci_cd:
+  platform: "Pantheon merge gate, run locally"
+  workflows: []
+  gating: "scripts/verify; scripts/gate-summary prints the block for the pull request"
+
+documentation_found:
+  - {path: CLAUDE.md, content_summary: "The rules"}
+  - {path: README.md, content_summary: "What it is, how to use it, what it promises"}
+  - {path: docs/ARCHITECTURE.md, content_summary: "Purpose, neighbours, stores, the door, the move out of GigRadar, checks"}
+  - {path: .pHive/epics/twin-of-its-own/, content_summary: "The twin: 17 stories, 2 done"}
+  - {path: .pHive/epics/sosia-app/, content_summary: "The downloadable app: draft, 8 stories"}
+
+existing_knowledge:
+  mcp_servers: []              # none declared by this repo
+  existing_skills: []
+  existing_hooks: []
+
+integrations:                  # this machine, at kickoff
+  cli_tools: {linearis: false, frame0: true, codex: false, maestro: false, gh: true, multica: true}
+  mcp_servers:
+    firecrawl: false
+    context7: false
+    posthog: needs_auth
+    firebase: false
+    mobile-mcp: false
+    mnemosyne: true
+  vaults: {obsidian: false}
+
+code_quality:
+  linters: []
+  formatters: []
+  pre_commit: {framework: null, hooks: []}
+  code_snippets:
+    - path: src/twin.ts
+      pattern: read-only-door
+      annotation: "Takes the database as its first argument and only reads. Level, proof, freshness and confirmation stay separate answers, and a missing skill is unknown, never no."
+      lines: "108-131"
+    - path: src/import-gigradar.ts
+      pattern: build-compare-swap
+      annotation: "Builds a new file, compares every row with the source, and only then renames it over the old one. A failure leaves the previous twin answering."
+      lines: "101-134"
+    - path: src/mcp.ts
+      pattern: mcp-tool-per-read
+      annotation: "Opens the twin per call, checks input with zod, and marks every tool read-only and every result private."
+      lines: "11-40"
+  test_first_signals:
+    co_located_tests: false    # tests sit together in src/__tests__/
+    test_before_source: inconclusive
+    test_runner_in_precommit: false
+    bdd_keywords: true         # describe/it only; the epic declares tdd, which decides
+    test_absence: false
+
+project_maturity: early
+
+north_star:
+  goal: "A working model of one person, their data, knowledge and voice, that can prove what it says. In order: answers with evidence, other tools that know the owner, the owner seeing what they are made of, drafts and later a public twin that sound like the owner. (ARCHITECTURE)"
+  audience: "The one person the twin is about, and the programs that ask on their behalf: job tools, assistants, learning tools. (README, ARCHITECTURE)"
+  expected_scale: "One owner and one twin per install, always. A hosted offer would be another product that wraps separate installs."
+  pain_points: "GigRadar still owns the records, so graph bugs are fixed twice. Search misses meaning: only words match. A backlog of facts, levels and recordings waits for the owner's yes."
+  success: "Somebody downloads it, fills it, asks it, and every claim opens its source. Nothing is overclaimed."
+  avoid: "Making resumes (GigRadar does); more than one twin in an install, accounts or sign-in here; personal data in the repo; anything true without the owner's yes; unknown turned into no. (CLAUDE.md)"

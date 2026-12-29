@@ -1,0 +1,81 @@
+id: ap-11-owner-reads
+epic: sosia-app
+title: Reads for the owner's own eyes
+status: done
+complexity: medium
+methodology: tdd
+wave: W1
+action_id: AP-11
+repo: sosia
+depends_on:
+- so-18-door-keeps-its-promises
+- ap-15-demo-twin
+description: |-
+  The door answers questions; it cannot list. Add src/owner.ts: facts, evidence and recordings in pages with filters, a whole recording, a held piece after a deliberate show, and what waits for a yes. Every recording source counts, not only circleback.
+
+  DO NOT: offer these reads through src/mcp.ts or to a model, or write anything.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given an empty twin that owns its records, when every read of owner.ts runs, then none throws.
+- Given more records than a page, when paged through, then each comes exactly once.
+- Given a held recording, when listed, then its link, date and reason show; when show is asked for, then its words come back.
+- Given the tools of src/mcp.ts, when listed, then none of the owner's reads is there.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/twin.ts
+    purpose: 'The door: plain functions that take the database and only read.'
+  - path: src/home.ts
+    purpose: createTwin, openTwin, the application id and the format.
+  - path: src/import-gigradar.ts
+    purpose: 'CARRIED_TABLES: tables that exist only after an import.'
+files_to_modify:
+- file: src/owner.ts
+  change: new
+- file: src/__tests__/owner.test.ts
+  change: new
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: The door.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: Reads over a local file; correctness is decided by tests on the demo twin.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

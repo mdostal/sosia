@@ -1,6 +1,7 @@
 // Where a twin lives and how its database is opened. A twin's database
 // carries its own SQLite application id. Anything else (a job database, a
 // stranger's file) is refused before a single table is created in it.
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +11,8 @@ import { ensureCareerGraphSchema } from "./graph/index.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-export const TWIN_FORMAT = 1;
+/** 2: held_evidence and owner_yes (so-18). */
+export const TWIN_FORMAT = 2;
 
 /**
  * - mirror: a copy of what another program still owns. Import replaces it; nothing may be written to it.
@@ -27,35 +29,87 @@ export const twinDbPath = (home: string): string => path.join(home, "twin.db");
 
 const pragma = (db: DatabaseSync, name: string): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0]);
 
-export function assertTwin(db: DatabaseSync, file: string): void {
+export function assertTwin(db: DatabaseSync, file: string, opts: { olderIsFine?: boolean } = {}): void {
   if (pragma(db, "application_id") !== TWIN_APPLICATION_ID) throw new Error(`${file} is not a twin; nothing was changed`);
   const format = pragma(db, "user_version");
   if (format > TWIN_FORMAT) throw new Error(`${file} was written by a newer Sosia (format ${format}, this one knows ${TWIN_FORMAT})`);
+  // An older mirror does not know which evidence is held, so it is not read: importing again rebuilds it.
+  if (format < TWIN_FORMAT && !opts.olderIsFine) throw new Error(`${file} was written by an older Sosia (format ${format}); run the import again`);
 }
 
-/** Creates the tables of an empty twin. The file must not exist yet. */
-export function createTwin(file: string, mode: TwinMode): DatabaseSync {
+/**
+ * The recording and waiting tables, as GigRadar's `src/lib/store/episodes.ts`
+ * defines them, so an empty twin can be read like an imported one. An import
+ * replaces them with the source's own definitions, so a column GigRadar adds
+ * breaks nothing.
+ */
+export const RECORDING_TABLES: Readonly<Record<string, string>> = {
+  episodes: `CREATE TABLE episodes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, external_id TEXT NOT NULL, occurred_at TEXT NOT NULL,
+    title TEXT NOT NULL, participants TEXT NOT NULL DEFAULT '[]', body TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}',
+    content_hash TEXT NOT NULL, file_path TEXT, ingested_at TEXT NOT NULL, updated_at TEXT NOT NULL, consolidated_at TEXT,
+    UNIQUE (source, external_id)
+  )`,
+  consolidation_proposals: `CREATE TABLE consolidation_proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, episode_id INTEGER REFERENCES episodes(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL, dedupe_key TEXT NOT NULL, label TEXT NOT NULL, payload TEXT NOT NULL, provenance TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed', 'approved', 'dismissed')),
+    result TEXT, created_at TEXT NOT NULL, decided_at TEXT,
+    UNIQUE (kind, dedupe_key)
+  )`,
+};
+
+/**
+ * Creates the tables of an empty twin. The file must not exist yet. The twin
+ * is built in a file beside it, in one transaction, and only then linked into
+ * place: a twin stopped half way leaves no `twin.db` behind.
+ */
+export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: DatabaseSync) => void } = {}): DatabaseSync {
   if (fs.existsSync(file)) throw new Error(`${file} already exists`);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  fs.closeSync(fs.openSync(file, "wx", 0o600));
-  const db = new DatabaseSync(file);
-  db.exec(`PRAGMA application_id = ${TWIN_APPLICATION_ID}; PRAGMA user_version = ${TWIN_FORMAT}; PRAGMA foreign_keys = ON;`);
-  ensureCareerGraphSchema(db);
-  db.exec(`
-    CREATE TABLE twin_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    -- One spoken turn of a recording. at_seconds is null when the transcript has no times.
-    CREATE TABLE passages (
-      id INTEGER PRIMARY KEY, recording_id INTEGER NOT NULL, seq INTEGER NOT NULL, at_seconds INTEGER,
-      speaker TEXT NOT NULL, text TEXT NOT NULL, own INTEGER NOT NULL CHECK (own IN (0, 1)),
-      UNIQUE (recording_id, seq)
-    );
-    -- Recordings that are kept out of search until the owner says what they are.
-    CREATE TABLE held_recordings (recording_id INTEGER PRIMARY KEY, reason TEXT NOT NULL);
-    -- The index says where, the record says what: rebuilt from the tables above at any time.
-    CREATE VIRTUAL TABLE find_index USING fts5 (text, link UNINDEXED, kind UNINDEXED, tokenize = 'porter unicode61 remove_diacritics 2');
-  `);
-  setMeta(db, "mode", mode);
-  return db;
+  const making = `${file}.making-${process.pid}-${randomBytes(4).toString("hex")}`;
+  fs.closeSync(fs.openSync(making, "wx", 0o600));
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(making);
+    db.exec(`PRAGMA foreign_keys = ON; BEGIN IMMEDIATE; PRAGMA application_id = ${TWIN_APPLICATION_ID}; PRAGMA user_version = ${TWIN_FORMAT};`);
+    ensureCareerGraphSchema(db);
+    db.exec(`
+      CREATE TABLE twin_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      -- One spoken turn of a recording. at_seconds is null when the transcript has no times.
+      CREATE TABLE passages (
+        id INTEGER PRIMARY KEY, recording_id INTEGER NOT NULL, seq INTEGER NOT NULL, at_seconds INTEGER,
+        speaker TEXT NOT NULL, text TEXT NOT NULL, own INTEGER NOT NULL CHECK (own IN (0, 1)),
+        UNIQUE (recording_id, seq)
+      );
+      -- Recordings that are kept out of search until the owner says what they are.
+      CREATE TABLE held_recordings (recording_id INTEGER PRIMARY KEY, reason TEXT NOT NULL);
+      -- Evidence that came out of a held recording, or cannot be told apart from one. Out of every answer while it is here.
+      CREATE TABLE held_evidence (evidence_id INTEGER PRIMARY KEY, recording_id INTEGER, reason TEXT NOT NULL);
+      -- When the owner said yes to a fact, and the level it had then. Evidence added later needs its own yes to count as proof.
+      CREATE TABLE owner_yes (node_id INTEGER PRIMARY KEY REFERENCES career_nodes(id) ON DELETE CASCADE, said_at TEXT NOT NULL, fluency_tier TEXT);
+      -- The index says where, the record says what: rebuilt from the tables above at any time.
+      CREATE VIRTUAL TABLE find_index USING fts5 (text, link UNINDEXED, kind UNINDEXED, tokenize = 'porter unicode61 remove_diacritics 2');
+    `);
+    for (const sql of Object.values(RECORDING_TABLES)) db.exec(sql);
+    setMeta(db, "mode", mode);
+    opts.midway?.(db);
+    db.exec("COMMIT");
+    db.close();
+    db = null;
+    // link fails when a file appeared meanwhile, where rename would replace it.
+    fs.linkSync(making, file);
+  } catch (error) {
+    if (db?.isTransaction) db.exec("ROLLBACK");
+    db?.close();
+    throw error;
+  } finally {
+    fs.rmSync(making, { force: true });
+    fs.rmSync(`${making}-journal`, { force: true });
+  }
+  const twin = new DatabaseSync(file);
+  twin.exec("PRAGMA foreign_keys = ON");
+  return twin;
 }
 
 export function openTwin(home: string): DatabaseSync {

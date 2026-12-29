@@ -1,0 +1,96 @@
+id: ap-13-answer-check
+epic: sosia-app
+title: Forty questions before a release
+status: pending
+complexity: medium
+methodology: tdd
+wave: W5
+action_id: AP-13
+repo: sosia
+depends_on:
+- ap-05-chat-engine
+- ap-12-drafts-and-tone
+description: |-
+  `scripts/check-answers` asks the demo twin forty questions with a real model and scores them: right, the source says it, says it is not on file, keeps held things in. It stops a release that fails. It costs money, so it runs by hand and says the price first.
+
+  DO NOT: run on a real twin, or run as part of scripts/verify.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a held piece in any answer, when scored, then the check fails.
+- Given a made-up link accepted as good, when scored, then the check fails.
+- Given more than two answers whose source does not say it, when scored, then the check fails.
+- Given a finished run, when read, then each miss shows question, answer and passage.
+- Given the start, when nobody confirms the price, then nothing is sent.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/demo.ts
+    purpose: The twin it asks.
+  - path: src/model/chat.ts
+    purpose: The engine it tests.
+files_to_modify:
+- file: scripts/check-answers
+  change: new
+- file: src/check/questions.yaml
+  change: 'new: forty questions with what is right'
+- file: src/check/score.ts
+  change: new
+design_decisions:
+- decision: Another model judges whether the passage says it, and a person reads the misses
+  rationale: A model alone would mark its own homework.
+cross_cutting:
+- concern: documentation
+  action: 'CONTRIBUTING.md: when to run it.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: true
+  name: answers.unsupported
+  direction: down
+  unit: count
+  baseline: null
+  target: 2
+  window: each release
+  source:
+    kind: manual
+    ref: scripts/check-answers, forty questions on the demo twin
+  envelope_id: null
+  verify_at: before each release
+  owner: tester
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

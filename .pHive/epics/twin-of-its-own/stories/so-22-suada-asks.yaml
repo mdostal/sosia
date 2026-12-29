@@ -1,0 +1,73 @@
+id: so-22-suada-asks
+epic: twin-of-its-own
+title: Suada asks Sosia, and suggests results
+status: pending
+complexity: small
+methodology: tdd
+wave: W6
+action_id: SO-22
+repo: suada
+depends_on:
+- so-13-cardea-and-suada
+description: |-
+  In the Suada repo: it reads what the owner knows and how fresh it is to choose what to practise, and suggests results back. Behind a setting that is off.
+
+  DO NOT: make Suada need Sosia.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given the setting is off, when Suada runs, then it works as today.
+- Given a skill that is not fresh, when Suada plans, then it can offer it for practice.
+- Given a passed set, when done, then Sosia has one waiting suggestion that links to it.
+- Given the finished work, when the check of the Suada repo runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: docs/neighbours.md
+    purpose: How a program plugs in.
+files_to_modify:
+- file: in the suada repo
+  change: the adapter, its setting and tests
+cross_cutting:
+- concern: documentation
+  action: Suada's README.
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: One adapter behind a setting; contract tests with a made-up twin decide it.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

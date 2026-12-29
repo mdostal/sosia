@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+// Fails on a dependency whose licence does not fit an MIT app. What ships may
+// be MIT, ISC, BSD or Apache-2.0; tools used only in development may also be
+// MPL-2.0. Reads package-lock.json in the current folder.
+import fs from "node:fs";
+
+import { checkLicences } from "./public-check.ts";
+
+const problems = checkLicences(JSON.parse(fs.readFileSync("package-lock.json", "utf8")));
+if (problems.length) {
+  console.error(problems.map((problem) => `check-licences: ${problem}`).join("\n"));
+  process.exit(1);
+}
+console.log("check-licences OK");

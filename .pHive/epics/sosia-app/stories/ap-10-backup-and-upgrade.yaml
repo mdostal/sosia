@@ -1,0 +1,110 @@
+id: ap-10-backup-and-upgrade
+epic: sosia-app
+title: Back up, move and upgrade
+status: pending
+complexity: medium
+methodology: tdd
+wave: W3
+action_id: AP-10
+repo: sosia
+depends_on:
+- ap-18-chats-kept
+description: |-
+  An own twin is the only copy. One command and one button write everything in the folder, except a short named list (the model key, locks, rebuilt files), to one file and read it back on another computer. An older format is upgraded: snapshot, upgrade, check, or go back. One lock covers import, restore, upgrade and the switch.
+
+  DO NOT: put the model key in a backup, or upgrade without a snapshot.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a twin with writing and chats, when backed up and restored elsewhere, then every row and link is the same.
+- Given a backup file, when searched, then the model key is not in it.
+- Given an upgrade that fails half way, when the app starts again, then the old twin answers as before.
+- Given an import and a restore at the same time, when both run, then one waits or refuses, and the twin is whole.
+- Given a file no story has heard of in the folder, when backed up and restored, then it is there.
+- Given an import that runs, when the window is open, then it says so.
+- Given a full disk, when backing up, then the last good backup is still there.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/home.ts
+    purpose: createTwin, openTwin, the application id and the format.
+  - path: src/import-gigradar.ts
+    purpose: 'Build, compare, swap: the same way of working.'
+files_to_modify:
+- file: src/backup.ts
+  change: new
+- file: src/upgrade.ts
+  change: new
+- file: src/lock.ts
+  change: new
+- file: src/home.ts
+  change: openTwin leads an older format to the upgrade
+- file: src/import-gigradar.ts
+  change: use the lock
+- file: src/cli.ts
+  change: backup and restore
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: web/src/screens/Settings.tsx
+  change: back up and restore
+cross_cutting:
+- concern: documentation
+  action: 'README.md: backing up and moving.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: true
+  name: backup.rows_lost
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: src/__tests__/backup.test.ts compares every table after a restore
+  envelope_id: null
+  verify_at: integrate
+  owner: tester
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

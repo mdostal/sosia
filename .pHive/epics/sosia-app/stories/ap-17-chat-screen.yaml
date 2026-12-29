@@ -1,0 +1,102 @@
+id: ap-17-chat-screen
+epic: sosia-app
+title: Talk to the twin
+status: pending
+complexity: medium
+methodology: tdd
+wave: W2
+action_id: AP-17
+repo: sosia
+depends_on:
+- ap-05-chat-engine
+- ap-06-see-everything
+description: |-
+  The chat screen: question, streamed answer, claims with their sources, and the passage next to the claim. Under each answer, what was sent and to whom.
+
+  Drawn in .pHive/design/app-look/1-talk.html, the edition: the answer as a text, its sources as notes in the margin, a claim without a source between daggers.
+
+  DO NOT: show pictures or open links from a model's answer by themselves.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a question the demo twin can prove, when asked, then each claim opens its source beside the answer.
+- Given a claim without a good link, when shown, then it looks different and says why, not by colour alone.
+- Given an answer that is still coming, when shown, then it says it is not checked yet.
+- Given a finished answer, when a screen reader is on, then it is announced once, not word by word.
+- Given an answer with an outside link or picture, when shown, then nothing is loaded, and the link opens only after the address was shown.
+- Given no model, when the chat opens, then it leads to settings and to search.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/model/chat.ts
+    purpose: The stream.
+  - path: web/src/parts/SourcePanel.tsx
+    purpose: Reuse it.
+files_to_modify:
+- file: web/src/screens/Chat.tsx
+  change: new
+- file: web/src/parts/Claim.tsx
+  change: new
+- file: web/e2e/chat.spec.ts
+  change: new, with the scripted model
+cross_cutting:
+- concern: documentation
+  action: 'README.md: talking to the twin.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: true
+  name: chat.steps_to_a_source
+  direction: down
+  unit: count
+  baseline: null
+  target: 1
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: web/e2e/chat.spec.ts counts the clicks from a claim to its passage
+  envelope_id: null
+  verify_at: integrate
+  owner: tester
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

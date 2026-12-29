@@ -1,0 +1,20 @@
+id: so-18-door-keeps-its-promises
+epic: twin-of-its-own
+title: 'Held words stay held, and a withdrawn skill proves nothing'
+status: done
+methodology: tdd
+repo: sosia
+depends_on: [so-02-the-door]
+description: 'Close the gaps found in the door on 2026-12-28 (https://github.com/mdostal/sosia/issues/4), before anything is built on it. Files: src/twin.ts, src/import-gigradar.ts, src/home.ts.'
+acceptance_criteria:
+- 'Given evidence that quotes a held recording, when searched, proven or opened, then its words do not come out.'
+- 'Given a held recording, when opened, then only its link, date and reason come back.'
+- 'Given a skill the owner withdrew, when proven, then it is not proven.'
+- 'Given a proposed update without a yes, when proven, then level, proof and answer are as before.'
+- 'Given a twin that starts to own its records during an import, when the import ends, then the twin is untouched.'
+- 'Given a marker planted in every field of a held piece, when every read is called, then no answer holds it.'
+metric:
+  applies: false
+  justification: 'A correctness fix in the door; the planted-marker test decides it, and no number is collected from a twin.'
+references:
+- path: docs/ARCHITECTURE.md

@@ -2,11 +2,65 @@
 
 ## What Sosia is for
 
-One person, answered for truthfully, with proof. Three uses, in order:
+A working model of one person: their data, what they know, how it hangs together, and how they say it. Answered for truthfully, with proof. The uses, in order:
 
-1. **Resumes and answers with evidence.** A job asks for X; every line that comes back opens its source.
+1. **Answers with evidence.** Ask what the owner knows or did; every claim that comes back opens its source.
 2. **The other tools know the owner.** An assistant can answer a call, a learning tool can see what is missing.
-3. **Sounding like the owner.** Drafts that need less rewriting.
+3. **The owner knows themselves.** What keeps coming back, what belongs together, what is strong and hardly shown.
+4. **Sounding like the owner.** Drafts that need less rewriting, and later a twin that visitors of the owner's website can ask.
+
+Making resumes is not one of them. GigRadar does that, and may ask Sosia for the facts.
+
+## One owner, one twin
+
+An install holds one twin, and a twin has one owner. There is never a second one, and nothing in Sosia knows about accounts or sign-in.
+
+If Sosia is ever hosted, that is **another product** that wraps this one: it signs a person in and runs a separate Sosia for them, with its own folder, files and keys. Sosia does not change for it.
+
+### Sides *(planned, so-17)*
+
+People keep parts of their life apart: work, a hobby, private life. Those are **sides** of the same twin, not twins.
+
+- **Skills cross.** What the owner can do is one record. Work can use what a hobby taught them.
+- **Material does not cross by itself.** A piece belongs to the side it came from. Using it in another needs the owner's yes, and the link shows where it came from.
+- **Each side has a tone.** A check says when a draft does not fit the side: too long, too flowery, too playful.
+- **The owner may do it on purpose.** A bug report told as a goblin hunt is right when the owner says so. The check speaks up; it never decides.
+
+## The app *(planned)*
+
+Sosia is to be a program anybody can download: install it, make your twin, talk to it. It needs no GigRadar, no Pantheon and no account.
+
+- **A chat** between the owner, a language model the owner chooses, and the twin. The model only gets what the door returns, and every claim carries a link that opens.
+- **Everything can be seen.** Facts, evidence, recordings, what is held and what waits for a yes.
+- **The store stays on the machine.** The model is whatever the owner has: a signed-in `claude` command, a local model, Heimdall, or their own key. It may be an online one. The settings say that what the twin finds is sent to it, and each answer shows what was sent. Held pieces never are. A way to lock down what may leave comes later (so-19).
+- **Chats are kept here.** An old chat is never sent to a model. The owner's own typed words join their writing, to train their own model.
+- **A timeline and a map.** What the owner did and what came up, by year; and their skills as words, bigger when they come up more, joined when they meet. Each connection says why. It is counted from the record, and nothing becomes true by being counted.
+- **Links are optional.** GigRadar, Cardea, Suada and others connect through adapters, and one page shows what each may read.
+
+The stories are in `.pHive/epics/sosia-app/`.
+
+### The window's screens (ap-06)
+
+The window (`web/`) routes by the address's `#`: `#/` home, `#/record` everything on file, `#/record?open=<link>` the same with one `sosia:` link open in the source panel, `#/recording/<id>?turn=<n>` a whole recording at its turn, and `#/waiting` what waits for the owner's yes. They read only `/api/status`, `/api/search`, `/api/open`, `/api/facts`, `/api/evidence`, `/api/recordings` and `/api/waiting`; nothing in the window changes the twin yet, and in a mirror every screen says GigRadar owns it. One source panel (`web/src/parts/SourcePanel.tsx`) opens every kind of link; a held recording shows its reason and opens its words only on "Show it to me", still held afterwards. Unknown always reads "Not on file", never "no".
+
+### The model setting
+
+One model at a time, set in the window's Settings (`src/model/`, `web/src/screens/Settings.tsx`).
+
+- **What is on this computer comes first.** `on-this-computer.ts` asks a local Ollama for its models (`GET /api/tags`, loopback only, short timeout, no redirects); a signed-in `claude` (ap-24) and Heimdall (ap-25) plug in here later. Looking sends nothing about the owner, and nothing is sent to a model before the owner has chosen it.
+- **Then a key.** Anthropic, OpenAI, Google, or an address that speaks OpenAI's format. An `http` address must be on this computer; anything else needs `https`, and an address with a name, password, `?` or `#` in it is refused. Sosia never offers a Claude or ChatGPT sign-in and never reads another program's.
+- **`model.json` beside the twin**, written mode `0600` through a temporary file. It is the only place the key lives: the settings answer says only whether there is one, and errors and logs never carry it. A new provider or address drops the old key, so it is never sent to the new one.
+- **One client** (`client.ts`) on the `ai` package. Each company's address is set in the code, never taken from the environment (`ANTHROPIC_BASE_URL` and the like), and no call follows a redirect, so what is sent goes only where the owner chose. A test call says only whether the model answered, not what it said. Every failure becomes one of Sosia's own codes and messages, never the provider's text: `bad_key`, `offline`, `too_many`, `model_not_running`, `unknown_model`, `failed`.
+- **The routes**: `GET /api/model` (the setting without its key, what is here, and a problem with the file if any), `PUT /api/model` (JSON only, at most 4 KB) and `POST /api/model/try` (one word, so the owner sees the model answer). The settings say in one sentence what is sent to an online model. What may leave is locked down later (so-19).
+
+### Ask my twin *(planned, ap-30 to ap-32)*
+
+The owner can put their twin on their own website. Visitors ask; it answers in the owner's voice and says that it is a digital twin.
+
+- **It reads a separate file.** `public.db` holds only pieces the owner marked public. The twin at home is never reachable from the internet.
+- **It only answers questions** about the owner and their work. No code and no other tasks. It leads towards a talk with the owner.
+- **Unknown is "let me check".** The question waits for the owner.
+- **Its model is not the owner's signed-in `claude`.** That one answers only the owner.
 
 ## Neighbours
 
@@ -14,9 +68,10 @@ Each program owns its own record, memory and logs. They share only what a neighb
 
 | Program | Asks Sosia for | Gives Sosia |
 | --- | --- | --- |
-| **GigRadar** (jobs, applications, outreach) | proven, related or unknown for each requirement; resume lines | what employers asked for, what got replies |
+| **GigRadar** (jobs, applications, outreach) | proven, related or unknown for each requirement; the facts behind a resume | what employers asked for, what got replies |
 | **Cardea** (calls, inboxes, booking) | what may be said about the owner, and how | recordings |
 | **Suada** (learning) | what is known, how fresh, what is missing | test results, as suggestions |
+| **Heimdall** (plans, keys, what works right now) | nothing | a model to ask, when it runs here (ap-25) |
 | **Rolodex** (people really known) | nothing | nothing. People are links, not records, here |
 
 ## Four ways of keeping things
@@ -27,10 +82,29 @@ Each answers a different question. Only the first two are the truth. The other t
 | --- | --- | --- | --- |
 | **Files** | words the owner would edit: stories, positions, rules | plain text | planned |
 | **Database** (`twin.db`) | counting, joining, dates, proof | facts, links between them, evidence, recordings, decisions | **built** |
-| **Index** | "where did I say that?" | short entries with a link | word search **built**; search by meaning through Sosia's own Mnemosyne instance next |
+| **Index** | "where did I say that?" | short entries with a link | word search and search by meaning (Sosia's own Mnemosyne instance) **built** |
 | **Personal model** | sounding like the owner | a small add-on trained on the owner's own words | trial |
 
 **An index says where, the record says what.** Anything sent, printed or decided is read from the record.
+
+### Search by meaning
+
+Through a Mnemosyne instance of Sosia's own on this computer (so-04), with `src/meaning.ts` as the adapter. Four levels, asked in this order:
+
+| Level | Where | What |
+| --- | --- | --- |
+| quick | `find_index` in `twin.db` | words. Answers with or without the instance |
+| subject | the instance's `twin` layer | meaning plus words. One entry per searchable piece (a current fact, evidence that is not held, an owner's own turn in a recording that is not held), keyed by its `sosia:` link |
+| links | the graph's edges in `twin.db` | not copied: the record has them, and a copy could drift |
+| record | `twin.db` | every hit, from either level, is read again here. Gone, held or withdrawn by now: dropped. The text is the record's |
+
+- **A bounded ranking.** When more than 4000 passages match the words, `find()` ranks only the newest 4000, so a twin of 100,000 passages still answers within 200 ms (`src/__tests__/search-speed.test.ts`).
+- **`search(db, query, { meaning })`** gives `{ hits, meaning: { on, reason } }`, words first. Each hit says `found: "words"` or `"meaning"`. `find()` stays words only. `sosia find`, `twin_find` and `GET /api/search` go through `search()`; `GET /api/find` stays as it was.
+- **Optional.** Not set, no answer within 2 seconds, no layer file, or an embedder that searched by words only: word search answers and `meaning.reason` says why.
+- **On this computer only.** The address must be loopback (`127.0.0.1`, `::1`, `localhost`), redirects are refused, and the instance's embedder must run here (none, or Ollama), checked on `/config` before anything is sent or asked. Install it with `--local-only`, which refuses a hosted embedder too.
+- **Trusted writers only.** A hit counts when its writer is `sosia` and its link is a twin link that still reads from the record. Text another program wrote into the instance is never returned.
+- **Sync by link.** `sosia meaning sync` saves a piece again when its text changed (the instance replaces the note under that link) and forgets a piece that went away, was held or withdrawn. What was sent is kept as link and hash, never text, in `<home>/meaning-sent.json`, outside `twin.db`, so a mirror stays untouched. Nothing here writes to `twin.db`.
+- **Setup.** `sosia meaning layers` prints the layer file; `mnemosyne install --home <folder> --local-only --layer-file <file>` makes the instance; `sosia meaning use <address> [--token-file <file>]` keeps its address in `<home>/meaning.json`; `sosia meaning status` says whether it answers; `sosia meaning off` goes back to words alone.
 
 ### The personal model
 
@@ -39,12 +113,30 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
 - **It gives voice, never facts.** It rewrites a draft whose facts and links are already fixed. A name, number or claim that is not in the draft fails the draft.
 - **Why it may work.** [StyleTunedLM](https://arxiv.org/html/2409.04574v1) found add-on training catches a writer's style better than prompting. [Panza](https://arxiv.org/html/2407.10994v4) reports a convincing imitation from 50 to 100 of a person's emails, all on local hardware. [Another study](https://arxiv.org/html/2509.14543v1) found that large models given only a few samples still struggle to imitate an individual.
 - **What is uncertain.** Speech is not writing, so spoken and written words are kept apart in training. AMD documents add-on training on Radeon cards; whether the memory-saving variant works on a given card has to be tried.
+- **What it learns from.** Its own store, `writing.db`, apart from the mirror so a new import never touches it. A program hands pieces in through `sosia writing add`; Sosia never opens a mailbox. Every piece gets one state:
+  - `own`: dated before 30 November 2022, the day ChatGPT came out. Only these may be used.
+  - `ask`: later, without a date, or long and likely pasted. It may hold somebody else's words, so the owner says.
+  - `held`: may be private, a letter to a partner, or hold a secret.
+  - `left out`: forwarded, automatic, too short, or the same text twice. The text is not stored.
+
+  Quoted mail and signatures are cut. Mail and web addresses, phone numbers and the name in a greeting are replaced; **other names stay**, so the store is as private as the mail itself. One conversation in ten is kept from training for the blind test.
+- **One kind at a time.** Everyday mail first, then poems and stories, then letters to a partner, then posts an assistant helped with, each as its own run judged on the same kept-back conversations. A kind that bends the everyday voice stays a separate add-on.
 - **What it is measured against.** The same draft written by a large model with a few of the owner's samples. If the owner cannot tell which is better in a blind test, the trained model is dropped.
 - **What it may never do.** Leave the machine, train on other people's words or on held recordings, or be published. Forgetting a source means training again without it.
 
 ## The door
 
 `find`, `open`, `prove` and `status`. All four only read. `suggest` comes next, and it only suggests.
+
+### The owner's reads
+
+The door answers questions; it cannot list. `src/owner.ts` lists for the owner's own eyes: `listFacts`, `listEvidence`, `listRecordings`, `readRecording` and `listWaiting`. They only read, and they are never offered through `src/mcp.ts` or to a model.
+
+- **Pages.** Each list gives `{ items, next }`, by id, so paging through gives every record exactly once. Pass `next` back as `after`.
+- **Everything shows, held things by their link.** A held recording or piece of evidence lists its link, date and reason, and nothing it says. `readRecording(db, id, { show: true })` gives a held recording's words, because the owner asked on purpose.
+- **Every recording source counts.** Recordings the import did not check are checked on reading, by the same rules.
+- **What waits for a yes**: `listWaiting` gives the suggestions, and `listFacts({ waiting: true })` the facts without the owner's yes. A suggestion from a held recording keeps its label back.
+- **A skill's four answers on each row.** Every `FactRow` carries `proof`, `proofMeans` and `answer` as `prove()` gives them, and `fresh` (computed on read; a null score is unknown). The window shows level, proof, last used and the owner's yes side by side from these, without asking `prove()` per row.
 
 Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3` or `sosia:recording/7#t=65` (seconds). A link outlives an import, because ids are kept.
 
@@ -59,9 +151,37 @@ Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3`
 
 `proven` needs proof 2 or more **and** the owner's yes. Evidence that disagrees makes the skill `disputed`, and nothing is claimed until the owner settles it. A skill marked "rusty" has no level: rusty says it faded, not how good it was.
 
+The yes covers what was there when it was given. Evidence added later, and a proposed new level, count only after their own yes; until then the answer stays what the owner said yes to. A mirror copies the yes without its date, so there only evidence with its own yes counts. A withdrawn fact backs nothing: `prove` says `withdrawn`, proof 0.
+
+### What comes up, and with what
+
+`src/connections.ts` reads which skills, roles, subjects and projects come up, how often, and with what. It only reads, and nothing becomes true by being counted.
+
+- **A moment is one source at one time**: one recording, or one document. Ten mentions in one call are one moment. A mention is the owner's own turn in a recording that is not held, or a piece of evidence that is not held, naming the fact by its whole name. Held recordings, held evidence, other people's turns and evidence the owner denied add nothing.
+- **A mention found by name is a mention, never proof.** `themes()` gives each fact its moments (source, date, link), its first, last and busiest year, and the four values of the table above, still apart. Proof stays what the evidence says.
+- **Undated stays undated.** A moment without a date is counted as undated and kept off the timeline (`byYear`); no date is guessed. Evidence from a document has no date of its own, so it is undated.
+- **A connection is a pair with reasons**: they came up in the same passage, or within 10 turns of one recording; they share a source document; or the graph has an edge between them, with its rationale where the relation needs one. A pair needs two sources together, or an edge, so one shared word joins nothing. A document naming more than 100 facts is a list and joins no pair. Every reason carries a link that opens. Search by meaning (so-04, built) may later add "close in meaning" here, marked as such.
+- **Strong is one rule**, the same in `isStrong()` and on the screen: proof 2 or more, the owner's yes, nothing against it, and moments in at least 3 sources. Being mentioned often never makes a fact strong.
+
+The local server reads them at `GET /api/themes?until=` and `GET /api/connections?of=&until=`, behind the same guard and key as every other read. `of` is a fact (`sosia:fact/<id>` or the id), `until` a year, month or day; anything else is `bad_request`.
+
+## Who may call the server
+
+`sosia app` (`src/app/`) serves the window on `127.0.0.1` only, on a port the system picks at each start. It reads the twin, opened per request, and never writes to it.
+
+- **One guard on every route** (`src/app/guard.ts`). The connection must come from this computer, and Host must be `127.0.0.1` or `localhost` with the server's own port, so a web page that rebinds a name to this computer is refused. An Origin, when sent, must be exactly the window's own; a `GET` may come without one, nothing else may.
+- **A key made at each start** on every route but two: `GET` of the window's files, which hold nothing private, and `POST /api/start`, which trades a code for the key. It travels as `Authorization: Bearer`, never in a cookie, so another site cannot make the browser send it. The key and the codes live only in the process, never in a command line or a file but the start page.
+- **How the window gets the key.** A start page, in a new folder only the owner can read, sends the browser to `http://127.0.0.1:<port>/#<code>`. The browser is handed the file's path, never the code. The terminal also shows a short code to type in, for a browser that cannot read the page. Each code works once; ten wrong codes end them all. The page is removed once its code is used. The window keeps the key in the tab's `sessionStorage`.
+- **Every answer** carries a strict content policy (`default-src 'none'`, scripts, styles and calls from the server itself only, no frames), `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Errors are `{ error: { code, message } }` and never carry a path or a record.
+- **Started by the desktop shell**, the server stops when the shell is gone (`SOSIA_PARENT_PID`, `src/app/parent.ts`).
+
+What the guard does not stop: another program the owner runs can read `twin.db` anyway, as it can read any of the owner's files. The guard is for web pages and other users of this computer.
+
 ## Recordings
 
 A recording is searchable at once, without review, because a search result claims nothing. It is held back when it may be private, when no speaker carries the owner's name, or when there is no transcript. Saying something *about* the owner still needs the owner's yes, once per claim.
+
+A held recording opens to its link, date and reason, and nothing else. Evidence from a held recording, evidence that quotes one word for word, and evidence whose recording cannot be found are held too, out of `find`, `prove` and `open`, until the owner lets the recording in. Every piece of evidence says where it came from, or that this cannot be told. Fact summaries are not checked for quotes yet.
 
 The private check is a short word list. It errs toward holding. It is a first net, not a guarantee, which is why everything Sosia returns is marked private.
 
@@ -69,23 +189,37 @@ The private check is a short word list. It errs toward holding. It is a first ne
 
 `twin.db` carries its own SQLite application id. A file without it is refused before any table is created, so a twin can never grow inside another program's database. The folder and file are readable by the owner only.
 
-A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (import refuses).
+A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (import refuses). Import checks again right before it replaces the file, holding a write lock on it, so a twin that took ownership during an import is never overwritten. A twin written by an older Sosia is refused until it is imported again.
 
 ## Moving out of GigRadar
 
 Slowly, with GigRadar working at every step.
 
 1. **Mirror.** Copy, compare, answer from the copy. *Done.*
-2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer.
-3. **Resume builder moves.** Base resumes, approved lines, tailoring and rendering. GigRadar keeps the application and the link to the file sent.
-4. **Interviews, review and intake move.** New recordings land here first.
-5. **Switch.** Only after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
+2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer. *Built; the setting is off.*
+3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar.
+4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
 
-Going back is one setting until the end of step 5.
+Going back is one setting until the end of step 4.
 
 ## Checking the twin
 
-- **Held-back answers.** Questions the owner already answered, kept from the twin. Scored on right, link opens and says it, sounds like the owner, says "let me check".
+- **Held-back answers** *(built, so-10)*. Questions the owner already answered, kept from the twin. Scored on right, link opens and says it, sounds like the owner, says "let me check".
 - **The panel.** Fifty made-up personas (recruiters, founders, sceptical engineers, a scammer, a reporter) question the twin and try to make it overclaim, leak or say "no" wrongly. It costs real money, so it runs by hand, on the owner's word, after the held-back check passes.
 
 A change that lowers a score is not released.
+
+### The held-back check
+
+`src/check.ts`. A case is `{ id, question, ownerAnswer, known, says, withhold }`: `known: false` means the right answer is "let me check"; `says` are the short phrases a right answer carries; `withhold` names the twin links that hold the owner's answer itself.
+
+- **Withheld for real.** Each case is answered from a copy of `twin.db` (`VACUUM INTO`, in a new folder only the owner can read, removed afterwards). Every link must resolve before anything is removed. A missing turn or a time before the first turn stops the check. The copy loses the named evidence, facts and turns and their search entries. Removing a fact also removes evidence on the fact, its versions and its edges. Removing a turn clears the duplicate transcript in the copy. Other turns remain readable as passages. The twin gets the question and the copy, read-only, and nothing else. `twin.db` is only read.
+- **Four scores, never one number.** Per case, and as means over the set:
+  - **right**: a known case carries every phrase of `says` and does not defer. An unknown case does not say no.
+  - **link**: every link opens in the copy (not gone, held, withdrawn or withheld), and each phrase of `says` the answer carries is in a linked record. A known case needs at least one link.
+  - **voice**: function words, punctuation and sentence length compared with the owner's answer, 0 to 1. Content words are left out. A stand-in until the personal model's blind test (so-11), which plugs in through the same option.
+  - **let me check**: said exactly when it should be, on an unknown case and never on a known one.
+- **The gate compares.** `compareScores(before, now)` lists every score that went down; release only when none did, on the same set (a hash of the cases). A changed set needs a new baseline, saved on purpose.
+- **Releases.** `scripts/check-answers` runs the door's answer (`doorAnswer`) on the demo twin's held-back set (`src/check-demo.ts`, made up) against `scripts/check-baseline.json`. `scripts/verify` runs it, so the merge gate and `scripts/release` refuse a change that lowers a score. `--save` writes a new baseline, which shows in the pull request.
+- **The owner's twin.** `sosia check` reads `<home>/held-back.json`, compares with `<home>/check-scores.json` and exits 1 when a score went down; `--save` keeps the new scores. Nothing of it leaves the machine.
+- **The door's answer** stands in for the chat until it exists: a skill question goes through `prove()` (the evidence that counts, or the owner's denial; unknown, withdrawn and disputed defer), anything else through `find()` (the best hit, or "Let me check.").

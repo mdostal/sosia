@@ -1,31 +1,141 @@
 #!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
-import { openTwin, twinHome } from "./home.ts";
+import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./check.ts";
+import { demoHome, makeDemo } from "./demo.ts";
+import { openTwin, twinDbPath, twinHome } from "./home.ts";
 import { importGigradar } from "./import-gigradar.ts";
-import { find, open, prove, status } from "./twin.ts";
+import { addWriting, dropBoilerplate, KINDS, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
+import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
+import { open, prove, status } from "./twin.ts";
+import { installedVersion, look, readUpdateKey, setUpdates, updatesOn } from "./app/update.ts";
 
 const USAGE = `sosia import gigradar --db <gigs.db> --owner "<name>" [--owner "<other spelling>"]
-sosia find <words> [--kind fact|evidence|recording]
+sosia find <words> [--kind fact|evidence|recording]   by words, and by meaning when the instance is set
+sosia meaning use <address> [--token-file <file>]   search by meaning through Sosia's own Mnemosyne instance on this computer
+sosia meaning off | sync | status | layers   layers prints the layer file to install the instance with
 sosia open <link>
 sosia prove <skill>
 sosia status
+sosia check [--cases <file>] [--save]   the held-back answers check; the set is <home>/held-back.json, --save keeps the scores as the baseline
+sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-up person to try things on
+sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
+sosia writing status
+sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
+sosia update [check|on|off]   looks for a new release, or turns looking on or off
+sosia app                starts the window on this computer only (127.0.0.1) and opens it
 sosia mcp
 
-The twin lives in SOSIA_HOME.`;
+The twin lives in SOSIA_HOME, or in --home <folder>. The demo goes to its own folder, never SOSIA_HOME.`;
+
+async function writing(home: string, action: string | undefined, said: string | undefined, which: { kind?: string; reason?: string }): Promise<unknown> {
+  if (action !== "add" && action !== "status" && !(action === "say" && (said === "own" || said === "held"))) throw new Error(USAGE);
+  const db = openWriting(home);
+  try {
+    if (action === "status") return writingStatus(db);
+    if (action === "say") return { changed: ownerSays(db, said as "own" | "held", which) };
+    let line = 0;
+    db.exec("BEGIN");
+    for await (const text of createInterface({ input: process.stdin })) {
+      line += 1;
+      if (!text.trim()) continue;
+      const piece = JSON.parse(text) as WritingInput;
+      // The line number only: the piece itself is private.
+      if (!piece.source || !piece.id || typeof piece.text !== "string" || !KINDS.includes(piece.kind)) throw new Error(`Line ${line} is not a piece of writing`);
+      addWriting(db, piece);
+    }
+    const boilerplate = dropBoilerplate(db);
+    const nowWaiting = recheck(db);
+    db.exec("COMMIT");
+    return { read: line, boilerplateParagraphsCut: boilerplate, nowWaiting, now: writingStatus(db) };
+  } finally {
+    db.close();
+  }
+}
+
+async function meaning(home: string, action: string | undefined, address: string | undefined, tokenFile: string | undefined): Promise<unknown> {
+  if (action === "layers") return layerFile();
+  if (action === "use" && address) return { set: useMeaning(home, address, tokenFile ? { tokenFile } : {}) };
+  if (action === "off") {
+    meaningOff(home);
+    return { meaning: "off" };
+  }
+  if (action === "status") {
+    const settings = readMeaning(home);
+    if (!settings) return { set: null, answering: false, reason: "not set; set it with: sosia meaning use <address>" };
+    const refused = checkAddress(settings.address);
+    if (refused) return { set: settings, answering: false, reason: refused };
+    try {
+      await meaningClient(settings).check();
+      return { set: settings, answering: true, reason: null };
+    } catch (error) {
+      return { set: settings, answering: false, reason: error instanceof MeaningError ? error.message : "the instance's answer could not be read" };
+    }
+  }
+  if (action === "sync") {
+    const client = meaningFor(home);
+    if (!client) throw new Error("Search by meaning is not set; set it with: sosia meaning use <address>");
+    const db = openTwin(home);
+    try {
+      return await syncMeaning(db, home, client);
+    } finally {
+      db.close();
+    }
+  }
+  throw new Error(USAGE);
+}
+
+/** The held-back answers check on the owner's twin. Exits 1 when a score went down, or there is nothing to compare with yet. */
+async function check(home: string, casesFile: string | undefined, save: boolean): Promise<unknown> {
+  const file = casesFile ? path.resolve(casesFile) : path.join(home, "held-back.json");
+  if (!fs.existsSync(file)) throw new Error(`No held-back set at ${file}. Write the questions you already answered there (see README, "Checking the twin").`);
+  const cases = readCases(file);
+  openTwin(home).close();
+  const result = await runCheck(twinDbPath(home), cases, doorAnswer);
+  const scoresFile = path.join(home, "check-scores.json");
+  const baseline = fs.existsSync(scoresFile) ? (JSON.parse(fs.readFileSync(scoresFile, "utf8")) as { fingerprint: string; scores: Scores }) : null;
+  const verdict = compareScores(baseline, result);
+  if (save) fs.writeFileSync(scoresFile, `${JSON.stringify({ fingerprint: result.fingerprint, scores: result.scores, savedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
+  else if (!verdict.release) process.exitCode = 1;
+  return { ...verdict, saved: save, scores: result.scores, before: baseline?.scores ?? null, cases: result.cases };
+}
+
+async function update(home: string, action = "check"): Promise<unknown> {
+  if (action === "on" || action === "off") {
+    setUpdates(home, action === "on");
+    return { updates: action };
+  }
+  if (action !== "check") throw new Error(USAGE);
+  const found = await look({ installed: installedVersion(), on: updatesOn(home), key: readUpdateKey() });
+  if (!found.looked || found.upToDate) return found;
+  const { manifest: _signed, ...offer } = found.offer;
+  return { ...found, offer };
+}
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" } } });
   const [command, ...rest] = positionals;
-  const home = twinHome();
+  if (command === "demo") {
+    if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
+    return makeDemo({ home: values.home ?? demoHome(), ...(values.mode ? { mode: values.mode } : {}) });
+  }
+  const home = values.home ? path.resolve(values.home) : twinHome();
   const text = rest.join(" ");
   if (command === "mcp") return (await import("./mcp.ts")).serve(home);
+  if (command === "app") return (await import("./app/launch.ts")).launch({ home });
+  if (command === "update") return update(home, rest[0]);
+  if (command === "check") return check(home, values.cases, values.save ?? false);
+  if (command === "meaning") return meaning(home, rest[0], rest[1], values["token-file"]);
+  if (command === "writing") return writing(home, rest[0], rest[1], { ...(values.kind ? { kind: values.kind } : {}), ...(values.reason ? { reason: values.reason } : {}) });
   if (command === "import" && rest[0] === "gigradar" && values.db) return importGigradar({ source: values.db, home, ownerNames: values.owner ?? [] });
   const reads: Record<string, (db: ReturnType<typeof openTwin>) => unknown> = {
     find: (db) => {
       const { kind } = values;
       if (kind !== undefined && kind !== "fact" && kind !== "evidence" && kind !== "recording") throw new Error(`Unknown kind: ${kind}`);
-      return find(db, text, kind ? { kind } : {});
+      return search(db, text, { ...(kind ? { kind } : {}), meaning: meaningFor(home) });
     },
     open: (db) => open(db, text) ?? "Nothing is stored under that link",
     prove: (db) => prove(db, text),
@@ -38,7 +148,7 @@ async function main(): Promise<unknown> {
   }
   const db = openTwin(home);
   try {
-    return read(db);
+    return await read(db);
   } finally {
     db.close();
   }

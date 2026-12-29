@@ -1,0 +1,94 @@
+id: ap-20-updates-install
+epic: sosia-app
+title: Updates that install themselves
+status: pending
+complexity: medium
+methodology: tdd
+wave: W5
+action_id: AP-20
+repo: sosia
+depends_on:
+- ap-08-download
+description: |-
+  The installed app takes a checked release from so-14 and installs it: snapshot, install, start, and back to the old version if it does not start. Easy ones by itself, breaking ones after a yes.
+
+  DO NOT: install anything so-14 did not accept.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a good easy release, when out, then it installs without being asked, and the app says so.
+- Given a release that does not start, when installed, then the previous version and data come back.
+- Given a breaking one, when out, then nothing is installed until the owner agrees.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/app/update.ts
+    purpose: 'From so-14: look and check.'
+  - path: https://github.com/mdostal/suada/blob/dev/scripts/update
+    purpose: Health check, then switch.
+files_to_modify:
+- file: src/app/update.ts
+  change: install and go back
+- file: desktop/
+  change: replace itself
+- file: scripts/package
+  change: a good, a broken and a tampered release for the test
+- file: web/src/screens/Settings.tsx
+  change: 'what so-14 found: version, easy or breaking, off switch'
+- file: src/app/server.ts
+  change: the update routes
+cross_cutting:
+- concern: documentation
+  action: 'README.md: updates.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: true
+  name: update.failed_without_return
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: the release test installs a good and a broken release on Linux and macOS and counts installs that end without a working app
+  envelope_id: null
+  verify_at: integrate
+  owner: tester
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

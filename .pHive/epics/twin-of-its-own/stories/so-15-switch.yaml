@@ -1,13 +1,17 @@
 id: so-15-switch
 epic: twin-of-its-own
-title: 'Sosia owns the records'
+title: Sosia owns the records
 status: pending
 methodology: tdd
 repo: sosia, gigradar
-depends_on: [so-07-gigradar-asks, so-08-resume-builder, so-09-intake]
-description: 'After two weeks without a difference that matters. The old tables turn read-only for two weeks.'
+depends_on:
+- so-07-gigradar-asks
+- so-09-intake
+- so-06-suggest
+- ap-10-backup-and-upgrade
+description: After two weeks without a difference that matters, and only when the owner calls Sosia solid. GigRadar keeps making resumes and asks Sosia for the facts. The old tables turn read-only for two weeks.
 acceptance_criteria:
-- 'Given the switch, when compared, then every count and link matches, or it does not happen.'
-- 'Given the way back within two weeks, when used, then anything written since is named.'
+- Given the switch, when compared, then every count and link matches, or it does not happen.
+- Given the way back within two weeks, when used, then anything written since is named.
 references:
 - path: docs/ARCHITECTURE.md

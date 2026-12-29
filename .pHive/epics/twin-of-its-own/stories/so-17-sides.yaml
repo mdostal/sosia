@@ -1,0 +1,95 @@
+id: so-17-sides
+epic: twin-of-its-own
+title: Sides of one life
+status: pending
+complexity: medium
+methodology: tdd
+wave: W4
+action_id: SO-17
+repo: sosia
+depends_on:
+- ap-17-chat-screen
+description: |-
+  Work, a hobby and private life are sides of one twin. A side has a name, its own written tone rules and what belongs to it. Skills cross; a piece crosses only with the owner's yes. A whole source gets its side at once ("everything from GigRadar is work"). Sides live in choices.db, by link, so they work on a mirror and outlive an import.
+
+  DO NOT: make a second twin.db, or put sides into GigRadar.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a skill learned in one side, when another side asks, then it is found, and says its proof is in another side without naming the piece.
+- Given a piece from one side, when forModel() runs for another side, then it stays out until the owner says yes.
+- Given everything from one source set to a side, when a new import comes, then old and new pieces from it have that side.
+- Given a piece without a side, when forModel() runs for a side, then it stays out, and the app says how many wait for a side.
+- Given any number of sides, when the folder is listed, then there is one twin.db.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/twin.ts
+    purpose: 'The door: plain functions that take the database and only read.'
+  - path: src/model/for-model.ts
+    purpose: What a model may see.
+files_to_modify:
+- file: src/choices.ts
+  change: 'new: choices.db'
+- file: src/sides.ts
+  change: new
+- file: src/model/for-model.ts
+  change: a side as a limit
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: web/src/screens/Sides.tsx
+  change: new
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: Sides. .pHive/CONTEXT.md: Side.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- severity: medium
+  description: A piece changes behind its link after an import
+  mitigation: The stricter choice wins, and the piece is shown for another look.
+metric:
+  applies: false
+  justification: A limit on what crosses; a planted piece from another side decides whether it holds.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

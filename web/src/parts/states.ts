@@ -1,0 +1,144 @@
+// The words for every shared state (ap-01, .pHive/design/app-look/11-states.html).
+// Each one says what happened and what to do. Unknown is never "no".
+
+export type StateKind =
+  | "no_twin"
+  | "empty"
+  | "nothing_found"
+  | "import_running"
+  | "import_done"
+  | "session_ended"
+  | "no_model"
+  | "wrong_key"
+  | "model_not_running"
+  | "newer_format"
+  | "offline"
+  | "too_many"
+  | "held"
+  | "mirror";
+
+/** How a state is marked: plain, fine, a question, stopped, or held. */
+export type Tone = "plain" | "ok" | "ask" | "no" | "held";
+
+export interface StateParams {
+  /** What was looked for (nothing_found). */
+  what?: string;
+  /** Where an import stands (import_running, import_done). */
+  done?: number;
+  total?: number;
+  held?: number;
+  /** When a model will take questions again (too_many). */
+  until?: string;
+}
+
+export interface StateWords {
+  title: string;
+  tone: Tone;
+  says: (p: StateParams) => string;
+  /** The next step in words, always shown, so it is there even without a button. */
+  todo: string;
+  /** The button, when the screen gives one. */
+  action?: string;
+}
+
+const n = (value: number | undefined) => (value ?? 0).toLocaleString("en");
+
+export const STATES: Record<StateKind, StateWords> = {
+  no_twin: {
+    title: "No twin yet",
+    tone: "plain",
+    says: () => "There is no twin in this folder.",
+    todo: "To look around first, run sosia demo in the terminal and open the folder it makes.",
+    action: "Make one",
+  },
+  empty: {
+    title: "Empty",
+    tone: "plain",
+    says: () => "Your twin knows nothing yet. One document is enough to begin.",
+    todo: "Add a document, or bring your record in from GigRadar.",
+    action: "Add something",
+  },
+  nothing_found: {
+    title: "Nothing found",
+    tone: "ask",
+    says: (p) => `Nothing on file about ${p.what ?? "that"}. That does not mean no.`,
+    todo: "Tell your twin about it, or look for another word.",
+    action: "Tell me about it",
+  },
+  import_running: {
+    title: "Import running",
+    tone: "plain",
+    says: (p) => `Reading from GigRadar: ${n(p.done)} of ${n(p.total)}. You can go on reading.`,
+    todo: "Nothing to do. The rest arrives by itself.",
+  },
+  import_done: {
+    title: "Import done",
+    tone: "ok",
+    says: (p) => `${n(p.done)} pieces are in. ${n(p.held)} ${p.held === 1 ? "was" : "were"} held.`,
+    todo: "Look at what was held, and say what may be used.",
+    action: "See what was held",
+  },
+  session_ended: {
+    title: "Session ended",
+    tone: "plain",
+    says: () => "This window was closed from another place. Nothing is lost.",
+    todo: "Type the code the terminal shows, or start Sosia again with sosia app.",
+    action: "Open it again",
+  },
+  no_model: {
+    title: "No model",
+    tone: "ask",
+    says: () => "Nobody is there to think with yet. Reading works without one.",
+    todo: "Pick a model in Settings to talk with your twin.",
+    action: "Pick one",
+  },
+  wrong_key: {
+    title: "Wrong key",
+    tone: "no",
+    says: () => "Anthropic did not accept the key.",
+    todo: "Check the key in Settings, or pick another model.",
+    action: "Change the key",
+  },
+  model_not_running: {
+    title: "Local model not running",
+    tone: "no",
+    says: () => "Ollama is on this computer but asleep.",
+    todo: "Start Ollama, then try again.",
+    action: "Try again",
+  },
+  newer_format: {
+    title: "Newer format",
+    tone: "plain",
+    says: () => "A newer Sosia wrote this twin. Nothing was changed.",
+    todo: "Update Sosia to open it. Your twin stays as it is until then.",
+    action: "Look for an update",
+  },
+  offline: {
+    title: "Offline",
+    tone: "no",
+    says: () => "No connection. Your twin is here; the online model is not.",
+    todo: "Reading still works. Use a model on this computer, or wait for the connection.",
+    action: "Use Ollama",
+  },
+  too_many: {
+    title: "Too many requests",
+    tone: "plain",
+    says: (p) => `Claude wants a pause${p.until ? ` until ${p.until}` : ""}. Your question is kept.`,
+    todo: "Wait, or ask another model.",
+    action: "Ask someone else",
+  },
+  held: {
+    title: "Held",
+    tone: "held",
+    says: () => "This recording is held. It stays out of every answer.",
+    todo: "Look at it and say whether it may be used.",
+    action: "Show it to me",
+  },
+  mirror: {
+    title: "GigRadar owns this",
+    tone: "plain",
+    says: () => "This twin is a copy. Change it in GigRadar.",
+    todo: "Read here; make changes in GigRadar, and they arrive at the next import.",
+    action: "Where do I change it?",
+  },
+};

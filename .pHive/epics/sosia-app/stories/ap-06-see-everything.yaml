@@ -1,0 +1,106 @@
+id: ap-06-see-everything
+epic: sosia-app
+title: Every record in view
+status: done
+complexity: medium
+methodology: tdd
+wave: W1
+action_id: AP-06
+repo: sosia
+depends_on:
+- ap-16-window
+description: |-
+  Screens for facts, evidence, recordings and what waits: search, filters, and one source panel that opens any sosia: link at its place. A held piece shows its reason and a deliberate show.
+
+  Drawn in .pHive/design/app-look/7-record.html. This is the screen called Record.
+
+  DO NOT: let the owner change anything yet. In a mirror, say that GigRadar owns it.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given any link in the demo twin, when opened, then the panel shows the record it names, a recording at the right turn.
+- Given a skill, when shown, then level, proof, freshness and the owner's yes stand side by side.
+- Given a held recording, when listed, then its words are not on the page until the owner asks to see them.
+- Given nothing found, when searching, then the window says it is not on file, and never says no.
+- Given a made-up twin with 100,000 passages, when searched, then the answer comes within 200 ms on the build machine.
+- Given a demo twin made as a mirror, when a record is opened, then it says GigRadar owns it.
+- Given a source panel, when opened and closed by keyboard, then focus goes in and comes back.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/owner.ts
+    purpose: The lists.
+  - path: src/twin.ts
+    purpose: 'The door: plain functions that take the database and only read.'
+files_to_modify:
+- file: web/src/screens/Record.tsx
+  change: new
+- file: web/src/screens/Recording.tsx
+  change: new
+- file: web/src/screens/Waiting.tsx
+  change: new
+- file: web/src/parts/SourcePanel.tsx
+  change: 'from ap-16: every kind of link, show a held piece'
+- file: web/e2e/record.spec.ts
+  change: new
+cross_cutting:
+- concern: documentation
+  action: 'README.md: a picture made from the demo twin.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: true
+  name: app.links_that_open
+  direction: up
+  unit: ratio
+  baseline: null
+  target: 1.0
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: web/e2e/record.spec.ts opens every link of the demo twin and prints opened/total
+  envelope_id: null
+  verify_at: integrate
+  owner: tester
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

@@ -1,13 +1,97 @@
 id: so-16-forget
 epic: twin-of-its-own
-title: 'Forget by link'
+title: Forget by link
 status: pending
+complexity: medium
 methodology: tdd
+wave: W5
+action_id: SO-16
 repo: sosia
-depends_on: [so-09-intake]
-description: 'One command removes a source from the record, index and training set, and stops it coming back.'
+depends_on:
+- ap-09-add-documents
+- ap-18-chats-kept
+- so-17-sides
+description: |-
+  One button and one command remove a source from the record, index, files, chats and training set, and stop it coming back. Switching off a trained model that used it comes with the first trained model (so-20).
+
+  DO NOT: reach into another program's records: in a mirror the piece is hidden here, and the app says it is still in GigRadar.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
-- 'Given a forgotten recording, when imported again, then it stays out.'
-- 'Given a trained model that used it, when forgotten, then the model is switched off until trained again.'
+- Given a forgotten recording, when imported again, then it stays out.
+- Given a marker in a forgotten document, when every file in the folder is searched, then it is gone, older snapshots included.
+- Given a skill whose only proof was forgotten, when proven, then it is not proven any more.
+- Given the training set, when listed after forgetting, then the piece is gone.
+- Given the button, when pressed, then it first says what goes with it.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/writing.ts
+    purpose: Fingerprints of pieces already exist there.
+files_to_modify:
+- file: src/forget.ts
+  change: new
+- file: src/choices.ts
+  change: the list of what must stay out, as fingerprints
+- file: src/import-gigradar.ts
+  change: respect it
+- file: src/cli.ts
+  change: the forget command
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: web/src/parts/SourcePanel.tsx
+  change: forget
+cross_cutting:
+- concern: documentation
+  action: 'README.md: deleting. docs/ARCHITECTURE.md: The personal model.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- severity: medium
+  description: A backup file made earlier still holds it
+  mitigation: Say so when forgetting; Sosia cannot reach files the owner moved.
+metric:
+  applies: false
+  justification: Deletion is whole or it is not; a search of every file for a planted marker decides.
 references:
 - path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

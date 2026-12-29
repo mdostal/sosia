@@ -1,24 +1,41 @@
 {
   "name": "sosia",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "A digital twin that can prove what it says",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=24" },
-  "bin": { "sosia": "src/cli.ts" },
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "sosia": "src/cli.ts"
+  },
+  "files": [
+    "src",
+    "!src/__tests__"
+  ],
   "scripts": {
     "start": "node src/cli.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --testTimeout=30000 --hookTimeout=30000",
+    "build:web": "npm run build -w web"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.129",
+    "@ai-sdk/google": "^4.0.149",
+    "@ai-sdk/openai": "^4.0.145",
+    "@ai-sdk/openai-compatible": "^3.0.112",
     "@modelcontextprotocol/sdk": "^1.30.0",
+    "ai": "^7.1.22",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0",
     "vitest": "^4.0.0"
-  }
+  },
+  "workspaces": [
+    "web"
+  ]
 }

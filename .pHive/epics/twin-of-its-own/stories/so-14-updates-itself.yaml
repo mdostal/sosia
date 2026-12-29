@@ -1,13 +1,83 @@
 id: so-14-updates-itself
 epic: twin-of-its-own
-title: 'Releases and self-update'
-status: pending
+title: Releases, and looking for them
+status: done
+complexity: medium
 methodology: tdd
+wave: W5
+action_id: SO-14
 repo: sosia
-depends_on: [so-02-the-door]
-description: 'The shared update standard (vulcan#64): easy ones install, breaking ones ask, snapshot and can go back.'
+depends_on:
+- so-02-the-door
+description: |-
+  Releases are made on our own machines and put on GitHub with a manifest: version, easy or breaking, what changes. The app looks there, checks the file with our own update key and says what is new. Installing it is ap-20, once there is something to install. It follows vulcan#64 as far as that is settled.
+
+  DO NOT: use GitHub Actions, send anything about the owner when looking, or keep the private update key in the repo.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
-- 'Given a good release, when out, then it installs without being asked.'
-- 'Given a broken one, when installed, then the previous version and data come back.'
+- Given a new release, when the app looks, then it shows the version, easy or breaking, and what changes.
+- Given a file or manifest changed after signing, when offered, then it is refused.
+- Given an older release offered as new, when looked at, then it is refused.
+- Given the owner turned updates off, when the app runs, then it does not look.
+- Given the request, when recorded in a test, then it holds nothing but the address of the release.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: https://github.com/mdostal/suada/blob/dev/scripts/update
+    purpose: How Suada looks for a new version.
+files_to_modify:
+- file: src/app/update.ts
+  change: 'new: look and check'
+- file: scripts/release
+  change: new
+cross_cutting:
+- concern: documentation
+  action: 'README.md: updates. CONTRIBUTING.md: making a release.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: A signature check tested with a good, an old and a tampered release made for the test.
 references:
 - path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

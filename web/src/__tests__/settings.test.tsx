@@ -1,0 +1,162 @@
+// Settings: who thinks with your twin (story ap-04). Every model and key is made up.
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Settings } from "../screens/Settings.tsx";
+import { fakeServer, type Reply } from "./fake-server.ts";
+
+beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
+afterEach(() => vi.unstubAllGlobals());
+
+const KEY = "made-up-key-for-a-window-test";
+const nothing = { model: null, here: { ollama: { running: false, address: "http://127.0.0.1:11434", models: [] } } };
+const withOllama = { model: null, here: { ollama: { running: true, address: "http://127.0.0.1:11434", models: ["made-up-small:1b", "made-up-large:8b", "made-up-code:3b"] } } };
+const view = (extra: Record<string, unknown>) => ({ provider: "anthropic", model: "made-up-sonnet", address: null, hasKey: true, online: true, to: "Anthropic", sends: "What your twin finds for a question is sent to Anthropic; held pieces never are.", ...extra });
+
+const option = (name: RegExp) => screen.findByRole("button", { name });
+
+describe("settings", () => {
+  it("with nothing set up, says what can be used and how to get it", async () => {
+    fakeServer({ "/api/model": { body: nothing } });
+    render(<Settings onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Who thinks with your twin" })).toBeTruthy();
+    expect(screen.getByText(/No model is chosen yet/).textContent).toMatch(/Search and your records work without one/);
+    const ollama = await option(/Ollama/);
+    expect(ollama.getAttribute("aria-pressed")).toBe("false");
+    expect(ollama.textContent).toMatch(/Not running/);
+    await userEvent.click(ollama);
+    expect(ollama.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("group", { name: "Ollama" }).textContent).toMatch(/ollama\.com/);
+    const own = await option(/Your own key/);
+    expect(own.textContent).toMatch(/Anthropic, OpenAI, Google or another address/);
+    await userEvent.click(own);
+    const form = screen.getByRole("form", { name: "Your own key" });
+    expect(form.textContent).toMatch(/console\.anthropic\.com/);
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "openai");
+    expect(form.textContent).toMatch(/platform\.openai\.com/);
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "google");
+    expect(form.textContent).toMatch(/aistudio\.google\.com/);
+  });
+
+  it("never offers a sign-in to Claude or ChatGPT", async () => {
+    fakeServer({ "/api/model": { body: nothing } });
+    render(<Settings onSessionEnded={() => {}} />);
+    await option(/Your own key/);
+    expect(document.body.textContent).not.toMatch(/sign in|log in|ChatGPT/i);
+  });
+
+  it("offers a running Ollama's models without a key, and sends nothing until the owner uses one", async () => {
+    const { calls } = fakeServer({
+      "/api/model": (_url, init): Reply =>
+        init.method === "PUT" ? { body: { model: view({ provider: "ollama", model: JSON.parse(String(init.body)).model, address: "http://127.0.0.1:11434", hasKey: false, online: false, to: "this computer", sends: null }) } } : { body: withOllama },
+    });
+    render(<Settings onSessionEnded={() => {}} />);
+    const ollama = await option(/Ollama/);
+    expect(ollama.textContent).toMatch(/Found, 3 models\. Nothing leaves this computer\./);
+    await userEvent.click(ollama);
+    const form = screen.getByRole("form", { name: "Ollama" });
+    expect(within(form).queryByLabelText(/key/i)).toBeNull();
+    await userEvent.selectOptions(within(form).getByLabelText("Model"), "made-up-large:8b");
+    expect(calls.map((c) => c.init.method ?? "GET")).toEqual(["GET"]);
+    await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
+    expect(await screen.findByText(/In use:/)).toBeTruthy();
+    expect(calls.map((c) => c.init.method ?? "GET")).toEqual(["GET", "PUT"]);
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ provider: "ollama", model: "made-up-large:8b" });
+    expect(screen.getByRole("group", { name: "In use" }).textContent).not.toMatch(/is sent to/);
+  });
+
+  it("says in one sentence what an online model gets, before and after it is saved", async () => {
+    const { calls } = fakeServer({ "/api/model": (_url, init): Reply => (init.method === "PUT" ? { body: { model: view({ provider: "openai", model: "made-up-gpt", to: "OpenAI", sends: "What your twin finds for a question is sent to OpenAI; held pieces never are." }) } } : { body: nothing }) });
+    render(<Settings onSessionEnded={() => {}} />);
+    await userEvent.click(await option(/Your own key/));
+    const form = screen.getByRole("form", { name: "Your own key" });
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "openai");
+    expect(within(form).getByText("What your twin finds for a question is sent to OpenAI; held pieces never are.")).toBeTruthy();
+    await userEvent.type(within(form).getByLabelText("Model"), "made-up-gpt");
+    const key = within(form).getByLabelText("Your key") as HTMLInputElement;
+    expect(key.type).toBe("password");
+    await userEvent.type(key, KEY);
+    await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
+    const inUse = await screen.findByRole("group", { name: "In use" });
+    expect(inUse.textContent).toMatch(/sent to OpenAI; held pieces never are\./);
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ provider: "openai", model: "made-up-gpt", key: KEY });
+    // The key leaves the field once saved, and the page never shows it.
+    expect(key.value).toBe("");
+    expect(document.body.textContent).not.toContain(KEY);
+  });
+
+  it("names the host of another address, and nobody for one on this computer", async () => {
+    fakeServer({ "/api/model": { body: nothing } });
+    render(<Settings onSessionEnded={() => {}} />);
+    await userEvent.click(await option(/Your own key/));
+    const form = screen.getByRole("form", { name: "Your own key" });
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "address");
+    const address = within(form).getByLabelText("Address");
+    await userEvent.type(address, "https://models.example.org/v1");
+    expect(within(form).getByText(/sent to models\.example\.org; held pieces never are\./)).toBeTruthy();
+    await userEvent.clear(address);
+    await userEvent.type(address, "http://127.0.0.1:8080/v1");
+    expect(within(form).queryByText(/is sent to/)).toBeNull();
+  });
+
+  it("shows the server's refusal of an address without https", async () => {
+    fakeServer({
+      "/api/model": (_url, init): Reply =>
+        init.method === "PUT" ? { status: 400, body: { error: { code: "bad_request", message: "An address on another computer must start with https://, so the key and what is sent cannot be read on the way." } } } : { body: nothing },
+    });
+    render(<Settings onSessionEnded={() => {}} />);
+    await userEvent.click(await option(/Your own key/));
+    const form = screen.getByRole("form", { name: "Your own key" });
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "address");
+    await userEvent.type(within(form).getByLabelText("Model"), "m");
+    await userEvent.type(within(form).getByLabelText("Address"), "http://models.example.org/v1");
+    await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
+    expect((await within(form).findByRole("alert")).textContent).toMatch(/must start with https/);
+  });
+
+  it("says a kept key stays only for the same company", async () => {
+    fakeServer({ "/api/model": { body: { ...nothing, model: view({}) } } });
+    render(<Settings onSessionEnded={() => {}} />);
+    const own = await option(/Your own key/);
+    expect(own.getAttribute("aria-pressed")).toBe("true");
+    expect(own.textContent).toMatch(/In use/);
+    const form = screen.getByRole("form", { name: "Your own key" });
+    expect(form.textContent).toMatch(/A key is kept for this one/);
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "google");
+    expect(form.textContent).not.toMatch(/A key is kept/);
+  });
+
+  it("gives each failure of a try its own message", async () => {
+    const failures = [
+      { code: "bad_key", message: "The key was refused by Anthropic." },
+      { code: "offline", message: "Sosia could not reach Anthropic." },
+      { code: "too_many", message: "Anthropic says there were too many requests." },
+      { code: "model_not_running", message: "Ollama does not answer on this computer." },
+    ];
+    let at = 0;
+    fakeServer({ "/api/model": { body: { ...nothing, model: view({}) } }, "/api/model/try": () => ({ body: { ok: false, error: failures[at++] } }) });
+    render(<Settings onSessionEnded={() => {}} />);
+    const tryIt = await screen.findByRole("button", { name: "Try it" });
+    for (const failure of failures) {
+      await userEvent.click(tryIt);
+      const alert = await screen.findByText(failure.message);
+      expect(alert.getAttribute("data-code")).toBe(failure.code);
+    }
+  });
+
+  it("says when the model answered", async () => {
+    fakeServer({ "/api/model": { body: { ...nothing, model: view({}) } }, "/api/model/try": { body: { ok: true, model: "made-up-sonnet" } } });
+    render(<Settings onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Try it" }));
+    expect(await screen.findByText(/It answered/)).toBeTruthy();
+  });
+
+  it("hands a closed window back", async () => {
+    fakeServer({ "/api/model": { status: 401, body: { error: { code: "session_ended", message: "x" } } } });
+    const ended = vi.fn();
+    render(<Settings onSessionEnded={ended} />);
+    await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+  });
+});

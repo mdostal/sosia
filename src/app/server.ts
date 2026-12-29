@@ -1,0 +1,371 @@
+// The local server behind the window. Node's own http, on 127.0.0.1 with a
+// port the system picks. Every request passes the guard (guard.ts) first. The
+// twin is opened read-only per request and closed again, so an import that
+// renames a new file over the old one is seen at the next request. Nothing
+// here writes to the twin.
+import fs from "node:fs";
+import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+
+import { z } from "zod";
+
+import { connections, themes } from "../connections.ts";
+import { CAREER_NODE_KINDS } from "../graph/schema.ts";
+import { getMeta, openTwin, twinDbPath } from "../home.ts";
+import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
+import { meaningFor, search } from "../meaning.ts";
+import { find, open, prove, status } from "../twin.ts";
+import { modelClient, tryModel, type ModelClient } from "../model/client.ts";
+import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
+import { lookHere } from "../model/on-this-computer.ts";
+import { checkKey, checkPlace } from "./guard.ts";
+import type { Session } from "./launch.ts";
+
+export const ADDRESS = "127.0.0.1";
+/** The built window (ap-16). Until it exists, a page of the server's own. */
+export const WINDOW_FILES = fileURLToPath(new URL("../../web/dist/", import.meta.url));
+
+/** On every answer, refusals and errors included. */
+export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "Cache-Control": "no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Resource-Policy": "same-origin",
+};
+
+/** The codes the window knows, and two of the guard's own. */
+export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "bad_request" | "forbidden" | "internal";
+
+class AppError extends Error {
+  readonly status: number;
+  readonly code: ErrorCode;
+  constructor(status: number, code: ErrorCode, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+const badRequest = (message = "That request is not one Sosia understands.") => new AppError(400, "bad_request", message);
+const notFound = (message = "Nothing is stored there.") => new AppError(404, "not_found", message);
+
+const NOT_HERE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sosia</title></head>
+<body><h1>Sosia</h1><p>The server runs. The window comes with a later version.</p></body></html>
+`;
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+function send(res: ServerResponse, status: number, body: string | Buffer, type: string, extra: Record<string, string> = {}): void {
+  res.writeHead(status, { ...SAFETY_HEADERS, "Content-Type": type, "Content-Length": String(Buffer.byteLength(body)), ...extra });
+  res.end(body);
+}
+const json = (res: ServerResponse, status: number, value: unknown, extra: Record<string, string> = {}) => send(res, status, JSON.stringify(value), "application/json; charset=utf-8", extra);
+const fail = (res: ServerResponse, status: number, code: ErrorCode, message: string) => json(res, status, { error: { code, message } });
+
+/** Opens the twin for one request. Errors carry a code and never the folder's path. */
+function openForRequest(home: string): DatabaseSync {
+  if (!fs.existsSync(twinDbPath(home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  try {
+    return openTwin(home);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
+    if (message.includes("older Sosia")) throw new AppError(409, "no_twin", "This twin was written by an older Sosia. Import it again.");
+    throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
+  }
+}
+
+function withTwin<T>(home: string, read: (db: DatabaseSync) => T): { value: T; importedAt: string | null } {
+  const db = openForRequest(home);
+  try {
+    return { value: read(db), importedAt: getMeta(db, "imported_at") };
+  } finally {
+    db.close();
+  }
+}
+
+/** The same for a read that waits, as search does for the meaning instance. */
+async function withTwinAsync<T>(home: string, read: (db: DatabaseSync) => Promise<T>): Promise<{ value: T; importedAt: string | null }> {
+  const db = openForRequest(home);
+  try {
+    return { value: await read(db), importedAt: getMeta(db, "imported_at") };
+  } finally {
+    db.close();
+  }
+}
+
+const cursor = z.string().regex(/^\d+$/).optional();
+const limit = z.coerce.number().int().min(1).max(200).optional();
+/** A year, a month or a day, as connections.ts reads them. */
+const until = z.string().regex(/^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/).optional();
+const fact = z.string().regex(/^(\d+|sosia:fact\/\d+)$/);
+const flag = z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true").optional();
+const QUERIES = {
+  find: z.object({ q: z.string().trim().min(1).max(500), kind: z.enum(["fact", "evidence", "recording"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
+  open: z.object({ link: z.string().trim().min(1).max(500) }),
+  prove: z.object({ skill: z.string().trim().min(1).max(200) }),
+  facts: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), waiting: flag, text: z.string().max(200).optional(), after: cursor, limit }),
+  evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
+  recordings: z.object({ held: flag, after: cursor, limit }),
+  waiting: z.object({ after: cursor, limit }),
+  recording: z.object({ show: flag }),
+  themes: z.object({ until }),
+  connections: z.object({ of: fact.transform((v) => (v.startsWith("sosia:") ? v : `sosia:fact/${v}`)).optional(), until }),
+};
+
+function parse<T extends z.ZodType>(schema: T, params: URLSearchParams): z.infer<T> {
+  const result = schema.safeParse(Object.fromEntries(params));
+  if (!result.success) throw badRequest();
+  return result.data;
+}
+
+/** Drops keys whose value is undefined, so optional options stay absent. */
+const defined = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
+
+type Read = (db: DatabaseSync, params: URLSearchParams) => unknown;
+const READS: Record<string, Read> = {
+  "/api/find": (db, p) => {
+    const { q, ...opts } = parse(QUERIES.find, p);
+    return find(db, q, defined(opts));
+  },
+  "/api/open": (db, p) => {
+    const { link } = parse(QUERIES.open, p);
+    let found: unknown;
+    try {
+      found = open(db, link);
+    } catch {
+      throw badRequest("That is not a link to the twin.");
+    }
+    if (found === null || found === undefined) throw notFound();
+    return found;
+  },
+  "/api/prove": (db, p) => prove(db, parse(QUERIES.prove, p).skill),
+  "/api/facts": (db, p) => listFacts(db, defined(parse(QUERIES.facts, p))),
+  "/api/evidence": (db, p) => listEvidence(db, defined(parse(QUERIES.evidence, p))),
+  "/api/recordings": (db, p) => listRecordings(db, defined(parse(QUERIES.recordings, p))),
+  "/api/waiting": (db, p) => listWaiting(db, defined(parse(QUERIES.waiting, p))),
+  "/api/themes": (db, p) => themes(db, defined(parse(QUERIES.themes, p))),
+  "/api/connections": (db, p) => connections(db, defined(parse(QUERIES.connections, p))),
+};
+
+function serveWindowFile(res: ServerResponse, files: string, pathname: string): void {
+  if (pathname === "/" || pathname === "/index.html") {
+    const index = path.join(files, "index.html");
+    if (fs.existsSync(index)) return send(res, 200, fs.readFileSync(index), TYPES[".html"]!);
+    return send(res, 200, NOT_HERE, TYPES[".html"]!);
+  }
+  if (!pathname.startsWith("/assets/")) return fail(res, 404, "not_found", "Nothing is here.");
+  let rest: string;
+  try {
+    rest = decodeURIComponent(pathname.slice("/assets/".length));
+  } catch {
+    return fail(res, 404, "not_found", "Nothing is here.");
+  }
+  const assets = path.join(files, "assets");
+  const file = path.resolve(assets, rest);
+  if (rest.includes("\0") || rest.split(/[\\/]/).includes("..") || !file.startsWith(assets + path.sep)) return fail(res, 404, "not_found", "Nothing is here.");
+  let real: string;
+  try {
+    real = fs.realpathSync(file);
+    if (!real.startsWith(fs.realpathSync(assets) + path.sep) || !fs.statSync(real).isFile()) throw new Error("not a window file");
+  } catch {
+    return fail(res, 404, "not_found", "Nothing is here.");
+  }
+  send(res, 200, fs.readFileSync(real), TYPES[path.extname(real).toLowerCase()] ?? "application/octet-stream");
+}
+
+function readBody(req: IncomingMessage, max: number): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    let tooBig = false;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > max) tooBig = true;
+      else chunks.push(chunk);
+    });
+    req.on("end", () => resolve(tooBig ? null : Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+async function trade(req: IncomingMessage, res: ServerResponse, session: Session, onTraded?: (which: "page" | "typed") => void): Promise<void> {
+  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the code as JSON.");
+  const body = await readBody(req, 1024);
+  if (body === null) return fail(res, 413, "bad_request", "That is not a code.");
+  let code: unknown;
+  try {
+    code = (JSON.parse(body) as { code?: unknown } | null)?.code;
+  } catch {
+    return fail(res, 400, "bad_request", "That is not a code.");
+  }
+  if (typeof code !== "string" || !code.trim()) return fail(res, 400, "bad_request", "That is not a code.");
+  const traded = session.tradeFor(code);
+  if (!traded) return fail(res, 401, "session_ended", "That code does not work, or was used already. Start Sosia again for a new one.");
+  onTraded?.(traded.which);
+  json(res, 200, { key: traded.key });
+}
+
+/** The saved setting, or null; a broken file is told as a problem, never thrown at the window. */
+function savedModel(home: string): { setting: ModelSetting | null; problem: string | null } {
+  try {
+    return { setting: readModel(home), problem: null };
+  } catch (error) {
+    if (error instanceof ModelSettingError) return { setting: null, problem: error.message };
+    throw error;
+  }
+}
+
+/**
+ * The model routes (story ap-04). GET says what is chosen and what is on this
+ * computer; PUT saves a choice; POST /try makes one test call to the chosen
+ * model. None of them works on the twin, and none ever answers with the key or
+ * repeats what was sent.
+ */
+async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (pathname === "/api/model" && req.method === "GET") {
+    const { setting, problem } = savedModel(opts.home);
+    const here = await lookHere({ ...(opts.ollamaAddress ? { ollamaAddress: opts.ollamaAddress } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+    return json(res, 200, { model: setting ? viewOf(setting) : null, here, ...(problem ? { problem } : {}) });
+  }
+  if (pathname === "/api/model" && req.method === "PUT") {
+    if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the setting as JSON.");
+    const body = await readBody(req, 4096);
+    if (body === null) return fail(res, 413, "bad_request", "That setting is too long.");
+    let raw: unknown;
+    try {
+      raw = JSON.parse(body);
+    } catch {
+      return fail(res, 400, "bad_request", "That is not a model setting.");
+    }
+    const input = SettingInput.safeParse(raw);
+    // zod's own message may repeat what was sent, the key included: say it in Sosia's words.
+    if (!input.success) return fail(res, 400, "bad_request", "That is not a model setting. Choose a kind and say which model.");
+    try {
+      // Ollama is saved at the address it was found at.
+      const chosen = input.data.provider === "ollama" && !input.data.address && opts.ollamaAddress ? { ...input.data, address: opts.ollamaAddress } : input.data;
+      return json(res, 200, { model: viewOf(saveModel(opts.home, chosen)) });
+    } catch (error) {
+      if (error instanceof ModelSettingError) return fail(res, 400, "bad_request", error.message);
+      throw error;
+    }
+  }
+  if (pathname === "/api/model/try" && req.method === "POST") {
+    const { setting, problem } = savedModel(opts.home);
+    if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one first." } });
+    const client = (opts.modelClient ?? ((s: ModelSetting) => modelClient(s, opts.fetch ? { fetch: opts.fetch } : {})))(setting);
+    return json(res, 200, await tryModel(client));
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, port: number): Promise<void> {
+  const refused = checkPlace(req, port);
+  if (refused) return fail(res, refused.status, refused.code, refused.message);
+  let url: URL;
+  try {
+    url = new URL(req.url ?? "/", `http://${ADDRESS}:${port}`);
+  } catch {
+    return fail(res, 400, "bad_request", "That address is not one Sosia understands.");
+  }
+  const { pathname, searchParams } = url;
+  const api = pathname === "/api" || pathname.startsWith("/api/");
+  if (req.method === "GET" && !api) return serveWindowFile(res, opts.files ?? WINDOW_FILES, pathname);
+  if (req.method === "POST" && pathname === "/api/start") return trade(req, res, opts.session, opts.onTraded);
+  const noKey = checkKey(req, opts.session.key);
+  if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
+  if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
+  if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
+
+  if (pathname === "/api/status") {
+    if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null });
+    const { value, importedAt } = withTwin(opts.home, status);
+    return json(res, 200, { twin: value }, importedAt ? { "Sosia-Imported-At": importedAt } : {});
+  }
+  if (pathname === "/api/search") {
+    const { q, ...which } = parse(QUERIES.find, searchParams);
+    const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home) }));
+    return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
+  }
+  const recording = /^\/api\/recordings\/([^/]+)$/.exec(pathname);
+  const read: Read | undefined = recording
+    ? (db, p) => {
+        if (!/^\d+$/.test(recording[1]!)) throw badRequest();
+        const { show } = parse(QUERIES.recording, p);
+        const found = readRecording(db, Number(recording[1]), show ? { show } : {});
+        if (!found) throw notFound();
+        return found;
+      }
+    : READS[pathname];
+  if (!read) return fail(res, 404, "not_found", "Nothing is here.");
+  const { value, importedAt } = withTwin(opts.home, (db) => read(db, searchParams));
+  json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
+}
+
+export interface ServerOptions {
+  home: string;
+  session: Session;
+  /** The window's built files; WINDOW_FILES by default. */
+  files?: string;
+  /** Told which code was traded, so the start page can go. */
+  onTraded?: (which: "page" | "typed") => void;
+  /** Where Ollama is looked for; 127.0.0.1:11434 by default. */
+  ollamaAddress?: string;
+  /** In place of the global fetch for models, for tests. */
+  fetch?: typeof globalThis.fetch;
+  /** Makes the client for a saved setting; for tests, a scripted model. */
+  modelClient?: (setting: ModelSetting) => ModelClient;
+}
+
+export interface AppServer {
+  address: string;
+  port: number;
+  url: string;
+  close: () => Promise<void>;
+}
+
+export async function startServer(opts: ServerOptions): Promise<AppServer> {
+  let port = 0;
+  const server = http.createServer((req, res) => {
+    handle(req, res, opts, port).catch((error: unknown) => {
+      if (res.headersSent) return res.destroy();
+      if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
+      // Never the error's own text: it may hold a path or a record.
+      fail(res, 500, "internal", "Something went wrong in Sosia.");
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, ADDRESS, () => resolve());
+  });
+  const address = server.address() as AddressInfo;
+  port = address.port;
+  return {
+    address: address.address,
+    port,
+    url: `http://${ADDRESS}:${port}/`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}

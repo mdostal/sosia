@@ -1,0 +1,63 @@
+# Contributing
+
+Thank you for helping. Sosia is a twin of one person, so the first rule is about people: **only made-up people, here and everywhere in the repo.** No real names, companies, transcripts or counts from anybody's twin, yours included: not in code, tests, docs, pictures, commits or issues.
+
+A hole in Sosia's security goes to [SECURITY.md](SECURITY.md), not to an issue.
+
+## Running it
+
+Needs Node 24 or newer and git. There is no build step.
+
+```sh
+git clone https://github.com/mdostal/sosia.git
+cd sosia
+npm ci
+npm test          # the tests; each makes its own twin in a temporary folder
+scripts/verify    # everything a change must pass, ending with VERIFY OK
+```
+
+Try the program with `node src/cli.ts`. It keeps its twin in the folder `SOSIA_HOME` names; point that at a new, empty folder. A test never reads a real one, and neither should you while working on Sosia.
+
+## How the work is planned
+
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing anything under `src/`.
+
+The plan is in the repo. [The design](.pHive/epics/sosia-app/docs/design-discussion.md) says what Sosia is to become, [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) the order, and `.pHive/epics/sosia-app/stories/` holds one file per story with its acceptance criteria. Pick a story, or open an issue to talk about a new one first.
+
+A story is built test first: tests from its criteria that fail, then the code that makes them pass.
+
+## Sending a change
+
+1. Branch from `dev`. `main` takes releases only.
+2. Keep your branch up to date with `git merge origin/dev`. Do not rebase a branch others have seen.
+3. Run `scripts/verify`. It runs `scripts/check-public --history`, which fails on anything that must not be public (home folders, private network names, keys, real email addresses), `scripts/check-licences`, the type check, the tests and `scripts/check-answers`, the held-back answers check on the demo twin: a change that lowers one of its scores fails. If the change is meant to move the scores, or changes the demo's held-back set, run `scripts/check-answers --save` and commit `scripts/check-baseline.json`, so the new baseline shows in the pull request. [docs/going-public.md](docs/going-public.md) says what each rule finds.
+4. Open a pull request to `dev`, with the output of `scripts/gate-summary` in its description.
+
+Mark a breaking change with `!` in the commit subject (`feat!: ...`). Releases read it, and updaters hold those back.
+
+A new dependency is named in the story that adds it. What ships with the app must be MIT, ISC, BSD or Apache-2.0; a tool used only in development may also be MPL-2.0.
+
+There is no GitHub Actions run to wait for: the checks run on your machine, and again before the merge.
+
+## Making a release
+
+Releases are made on our own machines, never by GitHub Actions. They follow the shared update standard (vulcan#64): every release carries a manifest, `release.json`, that says its version, whether it is easy or breaking, and what changes.
+
+**Once: the update key.** `scripts/release keygen <file outside the repo>` makes a new Ed25519 key. The private half goes to that file; keep it safe and back it up, because installed copies only take releases signed with it. The public half is written to `src/app/update-key.pem`; commit it through a pull request to `dev`. Until it is there, Sosia does not look for releases.
+
+**Each release.**
+
+1. Raise `version` in `package.json` through a pull request to `dev`, and promote `dev` to `main`.
+2. On `main`, at the same commit as `origin/main`, with nothing uncommitted:
+
+   ```sh
+   export SOSIA_RELEASE_KEY=/path/outside/the/repo/update-key
+   scripts/release            # try it: writes release/<version>/ and changes nothing else
+   scripts/release --publish  # the same, then tags v<version> and puts it on GitHub
+   ```
+
+`scripts/release` runs `scripts/verify` and stops if it fails. It reads the commit subjects since the last `v*` tag: one `feat!:` or `fix!:` makes the release breaking, and the subject becomes the plain sentence the owner reads. `feat`, `fix` and `perf` subjects become the list of changes. It packs the program (`npm pack`), writes the file's hash into the manifest, signs the manifest and puts the three files on the release: the package, `release.json` and `release.json.sig`.
+
+`--min-from <version>` names the oldest version that may update straight to this one (default `0.1.0`). An older install is told to take a release in between first.
+
+The manifest also lists every breaking release so far, so an install that skips one still sees the update as breaking.

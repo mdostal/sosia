@@ -1,0 +1,63 @@
+# Project CONTEXT
+
+Sosia is a digital twin of one person that can prove what it says. This page only defines words; the design is in [ARCHITECTURE](../docs/ARCHITECTURE.md).
+
+## Terminology
+
+- **Owner** — the one person a twin is about. Only the owner's yes makes something true.
+- **Twin** — everything kept about one owner, in `SOSIA_HOME`, outside this repo.
+- **Side** — a part of the owner's life, such as work or a hobby, with its own tone and its own limit on what may come out. Planned. Never a second twin.
+- **Record** — the database tables that hold the truth. Anything sent, printed or decided is read from here.
+- **Index** — says where something is, never what is true. It can be deleted and rebuilt.
+- **Mirror / own** — the two modes of a twin. A mirror is a copy that import replaces; a twin that owns its records refuses import.
+- **The door** — the reads others may call: `find`, `open`, `prove`, `status`.
+- **Link** — an address such as `sosia:fact/12` or `sosia:recording/7#turn=3`. It survives an import.
+- **Fact** — one node of the career graph: a skill, a role, a project and so on.
+- **Evidence** — a passage from a source that backs or denies a fact.
+- **Level** — how good the owner is: entry, intermediate, advanced or expert, or not set.
+- **Proof** — how well a skill is backed, 0 (only mentioned) to 3 (there is something to show). Separate from level.
+- **Fresh** — how recently a skill was used, or unknown.
+- **Confirmed** — the owner said yes to it.
+- **Unknown** — not on file. It never means "no"; the answer is "let me check".
+- **Recording** — a transcribed conversation. Only the owner's own words in it are searchable.
+- **Turn / passage** — one spoken piece of a recording. "Turn" in links, `passages` in the database.
+- **Held** — kept out of search or training until the owner decides.
+- **Suggest** — planned: another program offers a fact and the owner says yes or no.
+- **Writing states** — `own`, `ask`, `held`, `left out`: whether a piece of the owner's writing may train the voice model.
+- **Personal model** — a small model trained on the owner's words. It gives voice, never facts.
+- **The switch** — the day Sosia owns the records instead of GigRadar.
+- **The app** — the planned download: the owner's own twin with a chat and every record in view.
+- **Chat** — the owner talking to their twin through a model they chose. Kept in `chats.db`, on their computer.
+- **Choices** — what only Sosia knows about a piece: its side and, later, who may see it. Kept in `choices.db`, so an import does not wipe it.
+- **Neighbour** — a program that asks Sosia or gives to it through an adapter: GigRadar, Cardea, Suada.
+- **Moment** — one source at one time where something came up. Ten mentions in one call are one moment.
+- **Theme** — a skill, subject or project and its moments over the years.
+- **Connection** — two things that belong together, with the reasons why.
+- **Strong** — proof 2 or more, confirmed, and moments in at least 3 sources. A rule, not a score.
+- **Hardly shown** — strong, and missing from the owner's public sources.
+- **Public copy** — `public.db`, a new file with only what the owner made public.
+- **Ask my twin** — the page on the owner's website that reads the public copy.
+- **Talk / Work together** — the two chat rooms: asking the twin, and writing something with it.
+- **Panel** — fifty made-up personas that try to make the twin overclaim or leak.
+
+## Key paths
+
+- `src/twin.ts` — the door.
+- `src/mcp.ts`, `src/cli.ts` — the door for agents and for people.
+- `src/home.ts` — opens a twin and refuses any other database.
+- `src/import-gigradar.ts` — the only code that opens another program's database.
+- `src/recordings.ts` — turns, speakers and what is held.
+- `src/writing.ts` — the owner's writing, in its own `writing.db`.
+- `src/graph/` — the career graph, shared with GigRadar until the switch.
+- `.pHive/epics/twin-of-its-own/`, `.pHive/epics/sosia-app/` — the plan.
+
+## Conventions
+
+- Tests, docs and Hive files use made-up people only.
+- Every door answer is marked private until evidence says who may see it (story so-03).
+- Other rules: [CLAUDE.md](../CLAUDE.md).
+
+## Canonical references
+
+- [ARCHITECTURE](../docs/ARCHITECTURE.md) — design, neighbours and the move out of GigRadar.
+- [README](../README.md) — use and promises.

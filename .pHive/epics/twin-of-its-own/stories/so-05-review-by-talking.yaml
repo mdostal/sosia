@@ -1,14 +1,98 @@
 id: so-05-review-by-talking
 epic: twin-of-its-own
-title: 'Turn the review list into short talks'
+title: Turn the waiting list into short talks
 status: pending
+complexity: medium
 methodology: tdd
+wave: W3
+action_id: SO-05
 repo: sosia
-depends_on: [so-03-who-may-see]
-description: 'Group and drop repeats, send people to the outreach list, ask about eight at a time. Skill levels first.'
+depends_on:
+- ap-21-suggest-from-documents
+- ap-17-chat-screen
+description: |-
+  In an own twin the chat asks about what waits, about eight at a time, skill levels first, repeats as one question. The owner answers in their own words, reads back what will be stored, and says yes.
+
+  DO NOT: store anything before the read-back is accepted, or take silence as an answer.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
-- 'Given repeats of one fact, when grouped, then one question is asked.'
-- 'Given a spoken answer for eight skills, when read back and accepted, then eight levels are set with the answer as proof.'
-- 'Given no answer, when time passes, then nothing is assumed.'
+- Given repeats of one fact, when grouped, then one question is asked.
+- Given one answer for eight skills, when read back and accepted, then eight levels are set with the answer as proof.
+- Given an answer that is half clear, when read back, then the unclear part stays waiting.
+- Given no answer, when time passes, then nothing is assumed.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/graph/interviewer.ts
+    purpose: rankGapProbes already orders what is worth asking.
+files_to_modify:
+- file: src/review.ts
+  change: 'new: groups, order, read-back'
+- file: src/record.ts
+  change: many yeses in one transaction
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: web/src/screens/Chat.tsx
+  change: the review
+cross_cutting:
+- concern: documentation
+  action: 'README.md: answering questions.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: true
+  name: review.answers_per_question
+  direction: up
+  unit: ratio
+  baseline: 1
+  target: 4
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: 'src/__tests__/review.test.ts on a made-up list of 100 waiting items: items settled per question asked'
+  envelope_id: null
+  verify_at: integrate
+  owner: tester
 references:
 - path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md
