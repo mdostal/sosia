@@ -1,7 +1,7 @@
 id: so-13-cardea-and-suada
 epic: twin-of-its-own
 title: What Cardea and Suada need from the door
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W6

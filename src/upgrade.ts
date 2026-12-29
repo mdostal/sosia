@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { CAREER_EVIDENCE_KINDS } from "./graph/schema.ts";
 import { holdEvidence } from "./held.ts";
 import { assertTwin, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { indexFacts } from "./import-gigradar.ts";
@@ -34,6 +35,25 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
   // 3 (so-06): suggestions that wait for the owner, the documents they quote, and evidence set aside. All start empty.
   2: (db) => {
     db.exec(SUGGESTION_TABLES);
+  },
+  // 4 (so-13): evidence may be a passed test. SQLite cannot change a CHECK in place, so the evidence table is
+  // made again with the new kinds and every row copied under its own id; its indexes and counter are kept.
+  3: (db) => {
+    const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'career_evidence'").get() as { sql: string } | undefined;
+    if (!table) return;
+    const check = /CHECK\s*\(\s*source_kind\s+IN\s*\([^)]*\)\s*\)/i;
+    if (!check.test(table.sql)) throw new Error("The evidence table does not say which kinds it takes; the twin was not changed");
+    const kinds = `CHECK (source_kind IN (${CAREER_EVIDENCE_KINDS.map((kind) => `'${kind}'`).join(",")}))`;
+    const made = table.sql.replace(check, kinds).replace(/^CREATE TABLE\s+(?:IF NOT EXISTS\s+)?"?career_evidence"?/i, "CREATE TABLE career_evidence_format_4");
+    const extras = (db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name = 'career_evidence' AND type IN ('index', 'trigger') AND sql IS NOT NULL").all() as Array<{ sql: string }>).map((row) => row.sql);
+    const columns = (db.prepare("SELECT name FROM pragma_table_info('career_evidence')").all() as Array<{ name: string }>).map((row) => quote(row.name)).join(", ");
+    const counter = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'career_evidence'").get() as { seq: number } | undefined;
+    db.exec(made);
+    db.exec(`INSERT INTO career_evidence_format_4 (${columns}) SELECT ${columns} FROM career_evidence`);
+    db.exec("DROP TABLE career_evidence");
+    db.exec("ALTER TABLE career_evidence_format_4 RENAME TO career_evidence");
+    for (const sql of extras) db.exec(sql);
+    if (counter) db.prepare("INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES ('career_evidence', ?)").run(Math.max(Number(counter.seq), Number((db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM career_evidence").get() as { n: number }).n)));
   },
 };
 

@@ -160,7 +160,7 @@ None is needed. With no neighbour, nothing in Sosia is missing or works differen
 
 ### Connecting one *(built, ap-07)*
 
-**What is kept** (`src/neighbours.ts`): `neighbours.db` beside the twin, readable by the owner only, with its own application id and format, refused when newer or foreign. A neighbour is a name, a fingerprint (SHA-256) of its token, what it may read (`find`, `open`, `prove`, `status`, `words`), a switch, and when it last asked with what came of it. The token is made by Sosia, shown once and never kept. Nothing about a neighbour goes into `twin.db`, and reading the settings never makes the file.
+**What is kept** (`src/neighbours.ts`): `neighbours.db` beside the twin, readable by the owner only, with its own application id and format, refused when newer or foreign. A neighbour is a name, a fingerprint (SHA-256) of its token, what it may read (`find`, `open`, `prove`, `status`, `words`, `suggest`), the one side it answers from (or none), a switch, and when it last asked with what came of it. The token is made by Sosia, shown once and never kept. Nothing about a neighbour goes into `twin.db`, and reading the settings never makes the file.
 
 **How it asks.** The program runs `sosia mcp --as NAME` with its token in `SOSIA_TOKEN`, never on the command line. That door answers with `forOthers()` (so-03), so it sees only what others may see, and it cannot be combined with `--side` or `--for-others`. Each call reads the store again: an unknown name and a wrong token get the same answer; a neighbour switched off, or asking for a read it was not given, gets nothing and is told why. Without `words`, a passage becomes what it is about (`described`), never its words.
 
@@ -168,7 +168,15 @@ None is needed. With no neighbour, nothing in Sosia is missing or works differen
 
 **Not a wall.** A program the owner runs can open `twin.db` itself, as it can any of the owner's files. The switch and the limits keep a program that asks through Sosia to its part; they lock nothing. The page says so.
 
-**Routes**: `GET, POST /api/neighbours`, `PUT, DELETE /api/neighbours/:id` (`{ name?, reads?, on?, newToken: true }`), `PUT /api/neighbours/names`. The window's screen is `#/neighbours`, linked from Settings.
+### Cardea and Suada *(built, so-13)*
+
+How any program plugs in, with examples that run as tests: [neighbours.md](neighbours.md).
+
+- **One side, in its tone.** The owner can give a neighbour one side of their life (`side` on `PUT /api/neighbours/:id`, kept in `neighbours.db`). Its answers then come from that side only: a piece in another side, or in none, is private to it, on top of what others may see. Every answer carries `tone`: the side's name, the owner's own words for how it sounds, and the rules a program can check without a model (`toneRules()`, `src/draft/tone.ts`). A side the owner removed answers nothing and says so. This is what a receptionist such as Cardea asks for: what may be said about the owner, and how.
+- **Suggesting a passed test.** With the read `suggest`, `sosia mcp --as NAME` has one more tool, `twin_suggest_test`: a skill, the level the test shows, the test's name, the result's address and its words. It is a suggestion like any other (`suggest()`, `src/record.ts`): it waits in the owner's Waiting list, and nothing changes until the owner says yes there. No neighbour has a tool that says yes or no. A yes sets the level and adds evidence of kind `test` that links to the result; a test is proof 3 (`PROOF_OF.test`, there is something to show). Suada reads what is known and how fresh through `twin_prove` and `twin_status` as any neighbour does.
+- **Sosia opens no other program's store.** A neighbour asks through its door; Sosia never reaches into Cardea's or Suada's files.
+
+**Routes**: `GET, POST /api/neighbours`, `PUT, DELETE /api/neighbours/:id` (`{ name?, reads?, on?, newToken: true, side?: id | null }`), `PUT /api/neighbours/names`. The window's screen is `#/neighbours`, linked from Settings.
 
 ## Four ways of keeping things
 
@@ -309,7 +317,7 @@ A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (
 
 ### Upgrading an older twin (ap-10)
 
-`src/upgrade.ts`. `twin.db` keeps its format in `user_version` (now 3; format 3 adds `suggestions`, `documents` and `evidence_set_aside`). An older one is copied with SQLite's backup, the steps from its format to this one run on the copy, and the copy is checked: its application id, its format, `integrity_check`, and the four reads. Only then is the old file kept as `twin.db.before-format-<n>-<time>` and the copy renamed over `twin.db`. Every step before that rename leaves `twin.db` untouched, so a crash or a failed check leaves the old twin answering as before, and the next open tries again. There is no upgrade without that snapshot.
+`src/upgrade.ts`. `twin.db` keeps its format in `user_version` (now 4; format 3 adds `suggestions`, `documents` and `evidence_set_aside`; format 4 lets evidence be a passed test, kind `test`, by rebuilding `career_evidence` with its rows, ids, indexes and triggers kept). An older one is copied with SQLite's backup, the steps from its format to this one run on the copy, and the copy is checked: its application id, its format, `integrity_check`, and the four reads. Only then is the old file kept as `twin.db.before-format-<n>-<time>` and the copy renamed over `twin.db`. Every step before that rename leaves `twin.db` untouched, so a crash or a failed check leaves the old twin answering as before, and the next open tries again. There is no upgrade without that snapshot.
 
 ## Backups (ap-10)
 

@@ -227,6 +227,7 @@ export type Level = "entry" | "intermediate" | "advanced" | "expert";
 export type Change =
   | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string }
   | { do: "level"; kind: string; name: string; level: Level }
+  | { do: "test"; kind: string; name: string; level: Level; test: string }
   | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" };
 
 /** Something that says the opposite of a suggestion: evidence on file, or another waiting suggestion. */
@@ -480,7 +481,7 @@ export interface SeenView {
 }
 
 /** What a neighbour may ask for (src/neighbours.ts). */
-export type NeighbourRead = "find" | "open" | "prove" | "status" | "words";
+export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "suggest";
 
 /** A program that may ask the twin through sosia mcp --as (ap-07). The token is never in here. */
 export interface Neighbour {
@@ -488,6 +489,8 @@ export interface Neighbour {
   name: string;
   reads: NeighbourRead[];
   on: boolean;
+  /** The one side it answers from, in that side's tone (so-13), or null for everything others may see. */
+  side: number | null;
   madeAt: string;
   lastAskedAt: string | null;
   lastAnswer: string | null;

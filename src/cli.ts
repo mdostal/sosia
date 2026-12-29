@@ -34,6 +34,7 @@ sosia upgrade            upgrades a twin from an older Sosia: a copy is upgraded
 sosia app                starts the window on this computer only (127.0.0.1) and opens it
 sosia mcp [--side ID | --for-others | --as NAME]   the twin for agents; --for-others answers somebody else, with only what you let others see;
                          --as answers one neighbour you added in the window, with its token in SOSIA_TOKEN (never on the command line)
+                         (from the side you gave it, in its tone; with "suggest" it may suggest passed tests, for your yes)
 
 The twin lives in SOSIA_HOME, or in --home <folder>. The demo goes to its own folder, never SOSIA_HOME.`;
 

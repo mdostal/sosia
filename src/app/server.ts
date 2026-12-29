@@ -463,7 +463,7 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
 const neighbourReads = z.array(z.enum(NEIGHBOUR_READS)).max(NEIGHBOUR_READS.length);
 const NEIGHBOUR_INPUT = {
   add: z.object({ name: z.string().max(200), reads: neighbourReads }),
-  change: z.object({ name: z.string().max(200).optional(), reads: neighbourReads.optional(), on: z.boolean().optional(), newToken: z.literal(true).optional() }),
+  change: z.object({ name: z.string().max(200).optional(), reads: neighbourReads.optional(), on: z.boolean().optional(), newToken: z.literal(true).optional(), side: z.number().int().positive().nullable().optional() }),
   names: z.object({ on: z.boolean() }),
 };
 
@@ -523,6 +523,15 @@ async function neighboursRoute(req: IncomingMessage, res: ServerResponse, opts: 
       return json(res, 200, view());
     }
     const input = take(NEIGHBOUR_INPUT.change, await readJson(req, 4096, "a neighbour"), "That is not a change Sosia understands.");
+    if (typeof input.side === "number") {
+      // A neighbour's side is one the owner has (so-13): it answers from that side only.
+      const choices = openChoicesForRequest(opts.home);
+      try {
+        if (!getSide(choices, input.side)) throw notFound("That side is not there any more.");
+      } finally {
+        choices.close();
+      }
+    }
     const changed = fs.existsSync(neighboursPath(opts.home)) ? write((db) => changeNeighbour(db, id, defined(input))) : null;
     if (!changed) throw notFound("That neighbour is not there any more.");
     return json(res, 200, changed);

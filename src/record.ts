@@ -32,6 +32,8 @@ export const ChangeSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("fact"), kind, name, summary: z.string().trim().min(1).optional(), from: z.string().optional(), to: z.string().optional() }).strict(),
   z.object({ do: z.literal("level"), kind, name, level }).strict(),
   z.object({ do: z.literal("evidence"), kind, name, stance: z.enum(["affirms", "denies"]) }).strict(),
+  // A passed test (so-13): the level it shows, and the test's name. The suggestion's source is the test result's address.
+  z.object({ do: z.literal("test"), kind, name, level, test: z.string().trim().min(1).max(200) }).strict(),
 ]);
 export type Change = z.infer<typeof ChangeSchema>;
 
@@ -83,7 +85,7 @@ export class DecisionError extends Error {
  */
 export function fingerprint(s: Pick<NewSuggestion, "source" | "change">): string {
   const c = s.change;
-  const value = c.do === "level" ? c.level : c.do === "evidence" ? c.stance : null;
+  const value = c.do === "level" || c.do === "test" ? c.level : c.do === "evidence" ? c.stance : null;
   return createHash("sha256").update(JSON.stringify([s.source.trim(), c.do, c.kind, careerNodeKey(c.kind, c.name), value])).digest("hex");
 }
 
@@ -255,8 +257,18 @@ function reindex(db: DatabaseSync, nodeId: number, evidenceIds: Iterable<number>
   ).run(`node:${nodeId}`, nodeId);
 }
 
-const said = (change: Change): string =>
-  change.do === "level" ? `${change.name} at ${change.level} level` : change.do === "evidence" ? `${change.name}: ${change.stance === "denies" ? "no" : "yes"}` : change.name;
+const said = (change: Change): string => {
+  switch (change.do) {
+    case "level":
+      return `${change.name} at ${change.level} level`;
+    case "test":
+      return `${change.name} at ${change.level} level, shown by a passed test (${change.test})`;
+    case "evidence":
+      return `${change.name}: ${change.stance === "denies" ? "no" : "yes"}`;
+    case "fact":
+      return change.name;
+  }
+};
 
 function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string): { id: number; link: string } {
   const key = careerNodeKey(change.kind, change.name);
@@ -271,7 +283,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
       kind: change.kind,
       name: change.name,
       ...(change.do === "fact" ? { summary: change.summary ?? null, validFrom: change.from ?? null, validTo: change.to ?? null } : {}),
-      ...(change.do === "level" ? { fluencyTier: TIER_OF[change.level] } : {}),
+      ...(change.do === "level" || change.do === "test" ? { fluencyTier: TIER_OF[change.level] } : {}),
       confirmationState: "owner_confirmed",
     },
     { db, now },
@@ -280,7 +292,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   db.prepare("UPDATE career_nodes SET invalidated_at = NULL, confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, node.id);
   const on = { nodeId: node.id };
   const nodeTarget = `node:${node.id}`;
-  addCareerEvidence(on, { sourceKind: sourceKindOf(db, nodeTarget, row.from_source), source: row.from_source, passage: row.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
+  addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, row.from_source), source: row.from_source, passage: row.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
   addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.`, stance: denies ? "denies" : "affirms" }, { db, now });
   db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
     .run(node.id, now, (db.prepare("SELECT fluency_tier FROM career_nodes WHERE id = ?").get(node.id) as { fluency_tier: string | null }).fluency_tier);
