@@ -356,9 +356,21 @@ While the swap runs, that folder holds `RESTORE-NOT-FINISHED.txt`, which says in
 
 The window downloads a backup from `POST /api/backup` and restores one with `POST /api/restore` (the file as `application/octet-stream`, `?replace=1` to replace). Errors say what happened and never carry a path.
 
+## Forgetting a source *(built, so-16)*
+
+`src/forget.ts` and `src/forget-twin.ts`. One link names a source: `sosia:document/<n>`, `sosia:recording/<n>` or `sosia:writing/<n>`. `whatGoes()` only reads and says what forgetting takes with it; `forget()` does it, under the folder's lock (`forget`), after an older twin is upgraded.
+
+- **Prints, never words.** A document's print is its hash and the hash of its text; a recording's is `recordingPrint(source, external id)` (`src/recordings.ts`), its content hash and its file's hash. They go into `forgotten` in `choices.db` (format 3) first, so a stop half way still never lets it back. A piece of writing's print goes into `forgotten` in `writing.db`.
+- **The twin.** `forget-twin.ts` finds the rows those prints name and what hangs on them: the evidence from the source or quoting it, its suggestions and the owner's yes they made, nodes left with no evidence (gone, with their edges and versions) and nodes left with less (weaker; an owner yes with no proof of its own left goes back to inferred), the passages, holds and the search index rows. A skill whose only proof went is not proven any more. Each file is rewritten with `secure_delete` and `VACUUM`, so no word stays in a free page. It imports nothing that opens the folder, because the import uses it too.
+- **Everywhere in the folder.** The kept files under `files/`, the chats sent its links (`chats.db`), the writing from those chats, choices by its links, every `twin.db.before-*` snapshot and every backup under `backups/` (each SQLite file in it rewritten, its hash and size updated).
+- **It stays out.** `record.ts` refuses a document or transcript whose print is forgotten (`ForgottenError`, 409 `forgotten`), and `import-gigradar.ts` takes a forgotten source out of the new twin before it is indexed. A mirror is not Sosia's to write: the piece is hidden here and stays in GigRadar, and the window says so.
+- **Out of reach.** Backups written outside the folder, and copies a restore set aside beside it, are not changed and the preview says so. Switching off a trained model that learned from it comes with the first trained model (so-20).
+
+Routes: `GET /api/forget?link=` (what goes) and `POST /api/forget` `{ link }`. The command is `sosia forget <link>`, which only shows what goes until `--yes`. Every source panel that shows a source has **Forget this source**, which shows what goes, then **Forget it** or **Keep it**.
+
 ## One lock on the folder (ap-10)
 
-`src/lock.ts`. Import, restore, upgrade, backup, a write from `src/record.ts` and (later) the switch take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
+`src/lock.ts`. Import, restore, upgrade, backup, forget, a write from `src/record.ts` and (later) the switch take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
 
 ## Moving out of GigRadar
 

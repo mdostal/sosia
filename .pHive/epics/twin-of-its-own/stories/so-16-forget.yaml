@@ -1,7 +1,7 @@
 id: so-16-forget
 epic: twin-of-its-own
 title: Forget by link
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W5
