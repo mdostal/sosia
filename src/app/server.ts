@@ -22,6 +22,8 @@ import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, status } from "../twin.ts";
+import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
+import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
 import { claudeClient, type ClaudeCommand } from "../model/claude-here.ts";
 import { explain, heimdallMessage, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
@@ -301,12 +303,16 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   if (pathname === "/api/model/try" && req.method === "POST") {
     const { setting, problem } = savedModel(opts.home);
     if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one first." } });
-    const client = (opts.modelClient ?? ((s: ModelSetting) => (s.provider === "claude" ? claudeClient(s, opts.claude ? { command: opts.claude } : {}) : modelClient(s, opts.fetch ? { fetch: opts.fetch } : {}))))(setting);
+    const client = clientFor(opts, setting);
     const tried = await tryModel(client);
     return json(res, 200, tried.ok ? tried : { ...tried, error: await heimdallElse(tried.error, setting, opts) });
   }
   return fail(res, 404, "not_found", "Nothing is here.");
 }
+
+/** The client for one call to the owner's chosen model: the owner's claude command, or the `ai` package. */
+const clientFor = (opts: ServerOptions, setting: ModelSetting): ModelClient =>
+  (opts.modelClient ?? ((s: ModelSetting) => (s.provider === "claude" ? claudeClient(s, opts.claude ? { command: opts.claude } : {}) : modelClient(s, opts.fetch ? { fetch: opts.fetch } : {}))))(setting);
 
 /** Reads a JSON body of at most `max` bytes. Errors are said in Sosia's words, never zod's or JSON's: they may repeat what was sent. */
 async function readJson(req: IncomingMessage, max: number, what: string): Promise<unknown> {
@@ -411,7 +417,7 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   }
 }
 
-const ChatInput = z.object({ id: z.string().uuid().optional(), text: z.string().trim().min(1).max(8000), pasted: z.boolean().optional(), side: sideId.optional() });
+const ChatInput = z.object({ id: z.string().uuid().optional(), text: z.string().trim().min(1).max(8000), pasted: z.boolean().optional(), side: sideId.optional(), draft: z.boolean().optional() });
 /** How many chats one run keeps; the oldest goes first. */
 const KEPT_CHATS = 50;
 
@@ -496,12 +502,53 @@ async function chatRoute(req: IncomingMessage, res: ServerResponse, opts: Server
       return;
     }
     const limit = side && choices ? { side: { name: side.name, tone: side.tone }, limit: sideLimit(db, choices, side.id) } : {};
-    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit })) write(event.kind === "error" ? await heimdallElse(event, setting, opts) : event);
+    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit, ...(input.data.draft ? { draft: true } : {}) })) write(event.kind === "error" ? await heimdallElse(event, setting, opts) : event);
   } finally {
     chats.busy.delete(conversation.id);
     choices?.close();
     db.close();
     res.end();
+  }
+}
+
+const DraftInput = z.object({ text: z.string().min(1).max(20_000), side: sideId.optional(), meanIt: z.boolean().optional() });
+
+/**
+ * POST /api/drafts/check (story ap-12): a draft in, what does not fit out.
+ * The tone check by the side's plain rules, and the owner's model reading it
+ * when one is chosen; "I mean it" switches the tone check off. The check on
+ * facts and on pieces from other sides always runs. Nothing is written, the
+ * draft comes back as it went in, and it goes nowhere but the owner's model.
+ */
+async function draftRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions): Promise<void> {
+  const parsed = DraftInput.safeParse(await readJson(req, 96 * 1024, "a draft"));
+  if (!parsed.success) return fail(res, 400, "bad_request", "That is not a draft. Send its text, up to 20000 characters.");
+  const { text, meanIt } = parsed.data;
+  let side: { id: number; name: string; tone: string } | null = null;
+  let choices: DatabaseSync | null = null;
+  if (parsed.data.side !== undefined) {
+    choices = openChoicesForRequest(opts.home);
+    side = getSide(choices, parsed.data.side);
+    if (!side) {
+      choices.close();
+      return fail(res, 404, "not_found", "That side is not there any more.");
+    }
+  }
+  let db: DatabaseSync | null = null;
+  try {
+    if (fs.existsSync(twinDbPath(opts.home))) db = openForRequest(opts.home);
+    const look: (link: string) => LinkLook = db ? lookInTwin(db, side && choices ? sideLimit(db, choices, side.id) : undefined) : () => ({ state: "unknown", why: "there is no twin yet" });
+    const claims = checkDraftClaims(text, look);
+    db?.close();
+    db = null;
+    choices?.close();
+    choices = null;
+    const { setting } = savedModel(opts.home);
+    const tone = await checkTone(text, side ? { name: side.name, tone: side.tone } : { name: "", tone: "" }, { reader: setting && !meanIt ? clientFor(opts, setting) : null, ...(meanIt ? { meanIt } : {}) });
+    return json(res, 200, { draft: text, claims, tone });
+  } finally {
+    db?.close();
+    choices?.close();
   }
 }
 
@@ -523,6 +570,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname);
+  if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
   if (pathname === "/api/status") {
