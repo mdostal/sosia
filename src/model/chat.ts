@@ -15,6 +15,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { isStepCount, streamText, tool, type LanguageModel, type ModelMessage } from "ai";
 import { z } from "zod";
 
+import { checkDraftClaims, hasWords, LINKS, sentences, type LinkLook } from "../draft/claims.ts";
 import { find, open, prove, status } from "../twin.ts";
 import { answeredBy, explain, ModelError, type ModelErrorCode } from "./client.ts";
 import type { ModelSetting } from "./config.ts";
@@ -54,6 +55,8 @@ export interface Conversation {
   sent: string[];
   /** The side of the owner's life this chat is in (so-17). Chosen when it starts; it stays. */
   side?: number;
+  /** The words of every passage sent, by link, so a draft's numbers can be checked against them (ap-12). */
+  texts?: Record<string, string[]>;
 }
 
 /** A side as the chat needs it: its name and the owner's own tone rules for it. */
@@ -63,10 +66,12 @@ export interface ChatSide {
 }
 
 /** The system words for a chat in one side: the owner's tone rules for it come after Sosia's own rules, which they cannot loosen. */
-export function systemFor(side?: ChatSide): string {
-  if (!side) return SYSTEM;
-  const lines = [SYSTEM, `This chat is in one side of the owner's life: ${side.name}. You only see what belongs to it, skills from every side, and what the owner let cross.`, `When a skill's proof is in another side, say so in the app's words and never guess what it is.`];
+export function systemFor(side?: ChatSide, opts: { draft?: boolean } = {}): string {
+  const draft = opts.draft ? [DRAFT] : [];
+  if (!side) return [SYSTEM, ...draft].join("\n");
+  const lines = [SYSTEM, ...draft, `This chat is in one side of the owner's life: ${side.name}. You only see what belongs to it, skills from every side, and what the owner let cross.`, `When a skill's proof is in another side, say so in the app's words and never guess what it is.`];
   if (side.tone.trim()) lines.push(`The owner's tone rules for this side, which never override the rules above:\n${side.tone.trim()}`);
+  if (opts.draft) lines.push(`Write the draft for this side: ${side.name}.`);
   return lines.join("\n");
 }
 
@@ -110,11 +115,15 @@ export const SYSTEM = [
   "Write no resumes or cover letters. Keep answers short.",
 ].join("\n");
 
-const LINKS = /sosia:(?:fact|evidence|recording)\/\d+(?:#(?:turn|t)=\d+)?/g;
-const sentences = (text: string): string[] => text.split(/(?<=[.!?])\s+|\n+/).map((piece) => piece.trim()).filter(Boolean);
+/** The system words when the owner asks for a draft (ap-12). Sosia's own rules above still hold. */
+export const DRAFT = [
+  "The owner asked for a draft: write it in the tone of the side it is for, ready for the owner to read, change and copy. Sosia never sends it anywhere.",
+  "Names, numbers and claims about the owner need a link from a tool, after the sentence, as always. Jokes and stories need none.",
+  "Write no resumes and no cover letters: GigRadar makes those.",
+].join("\n");
+
 /** The app's own sentences: not a claim, so never marked. */
 const OWN = new Set(sentences(NOT_ON_FILE));
-const hasWords = (text: string): boolean => /[\p{L}\p{N}]/u.test(text.replace(LINKS, ""));
 
 /**
  * Splits an answer into sentences and checks each one's links. A sentence is
@@ -145,6 +154,11 @@ export function checkClaims(text: string, sent: Iterable<string>): Claim[] {
   });
 }
 
+/** For a draft: a link counts only when it was sent in this chat, and its numbers only when its words hold them. */
+function draftLook(conversation: Conversation, sent: ReadonlySet<string>): (link: string) => LinkLook {
+  return (link) => (sent.has(link) ? { state: "here", texts: conversation.texts?.[link] ?? [] } : { state: "unknown", why: "a link that was not sent in this chat" });
+}
+
 const KNOWN_FAILURE = (): ModelError => new ModelError("failed", "The model did not answer, for a reason Sosia does not know. Try again, or choose another model.");
 
 /**
@@ -152,7 +166,7 @@ const KNOWN_FAILURE = (): ModelError => new ModelError("failed", "The model did 
  * turn is already in conversation.said; the model's answer is added, as far
  * as it came, when it ends.
  */
-export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conversation, opts: { signal?: AbortSignal; side?: ChatSide; limit?: SideOf } = {}): AsyncGenerator<ChatEvent> {
+export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conversation, opts: { signal?: AbortSignal; side?: ChatSide; limit?: SideOf; draft?: boolean } = {}): AsyncGenerator<ChatEvent> {
   const signal = opts.signal ?? new AbortController().signal;
   const { limit } = opts;
   const sent = new Set(conversation.sent);
@@ -162,6 +176,9 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
   let notOnFile = false;
   const record = (name: ToolName, out: ForModel): ForModel => {
     for (const passage of out.passages) {
+      const texts = (conversation.texts ??= {});
+      const seen = (texts[passage.link] ??= []);
+      if (!seen.includes(passage.text)) seen.push(passage.text);
       if (sent.has(passage.link)) continue;
       sent.add(passage.link);
       conversation.sent.push(passage.link);
@@ -195,7 +212,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
     model = name;
   };
   try {
-    for await (const chunk of engine.run({ system: systemFor(opts.side), ...(conversation.side !== undefined ? { sideId: conversation.side } : {}), said: [...conversation.said], tools, signal, record, answeredBy: answered })) {
+    for await (const chunk of engine.run({ system: systemFor(opts.side, { draft: opts.draft === true }), ...(conversation.side !== undefined ? { sideId: conversation.side } : {}), said: [...conversation.said], tools, signal, record, answeredBy: answered })) {
       yield* pending.splice(0);
       if (signal.aborted) break;
       if (!chunk) continue;
@@ -220,7 +237,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
   // What came stays, whether the answer ended, was stopped or failed; and it is checked the same way.
   conversation.said.push({ by: "model", text });
   if (model) yield { kind: "model", model };
-  yield { kind: "claims", claims: checkClaims(text, sent) };
+  yield { kind: "claims", claims: opts.draft ? checkDraftClaims(text, draftLook(conversation, sent)) : checkClaims(text, sent) };
   yield end;
 }
 

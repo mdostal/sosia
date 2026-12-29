@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptChat, type Claim as Checked, type ModelAnswer, type ModelView, type Side, type SidesView } from "../api.ts";
 import { timelineHref } from "../route.ts";
 import { Claim, hasWords, plainWords, sentences, Words } from "../parts/Claim.tsx";
+import { DraftCheck, PasteDraft } from "../parts/DraftCheck.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 
 type End = { kind: "done" } | { kind: "stopped" } | { kind: "error"; code: string; message: string };
@@ -18,6 +19,12 @@ type End = { kind: "done" } | { kind: "stopped" } | { kind: "error"; code: strin
 interface Turn {
   question: string;
   pasted?: boolean;
+  /**
+   * Asked as a draft for the chat's side (ap-12): then it can be checked and copied, never sent.
+   * A kept chat does not keep this flag, so a reopened turn has no check row: the check reads the
+   * twin as it is now, and the owner can check that text again under "Check a draft you wrote".
+   */
+  draft?: boolean;
   text: string;
   sent: string[];
   claims: Checked[] | null;
@@ -44,6 +51,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   const opener = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [pasted, setPasted] = useState(false);
+  const [draft, setDraft] = useState(false);
   const [kept, setKept] = useState<ChatSummary[] | null>(null);
   const [keptProblem, setKeptProblem] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
@@ -94,7 +102,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
 
   /** Asks in this chat. The turn is kept here as it grows and shown after each line. */
   const ask = async (initial: Turn, at: number) => {
-    const { question, pasted: wasPasted } = initial;
+    const { question, pasted: wasPasted, draft: asDraft } = initial;
     const stop = new AbortController();
     stopper.current = stop;
     setBusy(true);
@@ -112,7 +120,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       else show({ ...turn, end: event });
     };
     try {
-      const body = { ...(chatId.current ? { id: chatId.current } : {}), text: question, ...(wasPasted ? { pasted: true } : {}), ...(side === null ? {} : { side }) };
+      const body = { ...(chatId.current ? { id: chatId.current } : {}), text: question, ...(wasPasted ? { pasted: true } : {}), ...(side === null ? {} : { side }), ...(asDraft ? { draft: true } : {}) };
       const id = await talk(body, stop.signal, onEvent, (id) => {
         chatId.current = id;
         setCurrent(id);
@@ -147,7 +155,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
     setPasted(false);
     const at = turns.length;
     const turn: Turn = {
-      question: text, ...(wasPasted ? { pasted: true } : {}), text: "", sent: [], claims: null, end: null,
+      question: text, ...(wasPasted ? { pasted: true } : {}), ...(draft ? { draft: true } : {}), text: "", sent: [], claims: null, end: null,
       model: null, destination: model.state === "set" ? model.view : null,
     };
     setTurns((all) => [...all, turn]);
@@ -206,7 +214,12 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
         Talk to your twin
       </h1>
       {model.state === "loading" && <p role="status">Opening…</p>}
-      {model.state === "none" && <NoModel problem={model.problem} />}
+      {model.state === "none" && (
+        <>
+          <NoModel problem={model.problem} />
+          <PasteDraft sides={sides} onSessionEnded={onSessionEnded} />
+        </>
+      )}
       {(model.state === "set" || model.state === "unknown") && (
         <div className="talk mo-appear">
           {model.state === "unknown" && <p className="soft">Sosia could not read which model is chosen. You can still ask.</p>}
@@ -246,6 +259,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
                 <h2 className="talk-question">{turn.question}</h2>
                 {turn.pasted && <p className="soft talk-pasted">You pasted this. It went as material, not as your words.</p>}
                 <Answer turn={turn} to={turn.destination} onOpen={onOpen} />
+                {turn.draft && turn.end?.kind === "done" && hasWords(turn.text) && <DraftCheck text={turn.text} side={side} sideName={sides.find((s) => s.id === side)?.name ?? null} onSessionEnded={onSessionEnded} />}
               </li>
             ))}
           </ol>
@@ -267,6 +281,9 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
               onPaste={() => setPasted(true)}
               onChange={(event) => event.currentTarget.value.trim() === "" && setPasted(false)}
             />
+            <label className="talk-draft">
+              <input type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} /> A draft
+            </label>
             {busy ? (
               <button type="button" className="btn mo-press" onClick={() => stopper.current?.abort()}>
                 Stop
@@ -282,6 +299,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
               Something is pasted in. It goes to the model as material, not as your words, and it does not teach your own model how you write unless you say so.
             </p>
           )}
+          <PasteDraft sides={sides} onSessionEnded={onSessionEnded} />
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
           <p className="soft footnote">Chats are kept on this computer, with links to your record, not copies. What you type teaches your own model how you write; the model’s words never do.</p>
         </div>
