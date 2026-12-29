@@ -417,3 +417,27 @@ function scrub<T>(value: T, names: readonly string[]): T {
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrub(item, names)])) as T;
   return value;
 }
+
+/** The same answer for a caller that may not quote words (ap-07): each passage becomes a described piece. */
+export function withoutWords(db: DatabaseSync, answer: OthersAnswer): OthersAnswer {
+  const described = [...answer.described];
+  for (const passage of answer.passages) {
+    const item = describe(db, passage.link);
+    if (!described.some((have) => have.link === item.link)) described.push(item);
+  }
+  return {
+    ...answer,
+    ...(answer.answer && { answer: { ...answer.answer, ...(answer.answer.evidence && { evidence: answer.answer.evidence.map((item) => ({ ...item, words: false })) }) } }),
+    passages: [],
+    described,
+  };
+}
+
+/** The same answer with public pieces only (ap-07): for a caller without a name once the owner has turned names on. */
+export function publicOnly(answer: OthersAnswer): OthersAnswer {
+  return {
+    ...answer,
+    ...(answer.answer && { answer: { ...answer.answer, ...(answer.answer.evidence && { evidence: answer.answer.evidence.filter((item) => item.words) }) } }),
+    described: [],
+  };
+}
