@@ -71,8 +71,11 @@ export type CareerEdgeRelation = (typeof CAREER_EDGE_RELATIONS)[number];
 /** Relations that say experience transfers; each needs the owner's rationale. */
 export const RATIONALE_RELATIONS: readonly CareerEdgeRelation[] = ["cross_knowledge", "transfers_to"];
 
-/** Where a piece of evidence came from. `owner` is a statement the owner made (deep dive, MCP); `answer` is an applicant_answers row. */
-export const CAREER_EVIDENCE_KINDS = ["document", "linkedin", "site", "repo", "answer", "owner"] as const;
+/**
+ * Where a piece of evidence came from. `owner` is a statement the owner made (deep dive, MCP); `answer` is an
+ * applicant_answers row; `test` is a passed test, its source the test result's address (Sosia so-13).
+ */
+export const CAREER_EVIDENCE_KINDS = ["document", "linkedin", "site", "repo", "answer", "owner", "test"] as const;
 export type CareerEvidenceKind = (typeof CAREER_EVIDENCE_KINDS)[number];
 
 /**
