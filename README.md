@@ -103,3 +103,13 @@ node src/cli.ts app      # or with --home <folder>
 ## Open source
 
 MIT, see [LICENSE](LICENSE). Help is welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Found a hole? Please report it privately, as [SECURITY.md](SECURITY.md) says. The plan is in the repo too: [the design](.pHive/epics/sosia-app/docs/design-discussion.md), [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) and one file per story.
+
+## Colours
+
+| Colour | Light | Dark | What it is |
+| --- | --- | --- | --- |
+| Maroon | `#a0123c` | `#ff93ac` | the book, and the colour to know Sosia by |
+| Mustard | `#f6bb35` | `#f2b632` | you |
+| Teal | `#0d5257` | `#20696c` | the twin |
+
+The rest is in [the brand guide](.pHive/brand/brand-guide.html) and [brand-system.yaml](.pHive/brand/brand-system.yaml). They are right; a copy anywhere else may be old.
