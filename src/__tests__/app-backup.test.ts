@@ -181,7 +181,7 @@ describe("a restore stopped half way, in the window", () => {
     // Killed after the old twin went aside and before the backup came in: no twin here.
     fs.renameSync(path.join(home, "twin.db"), path.join(aside, "twin.db"));
     const gone = (await send("GET", "/api/status")).json();
-    expect(gone).toEqual({ twin: null, busy: null, restoreStopped: ["here.before-restore-2026-01-02T03-04-05Z"] });
+    expect(gone).toEqual({ twin: null, busy: null, opening: "new", restoreStopped: ["here.before-restore-2026-01-02T03-04-05Z"] });
     expect(fs.existsSync(path.join(aside, "twin.db"))).toBe(true);
     expect(fs.existsSync(path.join(aside, RESTORE_NOT_FINISHED))).toBe(true);
   });

@@ -350,7 +350,7 @@ describe("no twin", () => {
       const { server, key } = await start(home);
       const status = await call(server.port, { path: "/api/status", headers: { authorization: `Bearer ${key}` } });
       expect(status.status).toBe(200);
-      expect(status.json()).toEqual({ twin: null, busy: null });
+      expect(status.json()).toEqual({ twin: null, busy: null, opening: "new" });
       const find = await call(server.port, { path: "/api/find?q=jig", headers: { authorization: `Bearer ${key}` } });
       expect(find.status).toBe(409);
       expect(find.json().error.code).toBe("no_twin");

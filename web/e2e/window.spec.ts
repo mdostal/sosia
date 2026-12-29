@@ -39,7 +39,6 @@ test("a waiting fact opens its source", async ({ page, serve }) => {
 });
 
 for (const [scenario, title, says] of [
-  ["none", "No twin yet", /no twin in this folder/i],
   ["empty", "Empty", /knows nothing yet/i],
   ["newer", "Newer format", /newer Sosia wrote this twin/i],
   ["mirror", "GigRadar owns this", /This twin is a copy/i],

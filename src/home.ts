@@ -27,6 +27,8 @@ export function twinHome(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export const twinDbPath = (home: string): string => path.join(home, "twin.db");
+/** Says the opening film was played on this computer (first-run.ts). Kept in the folder, as the window's own storage changes with its port. */
+export const OPENING_SEEN = "opening-seen";
 
 const pragma = (db: DatabaseSync, name: string): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0]);
 
@@ -115,7 +117,7 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
 
 export function openTwin(home: string): DatabaseSync {
   const file = twinDbPath(home);
-  if (!fs.existsSync(file)) throw new Error(`No twin in ${home}. Make one with: sosia import gigradar --db <gigs.db> --owner "<name>"`);
+  if (!fs.existsSync(file)) throw new Error(`No twin in ${home}. Make one in the window (sosia app), or bring one in: sosia import gigradar --db <gigs.db> --owner "<name>"`);
   let db = new DatabaseSync(file, { readOnly: true });
   try {
     assertTwin(db, file, { olderIsFine: true });
