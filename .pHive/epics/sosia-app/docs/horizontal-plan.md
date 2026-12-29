@@ -47,9 +47,17 @@ No order here; that is in [the vertical plan](vertical-plan.md).
 
 ### Window (`web/`)
 - React, Vite, built to `web/dist`.
-- Screens: Home, Record, Recording, Chat, Waiting, Add, Sides, Neighbours, Settings, First run.
+- Screens: Talk, Work together, Timeline, Map, Record, Add, Waiting, Settings (with model, sides, neighbours and the public copy), First run. Drawn in `.pHive/design/app-look/`.
 - Shared: source panel, proof and level marks, held mark, states (empty, loading, error, session ended).
 - Works by keyboard and screen reader; light and dark.
+
+### Connections (`src/connections.ts`)
+- Moments per theme, and why two things belong together. Counted from the record, nothing new becomes true.
+- `src/hardly-shown.ts`: strong skills the public sources miss; words that come up often and are not on file.
+
+### Public (`src/public-copy.ts`, `site/`)
+- `public.db`: a new file with only what the owner made public.
+- `site/`: a small server and page for the owner's website. It never reaches the owner's computer.
 
 ### Package (`desktop/`)
 - Tauri 2 shell with Node 24 inside: AppImage, .deb, .app, then Windows.
@@ -70,6 +78,8 @@ No order here; that is in [the vertical plan](vertical-plan.md).
 - Drafts need sides; sides need `choices.db`.
 - The download needs a public repo, or nobody can fetch an update.
 - Neighbours need "who may see", which needs `choices.db`.
+- The timeline and the map need connections; connections need only the owner's reads.
+- The website needs the public copy, which needs "who may see" and forgetting.
 
 ## 4. Layer map
 

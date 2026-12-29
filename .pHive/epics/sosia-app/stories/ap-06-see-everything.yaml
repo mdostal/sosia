@@ -12,6 +12,8 @@ depends_on:
 description: |-
   Screens for facts, evidence, recordings and what waits: search, filters, and one source panel that opens any sosia: link at its place. A held piece shows its reason and a deliberate show.
 
+  Drawn in .pHive/design/app-look/7-record.html. This is the screen called Record.
+
   DO NOT: let the owner change anything yet. In a mirror, say that GigRadar owns it.
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.

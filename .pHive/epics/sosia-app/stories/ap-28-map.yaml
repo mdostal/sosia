@@ -1,0 +1,108 @@
+id: ap-28-map
+epic: sosia-app
+title: The map of skills and knowledge
+status: pending
+complexity: large
+methodology: tdd
+wave: W2
+action_id: AP-28
+repo: sosia
+depends_on:
+- ap-27-connections
+- ap-06-see-everything
+description: |-
+  The screen in .pHive/design/app-look/4-map.html: a word map. Bigger means it comes up more; a thicker line means they meet more often; a solid outline is proven, a dashed one is not yet. Picking a word shows its level, proof, last used and yes, what it meets most, and each connection says why. A slider goes back in time.
+
+  It is for digging: start at a word, follow a line, end at a source. It is also for making it stronger: what has no proof, no level or no yes is said, with the way to add it. Until ap-23 and so-05 exist, that is a link to the record.
+
+  The list has everything the map has.
+
+  DO NOT: use a physics layout that moves by itself, show more than 40 words at once, or tell anything by colour alone.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given the demo twin, when opened twice, then every word is in the same place.
+- Given 40 words, when laid out at 1200 and 390 wide, then no two overlap and no text is cut.
+- Given a line, when picked, then it says why the two are joined, with links that open.
+- Given a word, when picked, then only its own neighbours stay in front and it can become the centre.
+- Given the slider at a year, when moved, then only what was on file up to then is counted.
+- Given only a keyboard or a screen reader, when used, then the list gives the same words, numbers and connections.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: .pHive/design/app-look/4-map.html
+    purpose: The accepted drawing.
+  - path: src/connections.ts
+    purpose: connections()
+files_to_modify:
+- file: web/src/screens/Map.tsx
+  change: new
+- file: web/src/parts/layout.ts
+  change: 'new: a layout that gives the same result for the same input'
+- file: web/e2e/map.spec.ts
+  change: new
+design_decisions:
+- A fixed layout, so that the owner learns where things are.
+cross_cutting:
+- concern: documentation
+  action: 'README.md: the map in one line. docs/ARCHITECTURE.md: what size, line and outline mean.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- A hairball. At most 40 words, and only the strongest lines until a word is picked.
+metric:
+  applies: true
+  name: map.overlapping_labels
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: web/e2e/map.spec.ts measures the boxes of 40 words
+  envelope_id: null
+  verify_at: integrate
+  owner: reviewer
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

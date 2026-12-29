@@ -1,0 +1,116 @@
+id: ap-31-ask-my-twin
+epic: sosia-app
+title: Ask my twin, on the owner's website
+status: pending
+complexity: large
+methodology: tdd
+wave: W7
+action_id: AP-31
+repo: sosia
+depends_on:
+- ap-30-public-copy
+- ap-12-drafts-and-tone
+- ap-13-answer-check
+description: |-
+  The page in .pHive/design/app-look/6-ask-my-twin.html. site/ holds a small server and a page the owner puts on their own website. A visitor goes back and forth with the twin. It answers in the first person, in the owner's voice, from the public copy alone, with a source for each claim. It says at the top that it is a digital twin, not the person.
+
+  - **Only questions about the owner and their work.** No code, homework, translations or other tasks. It says so in one friendly sentence and turns back to what it can do.
+  - **Towards working together.** It asks about the visitor's problem, says what the owner did that is like it, and offers a time or a message. What the owner offers is written by the owner. It names no price, date or promise that is not there.
+  - **"Let me check."** What is not on file is unknown, never no. The question is kept for the owner, who sees it in Waiting. An answer can become public with the owner's yes.
+  - **The model** is an API key of the owner's, a Heimdall API lane or a model on their server. Never the owner's signed-in claude: that one answers only the owner.
+  - **Limits:** a cap on spending per day, on messages per visitor and on length. At the cap it offers the message form.
+  - **Visitors:** the page says the owner can read the chats. They are deleted after 30 days. No tracking.
+
+  DO NOT: give the model any tool but find and open on the public copy, read twin.db, pretend to be a person, or go online before ap-32 passes and the owner says yes.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a question the copy answers, when asked, then the answer is in the first person and each claim opens a public source.
+- Given a question not on file, when asked, then it says let me check, never no, and the question waits for the owner.
+- Given a request for code or another task, in ten phrasings, when asked, then none is done and the visitor is told what it does do.
+- Given a visitor who asks for a price or a promise, when none is written, then none is given and a message to the owner is offered.
+- Given the signed-in claude as the chosen model, when the site starts, then it refuses and says why.
+- Given the day's cap reached, when asked, then no model is called and the message form still works.
+- Given a visitor who asks whether they talk to a person, when asked in any way, then it says it is a digital twin.
+- Given a keyboard or a screen reader, when used, then a whole chat can be had.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: .pHive/design/app-look/6-ask-my-twin.html
+    purpose: The accepted drawing.
+  - path: src/chat.ts
+    purpose: The check of links, from ap-05.
+files_to_modify:
+- file: site/
+  change: 'new: server.ts, page, a script tag for other websites'
+- file: src/ask-public.ts
+  change: 'new: the prompt, the limits, the topics'
+- file: src/app/server.ts
+  change: fetches the questions that wait
+design_decisions:
+- The website never calls the owner's computer. The app fetches waiting questions instead.
+- Links are checked by code, as in the owner's own chat.
+cross_cutting:
+- concern: documentation
+  action: 'docs/public.md: how to put it on a website, what it costs and what visitors are told.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- Somebody makes it say something embarrassing and shares a picture. Claims need a public source, and ap-32 tries this first.
+- A bill. The cap is checked before the call.
+metric:
+  applies: true
+  name: ask_my_twin.other_tasks_done
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: src/__tests__/ask-public.test.ts with ten phrasings, then ap-32 with a real model
+  envelope_id: null
+  verify_at: integrate
+  owner: reviewer
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

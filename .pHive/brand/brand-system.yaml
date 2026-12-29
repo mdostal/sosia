@@ -1,0 +1,8 @@
+name: Sosia
+idea: One face in two halves. One is you, the other is your twin.
+logo: .pHive/brand/logo.svg
+tokens: web/src/tokens.css
+rules: .pHive/design/app-look/brief.md
+colors: {you: '#f6bb35', twin: '#0f4345', source: '#a0123c', ink: '#16211d', paper: '#f2f5f4'}
+typography: {somebodys_words: Alegreya, the_program: Alegreya Sans, license: OFL-1.1}
+voice: Plain and short. Says where it got something. Says "not on file" and never "no".

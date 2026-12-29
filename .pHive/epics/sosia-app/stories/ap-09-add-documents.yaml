@@ -13,6 +13,8 @@ depends_on:
 description: |-
   Add a resume, a paper or another document (PDF, Word, text), pasted text, or a transcript. Code pulls the text out, keeps the file under SOSIA_HOME/files and writes a row in documents, so a sosia:document link opens it at the place. The owner marks lines and turns them into suggestions by hand; reading by a model is ap-21. A transcript becomes a recording with the same hold rules as an import. In an own twin the owner can name the speaker, or release a recording that is not private.
 
+  Drawn in .pHive/design/app-look/5-add.html, the screen called Add: drop files, talk, paste, answer questions, connect. Each piece says where on the map it ended up.
+
   DO NOT: store a fact without a yes, copy the file name of a private folder into the twin, or make a resume.
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
@@ -24,6 +26,7 @@ acceptance_criteria:
 - Given a transcript with Speaker 1, when the owner says that is me, then their words are searchable; before that it is held.
 - Given a held recording in an own twin, when the owner releases it, then it is searchable, and can be held again.
 - Given a PDF without text, when added, then the app says so and keeps the file.
+- Given ten files dropped at once, when one fails, then the other nine are added and the failed one says why.
 - Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
 steps:
 - id: research

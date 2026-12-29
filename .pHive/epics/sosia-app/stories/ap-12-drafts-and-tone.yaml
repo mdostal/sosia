@@ -12,6 +12,8 @@ depends_on:
 description: |-
   In the chat the owner asks for a draft and picks the side it is for. Names, numbers and claims about the owner need a link; jokes and stories do not. A tone check then says what does not fit: plain rules (length, words this side avoids) and the owner's model reading the draft against the side's own written rules. "I mean it" switches the tone check off for that draft.
 
+  Drawn in .pHive/design/app-look/2-work.html, the screen called Work together: the owner's words on the left, the twin's draft on the right, a backed part as one block across both. Nothing is sent by itself.
+
   DO NOT: change the draft by itself, switch off the checks on facts and on pieces from other sides, or send anything anywhere.
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.

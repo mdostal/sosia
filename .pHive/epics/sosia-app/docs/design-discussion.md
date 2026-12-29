@@ -2,7 +2,7 @@
 
 Covers the app (`sosia-app`) and how the open stories of `twin-of-its-own` fit around it. Fourth draft: reviewed against the code, [grilled](grill-record.md), and with the owner's answers of 2026-12-28 (section 6). The detail is in [the outline](structured-outline.md).
 
-**North star.** Goal: a twin that can prove what it says. Audience: the one owner, and programs that ask on their behalf. Scale: one owner and one twin per install. Pain: GigRadar still owns the records; search misses meaning; a review backlog.
+**North star.** Goal: a working model of one person, their data, knowledge and voice, that can prove what it says. Audience: the one owner, and programs that ask on their behalf. Scale: one owner and one twin per install. Pain: GigRadar still owns the records; search misses meaning; a review backlog.
 
 ## 1. What are we doing?
 
@@ -60,7 +60,15 @@ Each step leaves a working product.
 **Step 6. Neighbours.** so-03 who may see, ap-07 neighbours, so-13 what Cardea and Suada need, so-21 and so-22 their side.
 - Who may see what matters once somebody other than the owner asks, so so-03 moves here.
 
-**Beside this, on its own track:** so-04 search by meaning, so-07 (GigRadar asks; done, behind a setting), so-09 intake, so-15 the switch, so-10 to so-12 checks and the first voice-model trial. GigRadar keeps its own twin and memory until Sosia is solid enough to take over.
+**Step 7. Ask my twin.** ap-30 a public copy, ap-31 the page on the owner's website, ap-32 an attack on it first.
+- Visitors get the owner's voice and public pieces, no code or other tasks, and a way to work together.
+- The website reads a separate file. It cannot reach the twin.
+
+**Added to step 2 on 2026-12-28, by the owner's wish:** ap-27 what comes up and what belongs together, ap-26 the timeline of a life, ap-28 the map of skills and knowledge. ap-29, in step 3, says what is strong and hardly shown. so-04 search by meaning moves up beside them.
+
+**The look** is chosen: one design with a room for each job. Talk is a printed text with its sources in the margin. Work together has the owner on one side and the twin on the other. Timeline and Map show the whole. The drawings are in `.pHive/design/app-look/`.
+
+**Beside this, on its own track:** so-07 (GigRadar asks; done, behind a setting), so-09 intake, so-15 the switch, so-10 to so-12 checks and the first voice-model trial. GigRadar keeps its own twin and memory until Sosia is solid enough to take over.
 
 **Later, on purpose:** so-19 lock down (what may leave, per piece or side, and models that run here), and so-20 the owner's own model from the twin, their writing, papers and chats.
 
