@@ -277,6 +277,32 @@ export function prove(db: DatabaseSync, name: string) {
   };
 }
 
+/** A text as padded words, so a name only matches whole words: " c++ and node.js ". */
+const asWords = (text: string): string => ` ${keyTokens(foldText(text.replace(/-/g, " "))).join(" ")} `;
+
+/**
+ * The owner's skills a text names (a job listing, a question), each with what
+ * prove() says about it, without its mentions. It answers about the text it is
+ * given and lists nothing else: a skill shows only when the text already has
+ * its whole name. Names shorter than 3 characters ("Go", "R") would match
+ * ordinary words and are left out; prove() still answers them by name.
+ * GigRadar asks this once Sosia owns the records (so-25).
+ */
+export function named(db: DatabaseSync, text: string) {
+  const haystack = asWords(text);
+  const names = new Map<string, string>();
+  for (const kind of SKILL_KINDS) {
+    for (const node of listCareerNodes({ kind }, { db })) {
+      const key = asWords(node.name);
+      if (!node.invalidatedAt && node.name.trim().length >= 3 && key.trim() && haystack.includes(key) && !names.has(key)) names.set(key, node.name);
+    }
+  }
+  return [...names.values()].map((name) => {
+    const { mentions: _mentions, ...answer } = prove(db, name);
+    return answer;
+  });
+}
+
 /** What is in the twin and what is missing from it. */
 export function status(db: DatabaseSync) {
   const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
