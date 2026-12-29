@@ -36,7 +36,7 @@ export interface KeptTurn {
   claims?: Claim[];
 }
 
-export interface KeptChat extends ChatSummary {
+export interface KeptChat extends Omit<ChatSummary, "turns"> {
   turns: KeptTurn[];
 }
 
