@@ -111,7 +111,7 @@ stories:
   complexity: medium
   wave: W3
   depends_on: [so-06-suggest, ap-23-say-yes]
-  status: pending
+  status: done
 - id: ap-21-suggest-from-documents
   title: The model reads a document and suggests
   complexity: medium

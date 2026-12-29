@@ -114,6 +114,13 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         <p className="soft">
           {found.evidence.source_kind}: {found.evidence.source}
         </p>
+        {/^sosia:document\/\d+#line=\d+$/.test(found.evidence.source) && (
+          <p>
+            <a className="mo-link" href={openHref(found.evidence.source)}>
+              Open the document at this line
+            </a>
+          </p>
+        )}
         {origin?.from === "recording" && origin.link && (
           <p>
             <a className="mo-link" href={openHref(origin.link)}>
@@ -121,6 +128,27 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
             </a>
           </p>
         )}
+      </div>
+    );
+  }
+  if (found.lines) {
+    return (
+      <div className="source-body">
+        <p className="soft">Document</p>
+        {found.name && <h3>{found.name}</h3>}
+        {found.date && <p className="soft">Added {day(found.date)}</p>}
+        {found.note ? (
+          <p>The file is kept, but Sosia found no text in it.</p>
+        ) : (
+          <ol className="doc-at" aria-label="Where it is written">
+            {found.lines.map((line) => (
+              <li key={line.link} value={line.line} className={line.here ? "here" : undefined} aria-current={line.here ? "true" : undefined}>
+                {line.text}
+              </li>
+            ))}
+          </ol>
+        )}
+        {found.lineCount !== undefined && found.lineCount > 0 && <p className="soft">{found.lineCount.toLocaleString("en")} lines in all.</p>}
       </div>
     );
   }

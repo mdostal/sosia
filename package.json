@@ -28,6 +28,7 @@
     "@ai-sdk/openai-compatible": "^3.0.112",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "ai": "^7.1.22",
+    "pdfjs-dist": "^6.5.438",
     "zod": "^4.4.3"
   },
   "devDependencies": {

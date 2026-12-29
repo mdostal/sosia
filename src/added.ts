@@ -1,0 +1,107 @@
+// What the owner added lately (story ap-09), for the Add screen: the
+// documents they brought and the transcripts they gave, newest first. Each
+// says where it stands, so the owner sees what the twin can search and what
+// waits for them: a document waits for lines to be marked, a transcript may
+// be held. "On the map" names the facts the owner said yes to from it.
+import type { DatabaseSync } from "node:sqlite";
+
+import { getMeta } from "./home.ts";
+import { choicesOf } from "./index-recordings.ts";
+import { isOwner } from "./recordings.ts";
+
+export interface AddedDocument {
+  kind: "document";
+  link: string;
+  id: number;
+  name: string;
+  addedAt: string;
+  /** "no text": the file is kept, but nothing could be read out of it. */
+  note: "no text" | null;
+  lineCount: number;
+  suggestions: { waiting: number; kept: number };
+  onTheMap: string[];
+}
+
+export interface AddedRecording {
+  kind: "recording";
+  link: string;
+  id: number;
+  name: string;
+  addedAt: string;
+  /** Why it waits, or null when the owner's turns are searchable. */
+  held: string | null;
+  /** The speakers in it, and which of them are the owner. */
+  speakers: Array<{ name: string; owner: boolean }>;
+  /** The owner said it is not private, or holds it: they can say otherwise. */
+  released: boolean;
+  heldByOwner: boolean;
+  onTheMap: string[];
+}
+
+export type Added = AddedDocument | AddedRecording;
+
+const ownerNames = (db: DatabaseSync): string[] => {
+  try {
+    const names = JSON.parse(getMeta(db, "owner_names") ?? "[]") as unknown;
+    return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+};
+
+/** Names of the standing facts with evidence from a source under this link. */
+function onTheMap(db: DatabaseSync, link: string): string[] {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT n.name FROM career_evidence e JOIN career_nodes n ON e.target = 'node:' || n.id
+       WHERE (e.source = ? OR e.source LIKE ?) AND n.invalidated_at IS NULL ORDER BY n.name`,
+    )
+    .all(link, `${link}#%`) as Array<{ name: string }>;
+  return rows.map((row) => row.name);
+}
+
+/** The documents and transcripts the owner added, newest first. */
+export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { items: Added[] } {
+  const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50), 1), 200);
+  const items: Added[] = [];
+  const documents = db.prepare("SELECT id, name, text, added_at FROM documents ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; name: string; text: string; added_at: string }>;
+  const counts = db.prepare("SELECT state, count(*) AS n FROM suggestions WHERE from_source LIKE ? GROUP BY state");
+  for (const row of documents) {
+    const link = `sosia:document/${row.id}`;
+    const by = Object.fromEntries((counts.all(`${link}#%`) as Array<{ state: string; n: number }>).map((count) => [count.state, count.n]));
+    items.push({
+      kind: "document",
+      link,
+      id: Number(row.id),
+      name: row.name,
+      addedAt: row.added_at,
+      note: row.text.trim() ? null : "no text",
+      lineCount: row.text.trim() ? row.text.split("\n").length : 0,
+      suggestions: { waiting: Number(by.waiting ?? 0), kept: Number(by.yes ?? 0) },
+      onTheMap: onTheMap(db, link),
+    });
+  }
+  const names = ownerNames(db);
+  const recordings = db.prepare("SELECT id, title, metadata, ingested_at FROM episodes WHERE source = 'transcript' ORDER BY ingested_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; title: string; metadata: string; ingested_at: string }>;
+  const held = db.prepare("SELECT reason FROM held_recordings WHERE recording_id = ?");
+  const speakers = db.prepare("SELECT speaker FROM passages WHERE recording_id = ? GROUP BY speaker ORDER BY min(seq)");
+  for (const row of recordings) {
+    const choices = choicesOf(row.metadata);
+    const own = [...names, ...(choices.ownerSpeakers ?? [])];
+    const link = `sosia:recording/${row.id}`;
+    items.push({
+      kind: "recording",
+      link,
+      id: Number(row.id),
+      name: row.title,
+      addedAt: row.ingested_at,
+      held: (held.get(row.id) as { reason: string } | undefined)?.reason ?? null,
+      speakers: (speakers.all(row.id) as Array<{ speaker: string | null }>).filter((turn) => turn.speaker).map((turn) => ({ name: turn.speaker!, owner: isOwner(turn.speaker!, own) })),
+      released: choices.notPrivate === true,
+      heldByOwner: choices.heldByOwner === true,
+      onTheMap: onTheMap(db, link),
+    });
+  }
+  items.sort((a, b) => (a.addedAt < b.addedAt ? 1 : a.addedAt > b.addedAt ? -1 : b.id - a.id));
+  return { items: items.slice(0, limit) };
+}
