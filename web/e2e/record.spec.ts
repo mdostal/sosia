@@ -12,6 +12,18 @@ async function ready(page: Page): Promise<void> {
   await page.waitForFunction(() => sessionStorage.getItem("sosia-key") !== null);
 }
 
+/** Wait until nothing is still fading or sliding in, so axe measures the colours as they end up. */
+async function still(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+}
+
 /** Every link in the twin, read through the window's own API with the session key. */
 async function everyLink(page: Page): Promise<Sign[]> {
   return page.evaluate(async () => {
@@ -163,6 +175,8 @@ for (const path of ["#/record", "#/waiting", "#/recording/1?turn=1"]) {
       await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
       await expect(page.getByRole("main")).toHaveCount(1);
       if (path === "#/record") await page.getByRole("table", { name: "Skills" }).getByRole("button").first().click();
+      if (path.startsWith("#/recording/")) await expect(page.getByRole("list", { name: "What was said" })).toBeVisible();
+      await still(page);
       const { violations } = await new AxeBuilder({ page }).analyze();
       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
       expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
