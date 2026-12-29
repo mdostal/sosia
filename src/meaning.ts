@@ -62,8 +62,13 @@ export interface MeaningSettings {
 export function readMeaning(home: string): MeaningSettings | null {
   const file = path.join(home, SETTINGS_FILE);
   if (!fs.existsSync(file)) return null;
-  const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<MeaningSettings> | null;
-  if (typeof raw?.address !== "string") return null;
+  let raw: Partial<MeaningSettings> | null;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<MeaningSettings> | null;
+  } catch {
+    throw new MeaningError(`${SETTINGS_FILE} cannot be read; set it again with: sosia meaning use <address>`);
+  }
+  if (typeof raw?.address !== "string") throw new MeaningError(`${SETTINGS_FILE} has no address; set it again with: sosia meaning use <address>`);
   return { address: raw.address, ...(typeof raw.tokenFile === "string" ? { tokenFile: raw.tokenFile } : {}) };
 }
 
@@ -186,7 +191,14 @@ export function meaningClient(settings: MeaningSettings, opts: { timeoutMs?: num
 
 /** The client for the instance kept in <home>/meaning.json, or null when none is set. */
 export function meaningFor(home: string): MeaningClient | null {
-  const settings = readMeaning(home);
+  let settings: MeaningSettings | null;
+  try {
+    settings = readMeaning(home);
+  } catch (error) {
+    // Words still answer; the reason says what to fix.
+    const broken = () => Promise.reject(error);
+    return { address: "", check: broken, lookup: broken, save: broken, forget: broken };
+  }
   return settings && meaningClient(settings);
 }
 

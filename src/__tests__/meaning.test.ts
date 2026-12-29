@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { makeDemo } from "../demo.ts";
 import { openTwin, twinDbPath } from "../home.ts";
-import { checkAddress, layerFile, meaningClient, meaningOff, readMeaning, search, searchablePieces, syncMeaning, useMeaning } from "../meaning.ts";
+import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, readMeaning, search, searchablePieces, syncMeaning, useMeaning } from "../meaning.ts";
 import { find } from "../twin.ts";
 
 /** Words that mean the same thing, to the fake. */
@@ -266,6 +266,13 @@ describe("on this computer only", () => {
     expect(readMeaning(home)).toEqual({ address: fake.url });
     meaningOff(home);
     expect(readMeaning(home)).toBeNull();
+  });
+
+  it("answers by words when the settings file cannot be read, and says what to fix", async () => {
+    fs.writeFileSync(path.join(home, "meaning.json"), "{not json");
+    const answer = await search(db, "jig", { meaning: meaningFor(home) });
+    expect(answer.hits.length).toBeGreaterThan(0);
+    expect(answer.meaning).toEqual({ on: false, reason: expect.stringMatching(/meaning\.json cannot be read/) });
   });
 
   it("sends nothing to an address that is not on this computer", async () => {
