@@ -115,17 +115,12 @@ function findSkill(db: DatabaseSync, name: string): CareerNode | null {
   return hits.find((node) => !node.invalidatedAt) ?? hits[0] ?? null;
 }
 
-/**
- * What the twin can prove about one skill. Level, proof, freshness and
- * confirmation are separate answers and are never mixed into one number.
- * A skill that is not on file is "unknown", which never means "no".
- */
-export function prove(db: DatabaseSync, name: string) {
-  const mentions = find(db, name, { kind: "recording", limit: 5 });
-  const node = findSkill(db, name);
-  if (!node) return { skill: name, answer: "unknown" as const, say: "Let me check with the team.", mentions };
-  // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
-  if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, say: "Let me check with the team.", level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
+type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner";
+const answerOf = (s: { conflict: boolean; denied: boolean; proof: Proof; confirmed: boolean }): Answer =>
+  s.conflict ? "disputed" : s.denied ? "denied by the owner" : s.proof >= 2 && s.confirmed ? "proven" : "not proven yet";
+
+/** How far one current fact stands: its proof, the owner's yes and the level said yes to. Shared by prove() and src/connections.ts. */
+function standingOf(db: DatabaseSync, node: CareerNode) {
   const attached = listCareerEvidence({ nodeId: node.id }, { db });
   const all = shown(db, attached);
   const confirmed = node.confirmationState === "owner_confirmed";
@@ -137,15 +132,37 @@ export function prove(db: DatabaseSync, name: string) {
   const backing = all.filter(backsDirectly).sort((a, b) => PROOF_OF[b.sourceKind] - PROOF_OF[a.sourceKind]);
   const proving = backing.filter(counts);
   const proof = proving.length ? PROOF_OF[proving[0]!.sourceKind] : 0;
-  const detail = getCareerNodeDetail(node.id, { db })!;
   const conflict = denied.length > 0 && backing.length > 0;
   // The level the owner said yes to; a later proposal does not move it.
   const tier = (yes ? (yes.fluencyTier as FluencyTier | null) : node.fluencyTier) ?? null;
+  return { attached, all, confirmed, counts, denied, backing, proof: proof as Proof, conflict, tier };
+}
+
+/** The four separate values of a current fact, never mixed into one number. Withdrawn facts stand for nothing. */
+export function standing(db: DatabaseSync, node: CareerNode): { answer: Answer | "withdrawn"; level: Level | null; proof: Proof; confirmed: boolean } {
+  if (node.invalidatedAt) return { answer: "withdrawn", level: null, proof: 0, confirmed: false };
+  const s = standingOf(db, node);
+  return { answer: answerOf({ conflict: s.conflict, denied: s.denied.length > 0, proof: s.proof, confirmed: s.confirmed }), level: s.tier ? LEVELS[s.tier] : null, proof: s.proof, confirmed: s.confirmed };
+}
+
+/**
+ * What the twin can prove about one skill. Level, proof, freshness and
+ * confirmation are separate answers and are never mixed into one number.
+ * A skill that is not on file is "unknown", which never means "no".
+ */
+export function prove(db: DatabaseSync, name: string) {
+  const mentions = find(db, name, { kind: "recording", limit: 5 });
+  const node = findSkill(db, name);
+  if (!node) return { skill: name, answer: "unknown" as const, say: "Let me check with the team.", mentions };
+  // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
+  if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, say: "Let me check with the team.", level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
+  const { attached, all, confirmed, counts, denied, backing, proof, conflict, tier } = standingOf(db, node);
+  const detail = getCareerNodeDetail(node.id, { db })!;
   return {
     skill: node.name,
     link: `sosia:fact/${node.id}`,
     // Two sources that disagree back nothing until the owner settles it.
-    answer: conflict ? ("disputed" as const) : denied.length ? ("denied by the owner" as const) : proof >= 2 && confirmed ? ("proven" as const) : ("not proven yet" as const),
+    answer: answerOf({ conflict, denied: denied.length > 0, proof, confirmed }),
     level: tier ? LEVELS[tier] : null,
     proof,
     proofMeans: PROOF_MEANS[proof],
