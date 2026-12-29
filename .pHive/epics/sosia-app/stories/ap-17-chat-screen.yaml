@@ -1,7 +1,7 @@
 id: ap-17-chat-screen
 epic: sosia-app
 title: Talk to the twin
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W2

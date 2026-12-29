@@ -287,3 +287,60 @@ export interface Connection {
   b: { link: string; name: string; kind: Theme["kind"] };
   reasons: Reason[];
 }
+
+/** A passage the model was sent: one piece of the twin with its own link. */
+export interface Passage {
+  link: string;
+  text: string;
+  date: string | null;
+  who: "owner" | "other" | "document";
+}
+
+/** One sentence of an answer, checked by Sosia: good only when every link it has was sent in this chat. */
+export interface Claim {
+  text: string;
+  links: string[];
+  good: boolean;
+  why?: string;
+}
+
+/** One line of POST /api/chat (src/model/chat.ts). */
+export type ChatEvent =
+  | { kind: "text"; text: string }
+  | { kind: "looked"; tool: "find" | "open" | "prove" | "status"; passages: Passage[] }
+  | { kind: "claims"; claims: Claim[] }
+  | { kind: "done" }
+  | { kind: "stopped" }
+  | { kind: "error"; code: string; message: string };
+
+/**
+ * Asks in one chat: the owner's turn goes up, the answer comes back one
+ * ChatEvent per line. Returns the chat's id, for the next question.
+ */
+/** Asks in a chat. `onId` hears the chat's id as soon as the answer starts, so a stopped answer keeps its chat. */
+export async function talk(body: { id?: string; text: string }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
+  const res = await fetch("/api/chat", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  if (!res.ok || !res.body) return answer<never>(res);
+  const id = res.headers.get("Sosia-Chat-Id");
+  if (id) onId(id);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) rest += value;
+    const lines = rest.split("\n");
+    rest = done ? "" : (lines.pop() ?? "");
+    for (const line of lines) if (line.trim()) onEvent(JSON.parse(line) as ChatEvent);
+    if (done) break;
+  }
+  return id;
+}

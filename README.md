@@ -103,6 +103,14 @@ Below that, **your own key** for Anthropic, OpenAI or Google, or any address tha
 
 Nothing is sent to any model until you choose it. When you choose an online one, the settings say in one sentence what will be sent to that company: what the twin finds for your question, never what you held back. The key is kept in `model.json` beside the twin, readable by you only, and never shown again, logged or put in an error. Choosing another company or address drops the old key. **Try it** asks the model for one word and says plainly if the key is wrong, the network is down, there were too many requests or the local model is off. Through Heimdall it also says which model answered.
 
+### Talking to the twin
+
+Once a model is chosen, **Talk** in the window asks your twin a question. The answer appears as it comes, marked "Not checked yet" until it is done; a screen reader hears it once, when it is finished, never word by word. **Stop** ends it and keeps what came.
+
+When the answer is done, Sosia checks every sentence against your twin. A sentence with a good link is underlined and numbered like a note in the margin: press it and its source opens beside the answer, with the passage it came from. A sentence without a good link stands between daggers (†) and says why, for example "Not from your twin: no link". Under each answer, **what was sent** says how many passages from your twin went to the model and to whom: the company for an online model, or "on this computer" for a local one.
+
+Nothing in an answer is loaded by itself. A picture shows as words ("A picture, not loaded"), and an outside link opens only after you press to see its address. Without a model, Talk says so and leads to **Settings** and to search. "Not on file" never means no.
+
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 
 ## Updates
