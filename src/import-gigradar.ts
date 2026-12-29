@@ -7,6 +7,8 @@ import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { assertTwin, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts";
+import { forgottenIn } from "./choices.ts";
+import { keepForgottenOut } from "./forget-twin.ts";
 import { holdEvidence } from "./held.ts";
 import { withLock } from "./lock.ts";
 import { indexRecordings } from "./index-recordings.ts";
@@ -140,12 +142,15 @@ function build(input: Parameters<typeof importGigradar>[0]): ImportReport {
       twin.exec(sql);
       tables[table] = copyTable(source, twin, table);
     }
+    // What the owner forgot stays out (so-16): hidden here, still in GigRadar.
+    const forgotten = keepForgottenOut(twin, forgottenIn(input.home));
     const spoken = indexRecordings(twin, input.ownerNames);
     const heldEvidence = holdEvidence(twin);
     indexFacts(twin);
     setMeta(twin, "imported_at", input.now ?? new Date().toISOString());
     setMeta(twin, "owner_names", JSON.stringify(input.ownerNames));
     twin.exec("COMMIT");
+    if (forgotten) twin.exec("VACUUM");
     twin.close();
     twin = null;
     input.beforeReplace?.();
@@ -174,6 +179,8 @@ export interface GigradarForSwitch {
   asks: Array<{ asked: number; answered: number; askedAt: string }> | null;
   /** Null when GigRadar has no log of differences. */
   differences: Array<{ matters: boolean; askedAt: string; link: string | null }> | null;
+  /** GigRadar's interviews: sessions carried, and proposals the import does not carry. Both move only once the interview runs in Sosia (so-24). */
+  interviews: { sessions: number; proposals: number };
 }
 
 /**
@@ -214,7 +221,8 @@ export function readForSwitch(sourceFile: string, twin: DatabaseSync): GigradarF
           link: row.sosia_link,
         }))
       : null;
-    return { tables, asks, differences };
+    const rows = (table: string): number => (createSql(source, table) ? (source.prepare(`SELECT count(*) AS n FROM ${quote(table)}`).get() as { n: number }).n : 0);
+    return { tables, asks, differences, interviews: { sessions: rows("interview_sessions"), proposals: rows("interview_proposals") } };
   } finally {
     if (source.isTransaction) source.exec("ROLLBACK");
     source.close();

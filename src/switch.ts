@@ -102,6 +102,9 @@ function check(home: string, source: string, now: Date): SwitchCheck {
     const mattering = recent.filter((d) => d.matters).length;
     if (read.differences === null) stops.push("GigRadar keeps no log of differences with Sosia");
     else if (mattering > 0) stops.push(`${mattering} difference that matters in the last two weeks`);
+    // so-24: a carried session must become an interview recording and a proposal a suggestion; until the interview runs in Sosia, there is nowhere for them to go.
+    const { sessions, proposals } = read.interviews;
+    if (sessions > 0 || proposals > 0) stops.push(`GigRadar holds ${sessions} interview session(s) and ${proposals} interview proposal(s); they move only once the interview runs in Sosia (so-24)`);
     const links = brokenLinks(db, (read.differences ?? []).map((d) => d.link));
     if (links.broken.length) stops.push(`links that do not open: ${links.broken.join(", ")}`);
     return {

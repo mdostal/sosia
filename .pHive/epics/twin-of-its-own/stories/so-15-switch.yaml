@@ -1,7 +1,7 @@
 id: so-15-switch
 epic: twin-of-its-own
 title: Sosia owns the records
-status: done
+status: pending
 complexity: medium
 methodology: tdd
 wave: beside
@@ -9,12 +9,15 @@ repo: sosia
 depends_on:
 - so-07-gigradar-asks
 - so-09-intake
+- so-24-career-interview
 - so-06-suggest
 - ap-10-backup-and-upgrade
 description: |-
   After two weeks without a difference that matters, and only when the owner calls Sosia solid. GigRadar keeps making resumes and asks Sosia for the facts. The old tables turn read-only for two weeks.
 
   This story is Sosia's half: `sosia switch check | go | back`. The switch reads GigRadar's own log of differences (so-07) and compares every table and link with GigRadar's database, read-only. Only when all of it holds does the twin come to own its records, with a snapshot of the mirror kept beside it. For two weeks one command goes back, and it names everything written in Sosia since the switch before it does anything.
+
+  so-24 (the career interview in Sosia) is not built yet. Until it is, the switch refuses while GigRadar holds any interview session or interview proposal, with a reason that names so-24. The criterion on carried interviews is the part left: once so-24 lands, the switch turns each carried session into an interview recording and settles the proposals, and this story is done.
 
   GigRadar's half (its tables read-only for two weeks, its resumes reading the facts from Sosia, then the tables go) is in GigRadar's own repository and has its own ticket.
 
@@ -23,6 +26,7 @@ description: |-
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
 - Given the switch, when compared, then every count and link matches, or it does not happen.
+- Given carried GigRadar interviews, when switched, then each session is an interview recording (so-24), taken-back turns left out, and every proposal still waiting is a waiting suggestion or named.
 - Given the way back within two weeks, when used, then anything written since is named.
 - Given no word from the owner, when the switch is asked for, then it refuses and nothing changes.
 - Given a difference that matters in GigRadar's log in the last two weeks, or fewer than two weeks of answered asks, when the switch is asked for, then it refuses, says why and nothing changes.
@@ -97,6 +101,8 @@ design_decisions:
   rationale: ap-10 already reserved it. During the switch and the way back, import, restore, upgrade, backup and writes are refused as busy, and /api/status says the switch runs.
 - decision: GigRadar's database is opened only in import-gigradar.ts, read-only
   rationale: CLAUDE.md allows it there and nowhere else until the switch. After the switch the import refuses, and the way back does not open it either.
+- decision: Until so-24, GigRadar's interviews stop the switch
+  rationale: 'so-24 says a carried session becomes an interview recording at the switch and a waiting proposal a waiting suggestion. Neither exists before so-24, and after the switch GigRadar would have nowhere to interview. So readForSwitch counts interview_sessions and interview_proposals in GigRadar''s database, and any row refuses: "or it does not happen". The move itself is built once so-24 lands.'
 - decision: No window yet
   rationale: The switch is done once, by the owner, on purpose; the command line says what it checked. A Settings screen part is its own ticket, so this one stays reviewable.
 cross_cutting:

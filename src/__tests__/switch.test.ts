@@ -158,6 +158,29 @@ describe("only when the owner calls Sosia solid and two weeks were quiet", () =>
     expect(switchCheck({ home, source, now: NOW }).ready).toBe(false);
   });
 
+  it("refuses while GigRadar holds interview proposals, until the interview runs in Sosia (so-24)", () => {
+    gig("CREATE TABLE interview_proposals (id INTEGER PRIMARY KEY, session_id INTEGER, status TEXT NOT NULL)");
+    gig("INSERT INTO interview_proposals VALUES (1, 1, 'waiting')");
+    const before = twinFiles();
+    const check = switchCheck({ home, source, now: NOW });
+    expect(check.ready).toBe(false);
+    expect(check.stops.join("\n")).toMatch(/0 interview session\(s\) and 1 interview proposal\(s\).*so-24/);
+    expect(() => switchOver({ home, source, solid: true, now: NOW })).toThrow(/so-24/);
+    expect(mode()).toBe("mirror");
+    expect(twinFiles()).toEqual(before);
+  });
+
+  it("refuses while carried interview sessions have nowhere to go, even when they match (so-24)", () => {
+    gig("CREATE TABLE interview_sessions (id INTEGER PRIMARY KEY, started_at TEXT NOT NULL)");
+    gig("INSERT INTO interview_sessions VALUES (1, '2026-10-05T09:00:00Z')");
+    importGigradar({ source, home, ownerNames: [OWNER], now: daysAgo(30) });
+    const check = switchCheck({ home, source, now: NOW });
+    expect(check.tables.interview_sessions).toMatchObject({ gigradar: 1, twin: 1, same: true });
+    expect(check.ready).toBe(false);
+    expect(check.stops).toEqual([expect.stringMatching(/1 interview session\(s\).*so-24/)]);
+    expect(mode()).toBe("mirror");
+  });
+
   it("refuses when GigRadar never asked Sosia", () => {
     gig("DROP TABLE sosia_asks");
     expect(switchCheck({ home, source, now: NOW }).stops.join(" ")).toMatch(/never asked/);

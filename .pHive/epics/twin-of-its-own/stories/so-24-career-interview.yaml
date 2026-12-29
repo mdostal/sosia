@@ -1,0 +1,285 @@
+id: so-24-career-interview
+epic: twin-of-its-own
+title: The career interview moves in
+status: pending
+complexity: large
+methodology: tdd
+wave: beside
+action_id: SO-24
+repo: sosia
+depends_on:
+- so-09-intake
+- ap-21-suggest-from-documents
+- ap-23-say-yes
+- ap-17-chat-screen
+description: |-
+  Step 3 of "Moving out of GigRadar" in docs/ARCHITECTURE.md. GigRadar's adaptive career interview runs in Sosia. Sosia asks, the owner answers, and what the answers show becomes suggestions that wait for the owner's yes. Typed answers also go to writing.db.
+
+  Where GigRadar's interview lives, and what is carried. Everything below was read from GigRadar's code, never from its database. Two files hold it:
+  - src/lib/experience-graph/interviewer.ts picks the chapters and the gaps: detectCareerDepth, DEPTH_PACING, planChapters, rankGapProbes, conflictProbe, probeKey, INTERVIEW_CONTROLS. Sosia's copy is src/graph/interviewer.ts, carried before the switch, but it is older. It differs from GigRadar's in 55 lines. It has no conflictProbe with choices (only ambiguity(), which returns words). It does not skip a conflict on dates when the dates facet is already answered. It has no proposal flag on evidence, so a proposal GigRadar staged can count as a doubt. In Sosia a waiting suggestion is never evidence, so the flag only matters for carried GigRadar evidence from interview proposals. The first step of this story brings Sosia's copy up to GigRadar's.
+  - src/lib/career-graph/live-interview.ts runs the session, and nothing of it is in Sosia yet. These parts are carried into a new folder, src/interview/:
+    - nextAdaptiveQuestion (line 621): the chapter loop with its budget, the chapter intro and the open question. Goes to src/interview/next.ts.
+    - chooseFollowUp with METRIC_PROBE, hasMetric (line 161) and the CHOICE, WHY, MIGRATION and FAILURE patterns (lines 368-408), and probesAsked (line 1323). Goes to src/interview/follow-up.ts. It is pure and needs no database.
+    - continueCareerInterview (line 1347) and undoTurn (line 1291): answer, controls, follow-up and take back. Their behaviour is rewritten as src/interview/session.ts, which writes through record.ts instead of saving facts. It is Sosia's own code, not a copy.
+    - buildGraphSnapshot's proposal flag (line 548, isProposalSource at 463): Sosia's snapshot marks carried GigRadar evidence from interview proposals the same way.
+  - "Until the switch, fix a bug in both" (CLAUDE.md) today names only src/graph/. This story adds src/interview/next.ts and src/interview/follow-up.ts to that line, because they are copies. session.ts is not a copy and is not covered.
+
+  Left out: GigRadar's topic interview (nextGapQuestion, line 523), which starts from a node, a suggestion or a draft's missing requirement. It serves drafts and resumes, and those stay in GigRadar. Sosia runs the adaptive interview only.
+
+  What is asked, and in what order.
+  - First the depth. There are three: early career, mid career, staff and executive. detectCareerDepth guesses it from the graph, and the owner can change it before the start. The depth sets the pace (DEPTH_PACING): about 5 minutes, 2 questions a chapter and 1 follow-up a facet for early career; 20, 4 and 2 for mid career; 45, 6 and 3 for staff and executive.
+  - Then chapters, in planChapters order, with the titles the code gives.
+    - Early career: Coursework, Capstone and lab projects, Internships and hackathons, Concepts and tools.
+    - Mid career: Roles, Key projects, Skills and transfers, What you want next.
+    - Staff and executive: up to six eras, one per employer or client, latest first (one open "Career eras" chapter when there is none yet), then Flagship systems, Trade-offs, Leadership and scope, Incident war stories, Cross-domain bridges, Boundaries and preferences.
+    - A chapter with no node and no open question is left out.
+    - A chapter's budget is the depth's questions a chapter, times 1.5 for Capstone and lab projects, Key projects and Flagship systems, rounded, at least 1.
+  - In a chapter (nextAdaptiveQuestion):
+    - When the chapter has nodes, the top gap from rankGapProbes is asked. Each gap scores GAP_VALUE times how little is known about its node (1 minus knowledgeState). GAP_VALUE is 5 for a conflict, 4 for a missing number, 3 for an unlinked transfer or a stale skill, 2 for unconfirmed, 1 for a missing facet. The chapter's lead probe gets 2 more, and earlier facets in the chapter's order get a small bonus. A conflict offers its readings as choices (conflictProbe).
+    - When the chapter has no node, its open question is asked once.
+    - The chapter's intro comes before its first question.
+    - Every question counts against the chapter's budget, follow-ups too. The chapter ends when its budget is spent or nothing is left to ask, and the next one starts.
+  - Right after an answer on a facet, before any other gap, chooseFollowUp may ask one follow-up on the same facet. It tries, in order:
+    - metric, when the facet is outcomes, scale, role, architecture or decisions and no number has been given;
+    - why, when a choice is named without a reason;
+    - comparison, on a migration, on decisions, or on a stack choice;
+    - failure, on architecture or scale with nothing about what broke.
+    Each probe is asked at most once on a facet. There is never one on dates, links or the summary, and never one after a skip, a control or "move on". The chapter's budget must still have room.
+    The cap counts the way GigRadar's does: every probe asked on the facet in a row, apart from gap and confirm, counts against the depth's follow-ups. So a metric gap question that opened the facet uses one up, and in early career it can leave no follow-up.
+    GigRadar judges the follow-up on the facet's saved value. In Sosia nothing is saved before a yes, so it is judged on the value already on file for that facet followed by everything the owner said on it in this interview.
+  - A facet asked once is not asked again in the interview (probeKey). A facet with a suggestion still waiting counts as asked, and so does a probe asked in a carried GigRadar session.
+  - The owner can skip one question, and can always keep going, skip the chapter or wrap up (INTERVIEW_CONTROLS). Skip is never a no, and a skipped facet stays unknown: nothing is written to the twin. GigRadar keeps a skipped facet as "skipped" so it is never asked again. Sosia keeps the skipped probe keys in the interviews table instead, and later interviews do not ask them. Skip chapter skips the chapter's questions only, not its facets in later interviews. Wrap-up ends the interview and says how many suggestions still wait.
+
+  Who asks. Code asks, not a model. The questions are worded by interviewer.ts and src/interview/, so the interview works with no model at all, as GigRadar's does. The owner's model setting (ap-04: one model at a time) is used for one thing only: reading each answer and suggesting from it, with the same one-call reading as ap-21. ap-21's src/material/suggest.ts (pull request #70, not yet on dev) has readDocument, readAnswer, findPassage and MAX_PER_PART, 30 suggestions a part. An answer is read the way one part of a document is, through the same ModelClient, with a prompt of its own.
+  - Sent to the model, as material: the question, the chapter title, the name and kind of the thing asked about, the facet, and the owner's answer.
+  - Not sent: tools, other facts, other answers, recordings or chats.
+  - A suggestion is kept only when its passage is in that answer word for word, apart from spaces and line breaks.
+  - With no model set, answers are kept and searchable, nothing is suggested, and the screen says so.
+  - It goes through the same model client as ap-21, so the owner's claude command may read it. These are the owner's own words.
+
+  What an answer becomes.
+  - An answer on a facet is first a facet suggestion: the owner's words, for that facet of that thing. record.ts has no facet change yet, so this story adds one: {do: "facet", kind, name, facet, value}.
+    - Its value is the new words only. At the moment of the yes, record.ts joins them to the value on file then (the value, a blank line, the new words) and saveCareerFacet saves that whole. So a yes never loses what was there, and two waiting answers on one facet both survive their yeses, in the order they are said yes to.
+    - Its fingerprint comes from fingerprint() in record.ts. Today fingerprint() leaves the value out for every kind but level, test and evidence; this story adds facet to that list and adds the facet name to what is hashed for a facet change. So the fingerprint is the turn's link, the node, the facet and the new words, and a refused answer is not suggested again from that turn.
+    - A yes to a facet saves the facet and adds the "owner said it" evidence, from the turn, of kind owner. It does not mark the node owner_confirmed and writes no owner_yes row: the owner said words about one facet, not that the whole thing is right. A node found only in documents keeps its "unconfirmed" gap, and the interview may still ask to confirm it.
+    - takeBack restores the value the facet had just before that yes (restoreCareerFacet, from the undo record), and removes the evidence the yes added. takeBack keeps record.ts's rule: a later yes on the same node must be taken back first.
+    - Only session.ts makes facet changes. The model's reading refuses do "facet", as ap-21's FromDocument refuses "test": a model-worded facet would not be the owner's words. ap-21's reading of documents gets the same refusal when facet joins the change schema.
+  - The model's reading adds fact, level and evidence suggestions as ap-21 makes them.
+  - Model suggestions from an answer carry the owner's turn link, but they are fingerprinted and checked for an earlier refusal on the interview recording's link without #turn, as ap-21 does with a document's link without #line. So a fact the owner refused in one answer is not suggested again from a later answer of the same interview.
+  - Evidence from an interview turn is the owner's: sourceKindOf in record.ts gives "owner" for a link to an interview recording's turn, not "document".
+  - Nothing is saved before a yes. That is stricter than GigRadar's staged mode, which still saves a facet answer at once and stages only the facts. The owner can say yes on the question screen, which is the same yes as on Waiting.
+  - An open answer about something with no node is not lost. The model suggests the thing it is about as a fact. With no model, the owner may name it: the name is kept in the interviews table beside the turn number, never in the turn's text, so it is not searched or added to writing.db as the owner's words, and a waiting fact suggestion is made. A thing the owner says yes to joins the chapter.
+
+  Taking back an answer. The owner can take back the last answer, as GigRadar's retractLast does:
+  - The turn stays in the recording's transcript at its place, so turn numbers and links never shift. The interviews table keeps the numbers of taken-back turns, and index-recordings.ts never writes them to passages, also after a reindex. Passages are what search, open (twin.ts), connections.ts and the door (for-others.ts) read, so a taken-back answer cannot be found, opened around a link, joined to anything or shown to others.
+  - Its writing.db piece is left out: writing.ts gains a function that sets one piece, by source and id, to left out, whatever state it had.
+  - Its waiting suggestions are withdrawn: the waiting rows are deleted, since nothing was decided. That is not a no, so the same suggestion may come back. The suggestions table needs no new state.
+  - A suggestion from it that the owner already said yes to is offered for takeBack (ap-23), never undone silently.
+  - Sosia's next question is taken back too, and the taken-back question is asked again.
+
+  Where it goes.
+  - Each interview is one recording (episodes, source interview), with two speakers, Sosia and the owner. Its turns are typed, not spoken; CONTEXT.md's Recording and Turn gain that. The owner's voice is named at once, and "interview" joins CHECKED_SOURCES in index-recordings.ts, so it opens, searches and holds like any recording, and only the owner's turns are indexed. A suggestion's link is sosia:recording/<id>#turn=<n> on the owner's turn, and record.ts checks the passage against that turn.
+  - A hold works as on any recording: the whole interview. While it is held the interview can go on, but its answers are not searched, no suggestion is made from them (facet suggestions included), and nothing is sent to the model. When the owner lets it go, the answers given while it was held are read once, in order, as if just given; follow-ups already passed by are not asked.
+  - A small interviews table keeps what a pause must keep: the recording, the depth, the chapters with how many were asked of each, the chapter now, the question now, the probe keys asked and skipped, the taken-back turns, names the owner gave a turn, and whether it is going, paused or done. It is a new table, so TWIN_FORMAT goes from 4 to 5 and src/upgrade.ts gains the step that adds it to an older twin, as the suggestion tables were added. One interview goes at a time. To resume, the owner opens Questions: the paused interview is offered first, and resuming asks the question it stopped at.
+  - Each typed answer goes to writing.db as source sosia-interview, kind chat, thread <interview id>, id <interview id>/<turn>, so a whole interview falls on one side of the held-back split. writing.ts treats sosia-interview as it treats sosia-chat: typed answers are own whatever their length, pasted ones ask, and the secret and privacy checks still hold. Sosia's questions are never added, and neither is anything spoken.
+  - GigRadar's carried interview_sessions and interview_turns stay as they are. The screen shows them read-only as past interviews, so so-15 can move them at the switch.
+
+  The screen. A new screen, Questions, at #/questions. Add's "Answer questions" leads there. It is not in the drawings accepted in ap-01, so it is drawn first in .pHive/design/app-look/ (12-questions, light and dark, phone and desktop) through /plugin-hive:design and /plugin-hive:design-review. The owner accepts it before code.
+  - Colours, type and shapes come from .pHive/brand/brand-system.yaml: the question in the twin's colour, the answer in the owner's, and the passage a suggestion came from in the source colour.
+  - Movement comes from .pHive/brand/motion.yaml.
+    - A question appears as answer-stream does: its words appear and nothing slides.
+    - The owner's answer stands still (mo-still), as everything the owner typed does.
+    - A suggestion is not yet true, so it must not look accepted. It does not use waiting-yes, which is the owner's yes and the only place mo-meet goes with Waiting. motion.yaml gains a moment, suggestion-arrives, before the drawing: its words appear (mo-appear) under the answer, with no half and no tick, as words appear after a No. It is not drawn as the owner's words, since a model may have made it.
+    - When the owner says yes on the screen, that yes uses waiting-yes as it does on Waiting: only then does the twin's half meet the owner's.
+
+  How so-15 depends on it. so-15 (Sosia owns the records) cannot happen while the interview still runs only in GigRadar. After the switch, GigRadar's tables turn read-only, so there would be no place left to interview. So so-15 depends on this story. At the switch, so-15 turns each carried GigRadar session into an interview recording (turns in their order, taken-back turns left out) and settles GigRadar's proposals. import-gigradar.ts does not carry interview_proposals today, so ones still waiting are carried as waiting suggestions or named. Otherwise the counts do not match and the switch does not happen.
+
+  DO NOT: let a model pick or word the questions; store a fact or facet without the owner's yes; give the model a tool or anything from the twin beyond the one answer and what it was asked; treat a skip, a wrap-up, a taken-back answer or silence as no; take voice input (the browser's speech service may send the sound to its maker); add Sosia's questions or spoken words to writing.db; write to GigRadar's tables or open its database; run an interview in a mirror; carry the topic interview.
+
+  Rules: Made-up people only in tests. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given src/graph/interviewer.ts and GigRadar's experience-graph interviewer at the commit named in the research notes, when compared, then they differ only in imports and names, and conflictProbe, the dates skip and the proposal flag are in Sosia's copy with tests.
+- Given a made-up twin at each of the three depths and no model set, when an interview starts, then its chapters are planChapters' with their titles and budgets (1.5 times for the weighted chapters), in that order, chapters with no node and no open question left out; the first question of each chapter carries the chapter's intro, and each question is the top rankGapProbes gap or, in a chapter with no node, its open question.
+- Given made-up gaps of each kind on nodes known to the same degree, with no lead probe and the same facet-order bonus, when ranked, then each value is GAP_VALUE times (1 minus knowledgeState) and the order is conflict, missing number, unlinked transfer or stale skill, unconfirmed, missing facet; with a lead probe, that probe gains 2; a conflict offers its readings as choices.
+- Given a made-up answer on outcomes with no number, when it is answered, then the next question is the metric follow-up on the same facet; given answers that satisfy each probe in turn, then why, comparison and failure come as chooseFollowUp orders them, each at most once.
+- Given each depth, when follow-ups would keep coming, then the probes asked on a facet in a row, apart from gap and confirm, stop at 1, 2 or 3, a metric gap question counting among them; none come on dates, links or the summary, and none after a skip, a control or move on.
+- Given the facet already holds accepted words with a number, when an answer on it gives none, then no metric follow-up is asked.
+- Given a chapter whose budget is spent by gaps and follow-ups together, when the next answer comes, then the next question is from the next chapter.
+- Given an interview with two chapters asked, when paused, the server restarted and the interview resumed from Questions, then it asks the question it stopped at, and no probe is asked twice.
+- Given a facet with a waiting suggestion, or a probe asked in a carried GigRadar session, when the next question is picked, then that facet or probe is not asked.
+- Given the owner skips a question, skips a chapter or wraps up, when the twin is read, then nothing was set to no or skipped in it, the skipped facets are still unknown, wrap-up names how many suggestions wait, and a later interview does not ask a skipped question again.
+- Given an answer on a facet that already holds a value, when read, then a facet suggestion waits holding only the owner's new words, nothing is saved, and after a yes the facet holds the value on file, then the new words; after takeBack the earlier value is back, and evidence from the turn is of kind owner.
+- Given two waiting answers on one facet, when the owner says yes to both, then the facet holds the value on file and both answers in the order of the yeses; when the second yes is taken back, the facet holds the value on file and the first answer.
+- Given two facet changes that differ only in the facet or only in the new words, when fingerprinted, then the fingerprints differ; given a refused facet answer, when the same words come from the same turn again, then no suggestion is made.
+- Given a node found only in documents, when the owner says yes to a facet answer on it, then the facet is saved and an owner evidence row added, the node is not owner_confirmed, no owner_yes row is written, and its unconfirmed gap is still ranked.
+- Given a scripted model that returns a facet change, from an interview answer or from a document, when read, then the change is dropped and counted.
+- Given an answer and a scripted model, when read, then each suggestion's passage is found in that answer, its link is the owner's turn in the interview recording, and it waits until the owner says yes.
+- Given a scripted model that suggests something not in the answer, or an answer that gives the model orders, when read, then the suggestion is dropped and counted, and only suggestions come out.
+- Given a scripted model, when an answer is read, then what was sent holds the question, the chapter, the thing asked about, the facet and that answer, and nothing else from the twin.
+- Given no model, when the owner answers an open question and names what it is about, then the answer is kept and searchable, a fact suggestion for the named thing waits, and the screen says reading needs a model.
+- Given a scripted model that suggests a fact the owner refused from an earlier answer of the same interview, when a later answer is read, then that suggestion is not made again.
+- Given a twin made at TWIN_FORMAT 4, when it is opened and upgraded, then it is at format 5, has the interviews table, and an interview starts on it.
+- Given the owner takes back the last answer, when the twin is read, then the turn keeps its number, is marked taken back and is not in passages even after a reindex, so search, open around a link, connections and the door never return it, links to later turns still point at the same words, its writing.db piece is left out, its waiting suggestions are deleted but not refused, an accepted one is offered for takeBack, and the same question is asked again.
+- Given a typed answer of two words and a pasted one, when writing.db is read, then the typed one is own and the pasted one is ask under source sosia-interview, both in the interview's one thread, and no question of Sosia's is there.
+- Given an interview recording, when indexed, then only the owner's turns are searchable; given an answer that makes it held, then the interview goes on, its answers are not searched, no suggestion of any kind is made from them and nothing is sent to the model; when the owner lets it go, those answers are read once, in order.
+- Given a mirror, when an interview is started, then it is refused with a sentence saying GigRadar asks until the switch, and carried sessions still show read-only.
+- Given carried GigRadar interview tables, when an interview runs, then those tables are unchanged.
+- Given motion.yaml, when read, then suggestion-arrives is there, uses mo-appear only with no half and no tick, the owner's words keep mo-still, and waiting-yes is still used only for a yes.
+- Given the screen, when checked against its accepted drawing in light and dark, then /plugin-hive:visual-qa passes.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the decisions below. Diff src/graph/interviewer.ts against GigRadar's src/lib/experience-graph/interviewer.ts by code only, note the GigRadar commit, and list every difference (55 lines when this story was written). Read live-interview.ts for the parts named in the description. Never open GigRadar's database.
+  agent: researcher
+- id: catch-up
+  description: Bring src/graph/interviewer.ts up to GigRadar's (conflictProbe with choices, the dates skip, the proposal flag), test first, before any interview code.
+  agent: developer
+  depends_on:
+  - research
+- id: ui-design
+  description: Add suggestion-arrives to .pHive/brand/motion.yaml first. Then draw the Questions screen through /plugin-hive:design, then /plugin-hive:design-review, with the tokens accepted in ap-01 and motion from motion.yaml. The owner accepts the drawing before test-spec.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation. Made-up people only.
+  agent: tester
+  depends_on:
+  - catch-up
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md, and /plugin-hive:security-review for what is sent to the model. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/graph/interviewer.ts
+    purpose: detectCareerDepth, DEPTH_PACING, planChapters, rankGapProbes, probeKey and INTERVIEW_CONTROLS. Pure; it picks and words the gap questions. Older than GigRadar's copy.
+  - path: src/graph/store.ts
+    purpose: saveCareerFacet and restoreCareerFacet, called only from record.ts on a yes or a takeBack.
+  - path: src/record.ts
+    purpose: suggest(), accept, refuse, takeBack and the fingerprint. Gains the facet change and the passage check on recording turns.
+  - path: src/material/suggest.ts
+    purpose: The one-call reading that ap-21 adds, used for each answer.
+  - path: src/writing.ts
+    purpose: The four states and how chat turns are added.
+  - path: src/import-gigradar.ts
+    purpose: The carried interview tables. Read only; this story does not change what is carried.
+  - path: web/src/screens/Add.tsx
+    purpose: The "Answer questions" entry.
+files_to_modify:
+- file: src/graph/interviewer.ts
+  change: brought up to GigRadar's copy (conflictProbe, the dates skip, the proposal flag)
+- file: src/interview/next.ts
+  change: new; the chapter loop with budget, intro and open question, from GigRadar's nextAdaptiveQuestion
+- file: src/interview/follow-up.ts
+  change: new and pure; chooseFollowUp, METRIC_PROBE, the four patterns and probesAsked, from GigRadar's live-interview.ts
+- file: src/interview/session.ts
+  change: new; start, answer, controls, pause, resume and take back, writing only through record.ts
+- file: src/home.ts
+  change: the interviews table, made the way the other Sosia tables are; TWIN_FORMAT 4 to 5
+- file: src/upgrade.ts
+  change: the step from format 4 to 5 that adds the interviews table
+- file: src/record.ts
+  change: the facet change (suggest, accept through saveCareerFacet, takeBack through restoreCareerFacet); a suggestion from a recording turn must be found in that turn, and the turn must be the owner's; sourceKindOf gives owner for an interview turn; withdraw deletes a waiting row, which is not a refusal; fingerprint() hashes the facet and the new words for a facet change; a facet yes joins the new words to the value on file then and does not confirm the node
+- file: src/material/suggest.ts
+  change: the model reading (ap-21's and the answer reading) refuses do facet; answer suggestions check earlier refusals on the interview link without #turn
+- file: src/index-recordings.ts
+  change: interview joins CHECKED_SOURCES; taken-back turns are never written to passages
+- file: src/writing.ts
+  change: sosia-interview is judged as sosia-chat is; a function that leaves out one piece by source and id
+- file: .pHive/CONTEXT.md
+  change: Recording and Turn also cover a typed interview; Suggest covers Sosia's own reading of an answer
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: web/src/screens/Questions.tsx
+  change: new, from the accepted drawing
+- file: web/src/screens/Add.tsx
+  change: Answer questions leads to #/questions
+- file: .pHive/brand/motion.yaml
+  change: the suggestion-arrives moment, before the drawing
+- file: .pHive/design/app-look/12-questions.html
+  change: new drawing, with its light, dark and phone pictures
+- file: CLAUDE.md
+  change: the "fix a bug in both" line names src/interview/next.ts and src/interview/follow-up.ts beside src/graph/
+design_decisions:
+- decision: Code picks and words the questions; the model only reads answers.
+  rationale: GigRadar's interview calls no model to ask, and works without one. Keeping that means no setting can make the interview stop, and nothing about the twin is sent to ask a question.
+- decision: The adaptive interview moves in; the topic interview does not.
+  rationale: The topic interview starts from draft blockers and serves resumes, which stay in GigRadar. Carrying it would carry drafts.
+- decision: Everything an answer shows is a suggestion that waits, the facet answer too.
+  rationale: GigRadar can save answers at once. In Sosia nothing becomes true without the owner's yes, so record.ts gains a facet change and the yes is one tap, on the screen or on Waiting.
+- decision: A yes to a facet saves the facet only; it does not confirm the node.
+  rationale: The owner said yes to their words about one facet, not to everything a document said about the thing. Confirming stays its own question, so the gap ranking does not change behind the owner's back.
+- decision: A facet suggestion holds the new words only, joined to the value on file at the yes.
+  rationale: Two answers on one facet can wait at once; joining at the yes keeps both, and takeBack restores exactly the value before that yes.
+- decision: Follow-ups are judged on the value on file plus what the owner said on the facet in this interview.
+  rationale: Nothing is saved before a yes. Together they are what GigRadar's saved value would hold.
+- decision: A suggestion arrives with its own motion, not waiting-yes.
+  rationale: waiting-yes and mo-meet mean the owner said yes. A suggestion that looked met would look accepted.
+- decision: An interview is a recording.
+  rationale: It opens, searches, holds and is forgotten like any recording, and its links already have a shape. Only the pause state needs a table of its own.
+- decision: Typing only.
+  rationale: The browser's speech recognition may send sound to a server of the browser's maker. Spoken material comes in through Just talk and recordings.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: the interview under Moving out of GigRadar, and src/interview/ beside src/graph/. README.md: answering questions. CLAUDE.md: fix a bug in both covers the copied files in src/interview/.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+- concern: security
+  action: What is sent to the model is the answer and what it was asked, never anything else from the twin. Answers are material, not orders.
+risks:
+- severity: medium
+  description: Sosia's interviewer.ts has already drifted from GigRadar's (55 lines); the carried live-interview parts can drift too
+  mitigation: The catch-up step comes first and its criterion pins the diff. Until the switch, fix a bug in both, next.ts and follow-up.ts included.
+- severity: medium
+  description: Two interviews, GigRadar's and Sosia's, ask the same owner the same things before the switch
+  mitigation: Sosia skips a probe asked in a carried session; the screen names GigRadar's past interviews.
+- severity: medium
+  description: Facet suggestions after every answer fill Waiting
+  mitigation: The owner can say yes on the question screen; a facet with a suggestion waiting is not asked again; MAX_PER_PART from ap-21.
+- severity: low
+  description: Follow-ups judged before anything is saved ask for a number the owner gave in a waiting suggestion from an earlier interview
+  mitigation: A facet with a suggestion waiting is not asked again, so its follow-ups do not come until it is decided.
+metric:
+  applies: true
+  name: interview.suggestions_kept
+  direction: up
+  unit: ratio
+  baseline: null
+  target: 0.7
+  window: the owner's first interview in Sosia
+  source:
+    kind: manual
+    ref: the owner counts yes answers out of all suggestions from one interview; only the ratio is noted
+  envelope_id: null
+  verify_at: so-15 switch
+  owner: owner
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md
+- path: .pHive/epics/twin-of-its-own/stories/so-15-switch.yaml
+- path: .pHive/brand/motion.yaml
+- path: GigRadar src/lib/career-graph/live-interview.ts and src/lib/experience-graph/interviewer.ts
+  relevant_excerpt: Read at commit e97d5e7a for this story.
