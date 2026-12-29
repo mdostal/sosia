@@ -92,7 +92,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
   }
   if (found.held) {
     return kind === "recording" ? (
-      <HeldRecording id={id!} turn={unit === "turn" ? Number(place) : null} date={found.date ?? null} reason={found.held} onSessionEnded={onSessionEnded} />
+      <HeldRecording key={link} id={id!} turn={unit === "turn" ? Number(place) : null} date={found.date ?? null} reason={found.held} onSessionEnded={onSessionEnded} />
     ) : (
       <div className="source-body">
         <Mark tone="held" />

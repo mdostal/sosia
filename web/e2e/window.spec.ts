@@ -1,50 +1,8 @@
 // The built window on the real server, against made-up twins only.
-import { spawn, type ChildProcess } from "node:child_process";
-import { createInterface } from "node:readline";
-import { fileURLToPath } from "node:url";
-
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
-import type { Scenario } from "./serve.ts";
-
-interface Served {
-  url: string;
-  code: string;
-  typed: string;
-}
-
-const SERVE = fileURLToPath(new URL("./serve.ts", import.meta.url));
-
-/** Starts serve.ts for one scenario; the test's own child, stopped after it. */
-const test = base.extend<{ serve: (scenario: Scenario) => Promise<Served> }>({
-  serve: async ({}, use) => {
-    const children: ChildProcess[] = [];
-    await use(async (scenario) => {
-      const child = spawn(process.execPath, ["--no-warnings", SERVE, scenario], { stdio: ["ignore", "pipe", "inherit"] });
-      children.push(child);
-      const line = await new Promise<string>((resolve, reject) => {
-        createInterface({ input: child.stdout! }).once("line", resolve);
-        child.once("exit", (code) => reject(new Error(`serve.ts ${scenario} ended with ${code}`)));
-      });
-      return JSON.parse(line) as Served;
-    });
-    await Promise.all(
-      children.map(
-        (child) =>
-          new Promise<void>((resolve) => {
-            if (child.exitCode !== null) return resolve();
-            child.once("exit", () => resolve());
-            child.kill("SIGTERM");
-          }),
-      ),
-    );
-  },
-});
-
-async function openWindow(page: Page, served: Served): Promise<void> {
-  await page.goto(`${served.url}#${served.code}`);
-}
+import { openWindow, test } from "./fixture.ts";
 
 async function counts(page: Page) {
   const list = page.getByRole("list", { name: "In your twin" });
