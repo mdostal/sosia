@@ -1,0 +1,2 @@
+﻿Line one from a Windows editor.
+Line two: slip casting.
