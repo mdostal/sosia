@@ -1,13 +1,17 @@
-// The window: trades the start page's code for a key, then shows home.
+// The window: trades the start page's code for a key, then shows the screen the address names.
 // A window without a key says so and takes the code the terminal shows.
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getKey, start, takeCodeFromAddress } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
 import { CodeForm } from "./parts/CodeForm.tsx";
-import { Frame } from "./parts/Frame.tsx";
+import { Frame, type NavId } from "./parts/Frame.tsx";
 import { State } from "./parts/State.tsx";
+import { useRoute, type Route } from "./route.ts";
 import { Home } from "./screens/Home.tsx";
+import { Record } from "./screens/Record.tsx";
+import { Recording } from "./screens/Recording.tsx";
+import { Waiting } from "./screens/Waiting.tsx";
 
 type Phase = "starting" | "ready" | "ended";
 
@@ -15,6 +19,7 @@ export function App() {
   const [phase, setPhase] = useState<Phase>("starting");
   const [round, setRound] = useState(0);
   const begun = useRef(false);
+  const route = useRoute();
 
   useEffect(() => {
     applyMotionChoice();
@@ -34,14 +39,14 @@ export function App() {
   }, []);
 
   return (
-    <Frame current={phase === "ready" ? "home" : null}>
+    <Frame current={phase === "ready" ? navOf(route) : null}>
       {phase === "starting" && (
         <>
           <h1>Your twin</h1>
           <p role="status">Opening…</p>
         </>
       )}
-      {phase === "ready" && <Home key={round} onSessionEnded={ended} />}
+      {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} />}
       {phase === "ended" && (
         <>
           <h1>Your twin</h1>
@@ -52,4 +57,13 @@ export function App() {
       )}
     </Frame>
   );
+}
+
+const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen);
+
+function Screen({ route, onSessionEnded }: { route: Route; onSessionEnded: () => void }) {
+  if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "waiting") return <Waiting onSessionEnded={onSessionEnded} />;
+  if (route.screen === "recording") return <Recording key={route.id} id={route.id} turn={route.turn} onSessionEnded={onSessionEnded} />;
+  return <Home onSessionEnded={onSessionEnded} />;
 }

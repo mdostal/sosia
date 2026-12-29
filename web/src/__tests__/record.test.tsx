@@ -95,10 +95,11 @@ describe("the record", () => {
     expect(heads).toEqual(["Skill", "Level", "Proof", "Last used", "Your yes"]);
     const row = (name: string) => within(table).getByRole("button", { name }).closest("tr")!;
     const cells = (name: string) => within(row(name)).getAllByRole("cell").map((c) => c.textContent);
-    expect(cells("Wheel truing").slice(1)).toEqual(["Advanced", "Something to show", "2026-10-01", "Yes"]);
-    expect(cells("Saddle stitching").slice(1)).toEqual(["Not set", "Only mentioned", "Not on file", "Not yet"]);
-    expect(cells("Enamel badges")[3]).toMatch(/2019.*rusty/i);
-    expect(cells("Enamel badges")[4]).toBe("Withdrawn");
+    // The skill's name is the row's header; the four answers are its cells.
+    expect(cells("Wheel truing")).toEqual(["Advanced", "Something to show", "2026-10-01", "Yes"]);
+    expect(cells("Saddle stitching")).toEqual(["Not set", "Only mentioned", "Not on file", "Not yet"]);
+    expect(cells("Enamel badges")[2]).toMatch(/2019.*rusty/i);
+    expect(cells("Enamel badges")[3]).toBe("Withdrawn");
     expect(screen.getByText(/“Not on file” does not mean no/)).toBeTruthy();
   });
 

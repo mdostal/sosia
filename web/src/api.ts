@@ -62,6 +62,16 @@ export interface Status {
   importedAt: string | null;
 }
 
+export interface Freshness {
+  /** 0..1; null when no date says when it was last used: unknown, never forgotten. */
+  score: number | null;
+  rusty: boolean | null;
+  basis: "last_practiced_at" | "valid_to" | null;
+  daysSince: number | null;
+}
+
+export type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
+
 export interface FactRow {
   link: string;
   kind: string;
@@ -71,6 +81,13 @@ export interface FactRow {
   confirmation: string;
   confirmed: boolean;
   withdrawn: boolean;
+  validFrom: string | null;
+  validTo: string | null;
+  lastPracticedAt: string | null;
+  proof: 0 | 1 | 2 | 3;
+  proofMeans: string;
+  answer: Answer;
+  fresh: Freshness;
   evidence: number;
   held: number;
 }
@@ -79,6 +96,62 @@ export interface Page<T> {
   items: T[];
   next: string | null;
 }
+
+export interface Hit {
+  link: string;
+  kind: "fact" | "evidence" | "recording";
+  title: string;
+  text: string;
+  date: string | null;
+  standing: string;
+}
+
+export interface Found {
+  hits: Hit[];
+  meaning: { on: boolean; reason: string | null };
+}
+
+export interface EvidenceRow {
+  link: string;
+  fact: string;
+  from: string;
+  date: string;
+  held: string | null;
+  source: string | null;
+  says: string | null;
+  stance: string;
+  ownerConfirmed: boolean;
+}
+
+export type RecordingRow =
+  | { link: string; source: string; date: string; held: string }
+  | { link: string; source: string; date: string; held: null; title: string; url: string | null; turns: number; ownTurns: number };
+
+export interface RecordingTurn {
+  link: string;
+  at: string | null;
+  speaker: string | null;
+  owner: boolean;
+  text: string;
+}
+
+/** A whole recording. A held one gives no title or words until it is asked for with show. */
+export type Recording =
+  | { link: string; source: string; date: string; held: string; turns: null }
+  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string };
+
+export interface WaitingRow {
+  id: number;
+  link: string;
+  kind: string;
+  label: string | null;
+  date: string;
+  from: string | null;
+  held: string | null;
+}
+
+/** Where a piece of evidence came from: a recording it repeats, an episode, or its own kind. */
+export type Origin = { from: "recording"; link: string } | { from: "episode"; source: string } | { from: string; link?: undefined; source?: undefined };
 
 export interface Opened {
   link: string;
@@ -89,7 +162,9 @@ export interface Opened {
     evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; createdAt: string }>;
   };
   evidence?: { source: string; source_kind: string; passage: string } | null;
+  origin?: Origin | null;
   title?: string;
   date?: string;
+  url?: string | null;
   turns?: Array<{ at: string | null; speaker: string | null; owner: boolean; here: boolean; text: string }>;
 }

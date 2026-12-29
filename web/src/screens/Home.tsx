@@ -65,7 +65,7 @@ export function Home({ onSessionEnded }: { onSessionEnded: () => void }) {
           }}
         />
       )}
-      {open && <SourcePanel link={open} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} mirror={loaded.state === "ready" && loaded.twin.mode === "mirror"} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
