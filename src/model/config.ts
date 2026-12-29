@@ -1,0 +1,193 @@
+// The one model the owner chose (story ap-04): which kind, which model, an
+// address where the kind needs one, and the owner's own key. Kept in
+// <home>/model.json, beside the twin, readable by the owner only.
+//
+// A key belongs to one provider and one address. Changing either drops it, so
+// a key is never sent anywhere but where the owner first gave it. An address
+// on another computer must use https. Nothing here sends anything.
+import fs from "node:fs";
+import path from "node:path";
+
+import { z } from "zod";
+
+export const MODEL_FILE = "model.json";
+
+/** The kinds of model. `address` is any address that speaks OpenAI's format. */
+export const PROVIDERS = ["ollama", "anthropic", "openai", "google", "address"] as const;
+export type Provider = (typeof PROVIDERS)[number];
+
+/** The kinds that take the owner's own key, and need one. */
+export const KEYED = ["anthropic", "openai", "google"] as const;
+
+export const COMPANY: Readonly<Record<"anthropic" | "openai" | "google", string>> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google" };
+
+/** Where Ollama listens when nothing else is said. */
+export const OLLAMA_ADDRESS = "http://127.0.0.1:11434";
+
+export interface ModelSetting {
+  provider: Provider;
+  model: string;
+  /** For `address` and `ollama` only. */
+  address?: string;
+  key?: string;
+}
+
+/** The setting as the window sees it: never the key. */
+export interface ModelView {
+  provider: Provider;
+  model: string;
+  address: string | null;
+  hasKey: boolean;
+  /** True when what the twin finds leaves this computer. */
+  online: boolean;
+  /** Who gets it: a company, a host, or "this computer". */
+  to: string;
+  /** One sentence on what is sent, for an online model; null for one on this computer. */
+  sends: string | null;
+}
+
+/** Says why a setting was refused. The message is Sosia's own and never carries a key. */
+export class ModelSettingError extends Error {}
+
+const LOOPBACK = (host: string): boolean => host === "localhost" || host === "[::1]" || /^127(\.\d{1,3}){3}$/.test(host);
+
+/** True when the address is on this computer. */
+export function isLocal(address: string): boolean {
+  try {
+    return LOOPBACK(new URL(address).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Why an address is refused, or null. On this computer http is fine; anywhere else it must be https. */
+export function checkModelAddress(address: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return "That is not an address. It looks like https://models.example.org/v1.";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "Sosia only sends to an http or https address.";
+  if (url.username || url.password) return "An address with a name or password in it is refused. Put the key in the key field.";
+  if (url.search || url.hash) return "An address with ? or # in it is refused.";
+  if (url.protocol === "http:" && !LOOPBACK(url.hostname)) return "An address on another computer must start with https://, so the key and what is sent cannot be read on the way.";
+  return null;
+}
+
+/** The address without a trailing slash, so the same place is the same text. */
+const tidy = (address: string): string => address.trim().replace(/\/+$/, "");
+
+/** Who gets what is sent, in words. */
+export function destination(setting: Pick<ModelSetting, "provider" | "address">): string {
+  if (setting.provider === "ollama") return "this computer";
+  if (setting.provider === "address") {
+    if (!setting.address) return "the address";
+    if (isLocal(setting.address)) return "this computer";
+    try {
+      return new URL(setting.address).host;
+    } catch {
+      return "the address";
+    }
+  }
+  return COMPANY[setting.provider];
+}
+
+export function isOnline(setting: Pick<ModelSetting, "provider" | "address">): boolean {
+  if (setting.provider === "ollama") return false;
+  if (setting.provider === "address") return !setting.address || !isLocal(setting.address);
+  return true;
+}
+
+/** The one sentence the settings show for an online model. */
+export const sendsSentence = (to: string): string => `What your twin finds for a question is sent to ${to}; held pieces never are.`;
+
+export function viewOf(setting: ModelSetting): ModelView {
+  const online = isOnline(setting);
+  const to = destination(setting);
+  return {
+    provider: setting.provider,
+    model: setting.model,
+    address: setting.address ?? null,
+    hasKey: Boolean(setting.key),
+    online,
+    to,
+    sends: online ? sendsSentence(to) : null,
+  };
+}
+
+const stored = z.object({
+  provider: z.enum(PROVIDERS),
+  model: z.string().min(1).max(200),
+  address: z.string().min(1).max(500).optional(),
+  key: z.string().min(1).max(1000).optional(),
+});
+
+/** What the window sends to save a setting. A missing key keeps the old one only for the same provider and address. */
+export const SettingInput = z.object({
+  provider: z.enum(PROVIDERS),
+  model: z.string().trim().min(1).max(200),
+  address: z.string().trim().max(500).optional(),
+  key: z.string().trim().max(1000).optional(),
+});
+export type SettingInput = z.infer<typeof SettingInput>;
+
+const filePath = (home: string): string => path.join(home, MODEL_FILE);
+
+/** The saved setting, or null when there is none. A file that cannot be read is an error that says what to do. */
+export function readModel(home: string): ModelSetting | null {
+  const file = filePath(home);
+  if (!fs.existsSync(file)) return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    throw new ModelSettingError(`${MODEL_FILE} cannot be read. Choose the model again.`);
+  }
+  const parsed = stored.safeParse(raw);
+  if (!parsed.success) throw new ModelSettingError(`${MODEL_FILE} is not a setting Sosia knows. Choose the model again.`);
+  return Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v !== undefined)) as unknown as ModelSetting;
+}
+
+/** Checks a setting and keeps it. Returns what was saved. */
+export function saveModel(home: string, input: SettingInput): ModelSetting {
+  const provider = input.provider;
+  const model = input.model.trim();
+  if (!model) throw new ModelSettingError("Say which model.");
+  let address: string | undefined;
+  if (provider === "address") {
+    if (!input.address?.trim()) throw new ModelSettingError("Give the address the model answers at.");
+    address = tidy(input.address);
+  } else if (provider === "ollama") {
+    address = tidy(input.address?.trim() || OLLAMA_ADDRESS);
+    if (!isLocal(address)) throw new ModelSettingError("Ollama is looked for on this computer only. For one elsewhere, use another address.");
+  }
+  if (address) {
+    const refused = checkModelAddress(address);
+    if (refused) throw new ModelSettingError(refused);
+  }
+
+  let previous: ModelSetting | null = null;
+  try {
+    previous = readModel(home);
+  } catch {
+    previous = null;
+  }
+  const same = previous !== null && previous.provider === provider && (previous.address ?? null) === (address ?? null);
+  const typed = input.key?.trim() || undefined;
+  // Ollama takes no key. Otherwise a key is the one typed now, or the old one for the very same place.
+  const key = provider === "ollama" ? undefined : (typed ?? (same ? previous?.key : undefined));
+  if ((KEYED as readonly string[]).includes(provider) && !key) throw new ModelSettingError(`${COMPANY[provider as (typeof KEYED)[number]]} needs your own key.`);
+
+  const setting: ModelSetting = { provider, model, ...(address ? { address } : {}), ...(key ? { key } : {}) };
+  write(filePath(home), setting);
+  return setting;
+}
+
+function write(file: string, value: unknown): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const building = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(building, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  fs.chmodSync(building, 0o600);
+  fs.renameSync(building, file);
+}
