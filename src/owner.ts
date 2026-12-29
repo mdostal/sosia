@@ -4,11 +4,11 @@
 // back only when the owner asks for them on purpose (`show`).
 import type { DatabaseSync } from "node:sqlite";
 
-import type { CareerEvidence, CareerNodeKind, ConfirmationState, FluencyTier } from "./graph/index.ts";
+import { computeFreshness, getCareerNode, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type Freshness } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
-import { clock, type Level } from "./twin.ts";
+import { clock, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
 export interface Page<T> {
@@ -54,6 +54,12 @@ export interface FactRow {
   validFrom: string | null;
   validTo: string | null;
   lastPracticedAt: string | null;
+  /** How far it stands, as prove() says it: proof, what that proof means and the answer. Never one number. */
+  proof: Proof;
+  proofMeans: string;
+  answer: Standing["answer"];
+  /** Computed on read; a null score is unknown, never forgotten. */
+  fresh: Freshness;
   /** Evidence on the fact itself that may be shown, and how many pieces are held. */
   evidence: number;
   held: number;
@@ -94,21 +100,32 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     shown: number;
     held: number;
   }>;
-  const facts = rows.map((row) => ({
-    link: `sosia:fact/${row.id}`,
-    kind: row.kind,
-    name: row.name,
-    summary: row.summary,
-    level: row.fluency_tier ? LEVELS[row.fluency_tier] : null,
-    confirmation: row.confirmation_state,
-    confirmed: row.confirmation_state === "owner_confirmed",
-    withdrawn: row.invalidated_at !== null,
-    validFrom: row.valid_from,
-    validTo: row.valid_to,
-    lastPracticedAt: row.last_practiced_at,
-    evidence: Number(row.shown),
-    held: Number(row.held),
-  }));
+  const nodes = rows.slice(0, limit).flatMap((row) => getCareerNode(row.id, { db }) ?? []) as CareerNode[];
+  const standing = standings(db, nodes);
+  const now = new Date();
+  const facts = rows.map((row) => {
+    const stands = standing.get(row.id);
+    const proof = stands?.proof ?? 0;
+    return {
+      link: `sosia:fact/${row.id}`,
+      kind: row.kind,
+      name: row.name,
+      summary: row.summary,
+      level: row.fluency_tier ? LEVELS[row.fluency_tier] : null,
+      confirmation: row.confirmation_state,
+      confirmed: row.confirmation_state === "owner_confirmed",
+      withdrawn: row.invalidated_at !== null,
+      validFrom: row.valid_from,
+      validTo: row.valid_to,
+      lastPracticedAt: row.last_practiced_at,
+      proof,
+      proofMeans: PROOF_MEANS[proof],
+      answer: stands?.answer ?? (row.invalidated_at ? "withdrawn" : "not proven yet"),
+      fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: row.valid_to }, now),
+      evidence: Number(row.shown),
+      held: Number(row.held),
+    };
+  });
   return page(facts, limit, (fact) => Number(fact.link.split("/")[1]));
 }
 
