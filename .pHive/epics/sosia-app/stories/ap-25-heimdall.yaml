@@ -1,7 +1,7 @@
 id: ap-25-heimdall
 epic: sosia-app
 title: Ask through Heimdall
-status: pending
+status: done
 complexity: small
 methodology: tdd
 wave: W2
