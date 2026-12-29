@@ -1,5 +1,21 @@
 # What changed
 
+## 0.4.0: sides and drafts
+
+You can now keep the sides of your life apart, ask your twin to write a work message, and see what in it does not fit before you send it.
+
+- Sides keep work, home and anything else you name apart. Sides lists each one; choose a side for a whole source, or give one piece its own side. A piece with no side waits, and no side sees it until you choose.
+- You can let a piece into another side on purpose. Sides shows what each side sees from another one.
+- Skills cross into every side. When a skill's proof is in another side, the answer says so and does not show it.
+- In Talk, "Ask from" chooses the side a chat answers from. A chat keeps its side, and the side cannot change once it has started.
+- Tick "A draft" to get a message written for that side. "Check it" lists every sentence that does not fit the side's tone and every claim with no link to your twin. The draft itself is never changed.
+- "I mean it" turns the tone check off for that draft, so you can send a goblin on purpose. Claims with no link are still marked.
+- "Copy the message" copies the draft. "Check a draft you wrote" checks your own words, and works with no model, with the plain rules only.
+- Nothing from another side goes to the model while you are in one side, and held pieces never do.
+- Who may see it: for anybody but you, each piece is private, may be described, or public. Choose it in the source panel or on its own screen, reached from Settings. `sosia mcp --for-others` answers with only what others may see.
+
+There is no download yet. That comes in a later release.
+
 ## 0.3.0: talk to it
 
 You can now ask your twin a question and get an answer whose claims open their sources. You see your life on a timeline and your skills on a map. Talking does not change the twin yet.
