@@ -3,6 +3,7 @@
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
+import { COMMIT, commitKey } from "./commit-link.ts";
 import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listAllCareerEvidence, listCareerEvidence, listCareerNodes, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
@@ -83,6 +84,13 @@ const LINK = /^sosia:(fact|evidence|recording|document)\/(\d+)(?:#(turn|t|line)=
  * with its own link.
  */
 export function open(db: DatabaseSync, link: string) {
+  const commit = COMMIT.exec(link.trim());
+  if (commit) {
+    const row = db.prepare("SELECT id FROM documents WHERE hash = ?").get(commitKey(commit[1]!)) as { id: number } | undefined;
+    if (!row) return null;
+    const opened = openDocument(db, link, Number(row.id), commit[2] === undefined ? 1 : Number(commit[2]), `sosia:commit/${commit[1]}`);
+    return opened && { ...opened, kind: "commit" as const };
+  }
   const match = LINK.exec(link.trim());
   const units: Record<string, ReadonlyArray<string | undefined>> = { fact: [undefined], evidence: [undefined], recording: [undefined, "turn", "t"], document: [undefined, "line"] };
   if (!match || !units[match[1]!]!.includes(match[3])) throw new Error(`Not a twin link: ${link}`);
@@ -122,8 +130,8 @@ export function open(db: DatabaseSync, link: string) {
   return { ...base, held: null, turns: turns.map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
 }
 
-/** A document the owner added, at one line (1 is the first). A file without text opens with no lines, and says so. */
-function openDocument(db: DatabaseSync, link: string, id: number, line: number) {
+/** A document the owner added, at one line (1 is the first). A file without text opens with no lines, and says so. A commit's record opens the same way, under its own link. */
+function openDocument(db: DatabaseSync, link: string, id: number, line: number, at = `sosia:document/${id}`) {
   const row = db.prepare("SELECT id, name, file, text, added_at FROM documents WHERE id = ?").get(id) as { id: number; name: string; file: string | null; text: string; added_at: string } | undefined;
   if (!row) return null;
   const base = { link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
@@ -131,7 +139,7 @@ function openDocument(db: DatabaseSync, link: string, id: number, line: number) 
   const all = row.text.split("\n");
   if (line < 1 || line > all.length) return null;
   const lines = [];
-  for (let n = Math.max(1, line - 2); n <= Math.min(all.length, line + 2); n += 1) lines.push({ link: `sosia:document/${id}#line=${n}`, line: n, here: n === line, text: all[n - 1]! });
+  for (let n = Math.max(1, line - 2); n <= Math.min(all.length, line + 2); n += 1) lines.push({ link: `${at}#line=${n}`, line: n, here: n === line, text: all[n - 1]! });
   return { ...base, note: null, lineCount: all.length, lines };
 }
 

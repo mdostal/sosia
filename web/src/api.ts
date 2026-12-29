@@ -288,6 +288,24 @@ export interface Opened {
   lines?: Array<{ link: string; line: number; here: boolean; text: string }>;
 }
 
+/** What forgetting a source takes with it (so-16), shown before anything goes. */
+export interface WhatGoes {
+  link: string;
+  kind: "document" | "recording" | "writing";
+  name: string;
+  /** In a mirror: forgetting hides it here, and it is still in that program. */
+  stillIn: "GigRadar" | null;
+  evidence: number;
+  facts: { gone: string[]; weaker: string[] };
+  suggestions: number;
+  files: number;
+  chats: number;
+  writing: number;
+  snapshots: number;
+  backups: number;
+  outOfReach: string;
+}
+
 export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
 
 /** Heimdall on this computer (ap-25). Offered only when it has an OpenAI-format chat address. */
@@ -621,4 +639,22 @@ export interface OpenedDocument {
   note: string | null;
   lineCount: number;
   lines: Array<{ link: string; line: number; here: boolean; text: string }>;
+}
+
+/** The folders Sosia reads new material from, and the folders it never opens (so-09). */
+export type FolderKind = "any" | "recordings" | "documents" | "mail";
+export interface IntakeLists {
+  folders: Array<{ path: string; as: FolderKind }>;
+  refuse: string[];
+}
+/** What one "Read now" came to (POST /api/intake/sync). */
+export interface SyncReport {
+  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null }>;
+  unchanged: number;
+  refused: number;
+  links: number;
+  notFromOwner: number;
+  skipped: number;
+  failed: Array<{ name: string; why: string }>;
+  missing: number;
 }
