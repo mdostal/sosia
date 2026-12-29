@@ -440,7 +440,7 @@ export interface Remark {
   why: string;
 }
 
-/** The tone check: at most three remarks, worst first; `more` says how many were left out. */
+/** The tone check: at most three remarks, one per sentence, worst first; `more` says how many were left out. */
 export interface ToneResult {
   passed: boolean;
   meantIt: boolean;
