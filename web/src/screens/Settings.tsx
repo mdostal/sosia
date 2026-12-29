@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, get, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer } from "../api.ts";
+import { ToneRules } from "../parts/ToneRules.tsx";
 
 type Picked = "ollama" | "claude" | "heimdall" | "own" | null;
 type Own = Exclude<Provider, "ollama" | "claude" | "heimdall">;
@@ -192,7 +193,7 @@ function YourSides() {
             <li key={side.id} className="rw">
               <span>
                 <b>{side.name}</b>
-                <span className="soft">{side.tone || "No tone rules yet"}</span>
+                <ToneRules tone={side.tone} />
               </span>
             </li>
           ))}
