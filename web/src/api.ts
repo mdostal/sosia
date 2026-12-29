@@ -409,8 +409,31 @@ export interface SidesView {
   sources: Array<{ source: string; label: string; side: number | null; count: number }>;
   waiting: number;
   waitingPieces: Array<{ link: string; title: string; text: string; source: string }>;
-  pieces: Array<{ link: string; title: string; side: number; crosses: number[] }>;
+  pieces: Array<{ link: string; title: string; side: number; from: "piece" | "source"; crosses: number[] }>;
   again: Array<{ link: string; title: string; side: number; what: "side" | "crossing" }>;
+}
+
+/** One piece as the owner chooses its side (src/sides.ts): where it is now, why, and who else may see it. */
+export interface PieceSide {
+  link: string;
+  title: string;
+  text: string;
+  side: number | null;
+  from: "piece" | "source" | null;
+  sourceSide: number | null;
+  again: boolean;
+  skill: boolean;
+  crosses: number[];
+}
+
+/** GET /api/sides/sources/:source: a page of one source's pieces. */
+export interface SourcePieces {
+  source: string;
+  label: string;
+  side: number | null;
+  count: number;
+  from: number;
+  pieces: PieceSide[];
 }
 
 /** One thing about a draft that does not fit its side (src/draft/tone.ts). */
