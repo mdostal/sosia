@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 
+import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
@@ -110,6 +111,9 @@ async function withTwinAsync<T>(home: string, read: (db: DatabaseSync) => Promis
 
 const cursor = z.string().regex(/^\d+$/).optional();
 const limit = z.coerce.number().int().min(1).max(200).optional();
+/** A year, a month or a day, as connections.ts reads them. */
+const until = z.string().regex(/^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?)?$/).optional();
+const fact = z.string().regex(/^(\d+|sosia:fact\/\d+)$/);
 const flag = z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true").optional();
 const QUERIES = {
   find: z.object({ q: z.string().trim().min(1).max(500), kind: z.enum(["fact", "evidence", "recording"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
@@ -120,6 +124,8 @@ const QUERIES = {
   recordings: z.object({ held: flag, after: cursor, limit }),
   waiting: z.object({ after: cursor, limit }),
   recording: z.object({ show: flag }),
+  themes: z.object({ until }),
+  connections: z.object({ of: fact.transform((v) => (v.startsWith("sosia:") ? v : `sosia:fact/${v}`)).optional(), until }),
 };
 
 function parse<T extends z.ZodType>(schema: T, params: URLSearchParams): z.infer<T> {
@@ -153,6 +159,8 @@ const READS: Record<string, Read> = {
   "/api/evidence": (db, p) => listEvidence(db, defined(parse(QUERIES.evidence, p))),
   "/api/recordings": (db, p) => listRecordings(db, defined(parse(QUERIES.recordings, p))),
   "/api/waiting": (db, p) => listWaiting(db, defined(parse(QUERIES.waiting, p))),
+  "/api/themes": (db, p) => themes(db, defined(parse(QUERIES.themes, p))),
+  "/api/connections": (db, p) => connections(db, defined(parse(QUERIES.connections, p))),
 };
 
 function serveWindowFile(res: ServerResponse, files: string, pathname: string): void {

@@ -11,8 +11,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { startServer, type AppServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
+import { connections, themes } from "../connections.ts";
 import { makeDemo } from "../demo.ts";
-import { setMeta, twinDbPath } from "../home.ts";
+import { openTwin, setMeta, twinDbPath } from "../home.ts";
 
 let dir: string;
 let server: AppServer | null = null;
@@ -71,6 +72,8 @@ const API_GETS = [
   "/api/recordings",
   "/api/waiting",
   "/api/recordings/1?show=1",
+  "/api/themes",
+  "/api/connections?of=sosia%3Afact%2F1&until=2024",
 ];
 
 describe("the server", () => {
@@ -253,6 +256,34 @@ describe("the reads", () => {
     expect((await get(server.port, key, "/api/open?link=sosia%3Afact%2F1")).status).toBe(200);
   });
 
+  it("answers themes and connections as connections.ts reads them", async () => {
+    const home = demoHome();
+    // What connections.ts reads from the same twin, opened here and closed before the server starts.
+    const db = openTwin(home);
+    const read = () => {
+      const all = connections(db);
+      const of = all[0]?.a.link ?? "sosia:fact/1";
+      return { allThemes: themes(db), oldThemes: themes(db, { until: "2023" }), all, of, ofOne: connections(db, { of }), until: connections(db, { of, until: "2023-06" }) };
+    };
+    let expected: ReturnType<typeof read>;
+    try {
+      expected = read();
+    } finally {
+      db.close();
+    }
+    const { allThemes, oldThemes, all, of, ofOne, until } = expected;
+    expect(all.length).toBeGreaterThan(0);
+    const { server, key } = await start(home);
+    expect(allThemes.length).toBeGreaterThan(0);
+    expect((await get(server.port, key, "/api/themes")).json()).toEqual(allThemes);
+    expect((await get(server.port, key, "/api/themes?until=2023")).json()).toEqual(oldThemes);
+    expect((await get(server.port, key, "/api/connections")).json()).toEqual(all);
+    const link = encodeURIComponent(of);
+    expect((await get(server.port, key, `/api/connections?of=${link}`)).json()).toEqual(ofOne);
+    expect((await get(server.port, key, `/api/connections?of=${of.split("/")[1]}`)).json()).toEqual(ofOne);
+    expect((await get(server.port, key, `/api/connections?of=${link}&until=2023-06`)).json()).toEqual(until);
+  });
+
   it("opens a held recording's words only with show", async () => {
     const { server, key } = await start(demoHome());
     const held = (await get(server.port, key, "/api/recordings?held=1")).json().items[0];
@@ -269,7 +300,9 @@ describe("the reads", () => {
     expect(missing.status).toBe(404);
     expect(missing.json().error.code).toBe("not_found");
     expect((await get(server.port, key, "/api/recordings/99999")).json().error.code).toBe("not_found");
-    for (const route of ["/api/find", "/api/find?q=", "/api/search", "/api/search?q=&limit=1", "/api/search?q=jig&kind=nonsense", "/api/prove", "/api/open", "/api/facts?after=abc", "/api/facts?limit=x", "/api/facts?kind=nonsense", "/api/recordings/abc"]) {
+    for (const route of ["/api/find", "/api/find?q=", "/api/search", "/api/search?q=&limit=1", "/api/search?q=jig&kind=nonsense", "/api/prove", "/api/open", "/api/facts?after=abc", "/api/facts?limit=x", "/api/facts?kind=nonsense", "/api/recordings/abc",
+      "/api/themes?until=soon", "/api/themes?until=2024-13", "/api/connections?of=", "/api/connections?of=Rust", "/api/connections?of=sosia%3Afact%2F", "/api/connections?of=sosia%3Arecording%2F1",
+      "/api/connections?until=", "/api/connections?until=2024-02-30x", "/api/connections?of=1&until=yesterday"]) {
       const answer = await get(server.port, key, route);
       expect(answer.status, route).toBe(400);
       expect(answer.json().error.code).toBe("bad_request");
