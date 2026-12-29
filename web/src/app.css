@@ -1903,3 +1903,17 @@ textarea {
     justify-items: start;
   }
 }
+
+.doc-at {
+  padding-left: var(--space-10);
+}
+
+.doc-at li {
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid transparent;
+}
+
+.doc-at li.here {
+  border-left-color: var(--source);
+  background: var(--source-pale);
+}

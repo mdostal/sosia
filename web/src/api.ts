@@ -280,6 +280,11 @@ export interface Opened {
   date?: string;
   url?: string | null;
   turns?: Array<{ at: string | null; speaker: string | null; owner: boolean; here: boolean; text: string }>;
+  /** A document (ap-09): its name, and the lines around the one asked for. */
+  name?: string;
+  note?: string | null;
+  lineCount?: number;
+  lines?: Array<{ link: string; line: number; here: boolean; text: string }>;
 }
 
 export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
