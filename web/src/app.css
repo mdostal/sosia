@@ -1324,6 +1324,11 @@ textarea {
   gap: var(--space-3);
 }
 
+.talk-model {
+  font-size: var(--text-sm);
+  margin: 0;
+}
+
 .talk-sent {
   font-size: var(--text-sm);
   color: var(--soft);

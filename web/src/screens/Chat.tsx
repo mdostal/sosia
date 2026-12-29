@@ -18,12 +18,14 @@ interface Turn {
   text: string;
   sent: string[];
   claims: Checked[] | null;
+  /** The model that answered, by name, when the server said so. */
+  model: string | null;
   end: End | null;
 }
 
 type Model = { state: "loading" } | { state: "none"; problem: string | null } | { state: "set"; view: ModelView } | { state: "unknown" };
 
-const FIX_IN_SETTINGS = new Set(["no_model", "bad_key", "unknown_model", "model_not_running"]);
+const FIX_IN_SETTINGS = new Set(["no_model", "bad_key", "not_signed_in", "too_many", "unknown_model", "model_not_running"]);
 
 export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [model, setModel] = useState<Model>({ state: "loading" });
@@ -64,7 +66,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
     stopper.current = stop;
     setBusy(true);
     setAnnounce("");
-    let turn: Turn = { question, text: "", sent: [], claims: null, end: null };
+    let turn: Turn = { question, text: "", sent: [], claims: null, model: null, end: null };
     const show = (next: Turn) => {
       turn = next;
       setTurns((all) => all.map((t, i) => (i === at ? next : t)));
@@ -73,6 +75,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       if (event.kind === "text") show({ ...turn, text: turn.text + event.text });
       else if (event.kind === "looked") show({ ...turn, sent: [...new Set([...turn.sent, ...event.passages.map((p) => p.link)])] });
       else if (event.kind === "claims") show({ ...turn, claims: event.claims });
+      else if (event.kind === "model") show({ ...turn, model: event.model });
       else show({ ...turn, end: event });
     };
     try {
@@ -103,7 +106,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
     if (!text || busy) return;
     box.value = "";
     const at = turns.length;
-    setTurns((all) => [...all, { question: text, text: "", sent: [], claims: null, end: null }]);
+    setTurns((all) => [...all, { question: text, text: "", sent: [], claims: null, model: null, end: null }]);
     void ask(text, at);
   };
 
@@ -262,6 +265,7 @@ function Answer({ turn, to, onOpen }: { turn: Turn; to: ModelView | null; onOpen
           ))}
         </ol>
       )}
+      {turn.model && <p className="soft talk-model">Answered by {turn.model}.</p>}
       <Sent sent={turn.sent} to={to} coming={coming} />
     </article>
   );

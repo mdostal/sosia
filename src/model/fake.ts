@@ -43,7 +43,7 @@ export type Step =
   | "hang";
 
 export interface ScriptedEngine extends Engine {
-  readonly seen: { input: Omit<EngineInput, "tools" | "signal">; results: unknown[] }[];
+  readonly seen: { input: Omit<EngineInput, "tools" | "signal" | "record">; results: unknown[] }[];
   readonly tools: (keyof DoorTools)[][];
 }
 

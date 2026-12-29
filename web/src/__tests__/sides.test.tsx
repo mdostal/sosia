@@ -110,7 +110,7 @@ describe("sides", () => {
   });
 
   it("shows the sides in settings, and settings still open when sides cannot be read", async () => {
-    fakeServer({ "/api/model": { body: { model: null, here: { ollama: { running: false, address: "http://127.0.0.1:11434", models: [] } } } }, "/api/sides": { body: VIEW } });
+    fakeServer({ "/api/model": { body: { model: null, here: { claude: { installed: false, signedIn: false }, ollama: { running: false, address: "http://127.0.0.1:11434", models: [] } } } }, "/api/sides": { body: VIEW } });
     render(<Settings onSessionEnded={() => {}} />);
     expect(await screen.findByRole("heading", { level: 2, name: "Your sides" })).toBeTruthy();
     expect(await screen.findByText("Short, plain, no jokes")).toBeTruthy();
@@ -119,7 +119,7 @@ describe("sides", () => {
 
   it("asks from one side, and keeps a chat in the side it started in", async () => {
     fakeServer({
-      "/api/model": { body: { model: { provider: "ollama", model: "made-up:1b", address: "http://127.0.0.1:11434", hasKey: false, online: false, to: "this computer", sends: null }, here: { ollama: { running: true, address: "", models: [] } } } },
+      "/api/model": { body: { model: { provider: "ollama", model: "made-up:1b", address: "http://127.0.0.1:11434", hasKey: false, online: false, to: "this computer", sends: null }, here: { claude: { installed: false, signedIn: false }, ollama: { running: true, address: "", models: [] } } } },
       "/api/sides": { body: VIEW },
     });
     const fetch = vi.mocked(globalThis.fetch);
