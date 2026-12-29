@@ -52,7 +52,7 @@ function copyTable(from: DatabaseSync, to: DatabaseSync, table: string): number 
   return after.count;
 }
 
-function indexRecordings(db: DatabaseSync, ownerNames: readonly string[]): Pick<ImportReport, "recordings" | "ownPassages"> {
+export function indexRecordings(db: DatabaseSync, ownerNames: readonly string[]): Pick<ImportReport, "recordings" | "ownPassages"> {
   const held: Record<string, number> = {};
   let searchable = 0;
   let ownPassages = 0;
@@ -79,7 +79,7 @@ function indexRecordings(db: DatabaseSync, ownerNames: readonly string[]): Pick<
 }
 
 /** Current facts, and evidence that is not held and does not hang on a withdrawn fact. */
-function indexFacts(db: DatabaseSync): void {
+export function indexFacts(db: DatabaseSync): void {
   db.exec(`
     INSERT INTO find_index (text, link, kind)
       SELECT name || ' ' || COALESCE(summary, ''), 'sosia:fact/' || id, 'fact' FROM career_nodes WHERE invalidated_at IS NULL;
@@ -152,6 +152,8 @@ export function importGigradar(input: {
     for (const table of CARRIED_TABLES) {
       const sql = createSql(source, table);
       if (!sql) continue;
+      // An empty twin has its own copy of some of these; the source's definition wins, new columns and all.
+      twin.exec(`DROP TABLE IF EXISTS ${quote(table)}`);
       twin.exec(sql);
       tables[table] = copyTable(source, twin, table);
     }

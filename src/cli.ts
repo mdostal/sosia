@@ -1,7 +1,9 @@
 #!/usr/bin/env node
+import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
+import { demoHome, makeDemo } from "./demo.ts";
 import { openTwin, twinHome } from "./home.ts";
 import { importGigradar } from "./import-gigradar.ts";
 import { addWriting, dropBoilerplate, KINDS, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
@@ -13,13 +15,14 @@ sosia find <words> [--kind fact|evidence|recording]
 sosia open <link>
 sosia prove <skill>
 sosia status
+sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-up person to try things on
 sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
 sosia writing status
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
 sosia update [check|on|off]   looks for a new release, or turns looking on or off
 sosia mcp
 
-The twin lives in SOSIA_HOME.`;
+The twin lives in SOSIA_HOME, or in --home <folder>. The demo goes to its own folder, never SOSIA_HOME.`;
 
 async function writing(home: string, action: string | undefined, said: string | undefined, which: { kind?: string; reason?: string }): Promise<unknown> {
   if (action !== "add" && action !== "status" && !(action === "say" && (said === "own" || said === "held"))) throw new Error(USAGE);
@@ -59,9 +62,13 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" } } });
   const [command, ...rest] = positionals;
-  const home = twinHome();
+  if (command === "demo") {
+    if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
+    return makeDemo({ home: values.home ?? demoHome(), ...(values.mode ? { mode: values.mode } : {}) });
+  }
+  const home = values.home ? path.resolve(values.home) : twinHome();
   const text = rest.join(" ");
   if (command === "mcp") return (await import("./mcp.ts")).serve(home);
   if (command === "update") return update(home, rest[0]);

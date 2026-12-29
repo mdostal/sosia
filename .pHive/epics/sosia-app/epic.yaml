@@ -27,7 +27,7 @@ stories:
   complexity: small
   wave: W1
   depends_on: [so-18-door-keeps-its-promises]
-  status: pending
+  status: done
 - id: ap-01-design
   title: Look, name and first screens
   complexity: medium
