@@ -309,6 +309,8 @@ export type ChatEvent =
   | { kind: "text"; text: string }
   | { kind: "looked"; tool: "find" | "open" | "prove" | "status"; passages: Passage[] }
   | { kind: "claims"; claims: Claim[] }
+  /** Which model answered, by name: Heimdall picks one of the owner's plans (ap-25). Never a key. */
+  | { kind: "model"; model: string }
   | { kind: "done" }
   | { kind: "stopped" }
   | { kind: "error"; code: string; message: string };
