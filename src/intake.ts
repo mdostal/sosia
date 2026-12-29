@@ -149,14 +149,16 @@ export function allowFolder(home: string, folder: string): IntakeLists {
 type Seen = Record<string, { size: number; mtimeMs: number }>;
 const keyOf = (file: string): string => createHash("sha256").update(file).digest("hex");
 
-const realOrResolved = (folder: string): string => {
+/** A folder's real path, or its whole path when it is not there. */
+export const realOrResolved = (folder: string): string => {
   try {
     return fs.realpathSync(folder);
   } catch {
     return path.resolve(folder);
   }
 };
-const within = (folder: string, under: string): boolean => folder === under || folder.startsWith(under.endsWith(path.sep) ? under : `${under}${path.sep}`);
+/** True when a folder is the other one, or under it. */
+export const within = (folder: string, under: string): boolean => folder === under || folder.startsWith(under.endsWith(path.sep) ? under : `${under}${path.sep}`);
 
 /** What a file is, by its name, its folder and, for plain text, its first lines. Null when Sosia does not take it from this folder. */
 function kindFor(name: string, folder: FolderKind): "transcript" | "document" | "mail" | "text" | null {
