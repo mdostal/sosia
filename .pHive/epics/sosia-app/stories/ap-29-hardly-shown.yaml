@@ -1,0 +1,112 @@
+id: ap-29-hardly-shown
+epic: sosia-app
+title: Strong, but hardly shown
+status: pending
+complexity: medium
+methodology: tdd
+wave: W3
+action_id: AP-29
+repo: sosia
+depends_on:
+- ap-28-map
+- ap-22-linkedin
+- ap-23-say-yes
+description: |-
+  Two lists the owner cannot see alone:
+
+  - **Strong, but hardly shown:** skills that meet the rule for strong and are missing from what the world sees: the owner's LinkedIn export, site, resumes and other public sources on file. Each says what backs it and where it is missing.
+  - **You talk about this often:** words that come up in at least 5 of the owner's own sources and are not on file as a skill. Each becomes a suggestion that waits for a yes.
+
+  GigRadar can read both through the door, to frame a profile or a resume better. Making those stays with GigRadar.
+
+  DO NOT: say a skill is not shown when no public source is on file, turn a frequent word into a skill without a yes, or write a profile text.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given no public source on file, when asked, then it says it cannot know yet and offers to add one.
+- Given a strong skill missing from a public source, when listed, then its proof and the places it is missing open.
+- Given a skill named in other words on the profile, when the owner says so, then it leaves the list and stays away.
+- Given a frequent word, when suggested, then it is in no fact, no search and no proof until the yes.
+- Given a refused word, when counted again, then it does not come back.
+- Given a held or private piece, when GigRadar asks, then it gets neither its words nor its name.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/connections.ts
+    purpose: the rule for strong
+  - path: src/yes.ts
+    purpose: the yes
+files_to_modify:
+- file: src/hardly-shown.ts
+  change: new
+- file: src/mcp.ts
+  change: a read for both lists
+- file: src/app/server.ts
+  change: GET /api/hardly-shown
+- file: web/src/screens/Map.tsx
+  change: the panel
+design_decisions:
+- '"Shown" means named in a source of kind linkedin or site, or a resume.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: the two lists, and who may ask.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- Common words flood the list. A word needs 5 sources, and a refused one stays away.
+metric:
+  applies: true
+  name: hardly_shown.became_true_without_a_yes
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: src/__tests__/hardly-shown.test.ts
+  envelope_id: null
+  verify_at: integrate
+  owner: reviewer
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

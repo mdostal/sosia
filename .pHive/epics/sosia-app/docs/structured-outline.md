@@ -72,6 +72,8 @@ The routes of slices 1 to 3. A story adds its own and no other:
 | `POST /api/documents`; `GET /api/documents/:id` | text and link of a document | ap-09 |
 | `POST /api/recordings/:id/{speaker,release,hold}` | what became searchable | ap-09 |
 | `POST /api/documents/:id/read` | suggestions by the model | ap-21 |
+| `GET /api/themes`, `GET /api/connections?of=&until=` | moments per theme; pairs with their reasons | ap-27 |
+| `GET /api/hardly-shown` | strong and not shown; often said and not on file | ap-29 |
 | `GET, POST /api/review` | the next questions; the read-back | so-05 |
 
 Every route but the first two needs the key in a header. Every route checks Host and Origin; a `GET` may come without an Origin, never with a foreign one. Errors are `{ error: { code, message } }`, with codes the window knows: `no_twin`, `newer_format`, `session_ended`, `held`, `not_found`, `mirror`, `busy`.
@@ -126,6 +128,14 @@ ask(db, client, conversation, { signal }): AsyncIterable<ChatEvent>
 - Tests, all with the scripted model: made-up links, an order hidden in a record, a planted held marker, stop in the middle, each failure code.
 - By hand: the owner asks ten real questions, with the model they have.
 - Could break unseen: a provider that words its failures differently. An unknown failure shows its own message, without the key.
+
+### Slice 2, second row: the timeline and the map
+
+**Goal:** the owner sees what keeps coming back in their life, what belongs together, and what has no proof yet. **Needs:** ap-11 and ap-06. It does not wait for the chat.
+
+- **ap-27:** a moment is one source at one time. Pairs carry their reasons, each with a link. "Strong" is one written rule: proof 2 or more, confirmed, moments in at least 3 sources. Level, proof, last used and the yes stay four values.
+- **ap-26, ap-28:** the timeline and the word map, each with a list that holds the same.
+- **so-04:** search by meaning adds a fourth reason, "close in meaning", and is marked as such. The map works without it.
 
 ### Slice 3: fill it
 
@@ -199,7 +209,7 @@ takeBack(db, id: number): void
 
 - **so-16:** forget reaches every file, chats and training included, and leaves a fingerprint so that it stays out.
 - **ap-13:** forty questions, a real model, and three results that stop a release.
-- **so-14:** a manifest on the GitHub release, our own update key, looking and checking.
+- **so-14** (done): a manifest on the GitHub release, our own update key, looking and checking.
 - **ap-08, ap-19:** Tauri shell and Node inside. The repo must be public by then.
 - **ap-20:** installing an update: a snapshot first, back if it does not start. It comes after ap-08, because before that there is nothing to install.
 
@@ -209,6 +219,13 @@ takeBack(db, id: number): void
 - **ap-07:** a name, a token, a switch.
 - **so-13:** what the two need from the door, and test results as a new kind of evidence (format 3).
 - **so-21, so-22:** the Cardea and the Suada side, each in its own repo, behind a setting that is off.
+
+### Slice 7: ask my twin
+
+- **ap-30:** a new file, `public.db`, with only what the owner marked public. A mistake in the website cannot reach what is not in the file.
+- **ap-31:** the page and its server. First person, the owner's voice, labelled as a digital twin. Questions about the owner only. What is not on file waits for the owner. An API key, a Heimdall API lane or a local model, never the owner's signed-in `claude`.
+- **ap-32:** sixty conversations try to break it. No passed run, no website.
+- **ap-29** (slice 3) comes from the same wish: what the owner is strong in and does not show. GigRadar may ask for it.
 
 ## Part 3: How it is checked
 
@@ -338,11 +355,21 @@ graph TD
   so17 --> so03[so-03 who may see] --> ap07[ap-07 neighbours] --> so13[so-13 what they need] --> so21[so-21 Cardea]
   so13 --> so22[so-22 Suada]
   ap23 --> so13
+  ap11 --> ap27[ap-27 connections] --> ap26[ap-26 timeline]
+  ap27 --> ap28[ap-28 map] --> ap29[ap-29 hardly shown]
+  ap06 --> ap26
+  ap06 --> ap28
+  ap22 --> ap29
+  ap23 --> ap29
+  so03 --> ap30[ap-30 public copy] --> ap31[ap-31 ask my twin] --> ap32[ap-32 attack it]
+  so16 --> ap30
+  ap12 --> ap31
+  ap13 --> ap31
 ```
 
 **From outside:** React and Vite; the `ai` package with its Anthropic, OpenAI, Google and OpenAI-compatible providers; `pdfjs-dist` for PDF and `mammoth` for Word; Playwright and axe for tests; Tauri 2 in slice 5. If a model provider is down, the chat says so and the rest works.
 
-**Waiting for the owner:** a look (ap-01), making the repo public (before ap-08).
+**Waiting for the owner:** making the repo public (before ap-08); what is public and what they offer (before ap-31 goes online).
 
 ## Part 7: Testing this plan
 

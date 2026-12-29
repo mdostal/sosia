@@ -1,7 +1,7 @@
 id: ap-01-design
 epic: sosia-app
 title: Look, name and first screens
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W1

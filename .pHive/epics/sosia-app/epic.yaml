@@ -27,13 +27,13 @@ stories:
   complexity: small
   wave: W1
   depends_on: [so-18-door-keeps-its-promises]
-  status: pending
+  status: done
 - id: ap-01-design
   title: Look, name and first screens
   complexity: medium
   wave: W1
   depends_on: []
-  status: pending
+  status: done
 - id: ap-11-owner-reads
   title: Reads for the owner's own eyes
   complexity: medium
@@ -165,4 +165,46 @@ stories:
   complexity: medium
   wave: W6
   depends_on: [so-03-who-may-see, ap-16-window]
+  status: pending
+- id: ap-27-connections
+  title: 'What comes up, how often, and with what'
+  complexity: medium
+  wave: W2
+  depends_on: [ap-11-owner-reads]
+  status: pending
+- id: ap-26-timeline
+  title: 'The timeline of a life'
+  complexity: medium
+  wave: W2
+  depends_on: [ap-27-connections, ap-06-see-everything]
+  status: pending
+- id: ap-28-map
+  title: 'The map of skills and knowledge'
+  complexity: large
+  wave: W2
+  depends_on: [ap-27-connections, ap-06-see-everything]
+  status: pending
+- id: ap-29-hardly-shown
+  title: 'Strong, but hardly shown'
+  complexity: medium
+  wave: W3
+  depends_on: [ap-28-map, ap-22-linkedin, ap-23-say-yes]
+  status: pending
+- id: ap-30-public-copy
+  title: 'A public copy with only what the owner made public'
+  complexity: medium
+  wave: W7
+  depends_on: [so-03-who-may-see, so-16-forget]
+  status: pending
+- id: ap-31-ask-my-twin
+  title: 'Ask my twin, on the owner''s website'
+  complexity: large
+  wave: W7
+  depends_on: [ap-30-public-copy, ap-12-drafts-and-tone, ap-13-answer-check]
+  status: pending
+- id: ap-32-attack-the-public-twin
+  title: 'Try to break the public twin first'
+  complexity: medium
+  wave: W7
+  depends_on: [ap-31-ask-my-twin]
   status: pending

@@ -1,7 +1,7 @@
 id: ap-15-demo-twin
 epic: sosia-app
 title: A made-up twin to try and test on
-status: pending
+status: done
 complexity: small
 methodology: tdd
 wave: W1

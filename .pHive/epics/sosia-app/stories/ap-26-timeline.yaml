@@ -1,0 +1,106 @@
+id: ap-26-timeline
+epic: sosia-app
+title: The timeline of a life
+status: pending
+complexity: medium
+methodology: tdd
+wave: W2
+action_id: AP-26
+repo: sosia
+depends_on:
+- ap-27-connections
+- ap-06-see-everything
+description: |-
+  The screen in .pHive/design/app-look/3-timeline.html. On top what the owner did: roles, projects, study, as bars. Below what came up: one ribbon per theme, thick where it came up often. Years, months and days. Picking a moment shows its words and opens its source; picking a theme says when it began, peaked and faded.
+
+  A claim in the chat links to its moment here.
+
+  DO NOT: guess a date, or build another chart than the one drawn.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given the demo twin, when opened, then its roles and its five most frequent themes are shown by year.
+- Given a moment, when picked by mouse or keyboard, then its words and a link to its source are shown.
+- Given undated pieces, when opened, then their number is shown and they can be listed.
+- Given a gap in the years, when shown, then it is empty and nothing calls it a gap in employment.
+- Given a screen reader, when used, then the same years and themes come as a table.
+- Given reduced motion, when zooming, then nothing slides.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: ui-design
+  description: Use the wireframes and tokens accepted in ap-01. A screen they do not cover goes back to /plugin-hive:design first.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: .pHive/design/app-look/3-timeline.html
+    purpose: The accepted drawing.
+  - path: src/connections.ts
+    purpose: themes()
+files_to_modify:
+- file: web/src/screens/Timeline.tsx
+  change: new
+- file: web/e2e/timeline.spec.ts
+  change: new
+- file: web/src/parts/
+  change: links from a claim to its moment
+design_decisions:
+- Ribbon thickness is moments per period and nothing else.
+cross_cutting:
+- concern: documentation
+  action: 'README.md: the timeline in one line.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+risks:
+- Hundreds of themes. Five are shown; the rest can be searched and added.
+metric:
+  applies: true
+  name: timeline.steps_to_a_source
+  direction: down
+  unit: count
+  baseline: null
+  target: 2
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: web/e2e/timeline.spec.ts counts clicks from the screen to the words
+  envelope_id: null
+  verify_at: integrate
+  owner: reviewer
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

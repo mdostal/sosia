@@ -223,7 +223,7 @@
     <div class="content">
       <h1 id="design-discussion-the-rest-of-sosia">Design discussion: the rest of Sosia</h1>
 <p>Covers the app (<code>sosia-app</code>) and how the open stories of <code>twin-of-its-own</code> fit around it. Fourth draft: reviewed against the code, <a href="grill-record.md">grilled</a>, and with the owner's answers of 2026-12-28 (section 6). The detail is in <a href="structured-outline.md">the outline</a>.</p>
-<p><strong>North star.</strong> Goal: a twin that can prove what it says. Audience: the one owner, and programs that ask on their behalf. Scale: one owner and one twin per install. Pain: GigRadar still owns the records; search misses meaning; a review backlog.</p>
+<p><strong>North star.</strong> Goal: a working model of one person, their data, knowledge and voice, that can prove what it says. Audience: the one owner, and programs that ask on their behalf. Scale: one owner and one twin per install. Pain: GigRadar still owns the records; search misses meaning; a review backlog.</p>
 <section class="story-card"><h2 id="1-what-are-we-doing">1. What are we doing?<span class="badge badge-done">done</span></h2>
 <p>Turning Sosia from a command-line tool into a program anybody can download: install it, make your twin, talk to it. The chat is the owner, a model the owner picks, and the twin. Everything the twin holds can be seen. It runs without GigRadar, Pantheon or an account. GigRadar, Cardea and Suada can connect, and none is needed.</p>
 <p>Done means: on a clean computer without Node, somebody installs Sosia, puts in a document, confirms a few skills, asks &quot;what do I know about Python, and what shows it?&quot;, gets an answer whose every claim opens its source, has a work message checked for tone, and can back it all up.</p>
@@ -278,7 +278,14 @@
 <ul>
 <li>Who may see what matters once somebody other than the owner asks, so so-03 moves here.</li>
 </ul>
-<p><strong>Beside this, on its own track:</strong> so-04 search by meaning, so-07 (GigRadar asks; done, behind a setting), so-09 intake, so-15 the switch, so-10 to so-12 checks and the first voice-model trial. GigRadar keeps its own twin and memory until Sosia is solid enough to take over.</p>
+<p><strong>Step 7. Ask my twin.</strong> ap-30 a public copy, ap-31 the page on the owner's website, ap-32 an attack on it first.</p>
+<ul>
+<li>Visitors get the owner's voice and public pieces, no code or other tasks, and a way to work together.</li>
+<li>The website reads a separate file. It cannot reach the twin.</li>
+</ul>
+<p><strong>Added to step 2 on 2026-12-28, by the owner's wish:</strong> ap-27 what comes up and what belongs together, ap-26 the timeline of a life, ap-28 the map of skills and knowledge. ap-29, in step 3, says what is strong and hardly shown. so-04 search by meaning moves up beside them.</p>
+<p><strong>The look</strong> is chosen: one design with a room for each job. Talk is a printed text with its sources in the margin. Work together has the owner on one side and the twin on the other. Timeline and Map show the whole. The drawings are in <code>.pHive/design/app-look/</code>.</p>
+<p><strong>Beside this, on its own track:</strong> so-07 (GigRadar asks; done, behind a setting), so-09 intake, so-15 the switch, so-10 to so-12 checks and the first voice-model trial. GigRadar keeps its own twin and memory until Sosia is solid enough to take over.</p>
 <p><strong>Later, on purpose:</strong> so-19 lock down (what may leave, per piece or side, and models that run here), and so-20 the owner's own model from the twin, their writing, papers and chats.</p>
 <details open><summary id="who-may-call-the-server">Who may call the server</summary><div class="details-body">
 <p>The twin is more private than a learning log, and a computer can have other users.</p>
