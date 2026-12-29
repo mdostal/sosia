@@ -253,6 +253,18 @@ moments:
     less_motion: "The half fades in"
     why: "The one time the double comes to the door. Seen once in its life."
     build: "Never keep it back for show, and never replay it."
+  - id: opening
+    name: "The opening film"
+    trigger: "The first time Sosia is opened on a computer, before Make your twin. Also Play it again in Settings"
+    moves: "Dark green all over with the decanter in it. Madder is poured in, you step in, light spreads and the twin is seen to stand there already, and the book rises out of the decanter. The last frame is the logo"
+    build: "logo/film/film.js: render(seconds), driven by requestAnimationFrame. Not in motion.css"
+    duration: "11.5 s, once"
+    easing: "inside film.js"
+    less_motion: "It is not played. The logo stands there from the start"
+    skip: "A Skip button is there from the first frame and has the focus; any key or press ends it. It ends on the logo of 10-first-run, in the same place and size, and never plays by itself again"
+    never: "Between the owner and their twin: from the second start on, the app opens at once. The film never hides loading"
+    why: "The owner picked it on 2026-12-28: everything is there from the beginning, and then it takes off."
+    settle: "4 px, once, when you have stepped in"
   - id: error
     name: "Something went wrong"
     trigger: "Any failure"
@@ -303,7 +315,7 @@ shared_kit:
 
 ariadne:  # thresholds: Ariadne D22 and motion-grading design discussion, section 3.5
   motion-reduced-motion: {limit: "1 px, scale 0.99-1.01, no turning", here: "distances 0 and scales 1 with less motion"}
-  motion-autoplay: {limit: "5 s or endless, unless role=status, busy, or 48 px at most", here: "one repeating mark, which is all three"}
+  motion-autoplay: {limit: "5 s or endless, unless role=status, busy, or 48 px at most", here: "one repeating mark, which is all three. The opening film is 11.5 s, once, on purpose: it has a Skip button, and is not played with less motion"}
   motion-slow: {limit: "200 frequent, 400 occasional, 500 once", here: "160 on pointing and focus; nothing plays on load. Longer after a press: see past_the_limit"}
   motion-far: {limit: "8 px on hover or focus", here: "0 px"}
   motion-wild: {limit: "no turning, tilt, pointer following; 4 px overshoot; scale 0.9-1.1, all on hover or focus", here: "none on hover or focus. The settle comes after a press and is 4 px too"}

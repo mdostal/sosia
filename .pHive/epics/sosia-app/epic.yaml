@@ -213,7 +213,7 @@ stories:
   complexity: small
   wave: W1
   depends_on: [ap-01-design]
-  status: pending
+  status: done
 - id: ap-34-ariadne-judges
   title: Ariadne goes through the whole app and judges it
   complexity: large

@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+// Fails when web/src/tokens.css or the times in motion.css differ from
+// .pHive/brand/tokens.json, or when a text there is too faint on its ground.
+// Works in the current folder. With --write it makes tokens.css from
+// tokens.json first; it writes nothing while a contrast is too low.
+import fs from "node:fs";
+
+import { checkContrast, compareCss, compareMotion, toCss } from "./tokens.ts";
+
+const JSON_FILE = ".pHive/brand/tokens.json";
+const CSS_FILE = "web/src/tokens.css";
+const MOTION_FILE = ".pHive/brand/motion.css";
+
+const tokens = JSON.parse(fs.readFileSync(JSON_FILE, "utf8"));
+const faint = checkContrast(tokens);
+if (process.argv.includes("--write") && !faint.length) fs.writeFileSync(CSS_FILE, toCss(tokens));
+
+const problems = [
+  ...faint,
+  ...compareCss(tokens, fs.readFileSync(CSS_FILE, "utf8")).map((problem) => `${CSS_FILE}: ${problem}`),
+  ...compareMotion(tokens, fs.readFileSync(MOTION_FILE, "utf8")).map((problem) => `${MOTION_FILE}: ${problem}`),
+];
+if (problems.length) {
+  console.error(problems.map((problem) => `check-tokens: ${problem}`).join("\n"));
+  process.exit(1);
+}
+console.log("check-tokens OK");
