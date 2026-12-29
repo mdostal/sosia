@@ -11,6 +11,8 @@ export interface Served {
   url: string;
   code: string;
   typed: string;
+  /** Where the made-up twin is put when the window asks to look at it. */
+  demoHome: string;
 }
 
 const SERVE = fileURLToPath(new URL("./serve.ts", import.meta.url));

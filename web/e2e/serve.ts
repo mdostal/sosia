@@ -15,9 +15,11 @@ import { makeDemo } from "../../src/demo.ts";
 import type { Engine } from "../../src/model/chat.ts";
 import { saveModel } from "../../src/model/config.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
+import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, twinDbPath } from "../../src/home.ts";
 
-export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html", "models", "forty", "chat"] as const;
+// "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
+export const SCENARIOS = ["demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -34,6 +36,9 @@ const scenario = (process.argv[2] ?? "demo") as Scenario;
 if (!SCENARIOS.includes(scenario)) throw new Error(`No such scenario: ${scenario}`);
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-`));
+// The made-up twin to look at lives beside it, in a folder of its own, made when it is asked for.
+const demoParent = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-demo-`));
+const demoHome = path.join(demoParent, "sosia-demo");
 if (scenario === "demo" || scenario === "models" || scenario === "chat") makeDemo({ home, mode: "own" });
 if (scenario === "mirror") makeDemo({ home, mode: "mirror" });
 if (scenario === "empty" || scenario === "newer") {
@@ -129,17 +134,20 @@ const noHeimdall = http.createServer();
 const heimdallPort = await listen(noHeimdall);
 await new Promise((resolve) => noHeimdall.close(resolve));
 
+// Only "first" is a clean computer: everywhere else the opening was seen already (after the twin is made: makeDemo wants an empty folder).
+if (scenario !== "first") markOpeningSeen(home);
 const session = new Session();
 const files = fileURLToPath(new URL("../dist/", import.meta.url));
 // Never the real claude command either: a path where nothing is.
-const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
-process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode })}\n`);
+const server = await startServer({ home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
+process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome })}\n`);
 
 const stop = async () => {
   await server.close();
   standIn?.closeAllConnections();
   standIn?.close();
   fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(demoParent, { recursive: true, force: true });
   process.exit(0);
 };
 process.on("SIGTERM", stop);
