@@ -49,6 +49,14 @@ node src/cli.ts find "jig planner" --home /tmp/sosia-demo
 
 It refuses a folder that is not empty. Without `--home` it goes to `sosia-demo` beside the usual twin folder.
 
+### The window
+
+```sh
+node src/cli.ts app      # or with --home <folder>
+```
+
+`sosia app` starts a server on this computer only (127.0.0.1, a port the system picks) and opens the window in your browser. It also prints a code: if no window opened, go to the address it shows and type the code. Each code works once, and a new start makes new ones. Ctrl-C stops it. Without a twin it still starts and says so. The window itself comes with the next version; until then the server answers the same reads as the command line. Set `SOSIA_BROWSER` to the browser to use, or to `none` to open nothing.
+
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 
 ## Updates
