@@ -16,7 +16,7 @@ import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { openTwin } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
-import { askForOthers, chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf, unnamedClients } from "../for-others.ts";
+import { askForOthers, chooseSeen, chooseSourceSeen, nameClient, othersView, scrubText, seenOf, unnamedClients } from "../for-others.ts";
 import { gigradarDb, OWNER } from "./held-fixture.ts";
 
 let dir: string;
@@ -213,6 +213,14 @@ describe("a client without a yes (AC 4)", () => {
     expect(() => nameClient(db, choices, `sosia:evidence/${evidenceId(db, "source_kind = 'repo'")}`, true)).toThrow(ChoiceError);
     db.close();
     choices.close();
+  });
+});
+
+describe("taking a client's name out", () => {
+  it("ignores case and accents, and takes only whole words", () => {
+    expect(scrubText("Built for CAFÉ NOIRE and café noire's van.", ["Cafe Noire"])).toBe("Built for a client and a client's van.");
+    expect(scrubText("Started at Arto, not at Art.", ["Art"])).toBe("Started at Arto, not at a client.");
+    expect(scrubText("Nothing to take out.", [])).toBe("Nothing to take out.");
   });
 });
 
