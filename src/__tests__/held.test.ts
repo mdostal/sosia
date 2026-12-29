@@ -24,6 +24,7 @@ const HELD_TURN = "markerspoken the diagnosis came back about the glaze recipe m
 /** Every field of the held recording, and of the evidence taken from it, carries a word with "marker" in it. */
 function gigradarDb(): void {
   const db = new DatabaseSync(source);
+  db.exec("PRAGMA synchronous = OFF"); // a throwaway file: waiting for a busy disk after every row took 30 s
   const opts = { db, now: "2026-10-01T00:00:00.000Z" };
   db.exec(`CREATE TABLE episodes (id INTEGER PRIMARY KEY, source TEXT NOT NULL, external_id TEXT NOT NULL, title TEXT NOT NULL, occurred_at TEXT NOT NULL, body TEXT NOT NULL, metadata TEXT NOT NULL, UNIQUE (source, external_id))`);
   const add = db.prepare("INSERT INTO episodes VALUES (?, ?, ?, ?, '2026-10-02T15:00:00Z', ?, ?)");

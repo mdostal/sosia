@@ -22,6 +22,7 @@ const transcript = (...lines: string[]) => `# Call\n\n## Notes\n\n- **Robin Vale
 
 function gigradarDb(): DatabaseSync {
   const db = new DatabaseSync(source);
+  db.exec("PRAGMA synchronous = OFF"); // a throwaway file: no need to wait for the disk
   db.exec("PRAGMA synchronous = OFF");
   const skill = upsertCareerNode({ kind: "skill", name: "Soldering", fluencyTier: "working", confirmationState: "owner_confirmed" }, { db });
   addCareerEvidence({ nodeId: skill.id }, { sourceKind: "linkedin", source: "profile", passage: "Soldering" }, { db });
