@@ -579,6 +579,211 @@ select {
   overflow-wrap: anywhere;
 }
 
+/* ---------- the timeline (ap-26, 3-timeline.html) ---------- */
+.tl-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.tl-tabs {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.tl-tab {
+  font: inherit;
+  min-height: var(--min-target);
+  padding: 0 var(--space-3);
+  border: 0;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.tl-tab[aria-pressed="true"] {
+  font-weight: var(--weight-bold);
+  text-decoration: underline;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 6px;
+}
+
+.tl-window {
+  margin: 0;
+  font-weight: var(--weight-bold);
+}
+
+.tl-steps {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.tl-scroll {
+  overflow-x: auto;
+}
+
+.tl-chart {
+  display: block;
+  width: 100%;
+  min-width: 720px;
+  height: auto;
+}
+
+.tl-chart text {
+  font-family: var(--font-body);
+  fill: var(--ink);
+}
+
+.tl-chart .yr {
+  font-size: 15px;
+  fill: var(--soft);
+}
+
+.tl-chart .lab {
+  font-size: 16px;
+  fill: var(--soft);
+}
+
+.tl-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.job {
+  fill: var(--lift);
+  stroke: var(--edge);
+  stroke-width: 1.5;
+}
+
+.tl-open .job {
+  stroke-dasharray: 6 4;
+}
+
+.tl-chart .tl-job-name {
+  font-size: 15px;
+}
+
+.hit,
+.tl-hit {
+  fill: transparent;
+}
+
+.tl-theme,
+.tl-moment {
+  cursor: pointer;
+}
+
+.tl-base {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.tl-ribbon {
+  fill: var(--twin-text);
+  opacity: 0.5;
+}
+
+.tl-ribbon.is-picked {
+  fill: var(--you);
+  opacity: 1;
+}
+
+.tl-chart .tl-name {
+  font-size: 16px;
+}
+
+.tl-chart .tl-name.is-picked {
+  font-weight: var(--weight-bold);
+}
+
+.tl-dot {
+  fill: var(--ink);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.tl-dot.is-picked {
+  fill: var(--source);
+}
+
+.tl-pin {
+  stroke: var(--source);
+  stroke-width: 3;
+}
+
+.tl-moment:focus-visible .tl-hit,
+.tl-theme:focus-visible .hit {
+  stroke: var(--ink);
+  stroke-width: 3;
+}
+
+.tl-moment:focus-visible,
+.tl-theme:focus-visible {
+  outline: none;
+}
+
+.tl-below {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 44px;
+  border-top: 1.5px solid var(--ink);
+  padding-top: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.tl-below .q {
+  font-family: var(--font-heading);
+  font-size: var(--text-base);
+  line-height: 1.45;
+  margin: 6px 0;
+}
+
+.tl-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+
+.tl-add p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.tl-undated {
+  margin-top: var(--space-6);
+}
+
+.tl-undated-list {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-3) 0 0;
+}
+
+.tl-undated-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+/* The same years and themes for a screen reader; out of sight, never out of reach. A block holds the
+   table, because table layout ignores a 1 px box and would widen the page. */
+.tl-table {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ---------- the map (ap-28) ---------- */
 /* Size, line and outline carry the meaning; colour only repeats it. Nothing moves by itself. */
 .map-key {
@@ -778,6 +983,11 @@ select {
 
 /* ---------- a narrow window ---------- */
 @media (max-width: 760px) {
+  .tl-below {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+  }
+
   .frame {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;

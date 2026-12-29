@@ -13,6 +13,7 @@ import { SkillMap } from "./screens/Map.tsx";
 import { Record } from "./screens/Record.tsx";
 import { Recording } from "./screens/Recording.tsx";
 import { Settings } from "./screens/Settings.tsx";
+import { Timeline } from "./screens/Timeline.tsx";
 import { Waiting } from "./screens/Waiting.tsx";
 
 type Phase = "starting" | "ready" | "ended";
@@ -67,6 +68,7 @@ function Screen({ route, onSessionEnded }: { route: Route; onSessionEnded: () =>
   if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
   if (route.screen === "waiting") return <Waiting onSessionEnded={onSessionEnded} />;
+  if (route.screen === "timeline") return <Timeline at={route.at} onSessionEnded={onSessionEnded} />;
   if (route.screen === "settings") return <Settings onSessionEnded={onSessionEnded} />;
   if (route.screen === "recording") return <Recording key={route.id} id={route.id} turn={route.turn} onSessionEnded={onSessionEnded} />;
   return <Home onSessionEnded={onSessionEnded} />;

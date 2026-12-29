@@ -41,7 +41,7 @@ The stories are in `.pHive/epics/sosia-app/`.
 
 ### The window's screens (ap-06)
 
-The window (`web/`) routes by the address's `#`: `#/` home, `#/record` everything on file, `#/record?open=<link>` the same with one `sosia:` link open in the source panel, `#/recording/<id>?turn=<n>` a whole recording at its turn, and `#/waiting` what waits for the owner's yes. They read only `/api/status`, `/api/search`, `/api/open`, `/api/facts`, `/api/evidence`, `/api/recordings` and `/api/waiting`; nothing in the window changes the twin yet, and in a mirror every screen says GigRadar owns it. One source panel (`web/src/parts/SourcePanel.tsx`) opens every kind of link; a held recording shows its reason and opens its words only on "Show it to me", still held afterwards. Unknown always reads "Not on file", never "no".
+The window (`web/`) routes by the address's `#`: `#/` home, `#/record` everything on file, `#/record?open=<link>` the same with one `sosia:` link open in the source panel, `#/recording/<id>?turn=<n>` a whole recording at its turn, `#/timeline?at=<link>` the timeline of a life opened at one moment (ap-26; ribbon thickness is moments per period and nothing else, and a moment counts only in periods its date is known to), and `#/waiting` what waits for the owner's yes. They read only `/api/status`, `/api/themes`, `/api/search`, `/api/open`, `/api/facts`, `/api/evidence`, `/api/recordings` and `/api/waiting`; nothing in the window changes the twin yet, and in a mirror every screen says GigRadar owns it. One source panel (`web/src/parts/SourcePanel.tsx`) opens every kind of link; a held recording shows its reason and opens its words only on "Show it to me", still held afterwards. Unknown always reads "Not on file", never "no".
 
 ### The map (ap-28)
 
