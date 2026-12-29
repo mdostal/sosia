@@ -1,0 +1,115 @@
+// What waits for the owner's yes (ap-23): yes, no, change it first, take it back, a dispute, a mirror and
+// the keyboard alone, on made-up twins only.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page } from "@playwright/test";
+
+import { openWindow, still, test } from "./fixture.ts";
+import { DISPUTED, SUGGESTED } from "./waits.ts";
+
+async function waiting(page: Page): Promise<void> {
+  await expect(page.getByRole("list", { name: "In your twin" })).toBeVisible();
+  await page.getByRole("link", { name: /Waiting/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /wait for your yes/ })).toBeVisible();
+}
+
+const card = (page: Page, name: string) => page.getByRole("listitem", { name, exact: true });
+
+test("a suggestion stands beside its words, and its source opens", async ({ page, serve }) => {
+  await openWindow(page, await serve("waiting"));
+  await waiting(page);
+  await expect(page.getByRole("heading", { level: 1, name: "12 things wait for your yes" })).toBeVisible();
+  const one = card(page, SUGGESTED[0]!);
+  await expect(one).toContainText(`Did ${SUGGESTED[0]!.toLowerCase()} this week.`);
+  await expect(one).toContainText("Nothing is true until you say so.");
+  await expect(one).toContainText("From sosia:document/");
+  // The disputed one's evidence on file opens in the source panel.
+  const dispute = page.getByRole("group", { name: "Two sources disagree" });
+  await dispute.getByRole("button", { name: "Where it comes from" }).click();
+  const source = page.getByRole("complementary", { name: "Source" });
+  await expect(source).toContainText(DISPUTED.onFile);
+  await page.keyboard.press("Escape");
+  await expect(source).toBeHidden();
+  // No button says yes to everything.
+  for (const text of await page.getByRole("button").allTextContents()) expect(text).not.toMatch(/\ball\b|every|by talking/i);
+  await still(page);
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+});
+
+test("a yes shows on the record at once", async ({ page, serve }) => {
+  await openWindow(page, await serve("waiting"));
+  await waiting(page);
+  const one = card(page, SUGGESTED[0]!);
+  await one.getByRole("button", { name: "Yes", exact: true }).click();
+  await expect(one).toContainText("It is on your record now.");
+  await one.getByRole("link", { name: "See it on the record" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Everything on file" })).toBeVisible();
+  await expect(page.getByRole("row", { name: new RegExp(SUGGESTED[0]!) })).toContainText("Yes");
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1, name: /wait for your yes/ })).toBeVisible();
+});
+
+test("change it first says yes in the owner's own words", async ({ page, serve }) => {
+  await openWindow(page, await serve("waiting"));
+  await waiting(page);
+  const one = card(page, SUGGESTED[1]!);
+  await one.getByRole("button", { name: "Change it first" }).click();
+  await one.getByLabel("Name").fill("Tubeless rim taping");
+  await one.getByRole("button", { name: "Yes, as changed" }).click();
+  await expect(one).toContainText("It is on your record now.");
+  await page.getByRole("link", { name: /Record/ }).click();
+  await expect(page.getByRole("row", { name: /Tubeless rim taping/ })).toContainText("Yes");
+});
+
+test("a dispute is settled by picking one source, and the other still opens", async ({ page, serve }) => {
+  await openWindow(page, await serve("waiting"));
+  await waiting(page);
+  const dispute = page.getByRole("group", { name: "Two sources disagree" });
+  await expect(dispute).toContainText(DISPUTED.against);
+  await expect(dispute).toContainText(DISPUTED.onFile);
+  // The one on file is right: the suggestion that denies it gets a no.
+  await dispute.getByRole("button", { name: "This one is right" }).nth(1).click();
+  await expect(card(page, `Not ${DISPUTED.name}`)).toContainText("What was on file stands.");
+  await expect(dispute.getByRole("button", { name: "This one is right" })).toHaveCount(0);
+  await expect(dispute).toContainText(DISPUTED.against);
+  await dispute.getByRole("button", { name: "Where it comes from" }).click();
+  await expect(page.getByRole("complementary", { name: "Source" })).toContainText(DISPUTED.onFile);
+});
+
+test("a mirror shows what waits with no buttons, and says GigRadar owns it", async ({ page, serve }) => {
+  await openWindow(page, await serve("waiting-mirror"));
+  await waiting(page);
+  await expect(page.getByRole("region", { name: "GigRadar owns this" })).toBeVisible();
+  const list = page.getByRole("list", { name: "Waiting for your yes" });
+  await expect(list).toContainText(SUGGESTED[0]!);
+  for (const name of [/^Yes/, /^No$/, /Change it/, /Take it back/, /This one is right/]) await expect(list.getByRole("button", { name })).toHaveCount(0);
+});
+
+test("ten suggestions are settled from the keyboard alone", async ({ page, serve }) => {
+  await openWindow(page, await serve("waiting"));
+  await expect(page.getByRole("list", { name: "In your twin" })).toBeVisible();
+  // Reach the screen by keyboard too: the navigation link, then Enter.
+  await page.getByRole("link", { name: /Waiting/ }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "12 things wait for your yes" })).toBeVisible();
+  await page.keyboard.press("Tab");
+  // Tab on until the first Yes has the focus.
+  for (let i = 0; i < 40; i += 1) {
+    if (await card(page, SUGGESTED[0]!).getByRole("button", { name: "Yes", exact: true }).evaluate((el) => el === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+  for (let i = 0; i < SUGGESTED.length; i += 1) {
+    const yes = card(page, SUGGESTED[i]!).getByRole("button", { name: "Yes", exact: true });
+    await expect(yes).toBeFocused();
+    // Every other one gets a no: Tab to No, then Enter.
+    if (i % 2 === 1) await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(card(page, SUGGESTED[i]!)).toContainText(i % 2 === 1 ? "No." : "It is on your record now.");
+  }
+  // The dispute is last, and the keyboard is on its first pick.
+  await expect(page.getByRole("group", { name: "Two sources disagree" }).getByRole("button", { name: "This one is right" }).first()).toBeFocused();
+  await page.keyboard.press("Enter");
+  // Only the fact on file still waits: it is decided on the record, not here.
+  await expect(page.getByRole("heading", { level: 1, name: "One thing waits for your yes" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+});

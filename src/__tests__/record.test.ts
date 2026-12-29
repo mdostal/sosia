@@ -153,6 +153,45 @@ describe("a yes", () => {
     });
   });
 
+  it("picks one of two waiting suggestions that disagree: one yes, the other no, together (ap-23)", () => {
+    const home = twin();
+    const against: NewSuggestion = { source: "https://notes.example/terraform", change: { do: "evidence", kind: "skill", name: "Terraform", stance: "denies" }, passage: "Never touched Terraform." };
+    suggest(home, terraform);
+    suggest(home, against);
+    const yes = idOf(home, terraform);
+    const no = idOf(home, against);
+    expect(() => accept(home, [yes], { refuse: [yes], now: NOW })).toThrow(/a yes and a no/);
+    accept(home, [yes], { refuse: [no], now: NOW });
+    const states = read(home, (db) => listSuggestions(db).map((row) => [row.id, row.state]));
+    expect(states).toEqual(expect.arrayContaining([[yes, "yes"], [no, "no"]]));
+    // A refuse that is not waiting stops the whole decision, and nothing changes.
+    suggest(home, fortran(REPO));
+    const other = idOf(home, fortran(REPO));
+    const before = rows(home);
+    expect(() => accept(home, [other], { refuse: [no], now: NOW })).toThrow(/decided/);
+    expect(rows(home)).toEqual(before);
+  });
+
+  it("waits a while for a busy twin, then says it is busy instead of failing", () => {
+    const home = twin();
+    const doc = notes(home);
+    suggest(home, laser(doc));
+    const id = idOf(home, laser(doc));
+    const holder = new DatabaseSync(twinDbPath(home));
+    holder.exec("BEGIN EXCLUSIVE");
+    try {
+      const started = Date.now();
+      expect(() => accept(home, [id], { now: NOW })).toThrow(BusyError);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(1000);
+      expect(() => openTwin(home)).toThrow(BusyError);
+    } finally {
+      holder.exec("ROLLBACK");
+      holder.close();
+    }
+    accept(home, [id], { now: NOW });
+    read(home, (db) => expect(prove(db, "Laser cutting").answer).toBe("proven"));
+  }, 30_000);
+
   it("is refused on a mirror, and nothing is suggested there", () => {
     const home = twin("mirror");
     const before = rows(home);
@@ -228,6 +267,42 @@ describe("a yes taken back", () => {
       expect(answers(home)).toEqual(said);
     });
   }
+
+  it("does not bring back evidence the owner removed after the yes", () => {
+    const home = twin();
+    suggest(home, terraform);
+    const id = idOf(home, terraform);
+    accept(home, [id], { now: NOW });
+    const gone = (() => {
+      const db = new DatabaseSync(twinDbPath(home));
+      try {
+        // The evidence that was there before the yes; the owner removes one piece of it.
+        const row = db.prepare("SELECT e.id FROM career_evidence e JOIN career_nodes n ON e.target = 'node:' || n.id WHERE n.name = 'Terraform' AND e.source <> ? AND e.source NOT LIKE 'sosia:suggestion/%' ORDER BY e.id LIMIT 1").get(REPO) as { id: number };
+        db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?").run(row.id);
+        db.prepare("DELETE FROM career_evidence WHERE id = ?").run(row.id);
+        db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:evidence/${row.id}`);
+        return row.id;
+      } finally {
+        db.close();
+      }
+    })();
+    takeBack(home, id);
+    const after = rows(home);
+    expect((after.career_evidence as Array<{ id: number }>).map((row) => row.id)).not.toContain(gone);
+    expect((after.find_index as Array<{ link: string }>).map((row) => row.link)).not.toContain(`sosia:evidence/${gone}`);
+    expect(after.evidence_set_aside).toEqual([]);
+    expect(waiting(home).map((row) => row.id)).toEqual([id]);
+  });
+
+  it("keeps no passage in what it needs to take a yes back", () => {
+    const home = twin();
+    suggest(home, terraform);
+    const id = idOf(home, terraform);
+    const passages = read(home, (db) => (db.prepare("SELECT passage FROM career_evidence").all() as Array<{ passage: string }>).map((row) => row.passage));
+    accept(home, [id], { now: NOW });
+    const undo = read(home, (db) => (db.prepare("SELECT undo FROM suggestions WHERE id = ?").get(id) as { undo: string }).undo);
+    for (const passage of passages) expect(undo).not.toContain(passage);
+  });
 
   it("is refused while a later yes changed the same fact", () => {
     const home = twin();

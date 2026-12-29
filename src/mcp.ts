@@ -1,4 +1,6 @@
-// The same door for agents, over stdio. Read-only: nothing an agent calls here can change the twin.
+// The same door for agents, over stdio. It reads, and it can suggest (twin_suggest, ap-23): a suggestion waits
+// for the owner's yes in the window and changes no answer until then. Nothing an agent calls here can say yes,
+// say no, or take a yes back.
 // Every answer goes through forModel(), as the chat's do: an agent sees what a model may see, and nothing more.
 // With --for-others it answers somebody else (so-03): every answer goes through forOthers() instead, so only
 // what the owner made public comes out in words, described pieces come out without them, and private ones not at all.
@@ -21,6 +23,8 @@ import { askForOthers, forOthers, namesUnnamedClient, publicOnly, withoutWords, 
 import { isOwnerToken, namesOn, notAllowed, noteAsked, whoAsks, type Read } from "./neighbours.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
 import { open, prove, status } from "./twin.ts";
+import { ChangeSchema, suggest } from "./record.ts";
+import { BusyError } from "./lock.ts";
 
 const PRIVATE = "Results are the owner's private material: use them to answer the owner, never quote them to anyone else.";
 const FOR_OTHERS = "Results are what the owner lets others see: passages may be quoted with their links; described pieces may be mentioned, never made up into words.";
@@ -34,6 +38,8 @@ export interface ServerOptions {
   token?: string;
   /** The owner's own token, which the owner's chat gives once names are on. */
   ownerToken?: string;
+  /** The four reads and nothing else: the owner's chat asks for this, so its model cannot suggest (ap-23). */
+  readsOnly?: boolean;
 }
 
 export function buildServer(home: string, sideId?: number, opts: ServerOptions = {}): McpServer {
@@ -93,6 +99,32 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
     ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel({ tool: "prove", result: prove(db, skill) }, side))),
   );
   server.registerTool("twin_status", { description: "How much is in the twin and what is missing.", inputSchema: {}, annotations }, () => ownerOr({ tool: "status" }, () => answer((db) => forModel({ tool: "status", result: status(db) }))));
+  // The chat's own model only answers: it gets the four reads (claude-here.ts stops at any other tool).
+  if (opts.readsOnly) return server;
+  server.registerTool(
+    "twin_suggest",
+    {
+      description:
+        'Suggest one change to the owner\'s twin: a fact, a level, or a piece of evidence for or against a skill, with the exact words it was read from and where. It changes nothing: it waits for the owner\'s yes in the Sosia window, and no answer counts it until then. "added", "seen" when the same suggestion was made before (whatever the owner said), or "refused" on a mirror or when a document does not hold the passage word for word.',
+      inputSchema: {
+        source: z.string().trim().min(1).max(2000).describe("Where it was read: a sosia: link, sosia:document/<id>, or an address"),
+        change: ChangeSchema,
+        passage: z.string().trim().min(1).max(4000).describe("The exact words it was read from"),
+        place: z.string().max(200).optional().describe("Where in the source, when known"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    ({ source, change, passage, place }) => {
+      // Once names are on, only the owner's own programs suggest; somebody else never adds to the twin.
+      if (namesOn(home) && !isOwnerToken(home, opts.ownerToken)) return asText({ error: "Only the owner's own programs may suggest" });
+      try {
+        return asText({ suggestion: suggest(home, { source, change, passage, ...(place ? { place } : {}) }), waits: "for the owner's yes in the Sosia window" });
+      } catch (error) {
+        if (error instanceof BusyError) return asText({ error: error.message });
+        throw error;
+      }
+    },
+  );
   return server;
 }
 

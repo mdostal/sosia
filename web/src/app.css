@@ -574,6 +574,66 @@ select {
   margin-top: 0;
 }
 
+/* ---------- saying yes (ap-23, 8-waiting.html) ---------- */
+/* The button that gives the owner's yes wears the owner's colour (brand-system: you). */
+.btn-yes {
+  background: var(--you);
+  border-color: var(--you);
+  color: var(--on-you);
+}
+
+.ask-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.ask-words {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.dispute-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.dispute-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-medium);
+}
+
+.dispute-side h3 {
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+.ask-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.ask-change label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
 .recording-text,
 .source-body {
   overflow-wrap: anywhere;

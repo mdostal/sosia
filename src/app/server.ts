@@ -1,8 +1,9 @@
 // The local server behind the window. Node's own http, on 127.0.0.1 with a
 // port the system picks. Every request passes the guard (guard.ts) first. The
 // twin is opened read-only per request and closed again, so an import that
-// renames a new file over the old one is seen at the next request. Nothing
-// here writes to the twin. The owner's sides (so-17) are written to
+// renames a new file over the old one is seen at the next request. Only the
+// owner's yes, no and taking a yes back (/api/suggestions/*, ap-23) write to
+// the twin, and only through src/record.ts. The owner's sides (so-17) are written to
 // choices.db beside it, which an import never touches. Chats are kept in
 // chats.db (chats.ts, ap-18), each with the links it sent to the model and the
 // side it is in; the owner's typed words go to writing.db.
@@ -21,9 +22,10 @@ import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
-import { getMeta, openTwin, twinDbPath } from "../home.ts";
+import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
+import { accept, ChangeSchema, DecisionError, MirrorError, refuse, takeBack } from "../record.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
@@ -60,7 +62,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "bad_request" | "forbidden" | "internal";
+export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "internal";
 
 class AppError extends Error {
   readonly status: number;
@@ -146,7 +148,8 @@ const QUERIES = {
   facts: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), waiting: flag, text: z.string().max(200).optional(), after: cursor, limit }),
   evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
   recordings: z.object({ held: flag, after: cursor, limit }),
-  waiting: z.object({ after: cursor, limit }),
+  // Suggestions page as s<id>, then the import's proposals by their id.
+  waiting: z.object({ after: z.string().regex(/^s?\d+$/).optional(), limit }),
   recording: z.object({ show: flag }),
   themes: z.object({ until }),
   connections: z.object({ of: fact.transform((v) => (v.startsWith("sosia:") ? v : `sosia:fact/${v}`)).optional(), until }),
@@ -744,6 +747,53 @@ function chatsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptio
   }
 }
 
+const SuggestionId = z.number().int().positive();
+const DECISIONS = {
+  // One yes at a time, and at most one other side refused with it: there is no yes to everything.
+  accept: z.object({ id: SuggestionId, change: ChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional() }).strict(),
+  refuse: z.object({ id: SuggestionId }).strict(),
+  "take-back": z.object({ id: SuggestionId }).strict(),
+} as const;
+
+/**
+ * POST /api/suggestions/{accept,refuse,take-back} (story ap-23): the owner's
+ * yes, no, and a yes taken back, one suggestion at a time, through record.ts
+ * only. The answer says what changed. A mirror is never written to.
+ */
+async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const which = pathname.slice("/api/suggestions/".length);
+  if (req.method !== "POST" || !Object.hasOwn(DECISIONS, which)) return fail(res, 404, "not_found", "Nothing is here.");
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const parsed = DECISIONS[which as keyof typeof DECISIONS].safeParse(await readJson(req, 16 * 1024, "a decision"));
+  if (!parsed.success) return fail(res, 400, "bad_request", "That is not a decision on one suggestion.");
+  const { id } = parsed.data;
+  try {
+    if (which === "accept") {
+      const { change, refuse: others } = parsed.data as z.infer<typeof DECISIONS.accept>;
+      const [done] = accept(opts.home, [id], { ...(change ? { change } : {}), ...(others?.length ? { refuse: others } : {}) });
+      return json(res, 200, { id, state: "yes", fact: done!.link, refused: others ?? [] });
+    }
+    if (which === "refuse") {
+      refuse(opts.home, [id]);
+      return json(res, 200, { id, state: "no" });
+    }
+    takeBack(opts.home, id);
+    return json(res, 200, { id, state: "waiting" });
+  } catch (error) {
+    throw decisionError(error);
+  }
+}
+
+function decisionError(error: unknown): AppError {
+  if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
+  if (error instanceof BusyError) return new AppError(409, "busy", error.message);
+  if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
+  if (error instanceof DecisionError) return error.code === "not_found" ? notFound() : new AppError(409, "decided", `${error.message}. Nothing was changed.`);
+  if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");
+  if (error instanceof Error && /one suggestion at a time|a yes and a no at once/.test(error.message)) return badRequest();
+  return new AppError(500, "internal", "Sosia could not write that. Nothing was changed.");
+}
+
 /** While these run, the folder is being replaced: nothing but the status is answered. An import or a backup leaves the twin readable. */
 const HOLDS_THE_FOLDER: ReadonlySet<LockWhat> = new Set(["restore", "upgrade", "switch"]);
 /** The largest backup the window takes in. */
@@ -966,6 +1016,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
+  if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
   if (pathname === "/api/search") {
@@ -1032,6 +1083,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     handle(req, res, opts, port, looking).catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
+      if (isBusy(error)) return fail(res, 409, "busy", new BusyError(null).message);
       // Never the error's own text: it may hold a path or a record.
       fail(res, 500, "internal", "Something went wrong in Sosia.");
     });

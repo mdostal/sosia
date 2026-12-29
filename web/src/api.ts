@@ -222,14 +222,45 @@ export type Recording =
   | { link: string; source: string; date: string; held: string; turns: null }
   | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string };
 
+export type Level = "entry" | "intermediate" | "advanced" | "expert";
+/** What a yes writes (record.ts ChangeSchema). */
+export type Change =
+  | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string }
+  | { do: "level"; kind: string; name: string; level: Level }
+  | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" };
+
+/** Something that says the opposite of a suggestion: evidence on file, or another waiting suggestion. */
+export interface AgainstRow {
+  link: string;
+  suggestion: number | null;
+  source: string | null;
+  says: string | null;
+  held: string | null;
+  stance: "affirms" | "denies";
+}
+
 export interface WaitingRow {
   id: number;
+  /** "suggestion": the owner says yes or no here. "proposal": it came with an import and only waits. */
+  type: "suggestion" | "proposal";
   link: string;
   kind: string;
   label: string | null;
   date: string;
   from: string | null;
   held: string | null;
+  passage: string | null;
+  place: string | null;
+  change: Change | null;
+  against: AgainstRow[];
+}
+
+/** POST /api/suggestions/accept */
+export interface Accepted {
+  id: number;
+  state: "yes";
+  fact: string;
+  refused: number[];
 }
 
 /** Where a piece of evidence came from: a recording it repeats, an episode, or its own kind. */

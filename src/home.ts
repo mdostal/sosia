@@ -8,6 +8,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { ensureCareerGraphSchema } from "./graph/index.ts";
+import { BusyError, lockHolder } from "./lock.ts";
 import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
@@ -136,17 +137,40 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
   return twin;
 }
 
+/** How long a connection waits for another one's write before it gives up. */
+export const BUSY_WAIT_MS = 5000;
+
+/** True for SQLite's "database is locked" (SQLITE_BUSY or SQLITE_LOCKED, extended codes included). */
+export function isBusy(error: unknown): boolean {
+  const code = (error as { errcode?: unknown } | null)?.errcode;
+  return typeof code === "number" && ((code & 0xff) === 5 || (code & 0xff) === 6);
+}
+
+/** Says what is running instead of a raw "database is locked". */
+export function busyAsBusyError<T>(home: string, work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (isBusy(error)) throw new BusyError(lockHolder(home));
+    throw error;
+  }
+}
+
 export function openTwin(home: string): DatabaseSync {
   const file = twinDbPath(home);
   if (!fs.existsSync(file)) throw new Error(`No twin in ${home}. Make one in the window (sosia app), or bring one in: sosia import gigradar --db <gigs.db> --owner "<name>"`);
-  let db = new DatabaseSync(file, { readOnly: true });
+  return busyAsBusyError(home, () => openTwinFile(home, file));
+}
+
+function openTwinFile(home: string, file: string): DatabaseSync {
+  let db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
   try {
     assertTwin(db, file, { olderIsFine: true });
     if (Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version) < TWIN_FORMAT) {
       // Written by an older Sosia: upgraded on a copy first (story ap-10). If that fails, the old file is untouched.
       db.close();
       upgradeTwin(home);
-      db = new DatabaseSync(file, { readOnly: true });
+      db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
       assertTwin(db, file);
     }
   } catch (error) {

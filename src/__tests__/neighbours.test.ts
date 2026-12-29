@@ -263,3 +263,58 @@ describe("a caller without a name, once names are on (AC 4)", () => {
     expect(JSON.stringify(await (await connect(home, { forOthers: true }))("twin_find", { query: "SQLite" }))).toContain(described);
   });
 });
+
+describe("twin_suggest (ap-23)", () => {
+  const brazing = { source: "https://notes.example/frames", change: { do: "fact", kind: "skill", name: "Glassblowing" }, passage: "I blow glass floats on weekends." };
+  const proof = (home: string) => {
+    const db = new DatabaseSync(path.join(home, "twin.db"), { readOnly: true });
+    try {
+      return {
+        waiting: Number((db.prepare("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'").get() as { n: number }).n),
+        facts: Number((db.prepare("SELECT count(*) AS n FROM career_nodes").get() as { n: number }).n),
+      };
+    } finally {
+      db.close();
+    }
+  };
+
+  it("lets the owner's programs suggest; it waits, and nothing is true until the owner's yes", async () => {
+    const { home } = demo();
+    const before = proof(home);
+    const call = await connect(home);
+    expect(await call("twin_suggest", brazing)).toEqual({ suggestion: "added", waits: expect.stringMatching(/yes/) });
+    expect(await call("twin_suggest", brazing)).toMatchObject({ suggestion: "seen" });
+    expect(proof(home)).toEqual({ waiting: before.waiting + 1, facts: before.facts });
+    expect((await call("twin_prove", { skill: "Glassblowing" })).answer).toMatchObject({ answer: "unknown" });
+    // No tool says yes, says no or takes back.
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    clients.push(client);
+    await Promise.all([buildServer(home).connect(a), client.connect(b)]);
+    expect((await client.listTools()).tools.map((tool) => tool.name).filter((name) => /accept|refuse|take|yes|decide|confirm/i.test(name))).toEqual([]);
+  });
+
+  it("is not on the door for others, and refuses a caller without the owner's token once names are on", async () => {
+    const { home } = demo();
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    clients.push(client);
+    await Promise.all([buildServer(home, undefined, { forOthers: true }).connect(a), client.connect(b)]);
+    expect((await client.listTools()).tools.map((tool) => tool.name)).not.toContain("twin_suggest");
+
+    withNeighbours(home, (db) => setNames(db, true));
+    const before = proof(home);
+    const nameless = await connect(home);
+    expect(await nameless("twin_suggest", brazing)).toEqual({ error: expect.stringMatching(/owner/) });
+    expect(proof(home)).toEqual(before);
+    const owner = await connect(home, { ownerToken: ownerToken(home)! });
+    expect(await owner("twin_suggest", brazing)).toMatchObject({ suggestion: "added" });
+  });
+
+  it("is refused on a mirror", async () => {
+    const home = path.join(dir, "mirror");
+    makeDemo({ home, mode: "mirror" });
+    const call = await connect(home);
+    expect(await call("twin_suggest", brazing)).toMatchObject({ suggestion: "refused" });
+  });
+});

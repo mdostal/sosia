@@ -122,7 +122,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (command === "demo") {
     if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
@@ -135,7 +135,7 @@ async function main(): Promise<unknown> {
   if (command === "mcp") {
     // Tokens come from the environment only: a command line is seen by every program on the computer.
     const { SOSIA_TOKEN: token, SOSIA_OWNER_TOKEN: ownerToken } = process.env;
-    return (await import("./mcp.ts")).serve(home, values.side === undefined ? undefined : Number(values.side), { forOthers: values["for-others"] === true, ...(values.as !== undefined && { as: values.as }), ...(token && { token }), ...(ownerToken && { ownerToken }) });
+    return (await import("./mcp.ts")).serve(home, values.side === undefined ? undefined : Number(values.side), { forOthers: values["for-others"] === true, readsOnly: values["reads-only"] === true, ...(values.as !== undefined && { as: values.as }), ...(token && { token }), ...(ownerToken && { ownerToken }) });
   }
   if (command === "app") return (await import("./app/launch.ts")).launch({ home });
   if (command === "update") return update(home, rest[0]);

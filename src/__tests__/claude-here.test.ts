@@ -298,6 +298,8 @@ describe("the link check on what the tools returned in the stream", () => {
     const events = await collect(ask(db, claudeEngine(demo, CLAUDE, { command }), conversationOf("What about brazing?")));
     const started = read();
     expect(started.argv.join(" ")).not.toContain(demo);
+    // The chat's sosia mcp gives the four reads only, so twin_suggest never makes it stop (ap-23).
+    expect((JSON.parse(started.config!) as { mcpServers: { sosia: { args: string[] } } }).mcpServers.sosia.args).toContain("--reads-only");
     const claims = claimsOf(events);
     expect(claims[0]).toMatchObject({ good: true });
     expect(claims[1]).toMatchObject({ good: false });

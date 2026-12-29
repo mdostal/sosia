@@ -1,7 +1,7 @@
 id: ap-23-say-yes
 epic: sosia-app
 title: Say yes or no in the window
-status: pending
+status: done
 complexity: small
 methodology: tdd
 wave: W3
