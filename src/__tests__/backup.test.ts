@@ -1,5 +1,6 @@
 // Backing up and moving a twin (story ap-10). Every twin, chat, piece of
 // writing and key here is made up; each test makes its own folders.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -244,3 +245,29 @@ function statusOf(at: string): unknown {
     db.close();
   }
 }
+
+describe("the command line", () => {
+  const CLI = path.resolve(import.meta.dirname, "..", "cli.ts");
+  const sosia = (...args: string[]) =>
+    spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: { ...process.env, SOSIA_HOME: path.join(root, "not-this-one"), XDG_DATA_HOME: path.join(root, "data") } });
+
+  it("backs up, restores and upgrades, and says what it left out", () => {
+    fullTwin(home);
+    const file = path.join(root, "moved.sosia");
+    const made = sosia("backup", "--home", home, "--to", file);
+    expect(made.status, made.stderr).toBe(0);
+    expect(JSON.parse(made.stdout)).toMatchObject({ file, leftOut: expect.arrayContaining([expect.objectContaining({ what: "the model key" })]) });
+    const there = path.join(root, "there");
+    const restored = sosia("restore", file, "--home", there);
+    expect(restored.status, restored.stderr).toBe(0);
+    expect(JSON.parse(restored.stdout)).toMatchObject({ aside: null, keyNeeded: true });
+    expect(everything(there)).toEqual(everything(home));
+    const again = sosia("restore", file, "--home", there);
+    expect(again.status).toBe(1);
+    expect(again.stderr).toMatch(/already holds a twin/);
+    expect(sosia("restore", file, "--home", there, "--replace").status).toBe(0);
+    const upgraded = sosia("upgrade", "--home", there);
+    expect(upgraded.status, upgraded.stderr).toBe(0);
+    expect(JSON.parse(upgraded.stdout)).toEqual({ upgraded: false, format: 2 });
+  });
+});
