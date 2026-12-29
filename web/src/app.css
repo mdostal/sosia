@@ -773,7 +773,8 @@ select {
   border-bottom: 1px solid var(--line);
 }
 
-/* The same years and themes for a screen reader; out of sight, never out of reach. */
+/* The same years and themes for a screen reader; out of sight, never out of reach. A block holds the
+   table, because table layout ignores a 1 px box and would widen the page. */
 .tl-table {
   position: absolute;
   width: 1px;

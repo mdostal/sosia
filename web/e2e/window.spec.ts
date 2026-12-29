@@ -4,6 +4,18 @@ import { expect, type Page } from "@playwright/test";
 
 import { openWindow, test } from "./fixture.ts";
 
+/** Wait until nothing is still fading or sliding in, so axe measures the colours as they end up. */
+async function still(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+}
+
 async function counts(page: Page) {
   const list = page.getByRole("list", { name: "In your twin" });
   await expect(list).toBeVisible();
@@ -94,6 +106,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await openWindow(page, await serve("demo"));
     await counts(page);
+    await still(page);
     const { violations } = await new AxeBuilder({ page }).analyze();
     const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
@@ -196,6 +209,7 @@ for (const scheme of ["light", "dark"] as const) {
     await openSettings(page);
     await page.getByRole("button", { name: /Your own key/ }).click();
     await expect(page.getByRole("form", { name: "Your own key" })).toBeVisible();
+    await still(page);
     const { violations } = await new AxeBuilder({ page }).analyze();
     const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);

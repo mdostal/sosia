@@ -91,3 +91,19 @@ test("passes axe with nothing serious", async ({ page, serve }) => {
   const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
 });
+
+test("390 wide: only the chart scrolls sideways, not the page", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openTimeline(page, await serve("demo"));
+  const report = await page.evaluate(() => {
+    const cut: string[] = [];
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("main *"))) {
+      // The chart scrolls on its own; the table is out of sight for screen readers, clipped to 1 px.
+      if (el.offsetParent === null || el.closest(".tl-scroll, .tl-table")) continue;
+      const box = el.getBoundingClientRect();
+      if (box.width > 0 && (box.right > window.innerWidth + 0.5 || box.left < -0.5)) cut.push(el.outerHTML.slice(0, 60));
+    }
+    return { wide: document.documentElement.scrollWidth > window.innerWidth, cut };
+  });
+  expect(report).toEqual({ wide: false, cut: [] });
+});

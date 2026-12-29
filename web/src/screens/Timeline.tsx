@@ -528,36 +528,38 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
           )}
         </svg>
       </div>
-      <table className="tl-table">
-        <caption>The same years and themes, as a table: moments in each period</caption>
-        <thead>
-          <tr>
-            <th scope="col">{scale === "years" ? "Year" : scale === "months" ? "Month" : "Day"}</th>
-            <th scope="col">What you did</th>
-            {ribbons.map((t) => (
-              <th key={t.link} scope="col">
-                {t.name}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {win.periods.map((p, i) => (
-            <tr key={p.start}>
-              <th scope="row">{scale === "years" ? p.label : scale === "months" ? `${MONTHS[i]} ${win.label}` : `${p.label} ${win.label}`}</th>
-              <td>
-                {bars
-                  .filter((b) => b.start < p.end && (b.end === null || b.end > p.start))
-                  .map((b) => b.fact.name)
-                  .join(", ")}
-              </td>
-              {counts.map((c, row) => (
-                <td key={ribbons[row]!.link}>{c[i]}</td>
+      <div className="tl-table">
+        <table>
+          <caption>The same years and themes, as a table: moments in each period</caption>
+          <thead>
+            <tr>
+              <th scope="col">{scale === "years" ? "Year" : scale === "months" ? "Month" : "Day"}</th>
+              <th scope="col">What you did</th>
+              {ribbons.map((t) => (
+                <th key={t.link} scope="col">
+                  {t.name}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {win.periods.map((p, i) => (
+              <tr key={p.start}>
+                <th scope="row">{scale === "years" ? p.label : scale === "months" ? `${MONTHS[i]} ${win.label}` : `${p.label} ${win.label}`}</th>
+                <td>
+                  {bars
+                    .filter((b) => b.start < p.end && (b.end === null || b.end > p.start))
+                    .map((b) => b.fact.name)
+                    .join(", ")}
+                </td>
+                {counts.map((c, row) => (
+                  <td key={ribbons[row]!.link}>{c[i]}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
