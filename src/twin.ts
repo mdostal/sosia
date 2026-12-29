@@ -339,7 +339,7 @@ const BEARS_ON_KINDS = [...SKILL_KINDS, "domain", "deployment"] as const;
 export function bears(db: DatabaseSync, name: string) {
   const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
   let held = 0;
-  const transfers = [];
+  const transfers: Array<{ from: string; fromKind: CareerNode["kind"]; link: string; fromAnswer: Standing["answer"]; to: string; edge: number; relation: string; rationale: string; confirmed: boolean }> = [];
   for (const target of targets) {
     for (const edge of listCareerEdges({ nodeId: target.id, current: true }, { db })) {
       if (edge.toId !== target.id || !RATIONALE_RELATIONS.includes(edge.relation) || !edge.rationale) continue;

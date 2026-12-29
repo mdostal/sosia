@@ -32,7 +32,7 @@ describe("bears (PANT-4259)", () => {
     linkCareerNodes({ fromId: streams.id, toId: kafka.id, relation: "cross_knowledge", rationale: "Same model of ordered logs" }, { db });
     const edge = linkCareerNodes({ fromId: rabbit.id, toId: kafka.id, relation: "transfers_to", rationale: "Both are message brokers", confirmationState: "owner_confirmed" }, { db });
     // A plain edge is not a transfer, and an edge out of the skill bears on something else.
-    linkCareerNodes({ fromId: node("project", "Kiln monitor").id, toId: kafka.id, relation: "used_skill" }, { db });
+    linkCareerNodes({ fromId: node("project", "Kiln monitor").id, toId: kafka.id, relation: "uses_skill" }, { db });
     linkCareerNodes({ fromId: kafka.id, toId: node("skill", "Pulsar").id, relation: "transfers_to", rationale: "Also logs" }, { db });
 
     const answer = bears(db, "kafka");
