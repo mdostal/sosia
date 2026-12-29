@@ -24,9 +24,10 @@ h1{margin:2px 0 6px}.sml{min-height:44px;padding:6px 12px;font-size:15px}
 .chap{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0 0 14px;padding:0;list-style:none;color:var(--soft)}.chap li{display:inline-flex;align-items:center;gap:6px;min-height:32px}.chap li.ok{color:var(--done)}.chap li[aria-current]{color:var(--ink);font-weight:700}.chap li[aria-current] span{border-bottom:3px solid var(--ink)}.chap small{font-weight:400}
 .thread{display:grid;gap:10px}.who{font:700 15px/1.4 var(--sans);margin-bottom:4px}
 .qa{background:var(--twin-field);color:var(--twin-text);border-radius:14px 14px 14px 4px;padding:10px 18px;max-width:640px}.qa .who .sm{color:inherit;font-weight:400}.qa .intro{font-size:15px;margin-bottom:4px}.qa .q{font:400 19px/1.4 var(--sans)}.qa .row{margin-top:12px}.qa .btn{border-color:var(--twin-text);color:var(--twin-text)}
-.qa.now{border-left:4px solid var(--twin)}
+.qa.now{border-left:4px solid var(--twin-text)}
+.s.kept{grid-template-columns:auto 1fr auto}.s .tick{width:22px;height:22px;color:var(--done)}.s.no b{font-weight:400;color:var(--soft)}
 .an{background:var(--you-pale);color:var(--on-you-field);border-radius:14px 14px 4px 14px;padding:10px 18px;max-width:640px;margin-left:auto;position:relative;z-index:1}.an p:last-child{font:400 19px/1.4 var(--serif)}.an.back{background:none;border:1.5px dashed var(--edge);color:var(--soft)}.an.back p:last-child{text-decoration:line-through;text-decoration-thickness:1px}.an .chip{background:var(--lift);color:var(--soft);font-weight:400;margin-left:6px}
-mark.src{background:none;color:inherit;text-decoration:underline;text-decoration-color:var(--source);text-decoration-thickness:2px;text-underline-offset:4px}
+mark.src{background:var(--source-pale);color:inherit;border-radius:3px;padding:0 3px;text-decoration:underline;text-decoration-color:var(--source);text-decoration-thickness:2px;text-underline-offset:4px}
 .sg{max-width:640px;margin-left:auto;padding-left:20px;border-left:2px solid var(--line)}.sg .who{color:var(--soft);font-weight:400}
 .s{display:grid;grid-template-columns:1fr auto;gap:20px;align-items:center;border-top:1px solid var(--line);padding:6px 0}.s small{display:block}.s .row{gap:8px 10px}
 .say{margin-top:14px;display:grid;gap:8px}textarea,.in{font:400 19px/1.45 var(--serif);color:var(--ink);background:var(--lift);border:1.5px solid var(--edge);border-radius:4px;padding:10px 12px;width:100%;resize:vertical}.in{min-height:44px;width:auto;flex:1 1 220px}
@@ -47,19 +48,19 @@ main{padding:8px 16px 0}.k{grid-template-columns:1fr;gap:16px;padding:18px 16px}
 <h1>Key projects</h1>
 <ol class="chap" aria-label="Chapters"><li class="ok"><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4 8-9"/></svg>Roles</li><li aria-current="step"><span>Key projects</span> <small>3 of 6</small></li><li>Skills and transfers</li><li>What you want next</li></ol>
 
-<section class="thread" aria-label="This chapter">
+<section class="thread" role="log" aria-live="polite" aria-label="This chapter">
 <div class="qa"><p class="who">Sosia asks</p><p class="intro">The projects that best show your work.</p><p class="q">What came out of the kiln controller retrofit? What changed because of you?</p></div>
 <div class="an"><p class="who">You</p><p>I rewired the three old kilns to a <mark class="src">PID controller</mark> and logged every firing. Firings stopped overshooting, and we lost far fewer pots.</p></div>
-<div class="sg" aria-live="polite"><p class="who">From this answer. Nothing is true until you say so.</p>
-<div class="s"><div><b>Kiln controller retrofit, outcomes</b><small>Your words above, added to what is on file</small></div><div class="row"><button class="btn yes sml">Yes</button><button class="btn sml">No</button><a class="lk" href="#">Later</a></div></div>
-<div class="s"><div><b>You know PID control</b><small>Your model read it in “<mark class="src">PID controller</mark>”</small></div><div class="row"><button class="btn yes sml">Yes</button><button class="btn sml">No</button><a class="lk" href="#">Later</a></div></div>
+<div class="sg"><p class="who" role="status">From this answer: 2 suggestions. Nothing is true until you say so.</p>
+<div class="s"><div><b>Kiln controller retrofit, outcomes</b><small>Your words above, added to what is on file</small></div><div class="row"><button class="btn yes sml" aria-label="Yes: kiln controller retrofit, outcomes">Yes</button><button class="btn sml" aria-label="No: kiln controller retrofit, outcomes">No</button><a class="lk" href="#">Later</a></div></div>
+<div class="s"><div><b>You know PID control</b><small>Your model read it in “<mark class="src">PID controller</mark>”</small></div><div class="row"><button class="btn yes sml" aria-label="Yes: you know PID control">Yes</button><button class="btn sml" aria-label="No: you know PID control">No</button><a class="lk" href="#">Later</a></div></div>
 </div>
 <div class="qa now"><p class="who">Sosia asks <span class="sm">· a follow-up on outcomes</span></p><p class="q">Can you put a number on that for the kiln controller retrofit? Before and after, a percentage, money: even a rough range is useful.</p></div>
 </section>
 
 <form class="say" onsubmit="return false"><label class="sm" for="a">Your answer</label><textarea id="a" rows="2" placeholder="Type, in your own words"></textarea>
 <div class="row ctl"><button class="btn">Answer</button><a class="lk" href="#">Skip this question</a><a class="lk" href="#">Skip the chapter</a><a class="lk" href="#">Wrap up</a><span class="sp"></span><a class="lk" href="#">Take back my last answer</a></div>
-<small class="note">Typing only. Your model reads each answer with its question, and nothing else from your twin. Skipping is never a no.</small></form>
+<small class="note">After Answer the cursor stays here; the next question is read out once it is complete. Typing only. Your model reads each answer with its question, and nothing else from your twin. Skipping is never a no.</small></form>
 
 <section class="past"><h2>Past interviews in GigRadar</h2><small>Read only. They move here at the switch, and what they asked is not asked again.</small>
 <ul><li><b>Career interview, 12 May</b><span>18 answers</span><a class="lk" href="#">Open</a></li><li><b>Career interview, 2 March</b><span>9 answers</span><a class="lk" href="#">Open</a></li></ul></section>
@@ -69,6 +70,7 @@ main{padding:8px 16px 0}.k{grid-template-columns:1fr;gap:16px;padding:18px 16px}
 <div class="st"><p class="lbl">Opening Questions with one paused</p><div class="k"><div><h2>You stopped in Key projects, at question 3</h2><small>Started 3 days ago. Two chapters asked.</small></div><div class="row"><button class="btn yes">Go on</button><a class="lk" href="#">Start a new one</a></div></div></div>
 <div class="st"><p class="lbl">Before the start</p><fieldset class="depth"><legend class="h3">How deep should the questions go?</legend><small>Guessed from what is on file. Change it if it is wrong.</small>
 <label><input type="radio" name="d"> <b>Early career</b> <span class="sm">about 5 minutes</span></label><label><input type="radio" name="d" checked> <b>Mid career</b> <span class="sm">about 20 minutes</span></label><label><input type="radio" name="d"> <b>Staff and executive</b> <span class="sm">about 45 minutes</span></label><button class="btn">Start</button></fieldset></div>
+<div class="st"><p class="lbl">After a yes, and after a no (waiting-yes)</p><div class="sg"><div class="s kept"><svg class="ic tick" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10.5l4 4 8-9"/></svg><div><b>Kiln controller retrofit, outcomes</b><small role="status">On file, from your words above</small></div><div class="row"><button class="lk">Undo</button></div></div><div class="s kept no"><span class="tick"></span><div><b>You know PID control</b><small role="status">Not kept. Nothing was put on file.</small></div><div class="row"><button class="lk">Undo</button></div></div></div><small>The twin's half meets your words, then the tick. The row stays with Undo until you leave the page; focus goes to it, never to the next Yes.</small></div>
 <div class="st"><p class="lbl">A conflict, asked as a choice</p><div class="qa now"><p class="who">Sosia asks</p><p class="q">Your sources disagree on the dates for Glaze lab: 2019-2021 or 2020-2022. Which is right?</p><div class="row"><button class="btn">2019-2021</button><button class="btn">2020-2022</button><span class="sm">or type the right dates</span></div></div></div>
 <div class="st"><p class="lbl">No model set</p><p class="plain"><svg class="ic" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6.5v4M10 13.5v.1"/></svg>Reading answers needs a model. Your answers are kept and searchable; nothing is suggested from them. <a class="lk" href="9-settings.html">Set a model</a></p>
 <label class="sm" for="n">What was this about? Optional; it waits as a suggestion.</label><div class="row"><input id="n" class="in" value="Wood-fired kiln build"><button class="btn">Suggest it</button></div></div>
