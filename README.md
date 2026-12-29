@@ -85,6 +85,10 @@ npm run build:web       # once, and again after changing web/
 node src/cli.ts app      # or with --home <folder>
 ```
 
+![The record in the window, with the made-up demo person: skills with their level, proof, last use and the owner's yes, and one source open beside them](docs/pictures/record.png)
+
+The window shows everything on file: skills with their level, proof, last use and your yes side by side, roles, projects, evidence, recordings and what is held, with search. Any `sosia:` link opens in one source panel, a recording at the turn it names. A held piece shows why it is held, and its words only when you ask. "Waiting" lists what waits for your yes; saying yes comes later. In a mirror, each screen says GigRadar owns the twin. The picture comes from the demo twin: `SOSIA_PICTURES=1 npx playwright test -g "README picture"` in `web/`.
+
 `sosia app` starts a server on this computer only (127.0.0.1, a port the system picks) and opens the window in your browser. It also prints a code: if no window opened, go to the address it shows and type the code. Each code works once, and a new start makes new ones. Ctrl-C stops it. Without a twin it still starts and says so. The window is built from `web/` (React and Vite) into plain files the server hands out; it loads nothing from anywhere else. Without `npm run build:web` the server still answers the same reads as the command line. To see it with the made-up person: `node src/cli.ts demo --home /tmp/sosia-demo`, then `node src/cli.ts app --home /tmp/sosia-demo`. `npm test -w web` runs the window's own tests and `npm run e2e -w web` drives it in a browser (Playwright's Chromium: `npx playwright install chromium` once). Set `SOSIA_BROWSER` to the browser to use, or to `none` to open nothing.
 
 ### Choosing a model

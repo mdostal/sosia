@@ -48,13 +48,27 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | n
   return row ? { link, kind, title: row.source, text: clip(row.passage), date: row.created_at, standing: row.source_kind } : null;
 }
 
+/**
+ * Ranking every match of a very common word costs too much on a big twin
+ * (ap-06: an answer within 200 ms over 100,000 passages). Past this many
+ * matches only the newest are ranked. Facts and evidence are indexed after the
+ * recordings (indexFacts runs last), so they are always among them.
+ */
+const RANKED_AT_MOST = 4000;
+
 /** Every word first; when nothing holds them all, any of them. */
 export function find(db: DatabaseSync, query: string, opts: { limit?: number; kind?: FindKind } = {}): Hit[] {
   const words = [...new Set(keyTokens(foldText(query)))].map((word) => `"${word.replaceAll('"', "")}"`);
   if (!words.length) return [];
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 10), 1), 50);
-  const search = db.prepare(`SELECT link, kind FROM find_index WHERE find_index MATCH ? ${opts.kind ? "AND kind = ?" : ""} ORDER BY rank LIMIT ?`);
-  const run = (match: string) => search.all(...(opts.kind ? [match, opts.kind, limit] : [match, limit])) as Array<{ link: string; kind: FindKind }>;
+  const kind = opts.kind ? [opts.kind] : [];
+  const count = db.prepare("SELECT count(*) AS n FROM find_index WHERE find_index MATCH ?");
+  const ranked = db.prepare(`SELECT link, kind FROM find_index WHERE find_index MATCH ? ${opts.kind ? "AND kind = ?" : ""} ORDER BY rank LIMIT ?`);
+  const newest = db.prepare(`SELECT link, kind FROM (SELECT link, kind, rank FROM find_index WHERE find_index MATCH ? ORDER BY rowid DESC LIMIT ${RANKED_AT_MOST}) ${opts.kind ? "WHERE kind = ?" : ""} ORDER BY rank LIMIT ?`);
+  const run = (match: string) => {
+    const many = Number((count.get(match) as { n: number }).n) > RANKED_AT_MOST;
+    return (many ? newest : ranked).all(match, ...kind, limit) as Array<{ link: string; kind: FindKind }>;
+  };
   let rows = run(words.join(" AND "));
   if (!rows.length && words.length > 1) rows = run(words.join(" OR "));
   return rows.map((row) => readHit(db, row.link, row.kind)).filter((hit) => hit !== null);
