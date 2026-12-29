@@ -38,6 +38,8 @@ export interface ServerOptions {
   token?: string;
   /** The owner's own token, which the owner's chat gives once names are on. */
   ownerToken?: string;
+  /** The four reads and nothing else: the owner's chat asks for this, so its model cannot suggest (ap-23). */
+  readsOnly?: boolean;
 }
 
 export function buildServer(home: string, sideId?: number, opts: ServerOptions = {}): McpServer {
@@ -97,6 +99,8 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
     ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel({ tool: "prove", result: prove(db, skill) }, side))),
   );
   server.registerTool("twin_status", { description: "How much is in the twin and what is missing.", inputSchema: {}, annotations }, () => ownerOr({ tool: "status" }, () => answer((db) => forModel({ tool: "status", result: status(db) }))));
+  // The chat's own model only answers: it gets the four reads (claude-here.ts stops at any other tool).
+  if (opts.readsOnly) return server;
   server.registerTool(
     "twin_suggest",
     {

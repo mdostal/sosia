@@ -182,6 +182,15 @@ describe("the door", () => {
     expect(opened.passages.map((passage: { link: string }) => passage.link)).toContain(found.passages[0]!.link);
     await client.close();
   });
+  it("gives the owner's chat the four reads only: its model cannot suggest (ap-23)", async () => {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    await Promise.all([buildServer(home, undefined, { readsOnly: true }).connect(a), client.connect(b)]);
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toEqual(["twin_find", "twin_open", "twin_prove", "twin_status"]);
+    expect(tools.every((tool) => tool.annotations?.readOnlyHint)).toBe(true);
+    await client.close();
+  });
   it("refuses a twin from a newer version", () => {
     const newer = new DatabaseSync(twinDbPath(home));
     setMeta(newer, "x", "y");

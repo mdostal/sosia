@@ -212,7 +212,7 @@ async function* runClaude(opts: RunOptions): AsyncGenerator<Piece> {
   try {
     fs.chmodSync(dir, 0o700);
     const mcpConfig = path.join(dir, "mcp.json");
-    const servers = opts.home === undefined ? {} : { sosia: { type: "stdio", command: process.execPath, args: [SOSIA_CLI, "mcp", ...(opts.sideId === undefined ? [] : ["--side", String(opts.sideId)])], env: mcpEnv(opts.home) } };
+    const servers = opts.home === undefined ? {} : { sosia: { type: "stdio", command: process.execPath, args: [SOSIA_CLI, "mcp", "--reads-only", ...(opts.sideId === undefined ? [] : ["--side", String(opts.sideId)])], env: mcpEnv(opts.home) } };
     fs.writeFileSync(mcpConfig, JSON.stringify({ mcpServers: servers }), { mode: 0o600 });
     // An empty folder of its own, so the command finds no project, settings or memory to read.
     const work = path.join(dir, "work");
