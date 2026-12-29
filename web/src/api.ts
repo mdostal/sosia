@@ -307,7 +307,8 @@ export type ChatEvent =
  * Asks in one chat: the owner's turn goes up, the answer comes back one
  * ChatEvent per line. Returns the chat's id, for the next question.
  */
-export async function talk(body: { id?: string; text: string }, signal: AbortSignal, onEvent: (event: ChatEvent) => void): Promise<string | null> {
+/** Asks in a chat. `onId` hears the chat's id as soon as the answer starts, so a stopped answer keeps its chat. */
+export async function talk(body: { id?: string; text: string }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
@@ -320,6 +321,7 @@ export async function talk(body: { id?: string; text: string }, signal: AbortSig
   }
   if (!res.ok || !res.body) return answer<never>(res);
   const id = res.headers.get("Sosia-Chat-Id");
+  if (id) onId(id);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let rest = "";
   for (;;) {

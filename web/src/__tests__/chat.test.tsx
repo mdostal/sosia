@@ -95,7 +95,7 @@ describe("talk to the twin", () => {
     });
     await s.push({ kind: "done" });
     await s.end();
-    const bad = await screen.findByText(BAD, { exact: false, selector: ".claim-bad" });
+    const bad = await screen.findByText((_, el) => !!el?.matches(".claim-bad") && (el.textContent ?? "").includes(BAD));
     expect(bad.textContent).toMatch(/^†.*†$/);
     expect(bad.closest("p, li, div")!.textContent).toMatch(/Not from your twin: no link\./);
     expect(screen.queryByRole("button", { name: new RegExp(BAD) })).toBeNull();
@@ -184,8 +184,8 @@ describe("talk to the twin", () => {
     await ask("First?");
     await s.push({ kind: "text", text: "Part of it" });
     await userEvent.click(await screen.findByRole("button", { name: "Stop" }));
-    expect(await screen.findByText(/Stopped\. What came is kept\./)).toBeTruthy();
-    expect(screen.getByText(/Part of it/)).toBeTruthy();
+    expect(await within(screen.getByRole("article", { name: /answer/i })).findByText(/Stopped\. What came is kept\./)).toBeTruthy();
+    expect(within(screen.getByRole("article", { name: /answer/i })).getByText(/Part of it/)).toBeTruthy();
     await ask("Second?");
     const bodies = s.calls.filter((call) => call.url.pathname === "/api/chat").map((call) => JSON.parse(String(call.init.body)));
     expect(bodies[1]).toEqual({ id: "chat-1", text: "Second?" });

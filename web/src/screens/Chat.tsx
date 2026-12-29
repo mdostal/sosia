@@ -71,7 +71,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       else show({ ...turn, end: event });
     };
     try {
-      const id = await talk(chatId.current ? { id: chatId.current, text: question } : { text: question }, stop.signal, onEvent);
+      const id = await talk(chatId.current ? { id: chatId.current, text: question } : { text: question }, stop.signal, onEvent, (id) => (chatId.current = id));
       if (id) chatId.current = id;
       if (!turn.end) show({ ...turn, end: { kind: "done" } });
     } catch (error) {

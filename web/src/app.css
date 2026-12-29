@@ -1129,3 +1129,165 @@ select {
 .said {
   color: var(--done);
 }
+
+/* ---------- talk to the twin (ap-17, 1-talk.html) ---------- */
+/* The answer reads as a text; its sources are notes beside it. A sentence without a good link stands
+   between daggers and says why in words, so colour only repeats it. Nothing here moves by itself. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.btn-twin {
+  background: var(--twin);
+  border-color: var(--twin);
+  color: var(--on-twin);
+}
+
+.text-button {
+  font: inherit;
+  min-height: var(--min-target);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--source);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.talk-turns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.talk-turns > li {
+  margin-bottom: var(--space-10);
+}
+
+.talk-question {
+  font-size: var(--text-xl);
+  line-height: var(--leading-heading);
+}
+
+.talk-text {
+  font-family: var(--font-heading);
+  font-size: var(--text-lg);
+  line-height: var(--leading-answer);
+  max-width: 32em;
+  overflow-wrap: anywhere;
+}
+
+.talk-unchecked {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px dashed var(--edge);
+  font-size: var(--text-sm);
+}
+
+.mark-word {
+  font-weight: var(--weight-bold);
+}
+
+.claim {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--source);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.25em;
+}
+
+.claim:hover,
+.claim:focus-visible {
+  background: var(--source-pale);
+}
+
+.claim-number {
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--source);
+  margin-left: var(--space-1);
+}
+
+.claim-bad {
+  color: var(--soft);
+  font-style: italic;
+}
+
+.claim-why {
+  display: inline-block;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  color: var(--ink);
+  margin-left: var(--space-1);
+}
+
+.talk-notes {
+  list-style: none;
+  margin: var(--space-4) 0;
+  padding: var(--space-3) var(--space-4);
+  border-left: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.talk-note-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.talk-sent {
+  font-size: var(--text-sm);
+  color: var(--soft);
+}
+
+.talk-sent summary {
+  min-height: var(--min-target);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.talk-error {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--stopped);
+  background: var(--stopped-pale);
+}
+
+.talk-ask {
+  display: flex;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 2px solid var(--ink);
+}
+
+.talk-ask input {
+  flex: 1;
+}
+
+.talk-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.outside {
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
