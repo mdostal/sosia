@@ -41,15 +41,29 @@ export interface ProveAnswer {
   evidence?: { link: string; from: string; stance: string | null; counts: boolean }[];
   /** How many pieces are held. Only the number. */
   held?: number;
-  /** For "unknown" and "withdrawn": the app's own words. Never "no". */
+  /** For "unknown" and "withdrawn": the app's own words. Never "no". Also the words for proof kept in another side. */
   say?: string;
+  /** How many pieces of its proof are in another side of the owner's life. Only the number, never which. */
+  elsewhere?: number;
 }
 
 export interface ForModel {
   answer?: ProveAnswer;
   status?: StatusResult;
   passages: Passage[];
+  /** With a side: how many pieces stayed out, because they are in another side or wait for one. Only numbers. */
+  left?: { elsewhere: number; waiting: number };
 }
+
+/**
+ * Where a link stands for the side a chat is in (so-17): here, in another
+ * side, or waiting for a side. Kept as a plain function so this file stays
+ * free of any store; `sideLimit()` in sides.ts makes one.
+ */
+export type SideOf = (link: string) => "here" | "elsewhere" | "unsided";
+
+/** The app's words for a skill whose proof is in another side. They never name the piece. */
+export const IN_ANOTHER_SIDE = "Its proof is in another side of your life.";
 
 /**
  * The app's own words for something the twin does not hold. They offer to add
@@ -124,8 +138,36 @@ function provePart(result: ProveResult): ForModel {
 
 const STATUS_KEYS = ["skills", "skillsWithLevel", "facts", "factsConfirmed", "evidence", "ownPassages", "heldEvidence", "held", "mode", "importedAt"] as const;
 
-/** What a model may see of one door answer. */
-export function forModel(call: DoorCall): ForModel {
+/** What a model may see of one door answer; with a side, only what belongs to it or the owner let cross. */
+export function forModel(call: DoorCall, limit?: SideOf): ForModel {
+  const all = everything(call);
+  if (!limit || call.tool === "status") return all;
+  const left = { elsewhere: 0, waiting: 0 };
+  const keep = (link: string): boolean => {
+    const where = limit(link);
+    if (where === "elsewhere") left.elsewhere += 1;
+    if (where === "unsided") left.waiting += 1;
+    return where === "here";
+  };
+  // A recording gives a passage per turn; it counts once.
+  const counted = new Map<string, boolean>();
+  const once = (link: string): boolean => {
+    const piece = link.replace(/#.*$/, "");
+    if (!counted.has(piece)) counted.set(piece, keep(piece));
+    return counted.get(piece)!;
+  };
+  const answer = all.answer;
+  if (answer?.evidence) {
+    const before = left.elsewhere;
+    answer.evidence = answer.evidence.filter((item) => once(item.link));
+    const away = left.elsewhere - before;
+    if (away > 0) Object.assign(answer, { elsewhere: away, say: IN_ANOTHER_SIDE });
+  }
+  if (answer?.link && !once(answer.link)) return { passages: [], left };
+  return { ...all, passages: all.passages.filter((passage) => once(passage.link)), left };
+}
+
+function everything(call: DoorCall): ForModel {
   switch (call.tool) {
     case "find":
       return { passages: call.result.map(fromHit) };
