@@ -6,7 +6,7 @@ replaces: tw-01 to tw-08 of gigradar epic people-and-memory-split
 version_bump: minor
 sidecar_retention: committed
 git_flow: {base_branch: dev, branch_strategy: per-story}
-planning: so-09, so-11, so-12 and so-15 are still in short form. Each is planned in full before it starts. The order of the rest is in .pHive/epics/sosia-app/docs/vertical-plan.md.
+planning: so-11, so-12 and so-15 are still in short form. Each is planned in full before it starts. The order of the rest is in .pHive/epics/sosia-app/docs/vertical-plan.md.
 stories:
 - id: so-01-own-home
   title: Its own home and a checked copy
@@ -61,7 +61,7 @@ stories:
   complexity: medium
   wave: beside
   depends_on: [so-18-door-keeps-its-promises, ap-09-add-documents]
-  status: pending
+  status: done
 - id: so-10-answers-like-the-owner
   title: Held-back answers check
   complexity: medium
@@ -96,7 +96,7 @@ stories:
   title: Sosia owns the records
   complexity: medium
   wave: beside
-  depends_on: [so-07-gigradar-asks, so-09-intake, so-23-career-interview, so-06-suggest, ap-10-backup-and-upgrade]
+  depends_on: [so-07-gigradar-asks, so-09-intake, so-24-career-interview, so-06-suggest, ap-10-backup-and-upgrade]
   status: pending
 - id: so-16-forget
   title: Forget by link
@@ -140,7 +140,13 @@ stories:
   wave: W6
   depends_on: [so-13-cardea-and-suada]
   status: pending
-- id: so-23-career-interview
+- id: so-23-repositories
+  title: Repositories land here too
+  complexity: medium
+  wave: beside
+  depends_on: [so-09-intake, so-06-suggest]
+  status: in_review
+- id: so-24-career-interview
   title: The career interview moves in
   complexity: medium
   wave: beside

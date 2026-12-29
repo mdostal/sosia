@@ -9,6 +9,8 @@ import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./c
 import { demoHome, makeDemo } from "./demo.ts";
 import { openTwin, twinDbPath, twinHome } from "./home.ts";
 import { importGigradar } from "./import-gigradar.ts";
+import { addFolder, allowFolder, FOLDER_KINDS, type FolderKind, readIntake, refuseFolder, removeFolder, syncIntake } from "./intake.ts";
+import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
 import { addWriting, dropBoilerplate, KINDS, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
 import { open, prove, status } from "./twin.ts";
@@ -27,6 +29,12 @@ sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-
 sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
 sosia writing status
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
+sosia intake list | sync   the folders new material is read from, and the ones never read; sync takes what is new in them
+sosia intake add <folder> [--kind any|recordings|documents|mail] | remove <folder>   names a folder to read, or stops reading it
+sosia intake refuse <folder> | allow <folder>   a folder never read, nor anything under it, whatever else is named
+sosia repo list | sync   the repositories the owner's commits are read from; sync suggests the skills their newest commits show
+sosia repo add <folder> [--label <name>] | remove <folder>   names a repository on this computer, and what the twin calls it
+sosia repo me <email> | not-me <email>   says which commit author is the owner, in every repository, or takes it back
 sosia update [check|on|off]   looks for a new release, or turns looking on or off
 sosia backup [--to <file>]   writes the whole folder but the model key, the owner token and what is rebuilt to one file; <home>/backups/ by default
 sosia restore <file> [--replace]   puts a backup back, on this computer or another; --replace keeps the twin there aside, whole
@@ -110,6 +118,34 @@ async function check(home: string, casesFile: string | undefined, save: boolean)
   return { ...verdict, saved: save, scores: result.scores, before: baseline?.scores ?? null, cases: result.cases };
 }
 
+/** The folders new material lands from (so-09). */
+async function intake(home: string, action: string | undefined, folder: string | undefined, kind: string | undefined): Promise<unknown> {
+  if (action === "list") return readIntake(home);
+  if (action === "sync") return syncIntake(home);
+  if (!folder) throw new Error(USAGE);
+  const whole = path.resolve(folder);
+  if (action === "add") {
+    if (kind !== undefined && !(FOLDER_KINDS as readonly string[]).includes(kind)) throw new Error(`Unknown kind: ${kind}; use ${FOLDER_KINDS.join(", ")}`);
+    return addFolder(home, whole, (kind as FolderKind | undefined) ?? "any");
+  }
+  if (action === "remove") return removeFolder(home, whole);
+  if (action === "refuse") return refuseFolder(home, whole);
+  if (action === "allow") return allowFolder(home, whole);
+  throw new Error(USAGE);
+}
+
+/** The repositories the owner's commits are read from (so-23). */
+function repo(home: string, action: string | undefined, arg: string | undefined, label: string | undefined): unknown {
+  if (action === "list") return readRepositories(home);
+  if (action === "sync") return syncRepositories(home);
+  if (!arg) throw new Error(USAGE);
+  if (action === "me") return sayMe(home, arg);
+  if (action === "not-me") return notMe(home, arg);
+  if (action === "add") return addRepository(home, path.resolve(arg), label ?? null);
+  if (action === "remove") return removeRepository(home, path.resolve(arg));
+  throw new Error(USAGE);
+}
+
 async function update(home: string, action = "check"): Promise<unknown> {
   if (action === "on" || action === "off") {
     setUpdates(home, action === "on");
@@ -123,7 +159,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (command === "demo") {
     if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
@@ -140,6 +176,8 @@ async function main(): Promise<unknown> {
   }
   if (command === "app") return (await import("./app/launch.ts")).launch({ home });
   if (command === "update") return update(home, rest[0]);
+  if (command === "intake") return intake(home, rest[0], rest[1], values.kind);
+  if (command === "repo") return repo(home, rest[0], rest[1], values.label);
   if (command === "check") return check(home, values.cases, values.save ?? false);
   if (command === "meaning") return meaning(home, rest[0], rest[1], values["token-file"]);
   if (command === "writing") return writing(home, rest[0], rest[1], { ...(values.kind ? { kind: values.kind } : {}), ...(values.reason ? { reason: values.reason } : {}) });

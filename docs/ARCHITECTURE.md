@@ -197,6 +197,31 @@ A document the owner adds is kept twice: the original file, as it came, under `f
 
 `sosia:document/<id>#line=<n>` opens the document at that line. Lines the owner marks become one suggestion from that link (`suggestFromLines` in `record.ts`), which waits for a yes; once accepted, its evidence carries the same link. No model reads a document here (that is ap-21). Who wrote a pasted text is not kept yet.
 
+### Intake *(built, so-09)*
+
+`src/intake.ts`. The owner names folders on this computer to read new material from, and folders never to open. Both lists are in `intake.json` in the twin's folder (only the owner can read it), never in `twin.db`. `sosia intake sync`, or **Read now** on the Add screen, walks each named folder:
+
+- **A refused folder wins.** Its real path is checked before a folder is listed, so a refused folder inside a named one, a named folder inside a refused one, or a named folder that is a link into a refused one is never opened.
+- **Links are not followed**, and hidden files are left alone. Both are counted in the report.
+- **Recordings and documents go through `addFile`**, the same way as a file the owner added by hand (ap-09): the same holds, the same "that is me", the same document reader. A recording is searchable the moment the sync ends, unless it is held. Its date is the file's.
+- **Mail (`.eml`) goes to `writing.db`** as the owner's own writing, only when the owner sent it (`src/material/mail.ts`, plain text only, quoted replies cut). Mail somebody else sent is counted and left.
+- **A file is read once.** `intake-seen.json` keeps each file's size and time by the hash of its path, so an unchanged file is not read again. It belongs to this computer and is left out of backups: on another one the next sync reads everything again and adds nothing twice.
+
+One file that cannot be read fails by its own name and leaves the others. A mirror refuses before anything is opened. The window uses `GET` and `PUT /api/intake` and `POST /api/intake/sync`.
+
+### Repositories *(built, so-23)*
+
+`src/repositories.ts`. The owner names repositories on this computer (local checkouts) and says once which commit author is them, by email ("that is me"). Both lists are in `repositories.json` in the twin's folder, never in `twin.db`. `sosia repo sync` reads each one with `git log` and nothing else:
+
+- **Only the owner's commits.** A commit whose author email the owner has not said is theirs is counted and left; the report names the authors with the most commits so the owner can say "that is me". Taking it back stops later syncs; what was decided stays decided.
+- **File names, never contents.** What a commit shows is its message and the names of the files it touched. A fixed table of file kinds (`.ts` is TypeScript, `Dockerfile` is Docker) says which skill a name shows. No model reads a commit.
+- **One suggestion per skill per repository per sync**, from the newest of the owner's commits that shows it, whose passage is the names of those files. It waits for a yes like any other; on a yes, its evidence is of kind `repo` (proof 3, something to show).
+- **A commit is a record.** It is kept as a row in `documents` whose hash is `commit:<hash>`, so it is kept once and needs no new table. It names the repository only by the label the owner gave it, or "a repository", never by its path or folder name. The Add screen's list leaves commits out.
+- **The refuse list from intake wins, by real path.** A repository whose real path, top folder or git folder is under a refused folder is never opened, not even by git. A touched file under a refused folder is left out of the record.
+- **git is only read.** It runs without a shell, with hooks, the file system monitor, signatures, the pager and replaced objects off, and with no prompt and no lock.
+
+A repository that cannot be read (not a repository, no git on this computer) says why and leaves the others. A mirror refuses before git runs. There is no window for it yet.
+
 ### Search by meaning
 
 Through a Mnemosyne instance of Sosia's own on this computer (so-04), with `src/meaning.ts` as the adapter. Four levels, asked in this order:
@@ -260,7 +285,7 @@ The door answers questions; it cannot list. `src/owner.ts` lists for the owner's
 - **What waits for a yes**: `listWaiting` gives the waiting suggestions first (`type: "suggestion"`, link `sosia:suggestion/<id>`, with their `passage`, `place`, `change` and `against`, the sources on the other side of a dispute), then the proposals that came with an import (`type: "proposal"`); `listFacts({ waiting: true })` the facts without the owner's yes. A suggestion from a held recording keeps its label, passage and change back.
 - **A skill's four answers on each row.** Every `FactRow` carries `proof`, `proofMeans` and `answer` as `prove()` gives them, and `fresh` (computed on read; a null score is unknown). The window shows level, proof, last used and the owner's yes side by side from these, without asking `prove()` per row.
 
-Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3` or `sosia:recording/7#t=65` (seconds). A link outlives an import, because ids are kept.
+Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3`, `sosia:recording/7#t=65` (seconds), `sosia:document/3#line=4` or `sosia:commit/<hash>#line=2` (a commit's record, so-23). A link outlives an import, because ids are kept.
 
 ### What an answer about a skill carries
 
@@ -341,7 +366,7 @@ Slowly, with GigRadar working at every step.
 
 1. **Mirror.** Copy, compare, answer from the copy. *Done.*
 2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer. *Built; the setting is off.*
-3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar. The career interview is planned in so-23: code picks the questions, the owner's model only reads the answers, and what they show waits for the owner's yes.
+3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar. *Intake of recordings, mail and documents from folders is built (so-09), and of the owner's commits in repositories (so-23); the career interview is planned in so-24: code picks the questions, the owner's model only reads the answers, and what they show waits for the owner's yes.*
 4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
 
 Going back is one setting until the end of step 4.

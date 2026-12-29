@@ -1,11 +1,11 @@
-id: so-23-career-interview
+id: so-24-career-interview
 epic: twin-of-its-own
 title: The career interview moves in
 status: pending
 complexity: medium
 methodology: tdd
 wave: beside
-action_id: SO-23
+action_id: SO-24
 repo: sosia
 depends_on:
 - so-09-intake
