@@ -1,7 +1,7 @@
 id: ap-02-first-run
 epic: sosia-app
 title: Make a twin without GigRadar
-status: pending
+status: done
 complexity: small
 methodology: tdd
 wave: W3
