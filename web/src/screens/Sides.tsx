@@ -9,6 +9,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, get, send, type Side, type SidesView } from "../api.ts";
 import { State } from "../parts/State.tsx";
+import { ToneRules } from "../parts/ToneRules.tsx";
 
 type Loaded = { state: "loading" } | { state: "error"; message: string } | { state: "newer" } | { state: "ready"; view: SidesView };
 type Ended = (error: unknown) => string;
@@ -262,7 +263,7 @@ function SideRow({ side, change }: { side: Side; change: Change }) {
     <li className="rw">
       <span>
         <b>{side.name}</b>
-        <span className="soft">{side.tone || "No tone rules yet"}</span>
+        <ToneRules tone={side.tone} />
       </span>
       {!editing && (
         <button type="button" className="btn mo-press" aria-label={`Change ${side.name}`} onClick={() => setEditing(true)}>

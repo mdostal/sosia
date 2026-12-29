@@ -46,6 +46,20 @@ describe("sides", () => {
     expect(screen.getByText("3 pieces")).toBeTruthy();
   });
 
+  it("shows tone rules typed on several lines one per line, on Sides and in Settings", async () => {
+    const lined = { ...VIEW, sides: [{ ...WORK, tone: "Short and plain.\nAt most 20 words a sentence.\n" }, HOBBY] };
+    fakeServer({ "/api/model": { body: { model: null, here: { claude: { installed: false, signedIn: false }, ollama: { running: false, address: "http://127.0.0.1:11434", models: [] } } } }, "/api/sides": { body: lined } });
+    const sides = render(<Sides onSessionEnded={() => {}} />);
+    const first = await screen.findByText("Short and plain.");
+    expect(screen.getByText("At most 20 words a sentence.")).toBeTruthy();
+    expect(first.parentElement!.children).toHaveLength(2);
+    expect(screen.getByText("No tone rules yet")).toBeTruthy();
+    sides.unmount();
+    render(<Settings onSessionEnded={() => {}} />);
+    expect(await screen.findByText("Short and plain.")).toBeTruthy();
+    expect(screen.getByText("At most 20 words a sentence.")).toBeTruthy();
+  });
+
   it("adds a side with its tone rules", async () => {
     const { calls } = fakeServer({
       "/api/sides": (_url, init): Reply => (init.method === "POST" ? { status: 201, body: { side: { id: 3, name: "Home", tone: "Warm" } } } : { body: VIEW }),
