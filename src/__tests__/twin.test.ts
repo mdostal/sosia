@@ -161,9 +161,23 @@ describe("the door", () => {
     expect(tools.map((tool) => tool.name)).toEqual(["twin_find", "twin_open", "twin_prove", "twin_status"]);
     expect(tools.every((tool) => tool.annotations?.readOnlyHint)).toBe(true);
     const result = (await client.callTool({ name: "twin_find", arguments: { query: "kiln controller" } })) as { content: Array<{ text: string }> };
-    const found = JSON.parse(result.content[0]!.text) as { hits: unknown[]; meaning: { on: boolean } };
-    expect(found.hits).toEqual(find(db, "kiln controller").map((hit) => ({ ...hit, found: "words" })));
+    const found = JSON.parse(result.content[0]!.text) as { passages: Array<{ link: string; found: string }>; meaning: { on: boolean } };
+    expect(found.passages.map((passage) => passage.link)).toEqual(find(db, "kiln controller").map((hit) => hit.link));
+    expect(found.passages.every((passage) => passage.found === "words")).toBe(true);
     expect(found.meaning.on).toBe(false);
+
+    // Through forModel() too, prove and status keep level, proof, freshness, confirmation and counts.
+    const call = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> }).content[0]!.text);
+    const proven = await call("twin_prove", { skill: "Soldering" });
+    const direct = prove(db, "Soldering") as { level: string; proof: number; fresh: unknown; confirmed: boolean; held: number; evidence: Array<{ link: string; counts: boolean }> };
+    expect(proven.answer).toMatchObject({ skill: "Soldering", level: direct.level, proof: direct.proof, fresh: direct.fresh, confirmed: direct.confirmed, held: direct.held });
+    expect(proven.answer.evidence.map((item: { counts: boolean }) => item.counts)).toEqual(direct.evidence.map((item) => item.counts));
+    expect(proven.passages.map((passage: { link: string }) => passage.link)).toEqual(expect.arrayContaining(direct.evidence.map((item) => item.link)));
+    expect((await call("twin_prove", { skill: "Welding" })).answer).toMatchObject({ answer: "unknown", say: expect.stringContaining("add it") });
+    const counted = await call("twin_status", {});
+    expect(counted.status).toEqual(JSON.parse(JSON.stringify(status(db))));
+    const opened = await call("twin_open", { link: found.passages[0]!.link });
+    expect(opened.passages.map((passage: { link: string }) => passage.link)).toContain(found.passages[0]!.link);
     await client.close();
   });
   it("refuses a twin from a newer version", () => {
