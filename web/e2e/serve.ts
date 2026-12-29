@@ -2,6 +2,8 @@
 // where it is. Never a real twin: every home is a new temp folder.
 // Run as: node web/e2e/serve.ts <scenario>
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -13,7 +15,7 @@ import { makeDemo } from "../../src/demo.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
 import { createTwin, twinDbPath } from "../../src/home.ts";
 
-export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html"] as const;
+export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html", "models"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 export const HTML_NAME = '<img src=x onerror="window.__pwned=1">Brazing';
 
@@ -21,7 +23,7 @@ const scenario = (process.argv[2] ?? "demo") as Scenario;
 if (!SCENARIOS.includes(scenario)) throw new Error(`No such scenario: ${scenario}`);
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-`));
-if (scenario === "demo") makeDemo({ home, mode: "own" });
+if (scenario === "demo" || scenario === "models") makeDemo({ home, mode: "own" });
 if (scenario === "mirror") makeDemo({ home, mode: "mirror" });
 if (scenario === "empty" || scenario === "newer") {
   const db = createTwin(twinDbPath(home), "own");
@@ -37,13 +39,54 @@ if (scenario === "html") {
   db.close();
 }
 
+// Where the window looks for Ollama. Never the real one on 11434: a port that
+// was just closed (nothing there), or for "models" a stand-in with made-up models.
+const listen = (server: http.Server) =>
+  new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port)));
+let standIn: http.Server | undefined;
+let ollamaPort: number;
+if (scenario === "models") {
+  standIn = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.method === "GET" && req.url === "/api/tags") {
+      res.end(JSON.stringify({ models: [{ name: "made-up-small:1b" }, { name: "made-up-large:8b" }] }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/chat/completions") {
+      req.resume();
+      req.on("end", () =>
+        res.end(
+          JSON.stringify({
+            id: "made-up",
+            object: "chat.completion",
+            created: 0,
+            model: "made-up-large:8b",
+            choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+          }),
+        ),
+      );
+      return;
+    }
+    res.statusCode = 404;
+    res.end("{}");
+  });
+  ollamaPort = await listen(standIn);
+} else {
+  const closed = http.createServer();
+  ollamaPort = await listen(closed);
+  await new Promise((resolve) => closed.close(resolve));
+}
+
 const session = new Session();
 const files = fileURLToPath(new URL("../dist/", import.meta.url));
-const server = await startServer({ home, session, files });
+const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}` });
 process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode })}\n`);
 
 const stop = async () => {
   await server.close();
+  standIn?.closeAllConnections();
+  standIn?.close();
   fs.rmSync(home, { recursive: true, force: true });
   process.exit(0);
 };
