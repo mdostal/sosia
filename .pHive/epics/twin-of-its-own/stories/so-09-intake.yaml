@@ -1,16 +1,120 @@
 id: so-09-intake
 epic: twin-of-its-own
 title: New recordings, mail and documents land here
-status: pending
+status: done
+complexity: medium
 methodology: tdd
-repo: sosia, gigradar
+wave: beside
+repo: sosia
 depends_on:
 - so-18-door-keeps-its-promises
 - ap-09-add-documents
-description: Circleback sync, mail, documents, repos and the career interview move over. Documents use what ap-09 built.
+description: |-
+  Step 3 of moving out of GigRadar: new material lands in Sosia first. The owner names folders Sosia reads (where Circleback, a recorder or a mail program puts its exports), and folders it must never read. `sosia intake sync`, or "Read now" in the window, takes each new file in those folders once and gives it to the one writer: a transcript becomes a recording, a document a document (both by what ap-09 built), a mail the owner sent a piece in writing.db. A recording is searchable at once when the owner's voice is named in it and nothing in it looks private, and held otherwise, by the same rules as the import. Naming a voice once, on the Add screen, opens that recording.
+
+  Sosia reads files, never another program: it does not call Circleback, open a mailbox or open GigRadar's database. A program that wants to hand something in writes a file into a folder the owner named.
+
+  Only an own twin takes material. A mirror refuses, because its records come from GigRadar until the switch (so-15), and says so.
+
+  DO NOT: read a refused folder or anything under it, follow a link out of a named folder, keep a folder's path or name in twin.db, take mail somebody else wrote as the owner's writing, or make anything true without the owner's yes.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME.
 acceptance_criteria:
-- Given a new work recording, when synced, then it is searchable the same day.
-- Given a folder on the refuse list, when read, then nothing is taken from it.
-- Given an unnamed voice, when the owner names it once, then that recording opens up.
+- Given a new work recording in a named folder that names the owner's voice, when synced, then its owner's turns are found by find() and GET /api/search the same moment, each opening sosia:recording/<id>#turn=<n>.
+- Given a folder on the refuse list, inside a named folder, when synced, then no file in it is opened, nothing from it is in twin.db or writing.db, and neither its name nor its path is in twin.db.
+- Given a refused folder that is also named, or reached through a symbolic link, when synced, then nothing is taken from it either.
+- Given a recording with an unnamed voice, when synced, then it is held ("owner's voice not named"); when the owner names that speaker once, then that recording's turns are searchable, and a later sync keeps it so.
+- Given a recording that looks private, when synced, then it is held, and the same file synced again stays one recording.
+- Given a document in a named folder, when synced, then it is a document as if the owner had added it (kept under files/, one row per file, a sosia:document link).
+- Given a mail the owner sent (an .eml whose From names the owner), when synced, then it is one piece in writing.db judged by its rules; a mail from somebody else is not taken.
+- Given a file that cannot be read, when synced, then the others are taken and that one says why, by its own file name only.
+- Given an unchanged folder, when synced again, then nothing is added and no file is read a second time.
+- Given a mirror, when synced, then nothing is written and the answer says the twin is a copy.
+- Given the window, when the owner adds or removes a folder, refuses or allows one, and reads now, then the Add screen shows the lists and what came of it.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md (Recordings, Documents, One writer), src/record.ts, src/index-recordings.ts, src/writing.ts and the Add screen.
+  agent: researcher
+- id: test-spec
+  description: Failing tests from the criteria, without an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs named below.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/record.ts
+    purpose: addFile, addTranscript, nameSpeaker; the only writer
+  - path: src/index-recordings.ts
+    purpose: holds and the index, the same for every recording source
+  - path: src/writing.ts
+    purpose: addWriting and its rules for mail
+files_to_modify:
+- file: src/intake.ts
+  change: 'new: the folder lists in <home>/intake.json, and syncIntake'
+- file: src/material/mail.ts
+  change: 'new: the sender, date, subject and plain text of one .eml'
+- file: src/record.ts
+  change: addTranscript takes the recording's date
+- file: src/cli.ts
+  change: sosia intake list | add <folder> | remove <folder> | refuse <folder> | allow <folder> | sync
+- file: src/app/server.ts
+  change: GET, PUT /api/intake; POST /api/intake/sync
+- file: src/backup.ts
+  change: intake-seen.json is left out, like meaning-sent.json
+- file: web/src/screens/Add.tsx
+  change: a Folders part with both lists and Read now
+- file: src/__tests__/intake.test.ts
+  change: new
+design_decisions:
+- decision: Folders, not connectors
+  rationale: Sosia opens no other program's store and holds no other program's key. Every recorder and mail program can write files, so a folder is the one adapter that fits them all, and the owner can see what is in it.
+- decision: The lists live in <home>/intake.json, outside twin.db
+  rationale: A folder's path can say more than the owner meant (ap-09 keeps only a file's own name). twin.db never holds one, and a backup carries the lists with the rest of the folder.
+- decision: What was read is kept as a hash of the path with size and time, in <home>/intake-seen.json
+  rationale: An unchanged file is not read again, and the list itself names no path. It is left out of backups, so a restore reads once more and the writer's hashes keep that to one copy.
+- decision: The refuse list wins, and links are not followed
+  rationale: A refused folder is skipped by its real path before anything inside it is listed, wherever it sits, even when it is also named. A symbolic link could point into one, so links are counted and left.
+- decision: A synced transcript is a recording with source transcript, dated by its file
+  rationale: The same hold rules, naming and release as one the owner added by hand (ap-09), and the Add screen lists it. A source per program would add nothing the owner can act on.
+- decision: Mail goes to writing.db only when the owner wrote it
+  rationale: writing.db is the owner's own words for the personal model. Mail is not evidence: its facts still come through a suggestion and a yes.
+- decision: A mirror refuses
+  rationale: Until the switch GigRadar owns the record and the import replaces the mirror, so anything taken here would be lost at the next import.
+- decision: Repositories and the career interview are not in this story
+  rationale: A repository is not a file of words, and the interview has its own screen and model. Each gets its own ticket, so this one stays reviewable.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: Intake under Four ways of keeping things, and step 3 of Moving out of GigRadar. README.md: sosia intake.'
+- concern: open-source
+  action: Folder names in tests are made up and live in temporary folders. scripts/check-public passes.
+risks:
+- severity: high
+  description: A private folder is read
+  mitigation: The refuse list is checked by real path before a folder is listed, links are not followed, and the tests plant a marker in a refused folder and look for it in every store.
+- severity: medium
+  description: A folder of thousands of files makes a sync slow
+  mitigation: Unchanged files are skipped by size and time without being read.
+metric:
+  applies: false
+  justification: Taking files is checked against made-up folders with known contents. No number is collected from a twin.
 references:
 - path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the route table. This story adds GET, PUT /api/intake and POST /api/intake/sync.

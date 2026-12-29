@@ -16,13 +16,15 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
 import { unfinishedRestores } from "./backup.ts";
+import { forgottenIn, ForgottenError } from "./choices.ts";
+import { COMMIT, commitKey } from "./commit-link.ts";
 import { addCareerEvidence, careerNodeKey, upsertCareerNode, type CareerEvidence, type FluencyTier } from "./graph/index.ts";
 import { CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
 import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } from "./index-recordings.ts";
 import { takeLock } from "./lock.ts";
 import { readFile, ReadError, type Read } from "./material/read.ts";
-import { readTranscript, writeTranscript } from "./recordings.ts";
+import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import type { Level } from "./twin.ts";
 
 const kind = z.enum(CAREER_NODE_KINDS);
@@ -138,6 +140,7 @@ export function addDocument(home: string, input: { name: string; text: string; f
   const text = input.text;
   if (!squeeze(text)) throw new Error("The document is empty");
   const hash = createHash("sha256").update(text).digest("hex");
+  keptOut(home, "document", [hash]);
   return write(home, (db) => {
     const added = db
       .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
@@ -160,6 +163,12 @@ export function suggest(home: string, s: NewSuggestion, opts: { now?: string } =
   try {
     return write(home, (db) => {
       const doc = DOCUMENT.exec(s.source.trim());
+      const commit = COMMIT.exec(s.source.trim());
+      if (commit) {
+        const row = db.prepare("SELECT text FROM documents WHERE hash = ?").get(commitKey(commit[1]!)) as { text: string } | undefined;
+        if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
+        if (commit[2] && (Number(commit[2]) < 1 || Number(commit[2]) > row.text.split("\n").length)) return "refused";
+      }
       if (doc) {
         const row = db.prepare("SELECT text FROM documents WHERE id = ?").get(Number(doc[1])) as { text: string } | undefined;
         if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
@@ -239,6 +248,8 @@ function waitingRow(db: DatabaseSync, id: number): SuggestionRow {
 /** The kind of source a passage comes from: a document, or what the fact already says of that source. */
 function sourceKindOf(db: DatabaseSync, target: string, source: string): CareerEvidence["sourceKind"] {
   if (DOCUMENT.test(source)) return "document";
+  // A commit is something to show (proof 3).
+  if (COMMIT.test(source)) return "repo";
   const known = db.prepare("SELECT source_kind FROM career_evidence WHERE target = ? AND source = ? ORDER BY id LIMIT 1").get(target, source) as { source_kind: CareerEvidence["sourceKind"] } | undefined;
   return known?.source_kind ?? "document";
 }
@@ -431,12 +442,13 @@ export type Added =
  * The same file twice is one document. A PDF without text is kept, and says
  * so. Throws a ReadError that says why when the file cannot be read.
  */
-export async function addFile(home: string, input: { name: string; bytes: Uint8Array; as?: "document" | "transcript" }, opts: { now?: string } = {}): Promise<Added> {
+export async function addFile(home: string, input: { name: string; bytes: Uint8Array; as?: "document" | "transcript"; date?: string }, opts: { now?: string } = {}): Promise<Added> {
   const name = fileName(input.name);
   const read = await readFile(name, input.bytes);
   const hash = createHash("sha256").update(input.bytes).digest("hex");
   const kept = keptName(hash, name, read);
-  if (input.as === "transcript") return addTranscript(home, { name, text: read.text, file: kept, bytes: input.bytes }, opts);
+  if (input.as === "transcript") return addTranscript(home, { name, text: read.text, file: kept, bytes: input.bytes, ...(input.date ? { date: input.date } : {}) }, opts);
+  keptOut(home, "document", [hash, createHash("sha256").update(read.text).digest("hex")]);
   return write(home, (db) => {
     const now = opts.now ?? new Date().toISOString();
     writeKept(home, kept, input.bytes);
@@ -466,6 +478,7 @@ export function addTranscript(home: string, input: { name: string; text: string;
   const body = writeTranscript(turns);
   const hash = createHash("sha256").update(body).digest("hex");
   const title = input.name.trim().replace(/\.(txt|md|vtt|srt|text|pdf|docx)$/i, "") || "Transcript";
+  keptOut(home, "recording", [hash, recordingPrint("transcript", hash), ...(input.bytes ? [createHash("sha256").update(input.bytes).digest("hex")] : [])]);
   return write(home, (db) => {
     const now = opts.now ?? new Date().toISOString();
     if (input.file && input.bytes) writeKept(home, input.file, input.bytes);
@@ -482,6 +495,29 @@ export function addTranscript(home: string, input: { name: string; text: string;
   });
 }
 
+/** A source the owner forgot (so-16) is not taken back, by any of its prints. */
+function keptOut(home: string, what: "document" | "recording", prints: readonly string[]): void {
+  const forgotten = forgottenIn(home);
+  if (prints.some((print) => forgotten.has(print))) throw new ForgottenError(what);
+}
+
+/**
+ * Keeps one commit's record word for word (so-23): its message and the names
+ * of the files it touched, never their contents. The same commit is kept
+ * once. Its link is sosia:commit/<hash>.
+ */
+export function addCommit(home: string, input: { hash: string; text: string; name: string }, opts: { now?: string } = {}): { link: string; added: boolean } {
+  const hash = input.hash.toLowerCase();
+  if (!COMMIT.test(`sosia:commit/${hash}`)) throw new Error(`Not a commit's hash: ${input.hash}`);
+  if (!squeeze(input.text)) throw new Error("The commit's record is empty");
+  return write(home, (db) => {
+    const added = db
+      .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, NULL, ?, ?) ON CONFLICT (hash) DO NOTHING")
+      .run(input.name.trim().slice(0, 200) || "Commit", commitKey(hash), input.text, opts.now ?? new Date().toISOString());
+    return { link: `sosia:commit/${hash}`, added: Number(added.changes) > 0 };
+  });
+}
+
 /** Pasted text, kept as a document word for word. */
 export function addText(home: string, input: { name: string; text: string }, opts: { now?: string } = {}): Added {
   const text = input.text.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "");
@@ -491,7 +527,8 @@ export function addText(home: string, input: { name: string; text: string }, opt
   return { as: "document", link, id, name, added, lines: text.split("\n").length, pages: null, note: null };
 }
 
-const namesOf = (db: DatabaseSync): string[] => {
+/** The names the owner goes by, as the twin keeps them. */
+export const namesOf = (db: DatabaseSync): string[] => {
   try {
     const names = JSON.parse(getMeta(db, "owner_names") ?? "[]") as unknown;
     return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];

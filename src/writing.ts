@@ -120,6 +120,15 @@ export function judge(input: WritingInput, typed: string): { state: WritingState
 /** One conversation in ten is kept from training, always the same ones. */
 export const isHeldBack = (thread: string): boolean => createHash("sha256").update(thread).digest()[0]! < 26;
 
+/** Prints of pieces the owner forgot (so-16): only a hash of the words, never the words. */
+const FORGOTTEN_SCHEMA = "CREATE TABLE IF NOT EXISTS forgotten (fingerprint TEXT PRIMARY KEY, forgotten_at TEXT NOT NULL);";
+
+/** The print a piece is known by: the same words give the same print, whoever sent them. */
+export function writingPrint(input: Pick<WritingInput, "kind" | "text">): string {
+  const typed = input.kind === "email" ? typedPart(input.text) : input.text.trim();
+  return createHash("sha256").update(mask(typed).toLowerCase().replace(/\s+/g, " ")).digest("hex");
+}
+
 export function openWriting(home: string): DatabaseSync {
   const file = path.join(home, "writing.db");
   if (!fs.existsSync(file)) {
@@ -136,6 +145,7 @@ export function openWriting(home: string): DatabaseSync {
         UNIQUE (source, external_id)
       );
       CREATE INDEX pieces_fingerprint ON pieces (fingerprint);
+      ${FORGOTTEN_SCHEMA}
     `);
     return created;
   }
@@ -144,6 +154,7 @@ export function openWriting(home: string): DatabaseSync {
     db.close();
     throw new Error(`${file} is not a writing store; nothing was changed`);
   }
+  db.exec(FORGOTTEN_SCHEMA);
   return db;
 }
 
@@ -155,6 +166,8 @@ export function addWriting(db: DatabaseSync, input: WritingInput): WritingState 
   const fingerprint = createHash("sha256").update(text.toLowerCase().replace(/\s+/g, " ")).digest("hex");
   const twin = db.prepare("SELECT 1 FROM pieces WHERE fingerprint = ? AND state <> 'left out' AND NOT (source = ? AND external_id = ?)").get(fingerprint, input.source, input.id);
   if (twin && state !== "left out") [state, reason] = ["left out", "same text twice"];
+  // A forgotten piece is never taken back, and nothing of it is stored.
+  if (db.prepare("SELECT 1 FROM forgotten WHERE fingerprint = ?").get(fingerprint)) return "left out";
   const keep = state !== "left out";
   db.prepare(
     `INSERT INTO pieces (source, external_id, kind, written_at, title, text, words, state, reason, held_back, fingerprint)
@@ -220,6 +233,26 @@ export function recheck(db: DatabaseSync): number {
     if (state === "held" || state === "ask") moved += Number(save.run(state, reason, row.id, state).changes);
   }
   return moved;
+}
+
+export interface WritingPiece {
+  id: number;
+  link: string;
+  source: string;
+  kind: WritingKind;
+  writtenAt: string | null;
+  title: string | null;
+  words: number;
+  state: WritingState;
+  reason: string | null;
+}
+
+/** The training set, piece by piece, without the words. A piece's link is `sosia:writing/<id>`, the way it is forgotten. */
+export function listWriting(db: DatabaseSync, opts: { state?: WritingState; limit?: number } = {}): WritingPiece[] {
+  const rows = db
+    .prepare("SELECT id, source, kind, written_at, title, words, state, reason FROM pieces WHERE (? IS NULL OR state = ?) ORDER BY id LIMIT ?")
+    .all(opts.state ?? null, opts.state ?? null, opts.limit ?? -1) as Array<{ id: number; source: string; kind: WritingKind; written_at: string | null; title: string | null; words: number; state: WritingState; reason: string | null }>;
+  return rows.map((row) => ({ id: Number(row.id), link: `sosia:writing/${row.id}`, source: row.source, kind: row.kind, writtenAt: row.written_at, title: row.title, words: Number(row.words), state: row.state, reason: row.reason }));
 }
 
 export function writingStatus(db: DatabaseSync) {

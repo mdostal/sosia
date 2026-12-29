@@ -21,12 +21,14 @@ import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
+import { forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
+import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, readDocument, status } from "../twin.ts";
@@ -64,7 +66,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "internal";
+export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "forgotten" | "internal";
 
 class AppError extends Error {
   readonly status: number;
@@ -798,6 +800,7 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
 }
 
 function decisionError(error: unknown): AppError {
+  if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
   if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
   if (error instanceof BusyError) return new AppError(409, "busy", error.message);
   if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
@@ -805,6 +808,27 @@ function decisionError(error: unknown): AppError {
   if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");
   if (error instanceof Error && /one suggestion at a time|a yes and a no at once/.test(error.message)) return badRequest();
   return new AppError(500, "internal", "Sosia could not write that. Nothing was changed.");
+}
+
+const ForgetInput = z.object({ link: z.string().trim().min(1).max(200) }).strict();
+
+/**
+ * Story so-16, forget by link:
+ * - GET /api/forget?link=: what goes with it, said before anything is removed.
+ * - POST /api/forget {link}: removes it from the record, the index, the files, the chats,
+ *   the training set and this folder's backups, and keeps it out. A mirror hides it here; GigRadar keeps it.
+ */
+async function forgetRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const input = ForgetInput.safeParse(req.method === "POST" ? await readJson(req, 4096, "a link") : { link: searchParams.get("link") ?? "" });
+  if (!input.success) return fail(res, 400, "bad_request", "Say which document, recording or piece of writing to forget.");
+  try {
+    if (req.method === "POST") return json(res, 200, { forgotten: true, goes: forget(opts.home, input.data.link) });
+    return json(res, 200, whatGoes(opts.home, input.data.link));
+  } catch (error) {
+    if (error instanceof ForgetError) return error.code === "not_found" ? fail(res, 404, "not_found", `${error.message}.`) : fail(res, 400, "bad_request", "Forget takes a document, a recording or a piece of writing.");
+    throw decisionError(error);
+  }
 }
 
 const AddQuery = z.object({ name: z.string().trim().min(1).max(400), as: z.enum(["document", "transcript"]).optional() });
@@ -882,6 +906,42 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
     }
   } catch (error) {
     throw error instanceof AppError ? error : addError(error);
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+const IntakeInput = z
+  .object({
+    folders: z.array(z.object({ path: z.string().trim().min(1).max(4096), as: z.enum(FOLDER_KINDS) }).strict()).max(200),
+    refuse: z.array(z.string().trim().min(1).max(4096)).max(200),
+  })
+  .strict();
+
+/**
+ * Story so-09, the folders new material lands from. The lists sit in the
+ * twin's folder, never in twin.db:
+ * - GET /api/intake: the folders read and the folders never read.
+ * - PUT /api/intake {folders, refuse}: the owner's lists, whole.
+ * - POST /api/intake/sync: reads what is new in them now ("Read now").
+ */
+async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  if (pathname === "/api/intake" && req.method === "GET") return json(res, 200, readIntake(opts.home));
+  if (pathname === "/api/intake" && req.method === "PUT") {
+    const input = IntakeInput.safeParse(await readJson(req, 256 * 1024, "the folder lists"));
+    if (!input.success) return fail(res, 400, "bad_request", "That is not a list of folders.");
+    try {
+      return json(res, 200, saveIntake(opts.home, input.data));
+    } catch (error) {
+      return fail(res, 400, "bad_request", error instanceof Error && /whole path|holds/.test(error.message) ? error.message : "Those folders could not be kept.");
+    }
+  }
+  if (pathname === "/api/intake/sync" && req.method === "POST") {
+    try {
+      return json(res, 200, await syncIntake(opts.home));
+    } catch (error) {
+      throw error instanceof AppError ? error : decisionError(error);
+    }
   }
   return fail(res, 404, "not_found", "Nothing is here.");
 }
@@ -1109,6 +1169,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
+  if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
+  if (pathname === "/api/intake" || pathname === "/api/intake/sync") return intakeRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 

@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedRecording, type OpenedDocument } from "../api.ts";
+import { Folders } from "../parts/Folders.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { openHref, recordingHref } from "../route.ts";
 import { heldSays } from "../parts/Turns.tsx";
@@ -146,6 +147,8 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
         </a>
       </div>
       {pasting && <Paste onAdded={load} ended={ended} />}
+
+      <Folders onRead={load} ended={ended} />
 
       <h2>Added lately</h2>
       {list.state === "loading" && <p role="status">Opening…</p>}
