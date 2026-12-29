@@ -20,6 +20,7 @@ sosia writing add        reads one JSON piece per line: {source, id, kind, writt
 sosia writing status
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
 sosia update [check|on|off]   looks for a new release, or turns looking on or off
+sosia app                starts the window on this computer only (127.0.0.1) and opens it
 sosia mcp
 
 The twin lives in SOSIA_HOME, or in --home <folder>. The demo goes to its own folder, never SOSIA_HOME.`;
@@ -71,6 +72,7 @@ async function main(): Promise<unknown> {
   const home = values.home ? path.resolve(values.home) : twinHome();
   const text = rest.join(" ");
   if (command === "mcp") return (await import("./mcp.ts")).serve(home);
+  if (command === "app") return (await import("./app/launch.ts")).launch({ home });
   if (command === "update") return update(home, rest[0]);
   if (command === "writing") return writing(home, rest[0], rest[1], { ...(values.kind ? { kind: values.kind } : {}), ...(values.reason ? { reason: values.reason } : {}) });
   if (command === "import" && rest[0] === "gigradar" && values.db) return importGigradar({ source: values.db, home, ownerNames: values.owner ?? [] });
