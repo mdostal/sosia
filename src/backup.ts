@@ -17,7 +17,7 @@ import path from "node:path";
 import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 
 import { assertTwin, TWIN_FORMAT, twinDbPath } from "./home.ts";
-import { LOCK_FILE, takeLock } from "./lock.ts";
+import { LOCK_FILE, lockHolder, takeLock } from "./lock.ts";
 import { KEYED, MODEL_FILE } from "./model/config.ts";
 import { copyWithoutOwnerToken, keptOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
@@ -468,10 +468,11 @@ const notFinishedNote = (home: string, aside: string): string =>
  * Restores that were stopped in the swap (the process killed, the computer
  * off): folders beside the twin's that still hold RESTORE_NOT_FINISHED. Read
  * when Sosia starts, so the owner is told where the old twin is. Reads only;
- * deletes nothing.
+ * deletes nothing. While a restore runs, its own note is not one of them.
  */
 export function unfinishedRestores(home: string): Array<{ folder: string; say: string }> {
   const resolved = path.resolve(home);
+  if (lockHolder(resolved)?.what === "restore") return [];
   const parent = path.dirname(resolved);
   const prefix = `${path.basename(resolved)}.before-restore-`;
   let names: string[];

@@ -73,6 +73,8 @@ export interface Restored {
   aside: string | null;
   /** The backup holds no model key: true when this computer has none for the model it names. */
   keyNeeded: boolean;
+  /** A new owner token was made, since a backup holds none: the old one no longer works. */
+  newOwnerToken?: boolean;
 }
 
 /** POST /api/restore: the backup file as it is. */

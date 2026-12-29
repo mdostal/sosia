@@ -24,6 +24,8 @@ describe("back up and move", () => {
     render(<BackUp onSessionEnded={() => {}} />);
     const part = screen.getByRole("region", { name: "Back up and move" });
     expect(part.textContent).toMatch(/model key/);
+    expect(part.textContent).toMatch(/token is never in it/);
+    expect(part.textContent).toMatch(/Neighbours move with it/);
     await userEvent.click(within(part).getByRole("button", { name: "Back up" }));
     expect(await within(part).findByText(/Saved sosia-2026-12-29T10-00-00Z\.sosia/)).toBeTruthy();
     expect(saved).toEqual(["sosia-2026-12-29T10-00-00Z.sosia"]);
@@ -36,7 +38,7 @@ describe("back up and move", () => {
     const { calls } = fakeServer({
       "/api/restore": (url): Reply =>
         url.searchParams.get("replace") === "1"
-          ? { body: { files: 9, aside: "home.before-restore-2026", keyNeeded: true } }
+          ? { body: { files: 9, aside: "home.before-restore-2026", keyNeeded: true, newOwnerToken: true } }
           : { status: 409, body: { error: { code: "bad_request", message: "This folder already holds a twin. Restore with replace to put the backup in its place; the twin there is kept aside, whole." } } },
     });
     render(<BackUp onSessionEnded={() => {}} />);
@@ -49,6 +51,7 @@ describe("back up and move", () => {
     await userEvent.click(within(ask).getByRole("button", { name: "Replace it" }));
     const said = await within(part).findByText(/Restored 9 files/);
     expect(said.textContent).toMatch(/home\.before-restore-2026/);
+    expect(said.textContent).toMatch(/new token; the old one no longer works/);
     expect(within(part).getByText(/choose your model again/i)).toBeTruthy();
     const last = calls.at(-1)!;
     expect(last.url.searchParams.get("replace")).toBe("1");
@@ -76,6 +79,18 @@ describe("what holds the twin's folder", () => {
     expect((await screen.findByRole("status")).textContent).toMatch(/An import runs/);
     busy = null;
     await act(() => vi.advanceTimersByTimeAsync(3100));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("tells of a restore that was stopped half way, and where the old twin is", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fakeServer({ "/api/status": () => ({ body: { twin: null, busy: null, restoreStopped: ["home.before-restore-2026-01-02T03-04-05Z"] } }) });
+    render(<Busy />);
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    const note = await screen.findByRole("alert");
+    expect(note.textContent).toMatch(/stopped before it was done/);
+    expect(note.textContent).toMatch(/safe, whole, in the folder home\.before-restore-2026-01-02T03-04-05Z/);
+    expect(note.textContent).toMatch(/Nothing was deleted/);
     expect(screen.queryByRole("status")).toBeNull();
   });
 });

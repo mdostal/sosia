@@ -18,7 +18,7 @@ import { z } from "zod";
 
 import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
-import { BACKUPS_DIR, makeBackup, restoreBackup } from "../backup.ts";
+import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
@@ -845,16 +845,20 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   const holder = lockHolder(opts.home);
   if (pathname === "/api/status" && req.method === "GET") {
     const busy = holder ? { what: holder.what, since: holder.since } : null;
-    if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy });
+    // A restore stopped in its swap: the names of the folders beside this one that hold the old twin. Read only; nothing is deleted.
+    const stopped = unfinishedRestores(opts.home).map((found) => path.basename(found.folder));
+    const extra = stopped.length ? { restoreStopped: stopped } : {};
+    if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
     let read: ReturnType<typeof withTwin<ReturnType<typeof status>>>;
     try {
       read = withTwin(opts.home, status);
     } catch (error) {
       // Mid-restore or mid-upgrade the twin may not open; the window still hears what runs.
       if (busy) return json(res, 200, { twin: null, busy });
+      if (stopped.length) return json(res, 200, { twin: null, busy, ...extra });
       throw error;
     }
-    return json(res, 200, { twin: read.value, busy }, read.importedAt ? { "Sosia-Imported-At": read.importedAt } : {});
+    return json(res, 200, { twin: read.value, busy, ...extra }, read.importedAt ? { "Sosia-Imported-At": read.importedAt } : {});
   }
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);

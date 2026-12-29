@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startServer, type AppServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
 import { makeDemo } from "../demo.ts";
+import { RESTORE_NOT_FINISHED } from "../backup.ts";
 import { takeLock } from "../lock.ts";
 import { saveModel } from "../model/config.ts";
 
@@ -163,5 +164,25 @@ describe("the one lock in the window", () => {
       release();
     }
     expect((await send("GET", "/api/find?q=TypeScript")).status).toBe(200);
+  });
+});
+
+describe("a restore stopped half way, in the window", () => {
+  it("is told by /api/status with the old twin's folder, whether the twin here opens or not; nothing is deleted", async () => {
+    const home = demoHome("here");
+    const { send } = await begin(home);
+    expect((await send("GET", "/api/status")).json().restoreStopped).toBeUndefined();
+    const aside = path.join(dir, "here.before-restore-2026-01-02T03-04-05Z");
+    fs.mkdirSync(aside);
+    fs.writeFileSync(path.join(aside, RESTORE_NOT_FINISHED), "made-up note\n");
+    const opens = (await send("GET", "/api/status")).json();
+    expect(opens.restoreStopped).toEqual(["here.before-restore-2026-01-02T03-04-05Z"]);
+    expect(opens.twin).toBeTruthy();
+    // Killed after the old twin went aside and before the backup came in: no twin here.
+    fs.renameSync(path.join(home, "twin.db"), path.join(aside, "twin.db"));
+    const gone = (await send("GET", "/api/status")).json();
+    expect(gone).toEqual({ twin: null, busy: null, restoreStopped: ["here.before-restore-2026-01-02T03-04-05Z"] });
+    expect(fs.existsSync(path.join(aside, "twin.db"))).toBe(true);
+    expect(fs.existsSync(path.join(aside, RESTORE_NOT_FINISHED))).toBe(true);
   });
 });

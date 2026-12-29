@@ -1,6 +1,7 @@
 // A backup and the neighbours (ap-10 with ap-07): the programs the owner let in
 // move with the twin, the owner's own token never does. Every twin, name and
 // token here is made up; each test makes its own folders.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { KEPT, LEFT_OUT, makeBackup, RESTORE_NOT_FINISHED, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { makeDemo } from "../demo.ts";
+import { takeLock } from "../lock.ts";
 import { addNeighbour, changeNeighbour, isOwnerToken, NEIGHBOURS_APPLICATION_ID, NEIGHBOURS_FORMAT, neighboursPath, neighboursView, openNeighbours, ownerToken, setNames, whoAsks } from "../neighbours.ts";
 
 let root: string;
@@ -147,5 +149,32 @@ describe("a restore that was stopped half way", () => {
     expect(fs.existsSync(path.join(home, "twin.db"))).toBe(true);
     expect(unfinishedRestores(home)).toEqual([]);
     expect(fs.readdirSync(root).filter((name) => name.includes("before-restore"))).toEqual([]);
+  });
+
+  it("is told on the command line's next start, on stderr, and not to sosia mcp's caller", () => {
+    makeDemo({ home });
+    const aside = path.join(root, "home.before-restore-2026-01-02T03-04-05Z");
+    fs.mkdirSync(aside);
+    fs.writeFileSync(path.join(aside, RESTORE_NOT_FINISHED), "made-up note\n");
+    const cli = path.resolve(import.meta.dirname, "..", "cli.ts");
+    const run = spawnSync(process.execPath, [cli, "status", "--home", home], { encoding: "utf8", env: { ...process.env, SOSIA_HOME: path.join(root, "not-this-one"), XDG_DATA_HOME: path.join(root, "data") } });
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toContain(`safe, whole, in ${aside}`);
+    expect(run.stdout).not.toContain("before-restore");
+    expect(fs.existsSync(path.join(aside, RESTORE_NOT_FINISHED))).toBe(true);
+  });
+
+  it("is not told while a restore runs", () => {
+    makeDemo({ home });
+    const aside = path.join(root, "home.before-restore-2026-01-02T03-04-05Z");
+    fs.mkdirSync(aside);
+    fs.writeFileSync(path.join(aside, RESTORE_NOT_FINISHED), "made-up note\n");
+    const release = takeLock(home, "restore");
+    try {
+      expect(unfinishedRestores(home)).toEqual([]);
+    } finally {
+      release();
+    }
+    expect(unfinishedRestores(home)).toHaveLength(1);
   });
 });

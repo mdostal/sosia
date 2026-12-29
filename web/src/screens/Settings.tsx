@@ -174,8 +174,9 @@ type Restore = { file: File; asking: boolean } | null;
 
 /**
  * Back up and move (ap-10): the whole folder in one file, and that file read
- * back on another computer. The model key stays out of it, so a restored twin
- * asks for its model again. A restore over a twin asks first, and keeps the
+ * back on another computer. The model key and the owner token stay out of it,
+ * so a restored twin asks for its model again and makes a new owner token;
+ * the neighbours move with it. A restore over a twin asks first, and keeps the
  * twin that was there aside, whole.
  */
 export function BackUp({ onSessionEnded }: { onSessionEnded: () => void }) {
@@ -220,7 +221,7 @@ export function BackUp({ onSessionEnded }: { onSessionEnded: () => void }) {
     try {
       const done = await restore(file, replace);
       setPending(null);
-      setSaid(`Restored ${done.files} ${done.files === 1 ? "file" : "files"}.${done.aside ? ` The twin that was here is kept aside, whole, in ${done.aside}.` : ""}`);
+      setSaid(`Restored ${done.files} ${done.files === 1 ? "file" : "files"}.${done.aside ? ` The twin that was here is kept aside, whole, in ${done.aside}.` : ""}${done.newOwnerToken ? " Your own chat got a new token; the old one no longer works." : ""}`);
       setKeyNeeded(done.keyNeeded);
     } catch (error) {
       if (!replace && error instanceof ApiError && /already holds a twin/.test(error.message)) setPending({ file, asking: true });
@@ -236,7 +237,7 @@ export function BackUp({ onSessionEnded }: { onSessionEnded: () => void }) {
   return (
     <section aria-labelledby="back-up">
       <h2 id="back-up">Back up and move</h2>
-      <small className="soft">Everything your twin holds goes in one file, to keep or to open on another computer. The model key is never in it; you give it again there.</small>
+      <small className="soft">Everything your twin holds goes in one file, to keep or to open on another computer. The model key is never in it; you give it again there. Your own chat's token is never in it either; a new one is made there. The programs you let in under Neighbours move with it and keep working.</small>
       <p>
         <button type="button" className="btn mo-press" disabled={working} onClick={() => void makeOne()}>
           Back up

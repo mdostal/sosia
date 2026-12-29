@@ -4,7 +4,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
-import { LEFT_OUT, makeBackup, restoreBackup } from "./backup.ts";
+import { LEFT_OUT, makeBackup, restoreBackup, unfinishedRestores } from "./backup.ts";
 import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./check.ts";
 import { demoHome, makeDemo } from "./demo.ts";
 import { openTwin, twinDbPath, twinHome } from "./home.ts";
@@ -130,6 +130,8 @@ async function main(): Promise<unknown> {
   }
   const home = values.home ? path.resolve(values.home) : twinHome();
   const text = rest.join(" ");
+  // A restore stopped half way: the owner hears where the old twin is, on every start but sosia mcp's (another program reads that).
+  if (command !== "mcp") for (const stopped of unfinishedRestores(home)) console.error(stopped.say);
   if (command === "mcp") {
     // Tokens come from the environment only: a command line is seen by every program on the computer.
     const { SOSIA_TOKEN: token, SOSIA_OWNER_TOKEN: ownerToken } = process.env;
