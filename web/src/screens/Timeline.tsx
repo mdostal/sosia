@@ -37,12 +37,14 @@ interface When {
   /** 1: only the year, 2: the month, 3: the day. */
   known: 1 | 2 | 3;
 }
+// Placed on the day as written: "2024-12-31T20:00:00-08:00" stays on 31 December 2024, whatever the zone or
+// the reader's clock. The written time only orders moments within that day.
 function when(iso: string | null | undefined): When | null {
-  const m = iso ? /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/.exec(iso) : null;
+  const m = iso ? /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(iso) : null;
   if (!m) return null;
-  const full = m[3] !== undefined && iso!.length > 10 ? Date.parse(iso!) : NaN;
-  const t = Number.isNaN(full) ? Date.UTC(Number(m[1]), m[2] ? Number(m[2]) - 1 : 0, m[3] ? Number(m[3]) : 1) : full;
-  return { t, known: m[3] ? 3 : m[2] ? 2 : 1 };
+  const day = Date.UTC(Number(m[1]), m[2] ? Number(m[2]) - 1 : 0, m[3] ? Number(m[3]) : 1);
+  const clock = m[3] && m[4] ? ((Number(m[4]) * 60 + Number(m[5])) * 60 + Number(m[6] ?? 0)) * 1000 : 0;
+  return { t: day + Math.min(clock, 86_399_000), known: m[3] ? 3 : m[2] ? 2 : 1 };
 }
 /** The first moment after a period written on file: the end of "2020-11" is the start of December 2020. */
 function endOf(iso: string): number | null {

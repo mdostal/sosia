@@ -171,6 +171,19 @@ describe("the timeline", () => {
     expect(server.calls.some((c) => c.url.pathname === "/api/open" && c.url.searchParams.get("link") === "sosia:recording/3#turn=2")).toBe(true);
   });
 
+  it("places a moment on the day written on file, whatever its zone or the reader's clock", async () => {
+    // 20:00 on 31 December at -08:00 is already 2025 in UTC; a time without a zone has no UTC day at all.
+    show({ "/api/themes": { body: [theme(41, "Rim taping", [rec(41, 0, "2024-12-31T20:00:00-08:00"), rec(42, 0, "2025-03-12T22:30:00"), rec(43, 0, "2025-03-12T08:00:00+09:00")])] } });
+    const drawn = await chart();
+    const labels = within(drawn)
+      .getAllByRole("button", { name: /^Rim taping: / })
+      .map((b) => b.getAttribute("aria-label"));
+    expect(labels).toEqual(["Rim taping: 31 December 2024, a recording", "Rim taping: 12 March 2025, a recording", "Rim taping: 12 March 2025, a recording"]);
+    const table = screen.getByRole("table", { name: /the same years and themes/i });
+    expect(within(within(table).getByRole("row", { name: /^2024/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder, Jig planner", "1"]);
+    expect(within(within(table).getByRole("row", { name: /^2025/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder", "2"]);
+  });
+
   it("picks a moment by mouse", async () => {
     const user = userEvent.setup();
     show();
