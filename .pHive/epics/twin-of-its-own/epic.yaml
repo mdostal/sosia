@@ -43,7 +43,7 @@ stories:
   complexity: medium
   wave: W3
   depends_on: [ap-02-first-run]
-  status: pending
+  status: done
 - id: so-07-gigradar-asks
   title: GigRadar asks Sosia, and differences are logged
   complexity: medium

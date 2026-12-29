@@ -224,7 +224,15 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
 
 ## The door
 
-`find`, `open`, `prove` and `status`. All four only read. `suggest` comes next, and it only suggests.
+`find`, `open`, `prove` and `status`. All four only read. `suggest` only suggests: it waits for the owner's yes or no.
+
+### One writer (so-06)
+
+`src/record.ts` is the only code that changes what the twin says. Others suggest (`suggest`): a fact, a level, or which side of a dispute a source is on, with the passage it came from. A passage must be found in its document (`addDocument`, kept in `documents` with its SHA-256), spaces aside, or the suggestion is refused. Each suggestion has a fingerprint, the SHA-256 of its source, what it does, its kind, the skill's key and its level or side, so the same suggestion from the same source in other words is `seen` and never comes back after a no.
+
+A waiting suggestion changes nothing: every read answers as before. On the owner's yes (`accept`) it writes the fact, the passage as evidence, "the owner said it" with the date, the yes and the index, in one transaction and under the lock. The graph's own writes never clear a withdrawal, so `record.ts` sets `invalidated_at` and the confirmation itself. When the owner picks one side of a dispute, the evidence on the other side goes in `evidence_set_aside`: it no longer counts, and `prove` lists it with `setAside` and `open` still opens it. Each yes keeps what was there before in its `undo`, so `takeBack` puts every row back as it was, unless a later yes changed the same skill. A no (`refuse`) keeps the suggestion with its fingerprint.
+
+Every write is refused on a mirror, and while a restore is not finished; a write while the folder is locked is refused with `BusyError` and the suggestion stays waiting, so a yes is never lost.
 
 `open` gives a recording at a turn with the turns around it, each with its own link. `prove` gives the values and leaves the wording to the caller: the chat and `sosia mcp` say what is not on file through `forModel()`, and never "no".
 
@@ -289,11 +297,11 @@ The private check is a short word list. It errs toward holding. It is a first ne
 
 `twin.db` carries its own SQLite application id. A file without it is refused before any table is created, so a twin can never grow inside another program's database. The folder and file are readable by the owner only.
 
-A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (import refuses). Import checks again right before it replaces the file, holding a write lock on it, so a twin that took ownership during an import is never overwritten. A twin written by an older Sosia is upgraded when it is opened (see below). One written by a newer Sosia is refused.
+A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (import refuses). Import checks again right before it replaces the file, holding a write lock on it, so a twin that took ownership during an import is never overwritten. A twin written by an older Sosia is upgraded when it is opened (see below). Suggestions wait in `suggestions`, with their state (waiting, yes, no), fingerprint and undo; the documents they quote are in `documents`. One written by a newer Sosia is refused.
 
 ### Upgrading an older twin (ap-10)
 
-`src/upgrade.ts`. `twin.db` keeps its format in `user_version` (now 2). An older one is copied with SQLite's backup, the steps from its format to this one run on the copy, and the copy is checked: its application id, its format, `integrity_check`, and the four reads. Only then is the old file kept as `twin.db.before-format-<n>-<time>` and the copy renamed over `twin.db`. Every step before that rename leaves `twin.db` untouched, so a crash or a failed check leaves the old twin answering as before, and the next open tries again. There is no upgrade without that snapshot.
+`src/upgrade.ts`. `twin.db` keeps its format in `user_version` (now 3; format 3 adds `suggestions`, `documents` and `evidence_set_aside`). An older one is copied with SQLite's backup, the steps from its format to this one run on the copy, and the copy is checked: its application id, its format, `integrity_check`, and the four reads. Only then is the old file kept as `twin.db.before-format-<n>-<time>` and the copy renamed over `twin.db`. Every step before that rename leaves `twin.db` untouched, so a crash or a failed check leaves the old twin answering as before, and the next open tries again. There is no upgrade without that snapshot.
 
 ## Backups (ap-10)
 
@@ -309,7 +317,7 @@ The window downloads a backup from `POST /api/backup` and restores one with `POS
 
 ## One lock on the folder (ap-10)
 
-`src/lock.ts`. Import, restore, upgrade, backup and (later) the switch take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
+`src/lock.ts`. Import, restore, upgrade, backup, a write from `src/record.ts` and (later) the switch take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
 
 ## Moving out of GigRadar
 
