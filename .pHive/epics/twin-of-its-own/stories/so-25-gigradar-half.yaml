@@ -75,7 +75,7 @@ design_decisions:
     the caller's text and returns only skills whose whole name is already in
     it, so it gives away nothing the caller did not write.
 risks:
-- The switch is built in so-15 (sosia#77) and not merged yet; GigRadar's half reads `sosia switch state` and falls back to "not switched" when Sosia has no switch command, which keeps so-07 behaviour.
+- An older Sosia has no `switch` command. GigRadar reads its usage answer (exit 2) as "never switched", which keeps so-07 behaviour; once it has seen own it never goes back to mirror on that answer.
 - Cross-knowledge drops out of drafts after the switch until the door can answer it.
 references:
 - path: docs/ARCHITECTURE.md
