@@ -250,6 +250,19 @@ test("a side is added with its tone, a whole source gets it, and settings show i
   await expect(page.getByText("Short, plain, no jokes")).toBeVisible();
 });
 
+test("every side picker has a name of its own, even where pieces share a title", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  await openSides(page);
+  const add = page.getByRole("button", { name: "Add this side" }).locator("xpath=ancestor::form");
+  await add.getByLabel("Name").fill("Work");
+  await add.getByRole("button", { name: "Add this side" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Waiting for a side" })).toBeVisible();
+  const names = await page.getByRole("combobox").evaluateAll((picks) => picks.map((pick) => pick.getAttribute("aria-label")));
+  expect(names.length).toBeGreaterThan(1);
+  expect(names.filter((name, at) => names.indexOf(name) !== at)).toEqual([]);
+});
+
 for (const scheme of ["light", "dark"] as const) {
   test(`axe finds nothing serious on sides, ${scheme}`, async ({ page, serve }) => {
     await page.emulateMedia({ colorScheme: scheme });
