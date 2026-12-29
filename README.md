@@ -96,11 +96,12 @@ The window shows everything on file: skills with their level, proof, last use an
 Talking to your twin needs a language model; search and your records work without one. In the window, **Settings** shows what is already on this computer first:
 
 - **Ollama.** If Ollama runs here, its models are offered with no key, and nothing leaves this computer. Without it, the settings say how to get it (ollama.com, then `ollama pull llama3.2`).
-- A signed-in `claude` command and Heimdall join this list later.
+- **Heimdall.** If Heimdall runs here and has an OpenAI-format chat address, it is offered with no provider key: it holds your plans and keys and picks one that works for each question. Paste the app token you made for Sosia in Heimdall (it is kept like a key). Sosia only asks Heimdall's `GET /health` whether it can carry a request; it never starts Heimdall or reads its settings or keys. An older Heimdall without that address is not offered. Each answer says which model it came from, and when no plan can answer or Heimdall stops, Sosia says so and names what else you can choose.
+- A signed-in `claude` command joins this list later.
 
 Below that, **your own key** for Anthropic, OpenAI or Google, or any address that speaks OpenAI's format (with a key if it needs one). An address on another computer must use https. Sosia never shows a sign-in for Claude or ChatGPT and never reads another program's sign-in.
 
-Nothing is sent to any model until you choose it. When you choose an online one, the settings say in one sentence what will be sent to that company: what the twin finds for your question, never what you held back. The key is kept in `model.json` beside the twin, readable by you only, and never shown again, logged or put in an error. Choosing another company or address drops the old key. **Try it** asks the model for one word and says plainly if the key is wrong, the network is down, there were too many requests or the local model is off.
+Nothing is sent to any model until you choose it. When you choose an online one, the settings say in one sentence what will be sent to that company: what the twin finds for your question, never what you held back. The key is kept in `model.json` beside the twin, readable by you only, and never shown again, logged or put in an error. Choosing another company or address drops the old key. **Try it** asks the model for one word and says plainly if the key is wrong, the network is down, there were too many requests or the local model is off. Through Heimdall it also says which model answered.
 
 ### Talking to the twin
 
