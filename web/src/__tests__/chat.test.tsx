@@ -167,14 +167,18 @@ describe("talk to the twin", () => {
     expect(screen.queryByRole("textbox", { name: "Ask your twin" })).toBeNull();
   });
 
-  it("a model that fails says so and leads to settings", async () => {
+  it.each([
+    ["bad_key", "The key was not taken."],
+    ["too_many", "Your claude command says the plan is used up. Or choose Ollama or your own key in settings."],
+    ["not_signed_in", "Your claude command is not signed in. Run claude in a terminal and sign in there. Or choose Ollama or your own key in settings."],
+  ] as const)("shows the server's explanation for %s and leads to settings", async (code, message) => {
     const s = server();
     render(<Chat onSessionEnded={() => {}} />);
     await ask("Anything?");
     await s.push({ kind: "claims", claims: [] });
-    await s.push({ kind: "error", code: "bad_key", message: "The key was not taken." });
+    await s.push({ kind: "error", code, message });
     await s.end();
-    expect((await screen.findByRole("alert")).textContent).toMatch(/The key was not taken\./);
+    expect((await screen.findByRole("alert")).textContent).toContain(message);
     expect(screen.getByRole("link", { name: /Settings/ }).getAttribute("href")).toBe("#/settings");
   });
 

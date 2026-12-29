@@ -23,7 +23,7 @@ interface Turn {
 
 type Model = { state: "loading" } | { state: "none"; problem: string | null } | { state: "set"; view: ModelView } | { state: "unknown" };
 
-const FIX_IN_SETTINGS = new Set(["no_model", "bad_key", "unknown_model", "model_not_running"]);
+const FIX_IN_SETTINGS = new Set(["no_model", "bad_key", "not_signed_in", "too_many", "unknown_model", "model_not_running"]);
 
 export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [model, setModel] = useState<Model>({ state: "loading" });
