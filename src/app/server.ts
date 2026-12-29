@@ -28,13 +28,14 @@ import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } f
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
+import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
 import { claudeClient, type ClaudeCommand } from "../model/claude-here.ts";
-import { explain, heimdallMessage, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
+import { explain, heimdallMessage, ModelError, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
 import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { lookHere } from "../model/on-this-computer.ts";
@@ -813,6 +814,7 @@ const LinesInput = z.object({ from: z.number().int().positive(), to: z.number().
 const SpeakerInput = z.object({ speaker: z.string().trim().min(1).max(400) }).strict();
 const RECORDING_CHOICE = /^\/api\/recordings\/(\d+)\/(speaker|unname|release|hold)$/;
 const DOCUMENT_LINES = /^\/api\/documents\/(\d+)\/suggest$/;
+const DOCUMENT_READ = /^\/api\/documents\/(\d+)\/read$/;
 
 /** Reads the request's body as bytes, at most `max`. Null when it was too big. */
 function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
@@ -841,6 +843,7 @@ function addError(error: unknown): AppError {
  * - POST /api/documents?name=&as=document|transcript: the file's bytes as they are.
  * - POST /api/documents/text: pasted text, {name, text, as}.
  * - POST /api/documents/<id>/suggest: lines the owner marked, {from, to, change}, as a suggestion.
+ * - POST /api/documents/<id>/read: the owner's model reads it and suggests (ap-21); `{ ok: false, error }` when it cannot.
  * - POST /api/recordings/<id>/speaker|unname {speaker}, /release, /hold: the owner's choices on a recording.
  * - GET /api/documents/<id>: the whole document, line by line, for marking. Documents open at a line through /api/open.
  * Nothing here makes a fact; a suggestion waits for the owner's yes.
@@ -869,6 +872,18 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
       const said = suggestFromLines(opts.home, { document: Number(lines[1]), from: input.data.from, ...(input.data.to ? { to: input.data.to } : {}), change: input.data.change });
       if (said === "refused") return fail(res, 400, "bad_request", "Those lines are not in that document.");
       return json(res, 200, { state: said });
+    }
+    const reading = DOCUMENT_READ.exec(pathname);
+    if (reading) {
+      const { setting, problem } = savedModel(opts.home);
+      // Without a model, marking lines by hand still works.
+      if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one in the settings, or mark the lines yourself." } });
+      try {
+        return json(res, 200, { ok: true, ...(await modelReads(opts.home, Number(reading[1]), clientFor(opts, setting))) });
+      } catch (error) {
+        if (!(error instanceof ModelError)) throw error;
+        return json(res, 200, { ok: false, error: await heimdallElse({ code: error.code, message: error.message }, setting, opts) });
+      }
     }
     const choice = RECORDING_CHOICE.exec(pathname);
     if (choice) {
