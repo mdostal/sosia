@@ -59,8 +59,15 @@ export function openNeighbours(home: string, opts: { readOnly?: boolean } = {}):
     return created;
   }
   const db = new DatabaseSync(file, { readOnly: opts.readOnly === true });
-  const id = Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id);
-  const version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+  let id: number;
+  let version: number;
+  try {
+    id = Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id);
+    version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+  } catch {
+    db.close();
+    throw new NeighbourError(`${file} is not a neighbours store; nothing was changed`);
+  }
   if (id !== NEIGHBOURS_APPLICATION_ID) {
     db.close();
     throw new NeighbourError(`${file} is not a neighbours store; nothing was changed`);
