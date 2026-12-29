@@ -23,6 +23,7 @@ const APP = "made-up-heimdall-app-token-0123SECRET";
 
 let dir: string;
 let home: string;
+const noClaude = () => ({ file: path.join(home, "no-such-claude"), args: [] });
 const closers: Array<() => Promise<void>> = [];
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-heimdall-"));
@@ -146,7 +147,7 @@ afterEach(async () => {
 
 async function start(opts: { heimdallAddress: string; ollamaAddress?: string }) {
   const session = new Session();
-  server = await startServer({ home, session, heimdallAddress: opts.heimdallAddress, ollamaAddress: opts.ollamaAddress ?? `http://127.0.0.1:${await closedPort()}` });
+  server = await startServer({ home, session, claude: noClaude(), heimdallAddress: opts.heimdallAddress, ollamaAddress: opts.ollamaAddress ?? `http://127.0.0.1:${await closedPort()}` });
   const origin = `http://127.0.0.1:${server.port}`;
   const traded = await fetch(`${origin}/api/start`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ code: session.pageCode }) });
   const { key } = (await traded.json()) as { key: string };
@@ -173,7 +174,7 @@ async function start(opts: { heimdallAddress: string; ollamaAddress?: string }) 
 describe("finding Heimdall on this computer", () => {
   it("offers a Heimdall that can carry a request, without a key, and only asked whether it can", async () => {
     const stand = await heimdall();
-    const found = await lookHere({ heimdallAddress: stand.address, ollamaAddress: `http://127.0.0.1:${await closedPort()}` });
+    const found = await lookHere({ claude: noClaude(), heimdallAddress: stand.address, ollamaAddress: `http://127.0.0.1:${await closedPort()}` });
     expect(found.heimdall).toEqual({ running: true, offered: true, available: true, tokenRequired: true, address: `${stand.address}/v1` });
     expect(stand.seen.map((s) => `${s.method} ${s.url}`)).toEqual(["GET /health"]);
     expect(stand.seen[0]!.authorization).toBeUndefined();
@@ -181,7 +182,7 @@ describe("finding Heimdall on this computer", () => {
 
   it("does not offer an older Heimdall without the chat address, and nothing breaks", async () => {
     const older = await heimdall({ health: { status: "ok" }, chat: false });
-    const found = await lookHere({ heimdallAddress: older.address, ollamaAddress: await ollama() });
+    const found = await lookHere({ claude: noClaude(), heimdallAddress: older.address, ollamaAddress: await ollama() });
     expect(found.heimdall).toMatchObject({ running: true, offered: false });
     expect(found.ollama).toMatchObject({ running: true, models: ["made-up-small:1b"] });
     expect(older.seen.map((s) => s.url)).toEqual(["/health"]);
@@ -190,11 +191,11 @@ describe("finding Heimdall on this computer", () => {
   it("offers nothing for a health answer it does not understand, or none at all", async () => {
     for (const health of [null, "ok", { chat: true }, { chat: { chat_completions: "https://elsewhere.example.org/v1/chat/completions" } }, { chat: { chat_completions: 7 } }]) {
       const odd = await heimdall({ health });
-      expect((await lookHere({ heimdallAddress: odd.address })).heimdall, JSON.stringify(health)).toMatchObject({ offered: false });
+      expect((await lookHere({ claude: noClaude(), heimdallAddress: odd.address })).heimdall, JSON.stringify(health)).toMatchObject({ offered: false });
     }
     const broken = await heimdall({ healthStatus: 500 });
-    expect((await lookHere({ heimdallAddress: broken.address })).heimdall.offered).toBe(false);
-    const gone = await lookHere({ heimdallAddress: `http://127.0.0.1:${await closedPort()}` });
+    expect((await lookHere({ claude: noClaude(), heimdallAddress: broken.address })).heimdall.offered).toBe(false);
+    const gone = await lookHere({ claude: noClaude(), heimdallAddress: `http://127.0.0.1:${await closedPort()}` });
     expect(gone.heimdall).toMatchObject({ running: false, offered: false });
   });
 
@@ -204,7 +205,7 @@ describe("finding Heimdall on this computer", () => {
       asked += 1;
       return new Response("{}");
     }) as unknown as typeof globalThis.fetch;
-    const found = await lookHere({ heimdallAddress: "http://heimdall.example.org:4870", ollamaAddress: "http://models.example.org:11434", fetch });
+    const found = await lookHere({ claude: noClaude(), heimdallAddress: "http://heimdall.example.org:4870", ollamaAddress: "http://models.example.org:11434", fetch });
     expect(asked).toBe(0);
     expect(found.heimdall.offered).toBe(false);
   });

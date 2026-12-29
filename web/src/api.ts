@@ -212,7 +212,7 @@ export interface Opened {
   turns?: Array<{ at: string | null; speaker: string | null; owner: boolean; here: boolean; text: string }>;
 }
 
-export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall";
+export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
 
 /** Heimdall on this computer (ap-25). Offered only when it has an OpenAI-format chat address. */
 export interface HeimdallHere {
@@ -237,7 +237,7 @@ export interface ModelView {
 export interface ModelAnswer {
   model: ModelView | null;
   /** heimdall is missing from an older Sosia server: then it is not offered. */
-  here: { ollama: { running: boolean; address: string; models: string[] }; heimdall?: HeimdallHere };
+  here: { ollama: { running: boolean; address: string; models: string[] }; claude: { installed: boolean; signedIn: boolean }; heimdall?: HeimdallHere };
   problem?: string;
 }
 

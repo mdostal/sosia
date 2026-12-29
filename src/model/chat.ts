@@ -7,7 +7,8 @@
 // decides which links are good.
 //
 // An engine is anything that turns a conversation into text while calling the
-// tools: the `ai` package here, the claude command later (ap-24). The tools,
+// tools: the `ai` package here, the owner's signed-in claude command in
+// claude-here.ts (ap-24). The tools,
 // the passages and the link check are the same for all of them.
 import type { DatabaseSync } from "node:sqlite";
 
@@ -66,6 +67,12 @@ export interface EngineInput {
   said: readonly Said[];
   tools: DoorTools;
   signal: AbortSignal;
+  /**
+   * For an engine whose tools run in another process (the claude command
+   * through sosia mcp): hands over what a tool returned in its stream, so the
+   * passages count for the link check just as a call through `tools` would.
+   */
+  record(name: ToolName, out: ForModel): void;
   /** Called with the name of the model that answered a step, when the answer says so. */
   answeredBy?: (model: string) => void;
 }
@@ -169,7 +176,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
     model = name;
   };
   try {
-    for await (const chunk of engine.run({ system: SYSTEM, said: [...conversation.said], tools, signal, answeredBy: answered })) {
+    for await (const chunk of engine.run({ system: SYSTEM, said: [...conversation.said], tools, signal, record, answeredBy: answered })) {
       yield* pending.splice(0);
       if (signal.aborted) break;
       if (!chunk) continue;
