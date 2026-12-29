@@ -10,7 +10,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { holdEvidence } from "./held.ts";
-import { assertTwin, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { assertTwin, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { indexFacts } from "./import-gigradar.ts";
 import { takeLock } from "./lock.ts";
 import { find, open, prove, status } from "./twin.ts";
@@ -30,6 +30,10 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
     holdEvidence(db);
     db.exec("DELETE FROM find_index WHERE kind IN ('fact', 'evidence')");
     indexFacts(db);
+  },
+  // 3 (so-06): suggestions that wait for the owner, the documents they quote, and evidence set aside. All start empty.
+  2: (db) => {
+    db.exec(SUGGESTION_TABLES);
   },
 };
 

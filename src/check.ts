@@ -281,7 +281,7 @@ export function doorAnswer(db: DatabaseSync, question: string): TwinAnswer {
   if (skill) {
     const proof = prove(db, skill);
     if (proof.answer === "unknown" || proof.answer === "withdrawn" || proof.answer === "disputed") return DEFER;
-    const pieces = proof.evidence.filter((item) => (proof.answer === "denied by the owner" ? item.stance === "denies" : item.stance !== "denies" && item.counts));
+    const pieces = proof.evidence.filter((item) => !item.setAside && (proof.answer === "denied by the owner" ? item.stance === "denies" : item.stance !== "denies" && item.counts));
     if (!pieces.length) return DEFER;
     return { say: pieces.map((item) => item.says.replace(/[\s.]*$/, ".")).join(" "), links: pieces.map((item) => item.link) };
   }

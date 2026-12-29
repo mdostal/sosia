@@ -69,6 +69,24 @@ describe("an upgrade", () => {
     expect(upgradeTwin(home)).toBeNull();
   });
 
+  it("brings a format 2 twin that owns its records to this format, with nothing suggested yet and every answer as before", () => {
+    const home = path.join(root, "home");
+    makeDemo({ home, mode: "own" });
+    const fresh = path.join(root, "fresh");
+    makeDemo({ home: fresh, mode: "own" });
+    const db = new DatabaseSync(twinDbPath(home));
+    db.exec("DROP TABLE suggestions; DROP TABLE documents; DROP TABLE evidence_set_aside; PRAGMA user_version = 2;");
+    db.close();
+    expect(upgradeTwin(home, { now: new Date("2026-07-01T10:00:00Z") })).toMatchObject({ from: 2, to: TWIN_FORMAT });
+    expect(answers(home)).toEqual(answers(fresh));
+    const upgraded = openTwin(home);
+    try {
+      for (const table of ["suggestions", "documents", "evidence_set_aside"]) expect(upgraded.prepare(`SELECT count(*) AS n FROM ${table}`).get()).toMatchObject({ n: 0 });
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it.each<UpgradeStop>(["copied", "upgraded", "checked", "snapshot"])("stopped at %s leaves the old twin untouched, and the next start upgrades it", (at) => {
     const home = path.join(root, "home");
     formatOne(home);
