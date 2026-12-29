@@ -579,6 +579,7 @@ function WordList({ themes, onMapCount, connections, past, onOpen }: { themes: T
   const listed = [...themes].filter((t) => !past || weightOf(t) > 0).sort((a, b) => weightOf(b) - weightOf(a) || (a.name < b.name ? -1 : 1));
   return (
     <>
+      <h2>Every word</h2>
       <p className="soft">
         {plural(listed.length, "word")}. The map shows the {plural(onMapCount, "one")} that come up most; denied and withdrawn ones are only here.
       </p>
