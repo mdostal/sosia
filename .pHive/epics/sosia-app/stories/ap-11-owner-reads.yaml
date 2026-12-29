@@ -1,7 +1,7 @@
 id: ap-11-owner-reads
 epic: sosia-app
 title: Reads for the owner's own eyes
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W1

@@ -39,7 +39,7 @@ stories:
   complexity: medium
   wave: W1
   depends_on: [so-18-door-keeps-its-promises, ap-15-demo-twin]
-  status: pending
+  status: done
 - id: ap-03-local-server
   title: A server for this computer only
   complexity: medium

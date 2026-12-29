@@ -95,6 +95,15 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
 
 `find`, `open`, `prove` and `status`. All four only read. `suggest` comes next, and it only suggests.
 
+### The owner's reads
+
+The door answers questions; it cannot list. `src/owner.ts` lists for the owner's own eyes: `listFacts`, `listEvidence`, `listRecordings`, `readRecording` and `listWaiting`. They only read, and they are never offered through `src/mcp.ts` or to a model.
+
+- **Pages.** Each list gives `{ items, next }`, by id, so paging through gives every record exactly once. Pass `next` back as `after`.
+- **Everything shows, held things by their link.** A held recording or piece of evidence lists its link, date and reason, and nothing it says. `readRecording(db, id, { show: true })` gives a held recording's words, because the owner asked on purpose.
+- **Every recording source counts.** Recordings the import did not check are checked on reading, by the same rules.
+- **What waits for a yes**: `listWaiting` gives the suggestions, and `listFacts({ waiting: true })` the facts without the owner's yes. A suggestion from a held recording keeps its label back.
+
 Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3` or `sosia:recording/7#t=65` (seconds). A link outlives an import, because ids are kept.
 
 ### What an answer about a skill carries
