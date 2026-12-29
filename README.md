@@ -117,6 +117,25 @@ What you type in a chat joins your writing (`writing.db`, kind `chat`) to teach 
 
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 
+### Backing up and moving
+
+Your twin is the only copy, so keep a backup somewhere else.
+
+```sh
+node src/cli.ts backup                 # writes backups/sosia-<time>.sosia in the twin's folder
+node src/cli.ts backup --to /some/usb/twin.sosia
+node src/cli.ts restore /some/usb/twin.sosia            # into an empty SOSIA_HOME on another computer
+node src/cli.ts restore /some/usb/twin.sosia --replace  # over a twin; the one there is kept aside, whole
+```
+
+In the window, **Settings → Back up and move** does the same: **Back up** downloads the file, and **Restore from a backup file** reads one back, asking first before it takes the place of a twin.
+
+A backup holds everything in the folder, including files Sosia does not know, except a short list it names when it is made: the model key, the lock, older backups, files the next sync rebuilds (`meaning-sent.json`) and half-written files. After a restore, choose your model again. A backup is checked before it takes its name, so a full disk leaves the last good one as it was.
+
+A twin written by an older Sosia is upgraded the first time it is opened, or with `node src/cli.ts upgrade`. The upgrade runs on a copy and is checked; the old file is kept beside it as `twin.db.before-format-<n>-<time>`. An upgrade that fails or stops half way leaves the twin as it was.
+
+Import, restore, backup and upgrade take one lock on the folder (`sosia.lock`), so two of them never run at once. The second one is refused and changes nothing, and the window says what runs.
+
 ## Updates
 
 `sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again. Installing updates comes with the downloadable app. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
