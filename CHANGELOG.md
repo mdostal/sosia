@@ -1,5 +1,10 @@
 # What changed
 
+## Unreleased
+
+- Public copy: Settings has "Make a public copy". It writes a new file with only the pieces you marked public, their words, the skills they prove, what you offer and how to reach you, for a website to read. You see what goes, what stays out, what changed since your last copy and any other person a piece names, and nothing is written until you say yes. Sosia sends it nowhere. `sosia public` does the same.
+- Forgetting a source or taking a piece back says which public copies must be replaced.
+
 ## 0.4.0: sides and drafts
 
 You can now keep the sides of your life apart, ask your twin to write a work message, and see what in it does not fit before you send it.

@@ -8,7 +8,7 @@ import path from "node:path";
 
 export const LOCK_FILE = "sosia.lock";
 
-export type LockWhat = "import" | "restore" | "upgrade" | "switch" | "backup" | "record" | "forget";
+export type LockWhat = "import" | "restore" | "upgrade" | "switch" | "backup" | "record" | "forget" | "public";
 
 export interface LockHolder {
   what: LockWhat;
@@ -24,6 +24,7 @@ const SAYS: Readonly<Record<LockWhat, string>> = {
   backup: "A backup runs",
   record: "A change to the twin is being written",
   forget: "A source is being forgotten",
+  public: "A public copy is being written",
 };
 
 /** Says what holds the lock. Its message is Sosia's own and never carries the folder's path. */

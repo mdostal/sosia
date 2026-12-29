@@ -118,11 +118,11 @@ What stands behind the chat screen (`src/model/for-model.ts`, `src/model/chat.ts
 - **When it cannot answer**, the plan used up becomes `too_many` and a sign-in that ran out becomes `not_signed_in`, each saying what else can be used (Ollama or a key). The command's own words are never shown.
 - **No transcript.** `--no-session-persistence` keeps the answer off disk. A live run on a made-up twin (version 2.1.358) left no `.jsonl` and no file holding the question or the answer.
 
-### Ask my twin *(planned, ap-30 to ap-32)*
+### Ask my twin *(planned, ap-31 to ap-32; its file built in ap-30)*
 
 The owner can put their twin on their own website. Visitors ask; it answers in the owner's voice and says that it is a digital twin.
 
-- **It reads a separate file.** `public.db` holds only pieces the owner marked public. The twin at home is never reachable from the internet.
+- **It reads a separate file.** `public.db` (below, built in ap-30) holds only pieces the owner marked public. The twin at home is never reachable from the internet.
 - **It only answers questions** about the owner and their work. No code and no other tasks. It leads towards a talk with the owner.
 - **Unknown is "let me check".** The question waits for the owner.
 - **Its model is not the owner's signed-in `claude`.** That one answers only the owner.
@@ -143,6 +143,23 @@ For anybody but the owner (a neighbour, an agent, the twin answering for the own
 **Where it lives.** `choices.db` format 2 adds `source_seen`, `piece_seen` and `client_names`, by link with a print, like sides; a format 1 file is taken forward on open. A piece whose words changed behind its link is private until the owner looks again. An import leaves every choice where it was.
 
 **Doors.** `sosia mcp --for-others` answers through `forOthers()` instead of `forModel()`, with only what others may see; it cannot be combined with `--side`. Routes: `GET /api/seen?link=`, `GET, PUT /api/seen/sources`, `PUT /api/seen/pieces`, `PUT /api/seen/clients`; they write `choices.db` only. The window has a "Who may see it" part in every source panel, the screen at `#/seen` and a link to it in Settings.
+
+### The public copy *(built, ap-30)*
+
+`src/public-copy.ts`. `public.db` is a new SQLite file (application id `SOSP`, `0x534f5350`, format 1), written fresh from what the owner made public. It is never a copy of `twin.db` with rows taken out, so nothing else is in its pages. What goes, and only this (`docs/public.md` says it for the owner):
+
+- **Pieces marked public**: by their own choice (with a print that still matches) or by the narrowest source with an explicit choice. A website, profile or repository that is public only as first read is "not marked" and stays out, and so does a piece whose words changed since the owner chose. Held pieces stay out. A public recording gives its title and the owner's own turns only.
+- **Their words**, with unnamed clients said as "a client". Evidence that came from a recording that is not itself public is called "From a recording": no title, no link to it.
+- **Skills** proven by those pieces, with proof counted again from public pieces only.
+- **About**: the name to show, what the owner offers, how to reach them (`public_about` in `choices.db`).
+
+Tables: `about`, `skills`, `pieces`. Links are kept as `sosia:` links so the website can cite them; no file path, source id, transcript or other person's list goes in. Names of other people found in the words are only pointed out on the yes screen; they are never written.
+
+**The yes.** `planCopy()` builds what would go, what stays out (counts only), what differs from the last copy and a print of all of it. `makeCopy({ yes })` writes only when `yes` is that print (`not_seen`, 409, otherwise), under the folder's lock (`public`). It writes into a temporary file beside the target, mode 0600, then renames. Inside the folder it may only write `public.db`; it never overwrites a file that is not a public copy (`bad_place`). Each copy made is kept in `public_copies` (`choices.db` format 4) with the links and prints it holds, so later plans say which copies are current, behind (lack something new) or must be replaced (hold something that may no longer go).
+
+**Forgetting.** `forget()` calls `shrinkCopy()`: the folder's `public.db` is written again without anything whose print no longer matches, and copies elsewhere that now hold too much are returned in `publicCopies` so the owner is told to replace them. Taking a piece back from public makes the next plan show it under "Would come out" and the copy as "must be replaced".
+
+**Doors.** `sosia public` shows the plan; `sosia public write <print> [--to <file>]` writes it; `sosia public name|offers|reach <words>` sets the about part. Routes: `GET /api/public`, `PUT /api/public/about`, `POST /api/public { print }` (folder only). Nothing is ever sent anywhere: the owner puts the file where they want. The window's screen is `#/public`, linked from Settings.
 
 ## Neighbours
 
