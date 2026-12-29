@@ -270,3 +270,37 @@ for (const scheme of ["light", "dark"] as const) {
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
   });
 }
+
+// Who may see each piece (so-03): chosen on the demo twin, kept in choices.db, read back.
+async function openSeen(page: Page) {
+  await openSettings(page);
+  await page.getByRole("link", { name: "Choose who may see what" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Who may see it" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "Whole sources" })).toBeVisible();
+}
+
+test("repositories are public as first read, and the owner can close them", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  await openSeen(page);
+  const repos = page.getByLabel("Who may see Repositories");
+  await expect(repos).toHaveValue("public");
+  await expect(page.getByLabel("Who may see Recordings")).toHaveValue("private");
+  await repos.selectOption("private");
+  await expect(page.getByRole("button", { name: "As first read" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Who may see Repositories")).toHaveValue("private");
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`axe finds nothing serious on who may see it, ${scheme}`, async ({ page, serve }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openWindow(page, await serve("demo"));
+    await counts(page);
+    await openSeen(page);
+    await still(page);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+}

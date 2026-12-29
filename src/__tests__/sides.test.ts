@@ -43,7 +43,7 @@ describe("choices.db", () => {
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     const raw = new DatabaseSync(file, { readOnly: true });
     expect(Number((raw.prepare("PRAGMA application_id").get() as { application_id: number }).application_id)).toBe(CHOICES_APPLICATION_ID);
-    expect(Number((raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(1);
+    expect(Number((raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(2);
     raw.close();
   });
 
