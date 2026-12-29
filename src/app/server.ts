@@ -30,6 +30,7 @@ import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
+import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { meaningFor, search } from "../meaning.ts";
@@ -48,6 +49,7 @@ import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
 import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
 import { chooseSide, isSource, letCross, pieceSideView, sideLimit, sidesView, sourcePieces, SOURCES } from "../sides.ts";
+import { makeCopy, planCopy, PublicCopyError, setAbout } from "../public-copy.ts";
 import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "../for-others.ts";
 import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
 import { checkKey, checkPlace } from "./guard.ts";
@@ -70,7 +72,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "forgotten" | "internal";
+export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "internal";
 
 class AppError extends Error {
   readonly status: number;
@@ -614,6 +616,41 @@ async function seenRoute(req: IncomingMessage, res: ServerResponse, opts: Server
   }
 }
 
+const PublicAboutInput = z.object({ name: z.string().max(120).optional(), offers: z.string().max(2000).optional(), reach: z.string().max(500).optional() }).strict();
+const PublicYesInput = z.object({ print: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+
+/**
+ * Story ap-30, the public copy:
+ * - GET /api/public: what a copy would hold, what stays out (numbers only), the other people
+ *   its pieces seem to name, what changed since the last copy and how each copy made stands.
+ * - PUT /api/public/about {name?, offers?, reach?}: what the copy says about the owner.
+ * - POST /api/public {print}: writes <home>/public.db, only when print is the plan the owner saw.
+ *   The window writes only into the twin's folder; nothing is ever sent anywhere.
+ */
+async function publicRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  try {
+    if (pathname === "/api/public" && req.method === "GET") return json(res, 200, planCopy(opts.home));
+    if (pathname === "/api/public/about" && req.method === "PUT") {
+      const input = PublicAboutInput.safeParse(await readJson(req, 8192, "what the copy says about you"));
+      if (!input.success) return fail(res, 400, "bad_request", "Say your name, what you offer or how to reach you, in fewer words.");
+      setAbout(opts.home, input.data);
+      return json(res, 200, planCopy(opts.home));
+    }
+    if (pathname === "/api/public" && req.method === "POST") {
+      const input = PublicYesInput.safeParse(await readJson(req, 1024, "a yes"));
+      if (!input.success) return fail(res, 400, "bad_request", "Say yes to the copy you looked at.");
+      const made = makeCopy(opts.home, { yes: input.data.print });
+      return json(res, 200, { written: true, plan: made.plan });
+    }
+    return fail(res, 404, "not_found", "Nothing is here.");
+  } catch (error) {
+    if (error instanceof PublicCopyError) return fail(res, 409, error.code, error.message);
+    if (error instanceof ChoiceError) return fail(res, 400, "bad_request", error.message);
+    throw decisionError(error);
+  }
+}
+
 const ChatInput = z.object({ id: z.string().uuid().optional(), text: z.string().trim().min(1).max(8000), pasted: z.boolean().optional(), side: sideId.optional(), draft: z.boolean().optional() });
 /** The chats answering right now, per server. Two answers never run in one chat. */
 const busyOf = new WeakMap<ServerOptions, Set<string>>();
@@ -866,7 +903,8 @@ function addError(error: unknown): AppError {
 /**
  * Story ap-09, adding material. Each file is sent on its own, so one that
  * fails never stops the others:
- * - POST /api/documents?name=&as=document|transcript: the file's bytes as they are.
+ * - POST /api/documents?name=&as=document|transcript: the file's bytes as they are. A zip that is
+ *   not a Word file is a LinkedIn export (ap-22): its roles, skills, education and publications become suggestions.
  * - POST /api/documents/text: pasted text, {name, text, as}.
  * - POST /api/documents/<id>/suggest: lines the owner marked, {from, to, change}, as a suggestion.
  * - POST /api/recordings/<id>/speaker|unname {speaker}, /release, /hold: the owner's choices on a recording.
@@ -882,6 +920,8 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
       if (!query.success) return fail(res, 400, "bad_request", "Say the file's name.");
       const bytes = await readBytes(req, MAX_FILE_BYTES);
       if (bytes === null) return fail(res, 413, "bad_request", "That file is too big. Sosia takes files up to 50 MB.");
+      // A zip that is not a Word file is read as a LinkedIn export (ap-22): only its four parts, never the zip.
+      if (query.data.as !== "transcript" && isZipNotWord(query.data.name, bytes)) return json(res, 200, addLinkedIn(opts.home, { name: query.data.name, bytes }));
       return json(res, 200, await addFile(opts.home, { name: query.data.name, bytes, ...(query.data.as ? { as: query.data.as } : {}) }));
     }
     if (pathname === "/api/documents/text") {
@@ -1263,6 +1303,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
+  if (pathname === "/api/public" || pathname === "/api/public/about") return publicRoute(req, res, opts, pathname);
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);

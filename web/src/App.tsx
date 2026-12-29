@@ -14,6 +14,7 @@ import { Chat } from "./screens/Chat.tsx";
 import { Home } from "./screens/Home.tsx";
 import { SkillMap } from "./screens/Map.tsx";
 import { Neighbours } from "./screens/Neighbours.tsx";
+import { Public } from "./screens/Public.tsx";
 import { Record } from "./screens/Record.tsx";
 import { Recording } from "./screens/Recording.tsx";
 import { Settings } from "./screens/Settings.tsx";
@@ -74,7 +75,7 @@ export function App() {
   );
 }
 
-const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" || route.screen === "seen" || route.screen === "neighbours" ? "settings" : route.screen);
+const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" || route.screen === "seen" || route.screen === "public" || route.screen === "neighbours" ? "settings" : route.screen);
 
 function Screen({ route, onSessionEnded, onChanged }: { route: Route; onSessionEnded: () => void; onChanged: () => void }) {
   if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
@@ -86,6 +87,7 @@ function Screen({ route, onSessionEnded, onChanged }: { route: Route; onSessionE
   if (route.screen === "settings") return <Settings onSessionEnded={onSessionEnded} />;
   if (route.screen === "sides") return <Sides onSessionEnded={onSessionEnded} />;
   if (route.screen === "seen") return <WhoMaySee onSessionEnded={onSessionEnded} />;
+  if (route.screen === "public") return <Public onSessionEnded={onSessionEnded} />;
   if (route.screen === "neighbours") return <Neighbours onSessionEnded={onSessionEnded} />;
   if (route.screen === "recording") return <Recording key={route.id} id={route.id} turn={route.turn} onSessionEnded={onSessionEnded} />;
   return <Home onSessionEnded={onSessionEnded} onChanged={onChanged} />;

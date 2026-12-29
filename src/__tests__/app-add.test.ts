@@ -11,7 +11,7 @@ import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import { DEMO_OWNER, makeDemo } from "../demo.ts";
 import { twinDbPath } from "../home.ts";
-import { BROKEN, DOCUMENTS } from "./material/make.ts";
+import { BROKEN, DOCUMENTS, makeZip } from "./material/make.ts";
 
 let dir: string;
 let server: AppServer | null = null;
@@ -109,6 +109,30 @@ describe("POST /api/documents", () => {
     expect(answer.status).toBe(409);
     expect(answer.json().error.code).toBe("mirror");
     expect(fs.readFileSync(twinDbPath(home)).equals(before)).toBe(true);
+  });
+});
+
+describe("a LinkedIn export (ap-22)", () => {
+  const EXPORT = makeZip({
+    "Skills.csv": "Name\nCoil building",
+    "messages.csv": "FROM,CONTENT\nMarlow Fenwick,see you at the market",
+  });
+
+  it("is read as an export: its skill waits as a suggestion, and no message is kept", async () => {
+    const { port, key, home } = await start();
+    const answer = await sendFile(port, key, "Basic_LinkedInDataExport.zip", EXPORT);
+    expect(answer.status).toBe(200);
+    expect(answer.json()).toMatchObject({ as: "linkedin", added: true, suggested: 1, seen: 0 });
+    const waiting = (await get(port, key, "/api/waiting")).json();
+    expect(JSON.stringify(waiting)).toContain("Coil building");
+    expect(fs.readFileSync(twinDbPath(home)).toString("latin1")).not.toContain("Marlow Fenwick");
+  });
+
+  it("says why another zip is not read", async () => {
+    const { port, key } = await start();
+    const answer = await sendFile(port, key, "photos.zip", makeZip({ "kiln.txt": "a photo" }));
+    expect(answer.status).toBe(400);
+    expect(answer.json().error.message).toMatch(/LinkedIn export/);
   });
 });
 

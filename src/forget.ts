@@ -16,6 +16,7 @@ import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError,
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
 import { takeLock } from "./lock.ts";
+import { type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
 import { SOSIA_CHAT, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
 
@@ -51,6 +52,8 @@ export interface WhatGoes {
   backups: number;
   /** What is out of reach and stays as it is. */
   outOfReach: string;
+  /** Public copies outside the folder that held it: they must be replaced. The copy in the folder is made again without it. */
+  publicCopies?: CopyState[];
 }
 
 const OUT_OF_REACH =
@@ -382,6 +385,8 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
       }
       for (const file of snapshotsIn(home)) scrubTwinFile(file, work.prints);
       for (const file of backupsIn(home)) scrubBackup(home, file, work, at);
+      const copies = shrinkCopy(home, { now: at });
+      if (copies.length) goes.publicCopies = copies;
       return goes;
     });
   } finally {
