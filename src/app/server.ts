@@ -2,7 +2,9 @@
 // port the system picks. Every request passes the guard (guard.ts) first. The
 // twin is opened read-only per request and closed again, so an import that
 // renames a new file over the old one is seen at the next request. Nothing
-// here writes to the twin.
+// here writes to the twin. The chats of this run are kept in memory, each with
+// the links it sent to the model (ap-05); ap-18 keeps them on disk.
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,7 +20,8 @@ import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, status } from "../twin.ts";
-import { modelClient, tryModel, type ModelClient } from "../model/client.ts";
+import { aiEngine, ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
+import { explain, languageModel, modelClient, tryModel, type ModelClient } from "../model/client.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { lookHere } from "../model/on-this-computer.ts";
 import { checkKey, checkPlace } from "./guard.ts";
@@ -277,6 +280,78 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   return fail(res, 404, "not_found", "Nothing is here.");
 }
 
+const ChatInput = z.object({ id: z.string().uuid().optional(), text: z.string().trim().min(1).max(8000), pasted: z.boolean().optional() });
+/** How many chats one run keeps; the oldest goes first. */
+const KEPT_CHATS = 50;
+
+interface Chats {
+  all: Map<string, Conversation>;
+  busy: Set<string>;
+}
+const chatsOf = new WeakMap<ServerOptions, Chats>();
+
+/**
+ * POST /api/chat (story ap-05): the owner's turn in, one ChatEvent per line
+ * out. The conversation, with every link it sent to the model, stays with
+ * the server; the window sends only its id. Closing the request stops the
+ * answer, and what came is still checked and kept.
+ */
+async function chatRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions): Promise<void> {
+  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the question as JSON.");
+  const body = await readBody(req, 64 * 1024);
+  if (body === null) return fail(res, 413, "bad_request", "That question is too long.");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(body);
+  } catch {
+    return fail(res, 400, "bad_request", "That is not a question.");
+  }
+  const input = ChatInput.safeParse(raw);
+  if (!input.success) return fail(res, 400, "bad_request", "That is not a question. Send its text, up to 8000 characters.");
+  let chats = chatsOf.get(opts);
+  if (!chats) chatsOf.set(opts, (chats = { all: new Map(), busy: new Set() }));
+  const { id, text, pasted } = input.data;
+  if (id && !chats.all.has(id)) return fail(res, 404, "not_found", "That chat is not open any more. Start a new one.");
+  if (id && chats.busy.has(id)) return fail(res, 409, "busy", "That chat is still answering. Stop it first.");
+  const db = openForRequest(opts.home);
+  const conversation = (id && chats.all.get(id)) || { id: randomUUID(), said: [], sent: [] };
+  chats.all.delete(conversation.id);
+  chats.all.set(conversation.id, conversation);
+  for (const old of chats.all.keys()) if (chats.all.size > KEPT_CHATS && !chats.busy.has(old)) chats.all.delete(old);
+  chats.busy.add(conversation.id);
+  const stop = new AbortController();
+  res.on("close", () => stop.abort());
+  res.writeHead(200, { ...SAFETY_HEADERS, "Content-Type": "application/x-ndjson; charset=utf-8", "Sosia-Chat-Id": conversation.id });
+  const write = (event: ChatEvent) => {
+    if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(event)}\n`);
+  };
+  try {
+    conversation.said.push({ by: "owner", text, ...(pasted ? { pasted } : {}) });
+    const { setting, problem } = savedModel(opts.home);
+    if (!setting) {
+      conversation.said.pop(); // never asked, so not part of the chat
+      write({ kind: "claims", claims: [] });
+      write({ kind: "error", code: "no_model", message: problem ?? "No model is chosen yet. Choose one first." });
+      return;
+    }
+    let engine: Engine;
+    try {
+      engine = (opts.chatEngine ?? ((s: ModelSetting) => aiEngine(languageModel(s, opts.fetch ? { fetch: opts.fetch } : {}), s)))(setting);
+    } catch (error) {
+      const known = explain(error, setting);
+      conversation.said.pop();
+      write({ kind: "claims", claims: [] });
+      write({ kind: "error", code: known.code, message: known.message });
+      return;
+    }
+    for await (const event of ask(db, engine, conversation, { signal: stop.signal })) write(event);
+  } finally {
+    chats.busy.delete(conversation.id);
+    db.close();
+    res.end();
+  }
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, port: number): Promise<void> {
   const refused = checkPlace(req, port);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
@@ -293,6 +368,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   const noKey = checkKey(req, opts.session.key);
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
   if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
+  if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
   if (pathname === "/api/status") {
@@ -333,6 +409,8 @@ export interface ServerOptions {
   fetch?: typeof globalThis.fetch;
   /** Makes the client for a saved setting; for tests, a scripted model. */
   modelClient?: (setting: ModelSetting) => ModelClient;
+  /** Makes the chat's engine for a saved setting; for tests, a scripted one. The ai package's by default. */
+  chatEngine?: (setting: ModelSetting) => Engine;
 }
 
 export interface AppServer {
