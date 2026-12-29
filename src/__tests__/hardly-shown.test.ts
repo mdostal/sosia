@@ -6,9 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { openChoices } from "../choices.ts";
+import { makeDemo } from "../demo.ts";
+import { buildServer, type ServerOptions } from "../mcp.ts";
+import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { chooseSeen, seenLimit } from "../for-others.ts";
 import { addCareerEvidence, listCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { holdEvidence } from "../held.ts";
@@ -296,5 +301,71 @@ describe("For GigRadar, through the door", () => {
     } finally {
       choices.close();
     }
+  });
+});
+
+describe("twin_hardly_shown, the door GigRadar reads", () => {
+  const clients: Client[] = [];
+  afterEach(async () => {
+    for (const client of clients.splice(0)) await client.close();
+  });
+  async function connect(home: string, opts: ServerOptions = {}): Promise<() => Promise<any>> {
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    clients.push(client);
+    await Promise.all([buildServer(home, undefined, opts).connect(a), client.connect(b)]);
+    return async () => JSON.parse(((await client.callTool({ name: "twin_hardly_shown", arguments: {} })) as { content: Array<{ text: string }> }).content[0]!.text);
+  }
+  function demo(): string {
+    const home = path.join(dir, "demo");
+    makeDemo({ home, mode: "own" });
+    addDocument(home, { name: "linkedin.zip", text: LINKEDIN(["Sailing"]) });
+    return home;
+  }
+  const neighbour = (home: string, name: string, reads: string[]) => {
+    const db = openNeighbours(home);
+    try {
+      return addNeighbour(db, { name, reads }).token;
+    } finally {
+      db.close();
+    }
+  };
+  const heldWords = (home: string) =>
+    read(home, (db) => (db.prepare("SELECT p.text FROM passages p JOIN held_recordings h ON h.recording_id = p.recording_id").all() as Array<{ text: string }>).map((r) => r.text));
+
+  it("gives the owner both lists, with the public sources by name", async () => {
+    const home = demo();
+    const list = await (await connect(home))();
+    expect(list.known).toBe(true);
+    expect(list.publicSources[0]).toMatchObject({ kind: "linkedin", name: "linkedin.zip" });
+    expect(Array.isArray(list.words)).toBe(true);
+  });
+
+  it("gives a program that may only prove the skills, no words and no held piece", async () => {
+    const home = demo();
+    const token = neighbour(home, "Ledger Fox", ["prove"]);
+    const list = await (await connect(home, { as: "Ledger Fox", token }))();
+    expect(list.known).toBe(true);
+    expect(list.words).toBeUndefined();
+    const text = JSON.stringify(list);
+    expect(text).not.toContain("linkedin.zip");
+    for (const held of heldWords(home)) expect(text).not.toContain(held);
+  });
+
+  it("gives a program that may read words the words counted from public pieces only", async () => {
+    const home = demo();
+    const token = neighbour(home, "Ledger Fox", ["prove", "words"]);
+    const list = await (await connect(home, { as: "Ledger Fox", token }))();
+    expect(Array.isArray(list.words)).toBe(true);
+    for (const w of list.words as Array<{ from: string }>) expect(w.from).not.toMatch(/^sosia:document\//);
+    const text = JSON.stringify(list);
+    for (const held of heldWords(home)) expect(text).not.toContain(held);
+  });
+
+  it("tells a program that may not prove so, and gives it nothing", async () => {
+    const home = demo();
+    const token = neighbour(home, "Ledger Fox", ["find"]);
+    const list = await (await connect(home, { as: "Ledger Fox", token }))();
+    expect(Object.keys(list)).toEqual(["error"]);
   });
 });

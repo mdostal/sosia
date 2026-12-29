@@ -333,9 +333,12 @@ export function frequentWords(db: DatabaseSync, choices: HardlyShownChoices, opt
   return words.slice(0, opts.limit ?? WORDS_MAX);
 }
 
-/** Both lists, for the owner. */
-export function hardlyShown(db: DatabaseSync, choices: HardlyShownChoices): HardlyShown {
-  return { ...strongButHidden(db, choices), rule: `Strong, and not named in a public source on file. A word needs ${WORD_SOURCES_MIN} of your sources.`, words: frequentWords(db, choices) };
+/** Both lists, for the owner. In a chat fixed to one side, moments and words from another side stay out. */
+export function hardlyShown(db: DatabaseSync, choices: HardlyShownChoices, opts: { side?: SideOf } = {}): HardlyShown {
+  const { side } = opts;
+  const strong = strongButHidden(db, choices);
+  if (side) strong.skills = strong.skills.map((s) => ({ ...s, moments: s.moments.filter((m) => side(m.link) !== "elsewhere") }));
+  return { ...strong, rule: `Strong, and not named in a public source on file. A word needs ${WORD_SOURCES_MIN} of your sources.`, words: frequentWords(db, choices, side ? { side } : {}) };
 }
 
 /**
