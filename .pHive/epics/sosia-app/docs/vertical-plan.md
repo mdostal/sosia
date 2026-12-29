@@ -27,7 +27,7 @@ The first slice is the thinnest thing the owner can use: a window on the twin th
 
 ### Slice 2: talk to it
 - **Works after:** the owner asks a question and gets an answer whose claims open their sources.
-- **Stories:** ap-04, ap-05, ap-17, ap-18.
+- **Stories:** ap-04, ap-05, ap-24, ap-25, ap-17, ap-18. ap-25 waits for Heimdall and holds nothing up.
 - **Not yet:** changing anything by talking, drafts, sides.
 - **Checked by:** vitest with a scripted model (made-up links, planted orders, held marker); Playwright; one live check by the owner.
 - **Commit:** a chat with the twin.

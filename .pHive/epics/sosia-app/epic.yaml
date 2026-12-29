@@ -1,7 +1,7 @@
 name: sosia-app
 id: sosia-app
 title: Sosia as an app you download and talk to
-status: planned, waiting for sign-off
+status: in progress
 target_codebase: https://github.com/mdostal/sosia
 methodology: tdd
 version_bump: minor
@@ -59,7 +59,7 @@ stories:
   depends_on: [ap-16-window]
   status: pending
 - id: ap-04-own-model
-  title: The owner's language model
+  title: Whatever model the owner has
   complexity: medium
   wave: W2
   depends_on: [ap-16-window]
@@ -69,6 +69,18 @@ stories:
   complexity: medium
   wave: W2
   depends_on: [ap-04-own-model]
+  status: pending
+- id: ap-24-claude-on-this-computer
+  title: Use the claude command the owner is signed in to
+  complexity: small
+  wave: W2
+  depends_on: [ap-04-own-model, ap-05-chat-engine]
+  status: pending
+- id: ap-25-heimdall
+  title: Ask through Heimdall
+  complexity: small
+  wave: W2
+  depends_on: [ap-04-own-model, ap-05-chat-engine]
   status: pending
 - id: ap-17-chat-screen
   title: Talk to the twin

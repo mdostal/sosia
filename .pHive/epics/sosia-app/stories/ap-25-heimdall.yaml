@@ -1,0 +1,82 @@
+id: ap-25-heimdall
+epic: sosia-app
+title: Ask through Heimdall
+status: pending
+complexity: small
+methodology: tdd
+wave: W2
+action_id: AP-25
+repo: sosia
+depends_on:
+- ap-04-own-model
+- ap-05-chat-engine
+description: |-
+  Heimdall knows the owner's plans, keys and which of them works right now. When it runs on this computer, settings offer it, and Sosia asks through its OpenAI-format address. Heimdall has no such address yet; that is an issue in its repo, and this story waits for it.
+
+  DO NOT: need Heimdall, start or install it, or read its settings or keys.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given Heimdall runs here and can carry a request, when settings open, then it is offered without a key.
+- Given an older Heimdall that cannot, when settings open, then it is not offered and nothing breaks.
+- Given one plan is used up, when asked, then the answer comes from another that works, and the answer says which model it was.
+- Given Heimdall stops, when asked, then the window says so and what else can be used.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the pattern named below.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/model/client.ts
+    purpose: The client of ap-04.
+files_to_modify:
+- file: src/model/on-this-computer.ts
+  change: look for Heimdall
+- file: src/model/client.ts
+  change: nothing new if its address speaks OpenAI format; the name of the model that answered
+- file: src/__tests__/heimdall.test.ts
+  change: 'new: a stand-in server'
+design_decisions:
+- decision: An OpenAI-format address, no code only for Heimdall
+  rationale: Sosia already speaks it, and every other app can use the same.
+cross_cutting:
+- concern: documentation
+  action: 'README.md: choosing a model.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: A lane on top of the existing client; a stand-in server in tests decides it.
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md

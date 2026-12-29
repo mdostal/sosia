@@ -34,7 +34,7 @@ Each step leaves a working product.
 - Works on the mirror, so it is useful on day one. No model, no writing.
 - A made-up twin comes early, because agents never open a real one and strangers need something to try.
 
-**Step 2. Talk to it.** ap-04 the owner's model, ap-05 the chat behind the screen, ap-17 the chat screen, ap-18 chats kept.
+**Step 2. Talk to it.** ap-04 whatever model the owner has, ap-24 a signed-in `claude`, ap-25 Heimdall, ap-05 the chat behind the screen, ap-17 the chat screen, ap-18 chats kept.
 - Frontier models are the normal case, and they may read what the twin holds. Held pieces stay out, as they do for every search.
 - Everything a model gets passes through one function, `forModel()`. Today it is generous. Locking down later (so-19) changes that one place.
 - The model only reads. An order hidden in a record has nothing to use.
@@ -107,7 +107,8 @@ The twin is more private than a learning log, and a computer can have other user
 5. **Computers:** Linux and macOS, then Windows. Unpaid and unsigned everywhere until it matters.
 6. **Resumes:** not Sosia's job. GigRadar makes them.
 7. **Version:** `minor`.
-8. **Plans in the repo:** committed, HTML copies too. Prepare for open source under MIT as we go.
+8. **Sign-in and keys** (added on sign-off): people use what is on their computer, or bring a key. Heimdall may handle plans and keys.
+9. **Plans in the repo:** committed, HTML copies too. Prepare for open source under MIT as we go.
 
 ## 7. Verification
 
