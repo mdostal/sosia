@@ -53,7 +53,7 @@ Without it, or when it does not answer, `find` answers by words and says so.
 
 You need no GigRadar to have a twin. Start the window (`node src/cli.ts app`, see "The window" below). On the very first start a short film plays; any key, a press or Skip ends it at once on the logo, and with less motion asked for it does not play at all (Settings can play it again). Then the window asks one thing: the name your documents and transcripts use. That makes one empty twin of your own, and the window says what you can do next: choose who thinks with it, give it your own writing (`sosia writing add`) or bring your record in from GigRadar. No account, address or model is asked for first.
 
-"Look at a made-up one first" opens the made-up demo twin in a folder of its own, beside your twin's folder. "Leave it and make mine" deletes that folder and goes back to the name. Once your twin is there, the window opens it straight away. A first start that stopped half way is tidied up at the next start, so nothing is left half made.
+"Look at a made-up one first" opens the made-up demo twin in a folder of its own, beside your twin's folder. "Leave it and make mine" goes back to the name and deletes the folder if it still holds only the demo database. Once your twin is there, the window opens it straight away. A first start that stopped half way is tidied up at the next start, so nothing is left half made.
 
 ### Checking the twin
 

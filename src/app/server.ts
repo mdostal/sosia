@@ -20,7 +20,7 @@ import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
-import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
+import { clearHalfMade, containsFolder, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
@@ -885,7 +885,7 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
     // The owner's own twin is here now: the made-up one goes.
     if (looking.on) {
       looking.on = false;
-      dropDemo(looking.demo);
+      dropDemo(looking.demo, own);
     }
     const { value } = withTwin(own, status);
     return json(res, 201, { twin: value });
@@ -893,7 +893,7 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
   if (pathname === "/api/demo" && req.method === "POST") {
     if (fs.existsSync(twinDbPath(own))) throw new AppError(409, "bad_request", "You have a twin of your own. The made-up one is for before it exists.");
     try {
-      readyDemo(looking.demo);
+      readyDemo(looking.demo, own);
     } catch (error) {
       if (error instanceof FirstRunError) throw new AppError(409, "bad_request", error.message);
       throw error;
@@ -902,8 +902,9 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
     return json(res, 200, { demo: true });
   }
   if (pathname === "/api/demo" && req.method === "DELETE") {
+    const deleted = looking.on && dropDemo(looking.demo, own);
     looking.on = false;
-    return json(res, 200, { demo: false, deleted: dropDemo(looking.demo) });
+    return json(res, 200, { demo: false, deleted });
   }
   if (pathname === "/api/opening" && req.method === "POST") {
     markOpeningSeen(own);
@@ -1021,7 +1022,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let port = 0;
   const demo = path.resolve(opts.demoHome ?? demoHome());
   const own = path.resolve(opts.home);
-  if (demo === own || demo.startsWith(own + path.sep)) throw new Error("The made-up twin needs a folder of its own, outside the twin's.");
+  if (containsFolder(own, demo)) throw new Error("The made-up twin needs a folder of its own, outside the twin's.");
   // A twin stopped while it was being made leaves files beside twin.db; they go before anything is read.
   clearHalfMade(opts.home);
   const looking: Looking = { demo, on: false };

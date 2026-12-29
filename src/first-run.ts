@@ -3,7 +3,6 @@
 // records. Nothing else is asked first: no account, no address, no model.
 // The made-up twin can be looked at first; it lives in its own folder and
 // never in the owner's.
-import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -71,12 +70,37 @@ export function makeOwnTwin(home: string, rawName: unknown): { file: string; own
   return { file, owner };
 }
 
+/** Resolve links in the existing prefix even before first run creates the home. */
+function canonical(home: string): string {
+  const missing: string[] = [];
+  let dir = path.resolve(home);
+  while (!fs.lstatSync(dir, { throwIfNoEntry: false })) {
+    missing.unshift(path.basename(dir));
+    dir = path.dirname(dir);
+  }
+  return path.join(fs.realpathSync(dir), ...missing);
+}
+
+export function containsFolder(parent: string, child: string): boolean {
+  const relative = path.relative(canonical(parent), canonical(child));
+  return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+}
+
+function separate(demo: string, own: string): boolean {
+  return !containsFolder(own, demo) && !containsFolder(demo, own);
+}
+
 /** True when the folder holds the made-up twin and nothing that is not its own. */
 export function holdsDemo(home: string): boolean {
   const file = twinDbPath(home);
-  if (!fs.existsSync(file)) return false;
+
   let db: DatabaseSync | null = null;
   try {
+    if (!fs.lstatSync(home).isDirectory()) return false;
+    const entries = fs.readdirSync(home);
+    if (entries.length !== 1 || entries[0] !== path.basename(file)) return false;
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1) return false;
     db = new DatabaseSync(file, { readOnly: true });
     const row = db.prepare("SELECT value FROM twin_meta WHERE key = 'demo'").get() as { value: string } | undefined;
     return row?.value === "made-up";
@@ -87,48 +111,50 @@ export function holdsDemo(home: string): boolean {
   }
 }
 
-/**
- * The made-up twin, ready to look at in its own folder. It is built in a
- * folder beside that one and moved into place whole, so a demo stopped half
- * way leaves nothing to clear but that folder, which the next look removes.
- * A folder there that holds something else is never touched.
- */
-export function readyDemo(demo: string): string {
+/** Publish the complete demo by rename. A nonempty destination blocks the rename. */
+export function readyDemo(demo: string, own?: string): string {
   const where = path.resolve(demo);
-  clearDemoLeftovers(where);
+  if (own && !separate(where, own)) throw new FirstRunError("The made-up twin needs a folder of its own.");
   if (holdsDemo(where)) return where;
-  if (fs.existsSync(where) && fs.readdirSync(where).length) throw new FirstRunError("The made-up twin's folder holds something else. Nothing was changed.");
+  const existing = fs.lstatSync(where, { throwIfNoEntry: false });
+  if (existing && (!existing.isDirectory() || fs.readdirSync(where).length)) {
+    throw new FirstRunError("The made-up twin's folder holds something else. Nothing was changed.");
+  }
   fs.mkdirSync(path.dirname(where), { recursive: true, mode: 0o700 });
-  const making = `${where}.making-${process.pid}-${randomBytes(4).toString("hex")}`;
+  clearDemoLeftovers(where, own);
+  const making = fs.mkdtempSync(where + ".making-" + process.pid + "-");
   try {
     makeDemo({ home: making, mode: "own" });
-    fs.rmSync(where, { recursive: true, force: true }); // empty, or not there
     fs.renameSync(making, where);
-  } finally {
-    fs.rmSync(making, { recursive: true, force: true });
+  } catch (error) {
+    dropDemo(making, own);
+    throw error;
   }
   return where;
 }
 
-/** Folders a stopped demo left beside its own, of a process that is gone. */
-function clearDemoLeftovers(where: string): void {
+/** A staging name alone never authorizes deletion. */
+function clearDemoLeftovers(where: string, own?: string): void {
   const parent = path.dirname(where);
-  if (!fs.existsSync(parent)) return;
-  const prefix = `${path.basename(where)}.making-`;
+  const prefix = path.basename(where) + ".making-";
   for (const name of fs.readdirSync(parent)) {
     if (!name.startsWith(prefix)) continue;
-    const pid = Number(/^(\d+)-/.exec(name.slice(prefix.length))?.[1]);
-    if (!Number.isInteger(pid) || alive(pid)) continue;
-    fs.rmSync(path.join(parent, name), { recursive: true, force: true });
+    const match = /^(\d+)-(?:[a-zA-Z0-9]{6}|[a-f0-9]{8})$/.exec(name.slice(prefix.length));
+    if (match && !alive(Number(match[1]))) dropDemo(path.join(parent, name), own);
   }
 }
 
-/** Deletes the made-up twin's folder, only when it holds the made-up twin. */
-export function dropDemo(demo: string): boolean {
+/** Never recurse. A new entry arriving during cleanup keeps the directory alive. */
+export function dropDemo(demo: string, own?: string): boolean {
   const where = path.resolve(demo);
-  if (!holdsDemo(where)) return false;
-  fs.rmSync(where, { recursive: true, force: true });
-  return true;
+  try {
+    if ((own && !separate(where, own)) || !holdsDemo(where)) return false;
+    fs.unlinkSync(twinDbPath(where));
+    fs.rmdirSync(where);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export const openingSeen = (home: string): boolean => fs.existsSync(path.join(home, OPENING_SEEN));
