@@ -12,7 +12,7 @@ import { openChats, saveChat } from "../app/chats.ts";
 import { BACKUP_APPLICATION_ID, LEFT_OUT, makeBackup, readBackupList, restoreBackup } from "../backup.ts";
 import { addSide, openChoices, setSourceSide } from "../choices.ts";
 import { makeDemo } from "../demo.ts";
-import { openTwin } from "../home.ts";
+import { openTwin, TWIN_FORMAT } from "../home.ts";
 import { takeLock } from "../lock.ts";
 import { status } from "../twin.ts";
 import { addWriting, openWriting } from "../writing.ts";
@@ -268,6 +268,6 @@ describe("the command line", () => {
     expect(sosia("restore", file, "--home", there, "--replace").status).toBe(0);
     const upgraded = sosia("upgrade", "--home", there);
     expect(upgraded.status, upgraded.stderr).toBe(0);
-    expect(JSON.parse(upgraded.stdout)).toEqual({ upgraded: false, format: 2 });
+    expect(JSON.parse(upgraded.stdout)).toEqual({ upgraded: false, format: TWIN_FORMAT });
   });
 });
