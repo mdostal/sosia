@@ -14,6 +14,8 @@ description: |-
 
   Drawn in .pHive/design/app-look/10-first-run.html.
 
+  Before it, once, the opening film: `opening` in .pHive/brand/motion.yaml, drawn by .pHive/brand/logo/film/film.js. It ends on the logo of this screen. The shapes of the logo are never changed.
+
   DO NOT: ask for an account, an address or a model before the twin exists, or make a second twin.
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
@@ -23,6 +25,9 @@ acceptance_criteria:
 - Given a twin already there, when the app starts, then it opens that one.
 - Given first run stopped half way, when the app starts again, then it goes on and nothing is half made.
 - Given only a keyboard, when used, then first run can be finished.
+- Given the very first start, when the window opens, then the opening film plays once and any key, press or Skip ends it at once on the logo.
+- Given a later start, when the window opens, then no film plays; Settings can play it again.
+- Given less motion asked for, when the window opens the first time, then the logo stands still and nothing is played.
 - Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
 steps:
 - id: research

@@ -8,6 +8,7 @@ wave: W5
 action_id: AP-08
 repo: sosia
 depends_on:
+- ap-34-ariadne-judges
 - ap-02-first-run
 - so-05-review-by-talking
 - ap-13-answer-check

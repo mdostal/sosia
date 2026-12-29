@@ -5,6 +5,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ -d node_modules ] || npm ci --no-audit --no-fund
 scripts/check-public --history
 scripts/check-licences
+scripts/check-tokens
 npm run typecheck
 npm test
 scripts/check-answers
