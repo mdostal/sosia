@@ -28,6 +28,7 @@ import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
+import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { meaningFor, search } from "../meaning.ts";
@@ -898,7 +899,8 @@ function addError(error: unknown): AppError {
 /**
  * Story ap-09, adding material. Each file is sent on its own, so one that
  * fails never stops the others:
- * - POST /api/documents?name=&as=document|transcript: the file's bytes as they are.
+ * - POST /api/documents?name=&as=document|transcript: the file's bytes as they are. A zip that is
+ *   not a Word file is a LinkedIn export (ap-22): its roles, skills, education and publications become suggestions.
  * - POST /api/documents/text: pasted text, {name, text, as}.
  * - POST /api/documents/<id>/suggest: lines the owner marked, {from, to, change}, as a suggestion.
  * - POST /api/recordings/<id>/speaker|unname {speaker}, /release, /hold: the owner's choices on a recording.
@@ -914,6 +916,8 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
       if (!query.success) return fail(res, 400, "bad_request", "Say the file's name.");
       const bytes = await readBytes(req, MAX_FILE_BYTES);
       if (bytes === null) return fail(res, 413, "bad_request", "That file is too big. Sosia takes files up to 50 MB.");
+      // A zip that is not a Word file is read as a LinkedIn export (ap-22): only its four parts, never the zip.
+      if (query.data.as !== "transcript" && isZipNotWord(query.data.name, bytes)) return json(res, 200, addLinkedIn(opts.home, { name: query.data.name, bytes }));
       return json(res, 200, await addFile(opts.home, { name: query.data.name, bytes, ...(query.data.as ? { as: query.data.as } : {}) }));
     }
     if (pathname === "/api/documents/text") {
