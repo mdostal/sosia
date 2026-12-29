@@ -41,8 +41,8 @@ export async function get<T>(route: string, params: Record<string, string | numb
   return answer<T>(res);
 }
 
-/** A change: PUT or POST with a JSON body. Like get, a key the server no longer takes is dropped. */
-export async function send<T>(method: "PUT" | "POST", route: string, body?: unknown): Promise<T> {
+/** A change: PUT, POST or DELETE, with a JSON body or none. Like get, a key the server no longer takes is dropped. */
+export async function send<T>(method: "PUT" | "POST" | "DELETE", route: string, body?: unknown): Promise<T> {
   const res = await fetch(route, {
     method,
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
@@ -104,6 +104,35 @@ export interface FactRow {
   fresh: Freshness;
   evidence: number;
   held: number;
+}
+
+/** One source at one time: one recording, or one document. A null date is undated, never guessed. */
+export interface Moment {
+  source: string;
+  link: string;
+  date: string | null;
+  mentions: number;
+  found: "on the fact" | "by name";
+}
+
+/** What came up, and when. Moments come dated first, then undated. */
+export interface Theme {
+  link: string;
+  kind: "skill" | "role" | "subject" | "project";
+  factKind: string;
+  name: string;
+  moments: Moment[];
+  sources: number;
+  first: string | null;
+  last: string | null;
+  peak: { year: string; moments: number } | null;
+  undated: number;
+  level: string | null;
+  proof: 0 | 1 | 2 | 3;
+  lastUsed: string | null;
+  confirmed: boolean;
+  answer: Answer;
+  strong: boolean;
 }
 
 export interface Page<T> {
@@ -183,7 +212,16 @@ export interface Opened {
   turns?: Array<{ at: string | null; speaker: string | null; owner: boolean; here: boolean; text: string }>;
 }
 
-export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address";
+export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
+
+/** Heimdall on this computer (ap-25). Offered only when it has an OpenAI-format chat address. */
+export interface HeimdallHere {
+  running: boolean;
+  offered: boolean;
+  available: boolean;
+  tokenRequired: boolean;
+  address: string | null;
+}
 
 /** The chosen model as the server shows it: never the key. */
 export interface ModelView {
@@ -198,8 +236,160 @@ export interface ModelView {
 
 export interface ModelAnswer {
   model: ModelView | null;
-  here: { ollama: { running: boolean; address: string; models: string[] } };
+  /** heimdall is missing from an older Sosia server: then it is not offered. */
+  here: { ollama: { running: boolean; address: string; models: string[] }; claude: { installed: boolean; signedIn: boolean }; heimdall?: HeimdallHere };
   problem?: string;
 }
 
 export type TryAnswer = { ok: true; model: string } | { ok: false; error: { code: string; message: string } };
+
+/** One time a theme came up: a recording turn or a piece of evidence. */
+export interface Moment {
+  source: string;
+  link: string;
+  /** null: undated, never guessed. */
+  date: string | null;
+  mentions: number;
+  /** "by name" is a mention, never proof. */
+  found: "on the fact" | "by name";
+}
+
+/** A skill, role, subject or project, with how often and where it came up (connections.ts). */
+export interface Theme {
+  link: string;
+  kind: "skill" | "role" | "subject" | "project";
+  factKind: string;
+  name: string;
+  moments: Moment[];
+  sources: number;
+  first: string | null;
+  last: string | null;
+  peak: { year: string; moments: number } | null;
+  undated: number;
+  level: string | null;
+  proof: 0 | 1 | 2 | 3;
+  lastUsed: string | null;
+  confirmed: boolean;
+  answer: "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
+  strong: boolean;
+}
+
+/** Why two themes are joined. Every reason has a link that opens. */
+export type Reason =
+  | { why: "same passage"; source: string; link: string; date: string | null }
+  | { why: "within 10 turns"; source: string; link: string; date: string | null; turns: number }
+  | { why: "same document"; source: string; link: string; other: string; date: null }
+  | { why: "edge"; relation: string; rationale: string | null; confirmation: string; link: string }
+  | { why: "close in meaning"; link: string; marked: "by meaning, not by words" };
+
+export interface Connection {
+  a: { link: string; name: string; kind: Theme["kind"] };
+  b: { link: string; name: string; kind: Theme["kind"] };
+  reasons: Reason[];
+}
+
+/** A passage the model was sent: one piece of the twin with its own link. */
+export interface Passage {
+  link: string;
+  text: string;
+  date: string | null;
+  who: "owner" | "other" | "document";
+}
+
+/** One sentence of an answer, checked by Sosia: good only when every link it has was sent in this chat. */
+export interface Claim {
+  text: string;
+  links: string[];
+  good: boolean;
+  why?: string;
+}
+
+/** One line of POST /api/chat (src/model/chat.ts). */
+export type ChatEvent =
+  | { kind: "text"; text: string }
+  | { kind: "looked"; tool: "find" | "open" | "prove" | "status"; passages: Passage[] }
+  | { kind: "claims"; claims: Claim[] }
+  /** Which model answered, by name: Heimdall picks one of the owner's plans (ap-25). Never a key. */
+  | { kind: "model"; model: string }
+  | { kind: "done" }
+  | { kind: "stopped" }
+  | { kind: "error"; code: string; message: string };
+
+/**
+ * Asks in one chat: the owner's turn goes up, the answer comes back one
+ * ChatEvent per line. Returns the chat's id, for the next question.
+ */
+/** Asks in a chat. `onId` hears the chat's id as soon as the answer starts, so a stopped answer keeps its chat. */
+export async function talk(body: { id?: string; text: string; pasted?: boolean; side?: number }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
+  const res = await fetch("/api/chat", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  if (!res.ok || !res.body) return answer<never>(res);
+  const id = res.headers.get("Sosia-Chat-Id");
+  if (id) onId(id);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) rest += value;
+    const lines = rest.split("\n");
+    rest = done ? "" : (lines.pop() ?? "");
+    for (const line of lines) if (line.trim()) onEvent(JSON.parse(line) as ChatEvent);
+    if (done) break;
+  }
+  return id;
+}
+
+/** A kept chat in the list (ap-18). */
+export interface ChatSummary {
+  id: string;
+  title: string;
+  startedAt: string;
+  updatedAt: string;
+  turns: number;
+  /** The side the chat is in (so-17), or null for all of the owner's life. */
+  side: number | null;
+}
+
+/** One turn of a kept chat. A model turn carries the links first sent in it, and its claims checked again. */
+export interface KeptTurn {
+  by: "owner" | "model";
+  text: string;
+  pasted?: boolean;
+  at: string;
+  sent?: string[];
+  claims?: Claim[];
+}
+
+export interface KeptChat {
+  id: string;
+  title: string;
+  startedAt: string;
+  updatedAt: string;
+  side: number | null;
+  turns: KeptTurn[];
+}
+
+/** A side of the owner's life: a name and its own tone rules (src/choices.ts). */
+export interface Side {
+  id: number;
+  name: string;
+  tone: string;
+}
+
+/** GET /api/sides (src/sides.ts): the sides, whole sources, pieces waiting for a side, and choices to look at again. */
+export interface SidesView {
+  sides: Side[];
+  sources: Array<{ source: string; label: string; side: number | null; count: number }>;
+  waiting: number;
+  waitingPieces: Array<{ link: string; title: string; text: string; source: string }>;
+  pieces: Array<{ link: string; title: string; side: number; crosses: number[] }>;
+  again: Array<{ link: string; title: string; side: number; what: "side" | "crossing" }>;
+}

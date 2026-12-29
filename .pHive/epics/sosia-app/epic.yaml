@@ -69,31 +69,31 @@ stories:
   complexity: medium
   wave: W2
   depends_on: [ap-04-own-model]
-  status: pending
+  status: done
 - id: ap-24-claude-on-this-computer
   title: Use the claude command the owner is signed in to
   complexity: small
   wave: W2
   depends_on: [ap-04-own-model, ap-05-chat-engine]
-  status: pending
+  status: done
 - id: ap-25-heimdall
   title: Ask through Heimdall
   complexity: small
   wave: W2
   depends_on: [ap-04-own-model, ap-05-chat-engine]
-  status: pending
+  status: done
 - id: ap-17-chat-screen
   title: Talk to the twin
   complexity: medium
   wave: W2
   depends_on: [ap-05-chat-engine, ap-06-see-everything]
-  status: pending
+  status: done
 - id: ap-18-chats-kept
   title: Chats stay here, and teach the owner's own model
   complexity: small
   wave: W2
   depends_on: [ap-17-chat-screen]
-  status: pending
+  status: done
 - id: ap-10-backup-and-upgrade
   title: Back up, move and upgrade
   complexity: medium

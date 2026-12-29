@@ -1,14 +1,18 @@
 // Where the window is: the address after "#/". A code never starts with "/", so the two do not meet.
 import { useEffect, useState } from "react";
 
-export type Route = { screen: "home" } | { screen: "record"; open: string | null } | { screen: "waiting" } | { screen: "settings" } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk" } | { screen: "record"; open: string | null } | { screen: "map" } | { screen: "waiting" } | { screen: "settings" } | { screen: "sides" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
   const [path = "", query = ""] = hash.replace(/^#/, "").split(/\?(.*)/s);
   const params = new URLSearchParams(query);
   if (path === "/record") return { screen: "record", open: params.get("open") };
+  if (path === "/talk") return { screen: "talk" };
+  if (path === "/map") return { screen: "map" };
   if (path === "/waiting") return { screen: "waiting" };
   if (path === "/settings") return { screen: "settings" };
+  if (path === "/sides") return { screen: "sides" };
+  if (path === "/timeline") return { screen: "timeline", at: params.get("at") };
   const recording = /^\/recording\/(\d+)$/.exec(path);
   if (recording) {
     const turn = params.get("turn");
@@ -21,6 +25,9 @@ export function readRoute(hash: string = location.hash): Route {
 export const openHref = (link: string): string => `#/record?open=${encodeURIComponent(link)}`;
 /** The address of a whole recording, at a turn. */
 export const recordingHref = (id: number | string, turn?: number | null): string => `#/recording/${id}${turn === undefined || turn === null ? "" : `?turn=${turn}`}`;
+
+/** The address of a moment on the timeline: a chat claim links here. */
+export const timelineHref = (link: string): string => `#/timeline?at=${encodeURIComponent(link)}`;
 
 export function useRoute(): Route {
   const [route, setRoute] = useState<Route>(() => readRoute());

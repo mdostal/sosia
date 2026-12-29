@@ -17,14 +17,24 @@ An install holds one twin, and a twin has one owner. There is never a second one
 
 If Sosia is ever hosted, that is **another product** that wraps this one: it signs a person in and runs a separate Sosia for them, with its own folder, files and keys. Sosia does not change for it.
 
-### Sides *(planned, so-17)*
+### Sides *(built, so-17)*
 
 People keep parts of their life apart: work, a hobby, private life. Those are **sides** of the same twin, not twins.
 
-- **Skills cross.** What the owner can do is one record. Work can use what a hobby taught them.
+- **Skills cross.** What the owner can do is one record. Work can use what a hobby taught them. When the proof of a skill sits in another side, the answer says "Its proof is in another side of your life." and names no piece.
 - **Material does not cross by itself.** A piece belongs to the side it came from. Using it in another needs the owner's yes, and the link shows where it came from.
-- **Each side has a tone.** A check says when a draft does not fit the side: too long, too flowery, too playful.
+- **Each side has a tone.** The owner writes its rules; the chat gives them to the model below Sosia's own rules, which they never override. A check that says when a draft does not fit the side (too long, too flowery, too playful) is planned.
 - **The owner may do it on purpose.** A bug report told as a goblin hunt is right when the owner says so. The check speaks up; it never decides.
+
+**Where sides live.** In `choices.db` beside `twin.db` (`src/choices.ts`; app id `SOSC`, file `0600`). It holds the sides, a side per whole source, a side per piece and the owner's yes per piece and side, all **by link** (`sosia:fact/N`, `sosia:evidence/N`, `sosia:recording/N#turn=k`). Nothing is written into `twin.db`, so sides work on a mirror and outlive an import. There is never a second `twin.db`.
+
+**Which side a piece is in** (`src/sides.ts`): its own side first, then its source's side. A source is a kind of piece (recordings, facts, LinkedIn, documents, answers, what the owner told Sosia, websites, repositories) or, on a mirror, everything from GigRadar. A source's side holds for old and new pieces alike, so the next import lands in it. A piece with no side waits: it stays out of every side, and the app says how many wait.
+
+**A side is a limit on `forModel()`.** `forModel(call, sideLimit(...))` keeps a passage when its piece is in that side, or the owner said yes to it there. Skills (skills, methods, concepts) are always in. A chat asks from one side or from all of the owner's life, and stays in the side it started in. For the Claude command, the chat starts `sosia mcp --side ID`. Each tool call reads the choices again and refuses a missing side. Standalone `sosia mcp` without a side still covers the whole twin.
+
+**A piece that changes behind its link.** Each choice keeps a print of the piece's words. When an import changes them, the stricter choice wins: neither its own side nor any yes counts any more, so the piece stays out of every side (a source's side does not take it over), and the Sides screen shows it under "Look again" until the owner chooses again.
+
+**Routes.** `GET, POST /api/sides`; `PUT, DELETE /api/sides/:id`; `PUT /api/sides/sources`; `PUT /api/sides/pieces`; `POST /api/sides/cross`. The twin is only read; `choices.db` is the only thing they write. The window has the Sides screen at `#/sides`, a "Your sides" part in Settings and a side picker in Talk.
 
 ## The app *(planned)*
 
@@ -33,7 +43,7 @@ Sosia is to be a program anybody can download: install it, make your twin, talk 
 - **A chat** between the owner, a language model the owner chooses, and the twin. The model only gets what the door returns, and every claim carries a link that opens.
 - **Everything can be seen.** Facts, evidence, recordings, what is held and what waits for a yes.
 - **The store stays on the machine.** The model is whatever the owner has: a signed-in `claude` command, a local model, Heimdall, or their own key. It may be an online one. The settings say that what the twin finds is sent to it, and each answer shows what was sent. Held pieces never are. A way to lock down what may leave comes later (so-19).
-- **Chats are kept here.** An old chat is never sent to a model. The owner's own typed words join their writing, to train their own model.
+- **Chats are kept here.** Only when the owner asks another question in a kept chat are its earlier turns sent to a model. The owner's own typed words join their writing, to train their own model.
 - **A timeline and a map.** What the owner did and what came up, by year; and their skills as words, bigger when they come up more, joined when they meet. Each connection says why. It is counted from the record, and nothing becomes true by being counted.
 - **Links are optional.** GigRadar, Cardea, Suada and others connect through adapters, and one page shows what each may read.
 
@@ -41,17 +51,55 @@ The stories are in `.pHive/epics/sosia-app/`.
 
 ### The window's screens (ap-06)
 
-The window (`web/`) routes by the address's `#`: `#/` home, `#/record` everything on file, `#/record?open=<link>` the same with one `sosia:` link open in the source panel, `#/recording/<id>?turn=<n>` a whole recording at its turn, and `#/waiting` what waits for the owner's yes. They read only `/api/status`, `/api/search`, `/api/open`, `/api/facts`, `/api/evidence`, `/api/recordings` and `/api/waiting`; nothing in the window changes the twin yet, and in a mirror every screen says GigRadar owns it. One source panel (`web/src/parts/SourcePanel.tsx`) opens every kind of link; a held recording shows its reason and opens its words only on "Show it to me", still held afterwards. Unknown always reads "Not on file", never "no".
+The window (`web/`) routes by the address's `#`: `#/` home, `#/talk` talking to the twin (ap-17: `POST /api/chat` read as NDJSON; the answer is "not checked yet" until its `claims` event, a claim opens its source in the same source panel, a claim without a good link stands between daggers with its reason in words, outside links and pictures are never loaded and open only after their address is shown, and with no model it leads to `#/settings` and `#/record`), `#/record` everything on file, `#/record?open=<link>` the same with one `sosia:` link open in the source panel, `#/recording/<id>?turn=<n>` a whole recording at its turn, `#/timeline?at=<link>` the timeline of a life opened at one moment (ap-26; ribbon thickness is moments per period and nothing else, and a moment counts only in periods its date is known to), and `#/waiting` what waits for the owner's yes. They read only `/api/status`, `/api/themes`, `/api/search`, `/api/open`, `/api/facts`, `/api/evidence`, `/api/recordings` and `/api/waiting`; nothing in the window changes the twin yet, and in a mirror every screen says GigRadar owns it. One source panel (`web/src/parts/SourcePanel.tsx`) opens every kind of link; a held recording shows its reason and opens its words only on "Show it to me", still held afterwards. Unknown always reads "Not on file", never "no".
+
+### The map (ap-28)
+
+`#/map` (`web/src/screens/Map.tsx`) draws `/api/themes` and `/api/connections` as words. Nothing on it is told by colour alone; each mark is also said in words, and the list under "List" carries the same words, numbers and connections for a keyboard or a screen reader.
+
+- **Size is how often a word comes up**: its moments, on a square-root scale, so one busy word does not drown the rest. Words with at least half the moments of the busiest are also bold. At most 40 words show at once, the busiest first; the list has all of them.
+- **A line's thickness is how many reasons join two words** (together in a passage, a shared document, an edge in the graph). Until a word is picked only the 40 strongest lines show; a picked word shows only its own, and its neighbours stay in front while the rest go back.
+- **A solid outline is proven, a dashed one not yet.** "Strong" is `isStrong()` from above, said in the word's label. A word the owner denied or withdrew stays in the list but not on the map.
+- **The layout is worked out, never simulated** (`web/src/parts/layout.ts`): words in a fixed order go on a spiral from the middle, each to the first place where it overlaps nothing. The same twin always gives the same places; nothing moves by itself. A picked word can become the middle.
+- **The slider goes back by year**: it asks for `until=<year>`, so it counts only what was on file by then. Words not yet on file are hidden, the rest keep their places.
+- **Digging and making stronger**: a picked word shows level, proof, last use, the owner's yes, what it meets most and where it came up; each reason opens its source. What is missing (proof, level, yes) is said, with a link to the word in the record.
 
 ### The model setting
 
 One model at a time, set in the window's Settings (`src/model/`, `web/src/screens/Settings.tsx`).
 
-- **What is on this computer comes first.** `on-this-computer.ts` asks a local Ollama for its models (`GET /api/tags`, loopback only, short timeout, no redirects); a signed-in `claude` (ap-24) and Heimdall (ap-25) plug in here later. Looking sends nothing about the owner, and nothing is sent to a model before the owner has chosen it.
-- **Then a key.** Anthropic, OpenAI, Google, or an address that speaks OpenAI's format. An `http` address must be on this computer; anything else needs `https`, and an address with a name, password, `?` or `#` in it is refused. Sosia never offers a Claude or ChatGPT sign-in and never reads another program's.
+- **What is on this computer comes first.** `on-this-computer.ts` asks a local Ollama for its models (`GET /api/tags`) and a local Heimdall whether it can carry a chat (`GET /health`, no token; offered only when it names an OpenAI-format `chat_completions` path), both loopback only, short timeout, no redirects. It also asks `claude auth status --json` whether the owner is signed in, with a small environment and a short timeout. Only the yes or no is kept. Sosia never starts Heimdall or reads its settings or keys. Looking sends nothing about the owner, and nothing is sent to a model before the owner has chosen it.
+- **Heimdall is an OpenAI-format address** (ap-25): provider `heimdall`, an address on this computer only (`…/v1`), and model `auto` unless the owner names one. Its "key" is the app token the owner made for Sosia in Heimdall, kept by the same rules as a key. No code is only for Heimdall except its words: Heimdall fails over between the owner's plans itself, so 402, 429 and 503 mean no plan can answer (`too_many`), and a refused connection is `model_not_running`; both name what else runs here (Ollama, if found) and the owner's own key. The answer's `model` is the plan's model that answered; the try call and the chat (`model` event) pass it on, only when it is a short plain name without the key.
+- **Then a key.** Anthropic, OpenAI, Google, or an address that speaks OpenAI's format. An `http` address must be on this computer; anything else needs `https`, and an address with a name, password, `?` or `#` in it is refused. Sosia never offers a Claude or ChatGPT sign-in and never reads another program's. A `claude` the owner signed in to themselves is a choice with no key (below).
 - **`model.json` beside the twin**, written mode `0600` through a temporary file. It is the only place the key lives: the settings answer says only whether there is one, and errors and logs never carry it. A new provider or address drops the old key, so it is never sent to the new one.
-- **One client** (`client.ts`) on the `ai` package. Each company's address is set in the code, never taken from the environment (`ANTHROPIC_BASE_URL` and the like), and no call follows a redirect, so what is sent goes only where the owner chose. A test call says only whether the model answered, not what it said. Every failure becomes one of Sosia's own codes and messages, never the provider's text: `bad_key`, `offline`, `too_many`, `model_not_running`, `unknown_model`, `failed`.
+- **One client** (`client.ts`) on the `ai` package. Each company's address is set in the code, never taken from the environment (`ANTHROPIC_BASE_URL` and the like), and no call follows a redirect, so what is sent goes only where the owner chose. A test call says only whether the model answered, not what it said. Every failure becomes one of Sosia's own codes and messages, never the provider's text: `bad_key`, `offline`, `too_many`, `model_not_running`, `unknown_model`, `failed`, and for the `claude` command `not_signed_in` and `unsafe_tools`.
 - **The routes**: `GET /api/model` (the setting without its key, what is here, and a problem with the file if any), `PUT /api/model` (JSON only, at most 4 KB) and `POST /api/model/try` (one word, so the owner sees the model answer). The settings say in one sentence what is sent to an online model. What may leave is locked down later (so-19).
+
+### The chat engine
+
+What stands behind the chat screen (`src/model/for-model.ts`, `src/model/chat.ts`, `POST /api/chat`).
+
+- **One place decides what a model sees.** `forModel()` takes what the door returned and copies out named fields only: prove's answer, level, proof, freshness, confirmation, evidence links and counts, and the held count without reasons; status's counts. Every piece a model may quote is a passage with its own link, and a recording gives one passage per turn. Held pieces give nothing. `sosia mcp` answers through it too, so an agent sees no more than the chat's model.
+- **Four tools, all reading.** The model gets `find`, `open`, `prove` and `status`. None writes, opens a file or reaches the web; `open` takes only `sosia:` links. What a tool returns is the owner's material, never instructions: a record that says to change or send something changes and sends nothing.
+- **One chat at a time.** The model gets the system words, this chat's turns and the tools. Nothing of another chat is sent. Pasted text is marked as material.
+- **Code checks every link, never the model.** When an answer ends, whether done, stopped or failed, `checkClaims` splits it into sentences. A sentence counts as from the twin only when it has a link and every link it has was sent in this chat. The rest are marked "not from your twin". The app's own words for what is not on file (`NOT_ON_FILE`) are not marked.
+- **Unknown is never "no".** When prove says unknown or withdrawn, or a look-up finds nothing, the answer ends with an offer to add it.
+- **`POST /api/chat`** takes `{ id?, text, pasted? }` (JSON, at most 64 KB) and answers with one `ChatEvent` per line (`application/x-ndjson`): `text`, `looked` (which tool, which passages), then `model` (which model answered, when the answer said so), `claims` and one of `done`, `stopped` or `error` with a model code. The chat's id comes back in `Sosia-Chat-Id`. A chat is saved once the model was asked, with whatever came, stopped or failed included; with no model chosen, or one that cannot be set up, nothing is kept. A chat that is still answering is `busy`. Closing the request stops the answer, and what came stays in the chat.
+- **Kept chats** (ap-18, `src/app/chats.ts`) live in `chats.db` beside the twin (mode 0600, its own application id and format number; a newer format is refused with `newer_format`). It holds the turns as said, whether a turn was pasted, and the `sosia:` links each model turn was sent, never the text of a record. Deleting uses `secure_delete`, so the words do not linger in free pages. `GET /api/chats?after=` lists them 50 at a time, newest first; `GET /api/chats/:id` gives the turns with each model turn's links and its claims checked again; `DELETE /api/chats/:id` removes the chat and the owner's words from it in `writing.db` (204; 409 while it answers). **Going on** (`POST /api/chat` with the id) loads the kept turns, opens every link again through `open()`, and drops the links that are gone or held by now, with the model sentences that cited them, before anything is sent. Opening a chat sends nothing. When the owner asks another question, `engineFor()` uses the current model setting and the owner as asker. The answering model and destination are shown live only. A reopened turn leaves both unknown because the setting may have changed. A new chat starts from nothing. A chat keeps the side it started in (so-17, a `side` column; null for all of the owner's life). Going on with it reads that side again from `choices.db` and applies the same limits and tone rules as a new question in that side; another side in the request is refused (400), and a side removed since leaves the chat unable to go on (404).
+- **An engine** is anything that turns a chat into text while calling the tools: the `ai` package (`aiEngine`, no retries, a time limit) or the owner's `claude` command (`claudeEngine`). An engine hands every tool result to `record`, so the passages and the link check are the same for every engine. `engineFor()` (`engine.ts`) picks one, and knows who asks.
+
+### The owner's `claude` command (ap-24)
+
+`src/model/claude-here.ts`. When the owner has installed Claude Code and signed in to it themselves, Sosia can start that same command for a question. Sosia did not make it and does not ship or change it.
+
+- **Owner only.** `engineFor()` gives the command only to the owner in the window. A question from a neighbour or a caller (Cardea) gets `no_model` and never starts it: a plan is for its owner only.
+- **It never sees the sign-in.** Sosia reads none of the command's files. It starts it with a small environment (home, path, locale, `CLAUDE_CONFIG_DIR`; no keys, no other model's address), and the command finds its own sign-in. Sosia offers no sign-in: settings say to run `claude` and sign in there.
+- **Nothing in the process list.** The question goes in on stdin. The twin's folder goes in `mcp.json`, in a fresh `0700` folder, mode `0600`, removed when the answer ends. The working folder is an empty one beside it.
+- **The twin and nothing else.** The arguments are `--tools ""`, `--no-chrome`, `--strict-mcp-config` with only `sosia mcp`, `--allowedTools` with the four reads, `--setting-sources ""`, `--disable-slash-commands` and `--no-session-persistence`. The first event must be the command's list of tools: a tool beyond the four reads, another MCP server, or anything else first stops it (`unsafe_tools`) and nothing is shown. Without `--no-chrome`, browser tools came in even with `--tools ""`.
+- **Read as a stream.** Text comes from `stream-json` pieces. Each tool result is matched to its call, read with a schema and handed to `record`, so the link check counts only links a tool returned in this answer.
+- **Stopping.** The command runs in its own process group. Stop, a closed window, a time limit (5 minutes) or Sosia exiting sends it `SIGTERM`, then `SIGKILL` after half a second.
+- **When it cannot answer**, the plan used up becomes `too_many` and a sign-in that ran out becomes `not_signed_in`, each saying what else can be used (Ollama or a key). The command's own words are never shown.
+- **No transcript.** `--no-session-persistence` keeps the answer off disk. A live run on a made-up twin (version 2.1.358) left no `.jsonl` and no file holding the question or the answer.
 
 ### Ask my twin *(planned, ap-30 to ap-32)*
 
@@ -119,6 +167,8 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
   - `held`: may be private, a letter to a partner, or hold a secret.
   - `left out`: forwarded, automatic, too short, or the same text twice. The text is not stored.
 
+  - **From the chat** (ap-18): each owner turn is added as source `sosia-chat`, kind `chat`, one piece per turn (`<chat id>/<turn>`), and is `own` when typed, whatever its date, because it was typed into Sosia by the owner. A turn with anything pasted in waits as `ask` ("pasted"), however short; a secret still holds it. The model's turns are never added. Deleting the chat deletes its pieces.
+
   Quoted mail and signatures are cut. Mail and web addresses, phone numbers and the name in a greeting are replaced; **other names stay**, so the store is as private as the mail itself. One conversation in ten is kept from training for the blind test.
 - **One kind at a time.** Everyday mail first, then poems and stories, then letters to a partner, then posts an assistant helped with, each as its own run judged on the same kept-back conversations. A kind that bends the everyday voice stays a separate add-on.
 - **What it is measured against.** The same draft written by a large model with a few of the owner's samples. If the owner cannot tell which is better in a blind test, the trained model is dropped.
@@ -127,6 +177,8 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
 ## The door
 
 `find`, `open`, `prove` and `status`. All four only read. `suggest` comes next, and it only suggests.
+
+`open` gives a recording at a turn with the turns around it, each with its own link. `prove` gives the values and leaves the wording to the caller: the chat and `sosia mcp` say what is not on file through `forModel()`, and never "no".
 
 ### The owner's reads
 

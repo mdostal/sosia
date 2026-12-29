@@ -12,18 +12,29 @@ import { fileURLToPath } from "node:url";
 import { Session } from "../../src/app/launch.ts";
 import { startServer } from "../../src/app/server.ts";
 import { makeDemo } from "../../src/demo.ts";
+import type { Engine } from "../../src/model/chat.ts";
+import { saveModel } from "../../src/model/config.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
 import { createTwin, twinDbPath } from "../../src/home.ts";
 
-export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html", "models"] as const;
+export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html", "models", "forty", "chat"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
+/** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
+export const FORTY = [
+  "Wheel truing", "Frame geometry", "Fillet brazing", "TIG welding", "Tube mitring", "Dropout alignment", "Jig building", "Paint prep",
+  "Powder coating", "Thread chasing", "Headset facing", "Bottom bracket reaming", "Spoke tension", "Rim taping", "Hub servicing", "Cable routing",
+  "Hydraulic bleeding", "Saddle fitting", "Customer fitting sessions", "Workshop bookkeeping", "Parts ordering", "Supplier calls", "Pricing quotes", "Teaching evening classes",
+  "Photography", "Writing build notes", "Lathe work", "Milling", "CAD drawings", "Steel", "Titanium", "Carbon repair",
+  "Shop safety", "Shipping crates", "Rust", "TypeScript", "SQL", "Mentoring apprentices", "Wheel building for tandem bicycles", "Go",
+  "Bash", "Kanban boards", "Event stalls", "Brake tuning",
+];
 export const HTML_NAME = '<img src=x onerror="window.__pwned=1">Brazing';
 
 const scenario = (process.argv[2] ?? "demo") as Scenario;
 if (!SCENARIOS.includes(scenario)) throw new Error(`No such scenario: ${scenario}`);
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-`));
-if (scenario === "demo" || scenario === "models") makeDemo({ home, mode: "own" });
+if (scenario === "demo" || scenario === "models" || scenario === "chat") makeDemo({ home, mode: "own" });
 if (scenario === "mirror") makeDemo({ home, mode: "mirror" });
 if (scenario === "empty" || scenario === "newer") {
   const db = createTwin(twinDbPath(home), "own");
@@ -38,6 +49,41 @@ if (scenario === "html") {
   addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: "notes.txt", passage: "<b onclick=\"window.__pwned=3\">said</b> in a note" }, { db });
   db.close();
 }
+
+if (scenario === "forty") {
+  // More made-up skills than the map shows at once, some with long names, each in a few made-up notes.
+  createTwin(twinDbPath(home), "own").close();
+  const db = new DatabaseSync(twinDbPath(home));
+  FORTY.forEach((name, i) => {
+    const node = upsertCareerNode({ kind: "skill", name, summary: null }, { db });
+    const times = Math.max(1, Math.ceil((FORTY.length - i) / 5));
+    for (let j = 0; j < times; j += 1) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `notes-${(i + j) % 9}.txt`, passage: `${name} came up in note ${j}.` }, { db });
+  });
+  db.close();
+}
+
+// "chat": the demo twin with a model chosen, and a scripted model instead of a real one. It picks
+// what to say from the owner's last question and links only what the twin's own tools gave it.
+const OUTSIDE = { picture: "https://shop.example/frame.png", link: "https://shop.example/frames" };
+const scripted: Engine = {
+  async *run({ said, tools, signal }) {
+    const question = said.filter((turn) => turn.by === "owner").at(-1)?.text ?? "";
+    const link = tools.find({ query: "TypeScript" }).passages[0]?.link ?? "sosia:none";
+    if (/wait/i.test(question)) {
+      yield "Part of the answer. ";
+      await new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
+      return;
+    }
+    if (/shop/i.test(question)) {
+      yield `They write TypeScript every day (${link}). `;
+      yield `Here is a picture ![a made-up frame](${OUTSIDE.picture}) from [the shop](${OUTSIDE.link}).`;
+      return;
+    }
+    yield `They write TypeScript every day (${link}). `;
+    yield "They are faster than most builders.";
+  },
+};
+if (scenario === "chat") saveModel(home, { provider: "ollama", model: "made-up-large:8b" });
 
 // Where the window looks for Ollama. Never the real one on 11434: a port that
 // was just closed (nothing there), or for "models" a stand-in with made-up models.
@@ -78,9 +124,15 @@ if (scenario === "models") {
   await new Promise((resolve) => closed.close(resolve));
 }
 
+// No real Heimdall is ever asked: it is looked for on a port nothing listens on.
+const noHeimdall = http.createServer();
+const heimdallPort = await listen(noHeimdall);
+await new Promise((resolve) => noHeimdall.close(resolve));
+
 const session = new Session();
 const files = fileURLToPath(new URL("../dist/", import.meta.url));
-const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}` });
+// Never the real claude command either: a path where nothing is.
+const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
 process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode })}\n`);
 
 const stop = async () => {

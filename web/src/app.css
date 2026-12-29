@@ -579,8 +579,415 @@ select {
   overflow-wrap: anywhere;
 }
 
+/* ---------- the timeline (ap-26, 3-timeline.html) ---------- */
+.tl-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.tl-tabs {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.tl-tab {
+  font: inherit;
+  min-height: var(--min-target);
+  padding: 0 var(--space-3);
+  border: 0;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.tl-tab[aria-pressed="true"] {
+  font-weight: var(--weight-bold);
+  text-decoration: underline;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 6px;
+}
+
+.tl-window {
+  margin: 0;
+  font-weight: var(--weight-bold);
+}
+
+.tl-steps {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.tl-scroll {
+  overflow-x: auto;
+}
+
+.tl-chart {
+  display: block;
+  width: 100%;
+  min-width: 720px;
+  height: auto;
+}
+
+.tl-chart text {
+  font-family: var(--font-body);
+  fill: var(--ink);
+}
+
+.tl-chart .yr {
+  font-size: 15px;
+  fill: var(--soft);
+}
+
+.tl-chart .lab {
+  font-size: 16px;
+  fill: var(--soft);
+}
+
+.tl-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.job {
+  fill: var(--lift);
+  stroke: var(--edge);
+  stroke-width: 1.5;
+}
+
+.tl-open .job {
+  stroke-dasharray: 6 4;
+}
+
+.tl-chart .tl-job-name {
+  font-size: 15px;
+}
+
+.hit,
+.tl-hit {
+  fill: transparent;
+}
+
+.tl-theme,
+.tl-moment {
+  cursor: pointer;
+}
+
+.tl-base {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.tl-ribbon {
+  fill: var(--twin-text);
+  opacity: 0.5;
+}
+
+.tl-ribbon.is-picked {
+  fill: var(--you);
+  opacity: 1;
+}
+
+.tl-chart .tl-name {
+  font-size: 16px;
+}
+
+.tl-chart .tl-name.is-picked {
+  font-weight: var(--weight-bold);
+}
+
+.tl-dot {
+  fill: var(--ink);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.tl-dot.is-picked {
+  fill: var(--source);
+}
+
+.tl-pin {
+  stroke: var(--source);
+  stroke-width: 3;
+}
+
+.tl-moment:focus-visible .tl-hit,
+.tl-theme:focus-visible .hit {
+  stroke: var(--ink);
+  stroke-width: 3;
+}
+
+.tl-moment:focus-visible,
+.tl-theme:focus-visible {
+  outline: none;
+}
+
+.tl-below {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 44px;
+  border-top: 1.5px solid var(--ink);
+  padding-top: var(--space-4);
+  margin-top: var(--space-3);
+}
+
+.tl-below .q {
+  font-family: var(--font-heading);
+  font-size: var(--text-base);
+  line-height: 1.45;
+  margin: 6px 0;
+}
+
+.tl-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-6);
+}
+
+.tl-add p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.tl-undated {
+  margin-top: var(--space-6);
+}
+
+.tl-undated-list {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-3) 0 0;
+}
+
+.tl-undated-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+/* The same years and themes for a screen reader; out of sight, never out of reach. A block holds the
+   table, because table layout ignores a 1 px box and would widen the page. */
+.tl-table {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---------- the map (ap-28) ---------- */
+/* Size, line and outline carry the meaning; colour only repeats it. Nothing moves by itself. */
+.map-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  font-size: var(--text-sm);
+  color: var(--soft);
+}
+
+.map-time {
+  margin: var(--space-4) 0;
+}
+
+.map-time-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.map-time-row input {
+  flex: 1 1 auto;
+  min-height: var(--min-target);
+  accent-color: var(--twin-text);
+}
+
+.map-time output {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.map-box {
+  width: 100%;
+  margin: var(--space-4) 0;
+}
+
+.map-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.map-line {
+  cursor: pointer;
+  outline: none;
+}
+
+.map-line-hit {
+  stroke: transparent;
+}
+
+.map-line-ink {
+  stroke: var(--line);
+  stroke-linecap: round;
+}
+
+.map-line.near .map-line-ink,
+.map-line.picked .map-line-ink,
+.map-line:focus-visible .map-line-ink {
+  stroke: var(--twin-text);
+}
+
+.map-line:focus-visible .map-line-hit {
+  stroke: var(--you-pale);
+}
+
+.map-word {
+  cursor: pointer;
+  outline: none;
+}
+
+.map-word-hit {
+  fill: transparent;
+}
+
+.map-word-pill {
+  fill: var(--lift);
+  stroke: var(--twin-text);
+  stroke-width: 2px;
+}
+
+.map-word.unproven .map-word-pill {
+  stroke: var(--edge);
+  stroke-dasharray: 5 4;
+}
+
+.map-word.strong .map-word-pill {
+  stroke: var(--ink);
+  stroke-width: 4px;
+}
+
+.map-word.picked .map-word-pill {
+  fill: var(--you);
+  stroke: var(--ink);
+  stroke-width: 4px;
+}
+
+.map-word:focus-visible .map-word-pill {
+  stroke: var(--ink);
+  stroke-width: 4px;
+  stroke-dasharray: none;
+}
+
+.map-word text {
+  font-family: var(--font-heading);
+  font-weight: var(--weight-medium);
+  fill: var(--ink);
+}
+
+.map-word.bold text {
+  font-weight: var(--weight-bold);
+}
+
+.map-word.picked text {
+  fill: var(--on-you);
+}
+
+.map-word.back {
+  opacity: 0.35;
+}
+
+.map-about {
+  margin: var(--space-4) 0;
+  padding: var(--space-4) var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+  background: var(--lift);
+}
+
+.map-about h2 {
+  margin-top: 0;
+}
+
+.map-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-3) 0;
+}
+
+.map-facts dt {
+  color: var(--soft);
+}
+
+.map-facts dd {
+  margin: 0;
+}
+
+.map-meets,
+.map-list,
+.map-moments,
+.map-reasons {
+  padding: 0;
+  list-style: none;
+}
+
+.map-reasons ul {
+  padding-left: var(--space-4);
+  list-style: none;
+}
+
+.map-moments li,
+.map-reasons li {
+  padding: var(--space-1) 0;
+}
+
+.map-moments a,
+.map-reasons a {
+  display: inline-block;
+  min-height: var(--min-target);
+  line-height: var(--min-target);
+}
+
+.map-strong {
+  font-weight: var(--weight-bold);
+}
+
+.map-stronger {
+  margin: var(--space-4) 0;
+}
+
+.map-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.map-list > li {
+  border-bottom: 1px solid var(--line);
+}
+
+.map-list-about {
+  padding: 0 var(--space-4) var(--space-4);
+}
+
 /* ---------- a narrow window ---------- */
 @media (max-width: 760px) {
+  .tl-below {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-6);
+  }
+
   .frame {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;
@@ -721,4 +1128,283 @@ select {
 
 .said {
   color: var(--done);
+}
+
+/* ---------- sides of one life (so-17, 9-settings.html "Your sides") ---------- */
+/* A row is a name and what it says, its control beside it. Mustard marks what waits for a side. */
+.rws {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.rw {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.rw > span:first-child {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.rw > span:first-child .soft {
+  overflow-wrap: anywhere;
+}
+
+.rw .pick {
+  flex: 1 1 100%;
+}
+
+.rw-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rw-do .o {
+  width: auto;
+}
+
+textarea {
+  font: inherit;
+  font-size: var(--text-sm);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+  color: var(--ink);
+}
+
+.waits {
+  padding: var(--space-2) var(--space-3);
+  border-left: 4px solid var(--you-line);
+  background: var(--you-pale);
+  font-weight: var(--weight-bold);
+}
+
+.sides-problem {
+  color: var(--stopped);
+}
+
+.talk-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+/* ---------- talk to the twin (ap-17, 1-talk.html) ---------- */
+/* The answer reads as a text; its sources are notes beside it. A sentence without a good link stands
+   between daggers and says why in words, so colour only repeats it. Nothing here moves by itself. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.btn-twin {
+  background: var(--twin);
+  border-color: var(--twin);
+  color: var(--on-twin);
+}
+
+.text-button {
+  font: inherit;
+  min-height: var(--min-target);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--source);
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.talk-turns {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.talk-turns > li {
+  margin-bottom: var(--space-10);
+}
+
+.talk-question {
+  font-size: var(--text-xl);
+  line-height: var(--leading-heading);
+}
+
+.talk-text {
+  font-family: var(--font-heading);
+  font-size: var(--text-lg);
+  line-height: var(--leading-answer);
+  max-width: 32em;
+  overflow-wrap: anywhere;
+}
+
+.talk-unchecked {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px dashed var(--edge);
+  font-size: var(--text-sm);
+}
+
+.mark-word {
+  font-weight: var(--weight-bold);
+}
+
+.claim {
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--source);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.25em;
+}
+
+.claim:hover,
+.claim:focus-visible {
+  background: var(--source-pale);
+}
+
+.claim-number {
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--source);
+  margin-left: var(--space-1);
+}
+
+.claim-bad {
+  color: var(--soft);
+  font-style: italic;
+}
+
+.claim-why {
+  display: inline-block;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  color: var(--ink);
+  margin-left: var(--space-1);
+}
+
+.talk-notes {
+  list-style: none;
+  margin: var(--space-4) 0;
+  padding: var(--space-3) var(--space-4);
+  border-left: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.talk-note-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.talk-model {
+  font-size: var(--text-sm);
+  margin: 0;
+}
+
+.talk-sent {
+  font-size: var(--text-sm);
+  color: var(--soft);
+}
+
+.talk-sent summary {
+  min-height: var(--min-target);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.talk-error {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--stopped);
+  background: var(--stopped-pale);
+}
+
+.talk-ask {
+  display: flex;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 2px solid var(--ink);
+}
+
+.talk-ask input {
+  flex: 1;
+}
+
+.talk-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.outside {
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- kept chats (ap-18) ---------- */
+.talk-chats {
+  margin-bottom: var(--space-10);
+  font-size: var(--text-sm);
+}
+
+.talk-chats ul {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.talk-chat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.talk-chat > .text-button:first-child {
+  flex: 1;
+}
+
+.talk-chat-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.talk-pasted {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px dashed var(--edge);
+  font-size: var(--text-sm);
 }

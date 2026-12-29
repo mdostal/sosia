@@ -1,7 +1,7 @@
 id: ap-18-chats-kept
 epic: sosia-app
 title: Chats stay here, and teach the owner's own model
-status: pending
+status: done
 complexity: small
 methodology: tdd
 wave: W2

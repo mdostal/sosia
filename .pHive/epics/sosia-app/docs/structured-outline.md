@@ -76,6 +76,9 @@ The routes of slices 1 to 3. A story adds its own and no other:
 | `GET /api/themes`, `GET /api/connections?of=&until=` | moments per theme; pairs with their reasons | ap-27 |
 | `GET /api/hardly-shown` | strong and not shown; often said and not on file | ap-29 |
 | `GET, POST /api/review` | the next questions; the read-back | so-05 |
+| `GET, POST /api/sides`; `PUT, DELETE /api/sides/:id` | the sides view; add, change or remove a side | so-17 |
+| `PUT /api/sides/sources`, `/api/sides/pieces`; `POST /api/sides/cross` | a side for a whole source or one piece; the owner's yes for another side; each answers with the sides view | so-17 |
+| `POST /api/chat { side? }` | a chat in one side; it stays there | so-17 |
 
 Every route but the first two needs the key in a header. Every route checks Host and Origin; a `GET` may come without an Origin, never with a foreign one. Errors are `{ error: { code, message } }`, with codes the window knows: `no_twin`, `newer_format`, `session_ended`, `held`, `not_found`, `mirror`, `busy`.
 
@@ -107,6 +110,7 @@ forModel(result: DoorResult): { answer?: ProveAnswer; status?: Status; passages:
 type ChatEvent =
   | { kind: 'text'; text: string }
   | { kind: 'looked'; tool: 'find' | 'open' | 'prove' | 'status'; passages: Passage[] }
+  | { kind: 'model'; model: string }  // which model answered, when the answer said so (ap-25)
   | { kind: 'claims'; claims: { text: string; links: string[]; good: boolean; why?: string }[] }
   | { kind: 'done' } | { kind: 'stopped' }
   | { kind: 'error'; code: 'no_model' | 'bad_key' | 'offline' | 'too_many' | 'model_not_running' }

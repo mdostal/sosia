@@ -1,15 +1,18 @@
-// Settings: who thinks with your twin (story ap-04). What is on this computer
-// comes first, the owner's own key second. Choosing here sends nothing: a
+// Settings: who thinks with your twin (stories ap-04 and ap-25). What is on
+// this computer comes first (Ollama, and Heimdall when it runs here and can
+// carry a request), the owner's own key second. Choosing here sends nothing: a
 // model is saved only with "Use", and asked only with "Try it".
 //
 // There is no sign-in to Claude or ChatGPT here, and never will be: Sosia
-// does not read or keep another program's sign-in.
+// does not read or keep another program's sign-in. When the owner has signed
+// in to the claude command themselves, Sosia can start that command (ap-24);
+// it only asks whether it is signed in, and never sees how.
 import { useCallback, useEffect, useId, useState } from "react";
 
-import { ApiError, get, send, type ModelAnswer, type ModelView, type Provider, type TryAnswer } from "../api.ts";
+import { ApiError, get, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer } from "../api.ts";
 
-type Picked = "ollama" | "own" | null;
-type Own = Exclude<Provider, "ollama">;
+type Picked = "ollama" | "claude" | "heimdall" | "own" | null;
+type Own = Exclude<Provider, "ollama" | "claude" | "heimdall">;
 
 const OWN: Array<{ id: Own; label: string; to: string }> = [
   { id: "anthropic", label: "Anthropic", to: "Anthropic" },
@@ -33,7 +36,13 @@ function receiver(provider: Own, address: string): string | null {
 
 const sends = (to: string) => `What your twin finds for a question is sent to ${to}; held pieces never are.`;
 
-const pickedFor = (model: ModelView | null): Picked => (model ? (model.provider === "ollama" ? "ollama" : "own") : null);
+const pickedFor = (model: ModelView | null): Picked => (model ? (model.provider === "ollama" || model.provider === "claude" || model.provider === "heimdall" ? model.provider : "own") : null);
+
+function claudeSays(found: ModelAnswer["here"]["claude"]): string {
+  if (found.signedIn) return "Signed in on this computer. Answers use your own plan.";
+  if (found.installed) return "Found, not signed in. Run claude in a terminal and sign in there.";
+  return "Not found on this computer.";
+}
 
 export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [answer, setAnswer] = useState<ModelAnswer | null>(null);
@@ -83,6 +92,10 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
 
   const { model, here } = answer;
   const ollama = here.ollama;
+  const claude = here.claude;
+  const heimdall = here.heimdall;
+  // Offered only when it can carry a request. One already in use stays visible, so it can be changed.
+  const showHeimdall = Boolean(heimdall?.offered) || pickedFor(model) === "heimdall";
   const inUse = (which: Picked) => pickedFor(model) === which;
 
   return (
@@ -105,6 +118,20 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
                 : "Not running on this computer. Free, and nothing leaves this computer."
             }
           />
+          <Option title="Your claude command" pressed={picked === "claude"} inUse={inUse("claude")} onPress={() => setPicked("claude")} says={claudeSays(claude)} />
+          {showHeimdall && (
+            <Option
+              title="Heimdall"
+              pressed={picked === "heimdall"}
+              inUse={inUse("heimdall")}
+              onPress={() => setPicked("heimdall")}
+              says={
+                heimdall?.offered
+                  ? `Runs here and picks one of your plans that works${heimdall.available ? "" : "; none can answer right now"}. No provider key here.`
+                  : "Does not answer on this computer right now."
+              }
+            />
+          )}
           <Option
             title="Your own key"
             pressed={picked === "own"}
@@ -114,10 +141,52 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
           />
         </div>
         {picked === "ollama" && <OllamaPart found={ollama} model={model} onSaved={saved} ended={ended} />}
+        {picked === "claude" && <ClaudePart found={claude} model={model} onSaved={saved} ended={ended} />}
+        {picked === "heimdall" && <HeimdallPart found={heimdall} model={model} onSaved={saved} ended={ended} />}
         {picked === "own" && <OwnPart model={model} onSaved={saved} ended={ended} />}
         {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} ended={ended} />}
       </section>
+      <YourSides />
     </div>
+  );
+}
+
+/** The sides of one life, as rows of a name and its tone (so-17). A read that fails leaves the rest of the settings alone. */
+function YourSides() {
+  const [view, setView] = useState<SidesView | null>(null);
+  useEffect(() => {
+    let live = true;
+    get<SidesView>("/api/sides")
+      .then((found) => live && setView(found))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  return (
+    <section aria-labelledby="your-sides">
+      <h2 id="your-sides">Your sides</h2>
+      <small className="soft">Skills cross between them. Pieces only with your yes.</small>
+      {view && view.sides.length === 0 && <p className="todo">No side yet. Work, a hobby and private life can each be one.</p>}
+      {view && view.sides.length > 0 && (
+        <ul className="rws">
+          {view.sides.map((side) => (
+            <li key={side.id} className="rw">
+              <span>
+                <b>{side.name}</b>
+                <span className="soft">{side.tone || "No tone rules yet"}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {view && view.waiting > 0 && <p className="waits">{`${view.waiting} ${view.waiting === 1 ? "piece waits" : "pieces wait"} for a side.`}</p>}
+      <p>
+        <a className="mo-link" href="#/sides">
+          Change your sides
+        </a>
+      </p>
+    </section>
   );
 }
 
@@ -203,6 +272,136 @@ function OllamaPart({ found, model, onSaved, ended }: { found: ModelAnswer["here
   );
 }
 
+function ClaudePart({ found, model, onSaved, ended }: { found: ModelAnswer["here"]["claude"]; model: ModelView | null; onSaved: (m: ModelView) => void; ended: Ended }) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (!found.signedIn) {
+    return (
+      <div className="pick" role="group" aria-label="Your claude command">
+        {found.installed ? (
+          <p>
+            The claude command is on this computer but not signed in. Run <code>claude</code> in a terminal and sign in there, then open these settings again.
+            Sosia never signs in for you.
+          </p>
+        ) : (
+          <p>
+            No claude command was found on this computer. If you use one, install it and sign in there, then open these settings again. Or choose Ollama or your
+            own key.
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  const use = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved((await send<{ model: ModelView }>("PUT", "/api/model", { provider: "claude", model: "default" })).model);
+    } catch (e) {
+      setError(ended(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="pick"
+      aria-label="Your claude command"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void use();
+      }}
+    >
+      <p>
+        Sosia starts the claude command you signed in to and reads its answer. It never sees your sign-in. The command reads your twin through Sosia and gets no
+        other tool, and it answers only you, never a neighbour or a caller.
+      </p>
+      <p className="sends">{sends("Anthropic, on your own plan")}</p>
+      <button type="submit" className="btn mo-press" disabled={busy || model?.provider === "claude"}>
+        Use this command
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+
+function HeimdallPart({ found, model, onSaved, ended }: { found: HeimdallHere | undefined; model: ModelView | null; onSaved: (m: ModelView) => void; ended: Ended }) {
+  const ids = { model: useId(), token: useId(), hint: useId() };
+  const mine = model?.provider === "heimdall" ? model : null;
+  const [name, setName] = useState(mine?.model ?? "auto");
+  const [token, setToken] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const address = found?.offered && found.address ? found.address : (mine?.address ?? null);
+  const tokenKept = Boolean(mine?.hasKey && mine.address === address);
+
+  if (!address) {
+    return (
+      <div className="pick" role="group" aria-label="Heimdall">
+        <p>Heimdall does not answer on this computer right now. Start it and open these settings again, or choose Ollama or your own key.</p>
+      </div>
+    );
+  }
+
+  const use = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const body = { provider: "heimdall", model: name, address, ...(token.trim() ? { key: token } : {}) };
+      const saved = (await send<{ model: ModelView }>("PUT", "/api/model", body)).model;
+      setToken("");
+      onSaved(saved);
+    } catch (e) {
+      setError(ended(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="pick"
+      aria-label="Heimdall"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void use();
+      }}
+    >
+      <p className="soft">Heimdall holds your plans and keys and picks one that works for each question. Sosia never reads Heimdall&rsquo;s settings or keys.</p>
+      <label htmlFor={ids.model}>Model</label>
+      <input id={ids.model} value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" spellCheck={false} required maxLength={200} />
+      <p className="soft">auto lets Heimdall choose. Each answer says which model it came from.</p>
+      {(found?.tokenRequired ?? true) && (
+        <>
+          <label htmlFor={ids.token}>Heimdall&rsquo;s app token for Sosia</label>
+          <input
+            id={ids.token}
+            type="password"
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={1000}
+            aria-describedby={ids.hint}
+          />
+          <p className="soft" id={ids.hint}>
+            {tokenKept ? "A token is kept for this Heimdall. Leave the field empty to keep it. " : ""}
+            Make one for Sosia in Heimdall and paste it here. It is kept in model.json beside your twin, readable by you only, and sent only to Heimdall.
+          </p>
+        </>
+      )}
+      <p className="sends">What your twin finds for a question is sent through Heimdall to the company of whichever of your plans it picks; held pieces never are.</p>
+      <button type="submit" className="btn mo-press" disabled={busy}>
+        Use this model
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+
 /** Where each company hands out a key. A key is paid apart from a chat plan. */
 const GET_A_KEY: Record<Own, string | null> = {
   anthropic: "Make a key at console.anthropic.com, under API keys. Anthropic bills it apart from a Claude plan.",
@@ -213,7 +412,7 @@ const GET_A_KEY: Record<Own, string | null> = {
 
 function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: (m: ModelView) => void; ended: Ended }) {
   const ids = { provider: useId(), model: useId(), address: useId(), key: useId(), keyHint: useId() };
-  const own = model && model.provider !== "ollama" ? model : null;
+  const own = model && model.provider !== "ollama" && model.provider !== "claude" && model.provider !== "heimdall" ? model : null;
   const [provider, setProvider] = useState<Own>((own?.provider as Own | undefined) ?? "anthropic");
   const [name, setName] = useState(own?.model ?? "");
   const [address, setAddress] = useState(own?.address ?? "");
@@ -322,7 +521,15 @@ function TryPart({ model, ended }: { model: ModelView; ended: Ended }) {
   return (
     <div className="in-use" role="group" aria-label="In use">
       <p>
-        In use: <b>{model.model}</b>, {model.online ? `at ${model.to}` : "on this computer"}.
+        {model.provider === "claude" ? (
+          <>
+            In use: <b>your claude command</b>, at {model.to}.
+          </>
+        ) : (
+          <>
+            In use: <b>{model.model}</b>, {model.online ? `at ${model.to}` : "on this computer"}.
+          </>
+        )}
       </p>
       {model.sends && <p className="sends">{model.sends}</p>}
       <p className="soft">Trying asks it one short question that holds nothing from your twin.</p>
@@ -330,7 +537,7 @@ function TryPart({ model, ended }: { model: ModelView; ended: Ended }) {
         {busy ? "Trying…" : "Try it"}
       </button>
       <div aria-live="polite">
-        {result?.ok && <p className="said">It answered. The model works.</p>}
+        {result?.ok && <p className="said">{result.model && result.model !== model.model ? `It answered, through ${result.model}. The model works.` : "It answered. The model works."}</p>}
         {result && !result.ok && (
           <p role="alert" data-code={result.error.code}>
             {result.error.message}

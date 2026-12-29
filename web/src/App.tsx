@@ -8,10 +8,14 @@ import { CodeForm } from "./parts/CodeForm.tsx";
 import { Frame, type NavId } from "./parts/Frame.tsx";
 import { State } from "./parts/State.tsx";
 import { useRoute, type Route } from "./route.ts";
+import { Chat } from "./screens/Chat.tsx";
 import { Home } from "./screens/Home.tsx";
+import { SkillMap } from "./screens/Map.tsx";
 import { Record } from "./screens/Record.tsx";
 import { Recording } from "./screens/Recording.tsx";
 import { Settings } from "./screens/Settings.tsx";
+import { Sides } from "./screens/Sides.tsx";
+import { Timeline } from "./screens/Timeline.tsx";
 import { Waiting } from "./screens/Waiting.tsx";
 
 type Phase = "starting" | "ready" | "ended";
@@ -60,12 +64,16 @@ export function App() {
   );
 }
 
-const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen);
+const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" ? "settings" : route.screen);
 
 function Screen({ route, onSessionEnded }: { route: Route; onSessionEnded: () => void }) {
   if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "talk") return <Chat onSessionEnded={onSessionEnded} />;
+  if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
   if (route.screen === "waiting") return <Waiting onSessionEnded={onSessionEnded} />;
+  if (route.screen === "timeline") return <Timeline at={route.at} onSessionEnded={onSessionEnded} />;
   if (route.screen === "settings") return <Settings onSessionEnded={onSessionEnded} />;
+  if (route.screen === "sides") return <Sides onSessionEnded={onSessionEnded} />;
   if (route.screen === "recording") return <Recording key={route.id} id={route.id} turn={route.turn} onSessionEnded={onSessionEnded} />;
   return <Home onSessionEnded={onSessionEnded} />;
 }

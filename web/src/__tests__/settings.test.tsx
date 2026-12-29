@@ -10,11 +10,60 @@ beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
 afterEach(() => vi.unstubAllGlobals());
 
 const KEY = "made-up-key-for-a-window-test";
-const nothing = { model: null, here: { ollama: { running: false, address: "http://127.0.0.1:11434", models: [] } } };
-const withOllama = { model: null, here: { ollama: { running: true, address: "http://127.0.0.1:11434", models: ["made-up-small:1b", "made-up-large:8b", "made-up-code:3b"] } } };
+const nothing = { model: null, here: { ollama: { running: false, address: "http://127.0.0.1:11434", models: [] }, claude: { installed: false, signedIn: false } } };
+const withOllama = { model: null, here: { ollama: { running: true, address: "http://127.0.0.1:11434", models: ["made-up-small:1b", "made-up-large:8b", "made-up-code:3b"] }, claude: { installed: false, signedIn: false } } };
 const view = (extra: Record<string, unknown>) => ({ provider: "anthropic", model: "made-up-sonnet", address: null, hasKey: true, online: true, to: "Anthropic", sends: "What your twin finds for a question is sent to Anthropic; held pieces never are.", ...extra });
 
 const option = (name: RegExp) => screen.findByRole("button", { name });
+
+const withClaude = (claude: { installed: boolean; signedIn: boolean }) => ({ ...nothing, here: { ...nothing.here, claude } });
+const claudeView = view({ provider: "claude", model: "default", hasKey: false, online: true, to: "Anthropic" });
+
+describe("settings: the owner's claude command (ap-24)", () => {
+  it("offers the claude command the owner signed in to, and saves it without a key", async () => {
+    const { calls } = fakeServer({
+      "/api/model": (_url, init): Reply => (init.method === "PUT" ? { body: { model: claudeView } } : { body: withClaude({ installed: true, signedIn: true }) }),
+    });
+    render(<Settings onSessionEnded={() => {}} />);
+    const claude = await option(/Your claude command/);
+    expect(claude.textContent).toMatch(/Signed in on this computer/);
+    await userEvent.click(claude);
+    const form = screen.getByRole("form", { name: "Your claude command" });
+    expect(within(form).queryByLabelText(/key/i)).toBeNull();
+    expect(form.textContent).toMatch(/never sees your sign-in/);
+    expect(form.textContent).toMatch(/sent to Anthropic/);
+    expect(form.textContent).toMatch(/never a neighbour or a caller/);
+    expect(calls.filter((c) => c.init.method === "PUT")).toHaveLength(0);
+    await userEvent.click(within(form).getByRole("button", { name: "Use this command" }));
+    const put = calls.find((c) => c.init.method === "PUT")!;
+    expect(JSON.parse(String(put.init.body))).toEqual({ provider: "claude", model: "default" });
+    expect((await screen.findByRole("group", { name: "In use" })).textContent).toMatch(/your claude command, at Anthropic/);
+    expect((await option(/Your claude command/)).textContent).toMatch(/In use/);
+  });
+
+  it("when claude is not signed in, says to run claude and sign in there, and offers no sign-in of its own", async () => {
+    const { calls } = fakeServer({ "/api/model": { body: withClaude({ installed: true, signedIn: false }) } });
+    render(<Settings onSessionEnded={() => {}} />);
+    const claude = await option(/Your claude command/);
+    expect(claude.textContent).toMatch(/not signed in/);
+    await userEvent.click(claude);
+    const group = screen.getByRole("group", { name: "Your claude command" });
+    expect(group.textContent).toMatch(/Run claude in a terminal and sign in there/);
+    expect(within(group).queryByRole("button")).toBeNull();
+    expect(within(group).queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("form", { name: "Your claude command" })).toBeNull();
+    expect(calls.some((c) => c.init.method === "PUT")).toBe(false);
+  });
+
+  it("when there is no claude command, says so and points to the other choices", async () => {
+    fakeServer({ "/api/model": { body: nothing } });
+    render(<Settings onSessionEnded={() => {}} />);
+    const claude = await option(/Your claude command/);
+    expect(claude.textContent).toMatch(/Not found on this computer/);
+    await userEvent.click(claude);
+    expect(screen.getByRole("group", { name: "Your claude command" }).textContent).toMatch(/Ollama or your own key/);
+  });
+});
 
 describe("settings", () => {
   it("with nothing set up, says what can be used and how to get it", async () => {
@@ -59,11 +108,12 @@ describe("settings", () => {
     const form = screen.getByRole("form", { name: "Ollama" });
     expect(within(form).queryByLabelText(/key/i)).toBeNull();
     await userEvent.selectOptions(within(form).getByLabelText("Model"), "made-up-large:8b");
-    expect(calls.map((c) => c.init.method ?? "GET")).toEqual(["GET"]);
+    const model = () => calls.filter((c) => c.url.pathname === "/api/model");
+    expect(model().map((c) => c.init.method ?? "GET")).toEqual(["GET"]);
     await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
     expect(await screen.findByText(/In use:/)).toBeTruthy();
-    expect(calls.map((c) => c.init.method ?? "GET")).toEqual(["GET", "PUT"]);
-    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ provider: "ollama", model: "made-up-large:8b" });
+    expect(model().map((c) => c.init.method ?? "GET")).toEqual(["GET", "PUT"]);
+    expect(JSON.parse(String(model()[1]!.init.body))).toEqual({ provider: "ollama", model: "made-up-large:8b" });
     expect(screen.getByRole("group", { name: "In use" }).textContent).not.toMatch(/is sent to/);
   });
 
@@ -81,7 +131,7 @@ describe("settings", () => {
     await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
     const inUse = await screen.findByRole("group", { name: "In use" });
     expect(inUse.textContent).toMatch(/sent to OpenAI; held pieces never are\./);
-    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ provider: "openai", model: "made-up-gpt", key: KEY });
+    expect(JSON.parse(String(calls.filter((c) => c.url.pathname === "/api/model")[1]!.init.body))).toEqual({ provider: "openai", model: "made-up-gpt", key: KEY });
     // The key leaves the field once saved, and the page never shows it.
     expect(key.value).toBe("");
     expect(document.body.textContent).not.toContain(KEY);
@@ -151,6 +201,42 @@ describe("settings", () => {
     render(<Settings onSessionEnded={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: "Try it" }));
     expect(await screen.findByText(/It answered/)).toBeTruthy();
+  });
+
+  it("offers Heimdall when it runs here and can carry a request, without a provider key", async () => {
+    const heimdall = { running: true, offered: true, available: true, tokenRequired: true, address: "http://127.0.0.1:4870/v1" };
+    const { calls } = fakeServer({
+      "/api/model": (_url, init): Reply =>
+        init.method === "PUT"
+          ? { body: { model: view({ provider: "heimdall", model: "auto", address: heimdall.address, hasKey: true, to: "Heimdall", sends: "What your twin finds for a question is sent through Heimdall to the company of whichever of your plans it picks; held pieces never are." }) } }
+          : { body: { ...nothing, here: { ...nothing.here, heimdall } } },
+      "/api/model/try": { body: { ok: true, model: "made-up-plan-b" } },
+    });
+    render(<Settings onSessionEnded={() => {}} />);
+    const option_ = await option(/Heimdall/);
+    expect(option_.textContent).toMatch(/your plans/i);
+    await userEvent.click(option_);
+    const form = screen.getByRole("form", { name: "Heimdall" });
+    expect(within(form).queryByLabelText(/^Your key$/)).toBeNull();
+    expect(form.textContent).toMatch(/Sosia never reads Heimdall/);
+    await userEvent.type(within(form).getByLabelText(/app token/i), "made-up-app-for-a-window-test");
+    const model = () => calls.filter((c) => c.url.pathname === "/api/model");
+    expect(model().map((c) => c.init.method ?? "GET")).toEqual(["GET"]);
+    await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
+    expect(await screen.findByText(/In use:/)).toBeTruthy();
+    expect(JSON.parse(String(model()[1]!.init.body))).toEqual({ provider: "heimdall", model: "auto", address: heimdall.address, key: "made-up-app-for-a-window-test" });
+    await userEvent.click(screen.getByRole("button", { name: "Try it" }));
+    expect((await screen.findByText(/It answered/)).textContent).toMatch(/made-up-plan-b/);
+  });
+
+  it("does not offer an older Heimdall, or none, and nothing breaks", async () => {
+    for (const here of [nothing.here, { ...nothing.here, heimdall: { running: true, offered: false, available: false, tokenRequired: false, address: null } }]) {
+      fakeServer({ "/api/model": { body: { model: null, here } } });
+      const { unmount } = render(<Settings onSessionEnded={() => {}} />);
+      await option(/Your own key/);
+      expect(screen.queryByRole("button", { name: /Heimdall/ })).toBeNull();
+      unmount();
+    }
   });
 
   it("hands a closed window back", async () => {

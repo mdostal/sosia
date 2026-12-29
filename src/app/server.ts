@@ -2,7 +2,11 @@
 // port the system picks. Every request passes the guard (guard.ts) first. The
 // twin is opened read-only per request and closed again, so an import that
 // renames a new file over the old one is seen at the next request. Nothing
-// here writes to the twin.
+// here writes to the twin. The owner's sides (so-17) are written to
+// choices.db beside it, which an import never touches. Chats are kept in
+// chats.db (chats.ts, ap-18), each with the links it sent to the model and the
+// side it is in; the owner's typed words go to writing.db.
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,9 +22,16 @@ import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, status } from "../twin.ts";
-import { modelClient, tryModel, type ModelClient } from "../model/client.ts";
+import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
+import { claudeClient, type ClaudeCommand } from "../model/claude-here.ts";
+import { explain, heimdallMessage, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
+import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { lookHere } from "../model/on-this-computer.ts";
+import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
+import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
+import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
+import { chooseSide, isSource, letCross, sideLimit, sidesView } from "../sides.ts";
 import { checkKey, checkPlace } from "./guard.ts";
 import type { Session } from "./launch.ts";
 
@@ -234,6 +245,27 @@ function savedModel(home: string): { setting: ModelSetting | null; problem: stri
   }
 }
 
+/** Looks for what runs on this computer, where the options say to look. */
+const look = (opts: ServerOptions) =>
+  lookHere({
+    ...(opts.ollamaAddress ? { ollamaAddress: opts.ollamaAddress } : {}),
+    ...(opts.claude ? { claude: opts.claude } : {}),
+    ...(opts.heimdallAddress ? { heimdallAddress: opts.heimdallAddress } : {}),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+  });
+
+/**
+ * When Heimdall cannot answer, says so with what else can be chosen right
+ * now: Ollama if it runs here, and always the owner's own key (ap-25).
+ * Anything else is passed on as it is.
+ */
+async function heimdallElse<T extends { code: ModelErrorCode; message: string }>(error: T, setting: ModelSetting, opts: ServerOptions): Promise<T> {
+  if (setting.provider !== "heimdall" || (error.code !== "too_many" && error.code !== "model_not_running")) return error;
+  const { ollama } = await look(opts);
+  const choices = ollama.running && ollama.models.length ? "Ollama, which runs here, or your own key" : "your own key";
+  return { ...error, message: heimdallMessage(error.code, choices) };
+}
+
 /**
  * The model routes (story ap-04). GET says what is chosen and what is on this
  * computer; PUT saves a choice; POST /try makes one test call to the chosen
@@ -243,7 +275,7 @@ function savedModel(home: string): { setting: ModelSetting | null; problem: stri
 async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
   if (pathname === "/api/model" && req.method === "GET") {
     const { setting, problem } = savedModel(opts.home);
-    const here = await lookHere({ ...(opts.ollamaAddress ? { ollamaAddress: opts.ollamaAddress } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+    const here = await look(opts);
     return json(res, 200, { model: setting ? viewOf(setting) : null, here, ...(problem ? { problem } : {}) });
   }
   if (pathname === "/api/model" && req.method === "PUT") {
@@ -271,10 +303,266 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   if (pathname === "/api/model/try" && req.method === "POST") {
     const { setting, problem } = savedModel(opts.home);
     if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one first." } });
-    const client = (opts.modelClient ?? ((s: ModelSetting) => modelClient(s, opts.fetch ? { fetch: opts.fetch } : {})))(setting);
-    return json(res, 200, await tryModel(client));
+    const client = (opts.modelClient ?? ((s: ModelSetting) => (s.provider === "claude" ? claudeClient(s, opts.claude ? { command: opts.claude } : {}) : modelClient(s, opts.fetch ? { fetch: opts.fetch } : {}))))(setting);
+    const tried = await tryModel(client);
+    return json(res, 200, tried.ok ? tried : { ...tried, error: await heimdallElse(tried.error, setting, opts) });
   }
   return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+/** Reads a JSON body of at most `max` bytes. Errors are said in Sosia's words, never zod's or JSON's: they may repeat what was sent. */
+async function readJson(req: IncomingMessage, max: number, what: string): Promise<unknown> {
+  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) throw new AppError(415, "bad_request", `Send ${what} as JSON.`);
+  const body = await readBody(req, max);
+  if (body === null) throw new AppError(413, "bad_request", `That is too long for ${what}.`);
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw badRequest(`That is not ${what}.`);
+  }
+}
+
+/** Opens choices.db for one request; a file Sosia cannot use is told, never thrown at the window with its path. */
+function openChoicesForRequest(home: string): DatabaseSync {
+  try {
+    return openChoices(home);
+  } catch (error) {
+    if (error instanceof ChoiceError) throw new AppError(409, error.message.includes("newer Sosia") ? "newer_format" : "bad_request", error.message.includes("newer Sosia") ? "The sides were written by a newer Sosia. Update Sosia to use them." : "The sides file in the twin's folder is not one Sosia wrote.");
+    throw error;
+  }
+}
+
+const sideId = z.number().int().positive();
+const SIDE_INPUT = {
+  add: z.object({ name: z.string().max(200), tone: z.string().max(4000).optional() }),
+  change: z.object({ name: z.string().max(200).optional(), tone: z.string().max(4000).optional() }),
+  source: z.object({ source: z.string().max(40), side: sideId.nullable() }),
+  piece: z.object({ link: z.string().max(500), side: sideId.nullable() }),
+  cross: z.object({ link: z.string().max(500), side: sideId, yes: z.boolean() }),
+};
+
+/**
+ * The sides routes (story so-17). GET shows the sides, which source belongs
+ * to which, what waits for a side and what changed since the owner chose;
+ * the rest are the owner's own choices. They write choices.db only: the twin
+ * is opened read-only, to know the pieces.
+ */
+async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const one = /^\/api\/sides\/(\d+)$/.exec(pathname);
+  const choices = openChoicesForRequest(opts.home);
+  const twin = () => openForRequest(opts.home);
+  const take = <T extends z.ZodType>(schema: T, raw: unknown, words: string): z.infer<T> => {
+    const input = schema.safeParse(raw);
+    if (!input.success) throw badRequest(words);
+    return input.data;
+  };
+  const known = (id: number | null) => {
+    if (id !== null && !getSide(choices, id)) throw notFound("That side is not there any more.");
+  };
+  const withTwin = <T>(work: (db: DatabaseSync) => T): T => {
+    const db = twin();
+    try {
+      return work(db);
+    } finally {
+      db.close();
+    }
+  };
+  const view = () => (fs.existsSync(twinDbPath(opts.home)) ? withTwin((db) => sidesView(db, choices)) : { sides: listSides(choices), sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
+  try {
+    if (pathname === "/api/sides" && req.method === "GET") return json(res, 200, view());
+    if (pathname === "/api/sides" && req.method === "POST") {
+      const input = take(SIDE_INPUT.add, await readJson(req, 8192, "a side"), "That is not a side. Give it a name.");
+      return json(res, 201, { side: addSide(choices, { name: input.name, tone: input.tone ?? "" }) });
+    }
+    if (one && (req.method === "PUT" || req.method === "DELETE")) {
+      const id = Number(one[1]);
+      if (req.method === "DELETE") {
+        if (!removeSide(choices, id)) throw notFound("That side is not there any more.");
+        return json(res, 200, view());
+      }
+      const input = take(SIDE_INPUT.change, await readJson(req, 8192, "a side"), "That is not a side. Give it a name.");
+      const side = changeSide(choices, id, defined(input));
+      if (!side) throw notFound("That side is not there any more.");
+      return json(res, 200, { side });
+    }
+    if (pathname === "/api/sides/sources" && req.method === "PUT") {
+      const input = take(SIDE_INPUT.source, await readJson(req, 1024, "a source's side"), "Say which source, and which side or none.");
+      if (!isSource(input.source)) throw badRequest("Sosia does not know that source.");
+      known(input.side);
+      setSourceSide(choices, input.source, input.side);
+      return json(res, 200, view());
+    }
+    if (pathname === "/api/sides/pieces" && req.method === "PUT") {
+      const input = take(SIDE_INPUT.piece, await readJson(req, 2048, "a piece's side"), "Say which piece, and which side or none.");
+      known(input.side);
+      withTwin((db) => chooseSide(db, choices, input.link, input.side));
+      return json(res, 200, view());
+    }
+    if (pathname === "/api/sides/cross" && req.method === "POST") {
+      const input = take(SIDE_INPUT.cross, await readJson(req, 2048, "a yes or no"), "Say which piece, which side, and yes or no.");
+      known(input.side);
+      withTwin((db) => letCross(db, choices, input.link, input.side, input.yes));
+      return json(res, 200, view());
+    }
+    return fail(res, 404, "not_found", "Nothing is here.");
+  } catch (error) {
+    if (error instanceof ChoiceError) return fail(res, 400, "bad_request", error.message);
+    throw error;
+  } finally {
+    choices.close();
+  }
+}
+
+const ChatInput = z.object({ id: z.string().uuid().optional(), text: z.string().trim().min(1).max(8000), pasted: z.boolean().optional(), side: sideId.optional() });
+/** The chats answering right now, per server. Two answers never run in one chat. */
+const busyOf = new WeakMap<ServerOptions, Set<string>>();
+const busyFor = (opts: ServerOptions): Set<string> => {
+  let busy = busyOf.get(opts);
+  if (!busy) busyOf.set(opts, (busy = new Set()));
+  return busy;
+};
+
+/** chats.db, or an answer that says why not. Null when no chat was ever kept and `make` is false. */
+function chatsFor(home: string, make: boolean): DatabaseSync | null {
+  if (!make && !fs.existsSync(path.join(home, "chats.db"))) return null;
+  try {
+    return openChats(home);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("newer Sosia")) throw new AppError(409, "newer_format", "Your chats were kept by a newer Sosia. Update Sosia to read them.");
+    throw error;
+  }
+}
+const ChatId = z.string().uuid();
+
+/**
+ * POST /api/chat (story ap-05): the owner's turn in, one ChatEvent per line
+ * out. The conversation, with every link it sent to the model, stays with
+ * the server in chats.db; the window sends only its id. A kept chat that
+ * goes on has its links read again (goOn). Closing the request stops the
+ * answer, and what came is still checked and kept. The owner's own words
+ * go to writing.db; the model's never do.
+ */
+async function chatRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions): Promise<void> {
+  if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the question as JSON.");
+  const body = await readBody(req, 64 * 1024);
+  if (body === null) return fail(res, 413, "bad_request", "That question is too long.");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(body);
+  } catch {
+    return fail(res, 400, "bad_request", "That is not a question.");
+  }
+  const input = ChatInput.safeParse(raw);
+  if (!input.success) return fail(res, 400, "bad_request", "That is not a question. Send its text, up to 8000 characters.");
+  const { id, text, pasted } = input.data;
+  const busy = busyFor(opts);
+  if (id && busy.has(id)) return fail(res, 409, "busy", "That chat is still answering. Stop it first.");
+  const db = openForRequest(opts.home);
+  let chats: DatabaseSync | null = null;
+  let choices: DatabaseSync | null = null;
+  let answering: string | null = null;
+  try {
+    chats = chatsFor(opts.home, true)!;
+    const kept: Conversation | null = id ? loadConversation(chats, id) : { id: randomUUID(), said: [], sent: [] };
+    if (!kept) return fail(res, 404, "not_found", "That chat is not kept any more. Start a new one.");
+    if (busy.has(kept.id)) return fail(res, 409, "busy", "That chat is still answering. Stop it first.");
+    // A chat in one side (so-17), kept with it: going on with it reads its side again, under the same rules as a new chat, so a choice the owner made meanwhile counts at once.
+    const asked = id ? kept.side : input.data.side;
+    if (id && input.data.side !== undefined && input.data.side !== asked) return fail(res, 400, "bad_request", "A chat stays in the side it started in. Start a new chat for another side.");
+    let side: { id: number; name: string; tone: string } | null = null;
+    if (asked !== undefined) {
+      choices = openChoicesForRequest(opts.home);
+      side = getSide(choices, asked);
+      if (!side) return fail(res, 404, "not_found", "That side is not there any more.");
+      kept.side = side.id;
+    }
+    // Only what this chat sent, read again now; nothing of another chat.
+    const conversation = goOn(db, kept);
+    busy.add((answering = kept.id));
+    const stop = new AbortController();
+    res.on("close", () => stop.abort());
+    res.writeHead(200, { ...SAFETY_HEADERS, "Content-Type": "application/x-ndjson; charset=utf-8", "Sosia-Chat-Id": kept.id });
+    const write = (event: ChatEvent) => {
+      if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(event)}\n`);
+    };
+    const said = conversation.said.length;
+    const sentBefore = conversation.sent.length;
+    conversation.said.push({ by: "owner", text, ...(pasted ? { pasted } : {}) });
+    const { setting, problem } = savedModel(opts.home);
+    if (!setting) {
+      // Never asked, so not part of the chat, and nothing is kept.
+      write({ kind: "claims", claims: [] });
+      write({ kind: "error", code: "no_model", message: problem ?? "No model is chosen yet. Choose one first." });
+      return;
+    }
+    let engine: Engine;
+    try {
+      // The window's chat is the owner's own question, so the owner's claude command may answer it.
+      engine = (opts.chatEngine ?? ((s: ModelSetting) => engineFor(s, { home: opts.home, asker: "owner", ...(opts.claude ? { claude: opts.claude } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) })))(setting);
+    } catch (error) {
+      const known = explain(error, setting);
+      write({ kind: "claims", claims: [] });
+      write({ kind: "error", code: known.code, message: known.message });
+      return;
+    }
+    const limit = side && choices ? { side: { name: side.name, tone: side.tone }, limit: sideLimit(db, choices, side.id) } : {};
+    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit })) write(event.kind === "error" ? await heimdallElse(event, setting, opts) : event);
+    // The kept chat as it was, and what came now: its turns and the links sent in them.
+    saveChat(chats, { id: kept.id, said: [...kept.said, ...conversation.said.slice(said)], sent: [...kept.sent, ...conversation.sent.slice(sentBefore)], ...(kept.side !== undefined ? { side: kept.side } : {}) }, kept.said.length);
+    const writing = openWriting(opts.home);
+    try {
+      addWriting(writing, { source: SOSIA_CHAT, id: `${kept.id}/${said}`, kind: "chat", writtenAt: new Date().toISOString().slice(0, 10), title: null, text, thread: kept.id, ...(pasted ? { pasted } : {}) });
+    } finally {
+      writing.close();
+    }
+  } finally {
+    if (answering) busy.delete(answering);
+    chats?.close();
+    choices?.close();
+    db.close();
+    if (answering) res.end();
+  }
+}
+
+/** GET /api/chats, GET and DELETE /api/chats/:id (ap-18). */
+function chatsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): void {
+  if (pathname === "/api/chats") {
+    if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
+    const chats = chatsFor(opts.home, false);
+    if (!chats) return json(res, 200, { items: [], next: null });
+    try {
+      const after = searchParams.get("after");
+      return json(res, 200, listChats(chats, after ? { after } : {}));
+    } finally {
+      chats.close();
+    }
+  }
+  const id = pathname.slice("/api/chats/".length);
+  if (!ChatId.safeParse(id).success || (req.method !== "GET" && req.method !== "DELETE")) return fail(res, 404, "not_found", "Nothing is here.");
+  const gone = () => fail(res, 404, "not_found", "That chat is not kept any more.");
+  const chats = chatsFor(opts.home, false);
+  if (!chats) return gone();
+  try {
+    if (req.method === "GET") {
+      const chat = readChat(chats, id);
+      return chat ? json(res, 200, chat) : gone();
+    }
+    if (busyFor(opts).has(id)) return fail(res, 409, "busy", "That chat is still answering. Stop it first.");
+    if (!deleteChat(chats, id)) return gone();
+    // The owner's words from it go too, from the voice model's writing.
+    if (fs.existsSync(path.join(opts.home, "writing.db"))) {
+      const writing = openWriting(opts.home);
+      try {
+        dropWriting(writing, SOSIA_CHAT, id);
+      } finally {
+        writing.close();
+      }
+    }
+    res.writeHead(204, SAFETY_HEADERS);
+    res.end();
+  } finally {
+    chats.close();
+  }
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, port: number): Promise<void> {
@@ -293,6 +581,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   const noKey = checkKey(req, opts.session.key);
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
   if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
+  if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
+  if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
+  if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
   if (pathname === "/api/status") {
@@ -329,10 +620,16 @@ export interface ServerOptions {
   onTraded?: (which: "page" | "typed") => void;
   /** Where Ollama is looked for; 127.0.0.1:11434 by default. */
   ollamaAddress?: string;
+  /** Where Heimdall is looked for; 127.0.0.1:4870 by default. */
+  heimdallAddress?: string;
   /** In place of the global fetch for models, for tests. */
   fetch?: typeof globalThis.fetch;
   /** Makes the client for a saved setting; for tests, a scripted model. */
   modelClient?: (setting: ModelSetting) => ModelClient;
+  /** Makes the chat's engine for a saved setting; for tests, a scripted one. engineFor() by default. */
+  chatEngine?: (setting: ModelSetting) => Engine;
+  /** How the owner's claude command is started; `claude` on the PATH by default. Tests give a stand-in. */
+  claude?: ClaudeCommand;
 }
 
 export interface AppServer {

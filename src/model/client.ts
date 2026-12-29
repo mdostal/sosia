@@ -1,6 +1,6 @@
 // One client for every kind of model (story ap-04): Anthropic, OpenAI and
 // Google with the owner's own key, and any address that speaks OpenAI's
-// format, which is also how Ollama on this computer is asked. Built on the
+// format, which is also how Ollama and Heimdall on this computer are asked. Built on the
 // `ai` package, which streams and handles tools for the chat (ap-05).
 //
 // A failure becomes one of a few codes with Sosia's own message. A provider's
@@ -14,7 +14,7 @@ import { APICallError, generateText, type LanguageModel } from "ai";
 import { destination, isLocal, OLLAMA_ADDRESS, type ModelSetting } from "./config.ts";
 
 /** What can go wrong when a model is asked. */
-export type ModelErrorCode = "no_model" | "bad_key" | "offline" | "too_many" | "model_not_running" | "unknown_model" | "failed";
+export type ModelErrorCode = "no_model" | "bad_key" | "offline" | "too_many" | "model_not_running" | "unknown_model" | "not_signed_in" | "unsafe_tools" | "failed";
 
 export class ModelError extends Error {
   readonly code: ModelErrorCode;
@@ -31,6 +31,8 @@ export interface ModelClient {
   readonly model: string;
   /** Asks once and gives the whole answer. Throws a ModelError. */
   ask(prompt: string, opts?: { signal?: AbortSignal }): Promise<string>;
+  /** Asks once and also says which model answered, when the answer said so. Throws a ModelError. */
+  answer?(prompt: string, opts?: { signal?: AbortSignal }): Promise<{ text: string; model: string | null }>;
 }
 
 export interface ClientOptions {
@@ -71,7 +73,12 @@ export function languageModel(setting: ModelSetting, opts: ClientOptions = {}): 
     case "ollama":
       return createOpenAICompatible({ name: "ollama", baseURL: `${setting.address ?? OLLAMA_ADDRESS}/v1`, ...fetch })(setting.model);
     case "address":
-      return createOpenAICompatible({ name: "address", baseURL: setting.address ?? "", ...(setting.key ? { apiKey: setting.key } : {}), ...fetch })(setting.model);
+    case "heimdall":
+      // Heimdall speaks OpenAI's format; nothing here is only for Heimdall.
+      return createOpenAICompatible({ name: setting.provider, baseURL: setting.address ?? "", ...(setting.key ? { apiKey: setting.key } : {}), ...fetch })(setting.model);
+    case "claude":
+      // The claude command is no API: it is started and read (claude-here.ts).
+      throw new ModelError("failed", "The claude command is started on its own, not asked through an address.");
   }
 }
 
@@ -98,9 +105,40 @@ function redirected(error: unknown): boolean {
   return false;
 }
 
+/** What else there is to choose, when it is not known what runs here. */
+const ELSE = "Ollama if it runs here, or your own key";
+
+/**
+ * What Sosia says when Heimdall cannot answer, with what else can be chosen.
+ * The server names what it found running (see heimdallElse in server.ts).
+ */
+export function heimdallMessage(code: "too_many" | "model_not_running", choices: string = ELSE): string {
+  return code === "too_many"
+    ? `Heimdall has no plan that can answer right now: each one is used up or down. Wait a while, or choose another model in the settings: ${choices}.`
+    : `Heimdall does not answer on this computer. Start it and try again, or choose another model in the settings: ${choices}.`;
+}
+
+/**
+ * Heimdall's failures in Sosia's words. Heimdall already tried the owner's
+ * other plans before it says no, so "too many" means none of them can answer.
+ */
+function explainHeimdall(error: unknown, status: number | undefined): ModelError | null {
+  if (status === 401 || status === 403) return new ModelError("bad_key", "Heimdall refused Sosia's app token. Make a new one for Sosia in Heimdall and paste it here.");
+  if (status === 402 || status === 429 || status === 503) return new ModelError("too_many", heimdallMessage("too_many"));
+  const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+  if (networkCode(error) || timedOut || (APICallError.isInstance(error) && status === undefined && !redirected(error))) {
+    return new ModelError("model_not_running", heimdallMessage("model_not_running"));
+  }
+  return null;
+}
+
 /** Turns any failure into a code and Sosia's own words, for this setting. */
 export function explain(error: unknown, setting: ModelSetting): ModelError {
   if (error instanceof ModelError) return error;
+  if (setting.provider === "heimdall") {
+    const told = explainHeimdall(error, APICallError.isInstance(error) ? error.statusCode : undefined);
+    if (told) return told;
+  }
   const to = destination(setting);
   const here = setting.provider === "ollama" || (setting.address !== undefined && isLocal(setting.address));
   const status = APICallError.isInstance(error) ? error.statusCode : undefined;
@@ -118,19 +156,36 @@ export function explain(error: unknown, setting: ModelSetting): ModelError {
   return new ModelError("failed", `${to === "this computer" ? "The model" : to} did not answer, for a reason Sosia does not know. Try again, or choose another model.`);
 }
 
+/**
+ * The name of the model that answered, as the answer gave it, or null. Only a
+ * short plain name is passed on, and never one that holds the key: an address
+ * could echo what it was sent.
+ */
+export function answeredBy(name: unknown, setting: Pick<ModelSetting, "key">): string | null {
+  if (typeof name !== "string") return null;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 200 || !/^[\w.:/@+-]+$/.test(trimmed)) return null;
+  if (setting.key && trimmed.includes(setting.key)) return null;
+  return trimmed;
+}
+
 export function modelClient(setting: ModelSetting, opts: ClientOptions = {}): ModelClient {
   const model = languageModel(setting, opts);
   const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
+  const answer = async (prompt: string, { signal }: { signal?: AbortSignal } = {}) => {
+    const limit = AbortSignal.timeout(timeoutMs);
+    try {
+      const result = await generateText({ model, prompt, maxRetries: 0, abortSignal: signal ? AbortSignal.any([signal, limit]) : limit });
+      return { text: result.text, model: answeredBy(result.response.modelId, setting) };
+    } catch (error) {
+      throw explain(error, setting);
+    }
+  };
   return {
     model: setting.model,
-    async ask(prompt, { signal } = {}) {
-      const limit = AbortSignal.timeout(timeoutMs);
-      try {
-        const { text } = await generateText({ model, prompt, maxRetries: 0, abortSignal: signal ? AbortSignal.any([signal, limit]) : limit });
-        return text;
-      } catch (error) {
-        throw explain(error, setting);
-      }
+    answer,
+    async ask(prompt, opts) {
+      return (await answer(prompt, opts)).text;
     },
   };
 }
@@ -141,6 +196,11 @@ export const TRY_PROMPT = "Answer with the one word OK.";
 export async function tryModel(client: ModelClient, opts: { signal?: AbortSignal } = {}): Promise<TryAnswer> {
   try {
     // What it said is not handed back: an address could echo the key it was sent.
+    // Which model answered is, when the answer said so (Heimdall picks one of several).
+    if (client.answer) {
+      const { model } = await client.answer(TRY_PROMPT, opts);
+      return { ok: true, model: model ?? client.model };
+    }
     await client.ask(TRY_PROMPT, opts);
     return { ok: true, model: client.model };
   } catch (error) {
