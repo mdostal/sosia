@@ -39,6 +39,10 @@ Sosia is to be a program anybody can download: install it, make your twin, talk 
 
 The stories are in `.pHive/epics/sosia-app/`.
 
+### The window's screens (ap-06)
+
+The window (`web/`) routes by the address's `#`: `#/` home, `#/record` everything on file, `#/record?open=<link>` the same with one `sosia:` link open in the source panel, `#/recording/<id>?turn=<n>` a whole recording at its turn, and `#/waiting` what waits for the owner's yes. They read only `/api/status`, `/api/search`, `/api/open`, `/api/facts`, `/api/evidence`, `/api/recordings` and `/api/waiting`; nothing in the window changes the twin yet, and in a mirror every screen says GigRadar owns it. One source panel (`web/src/parts/SourcePanel.tsx`) opens every kind of link; a held recording shows its reason and opens its words only on "Show it to me", still held afterwards. Unknown always reads "Not on file", never "no".
+
 ### The model setting
 
 One model at a time, set in the window's Settings (`src/model/`, `web/src/screens/Settings.tsx`).
@@ -94,6 +98,7 @@ Through a Mnemosyne instance of Sosia's own on this computer (so-04), with `src/
 | links | the graph's edges in `twin.db` | not copied: the record has them, and a copy could drift |
 | record | `twin.db` | every hit, from either level, is read again here. Gone, held or withdrawn by now: dropped. The text is the record's |
 
+- **A bounded ranking.** When more than 4000 passages match the words, `find()` ranks only the newest 4000, so a twin of 100,000 passages still answers within 200 ms (`src/__tests__/search-speed.test.ts`).
 - **`search(db, query, { meaning })`** gives `{ hits, meaning: { on, reason } }`, words first. Each hit says `found: "words"` or `"meaning"`. `find()` stays words only. `sosia find`, `twin_find` and `GET /api/search` go through `search()`; `GET /api/find` stays as it was.
 - **Optional.** Not set, no answer within 2 seconds, no layer file, or an embedder that searched by words only: word search answers and `meaning.reason` says why.
 - **On this computer only.** The address must be loopback (`127.0.0.1`, `::1`, `localhost`), redirects are refused, and the instance's embedder must run here (none, or Ollama), checked on `/config` before anything is sent or asked. Install it with `--local-only`, which refuses a hosted embedder too.
@@ -131,6 +136,7 @@ The door answers questions; it cannot list. `src/owner.ts` lists for the owner's
 - **Everything shows, held things by their link.** A held recording or piece of evidence lists its link, date and reason, and nothing it says. `readRecording(db, id, { show: true })` gives a held recording's words, because the owner asked on purpose.
 - **Every recording source counts.** Recordings the import did not check are checked on reading, by the same rules.
 - **What waits for a yes**: `listWaiting` gives the suggestions, and `listFacts({ waiting: true })` the facts without the owner's yes. A suggestion from a held recording keeps its label back.
+- **A skill's four answers on each row.** Every `FactRow` carries `proof`, `proofMeans` and `answer` as `prove()` gives them, and `fresh` (computed on read; a null score is unknown). The window shows level, proof, last used and the owner's yes side by side from these, without asking `prove()` per row.
 
 Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3` or `sosia:recording/7#t=65` (seconds). A link outlives an import, because ids are kept.
 

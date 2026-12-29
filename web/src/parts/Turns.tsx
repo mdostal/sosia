@@ -1,0 +1,27 @@
+// Turns of a recording, as text. The owner's own words are searched; somebody else's never are.
+import { forwardRef } from "react";
+
+export interface TurnLine {
+  at: string | null;
+  speaker: string | null;
+  owner: boolean;
+  text: string;
+}
+
+export const Turn = forwardRef<HTMLLIElement, { turn: TurnLine; here: boolean }>(function Turn({ turn, here }, ref) {
+  return (
+    <li ref={ref} className={here ? "turn here" : "turn"} tabIndex={here ? -1 : undefined} aria-current={here ? "location" : undefined}>
+      <span className="turn-meta soft">
+        {turn.at && <span className="turn-at">{turn.at}</span>}
+        <span className="turn-who">{turn.owner ? "You" : `${turn.speaker ?? "Somebody else"}, not searched`}</span>
+      </span>
+      <span className="turn-text">{turn.text}</span>
+    </li>
+  );
+});
+
+/** "may be private" → "Held: may be private." */
+export const heldSays = (reason: string): string => `Held: ${reason.replace(/\.$/, "")}.`;
+
+/** The date part of an ISO time, as it is: nothing is made up about the hour. */
+export const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : "");
