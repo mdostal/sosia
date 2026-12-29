@@ -162,7 +162,8 @@ main:focus {
 /* ---------- controls ---------- */
 .btn,
 .row-button,
-input {
+input,
+select {
   font: inherit;
   font-size: var(--text-sm);
   min-height: var(--min-target);
@@ -187,7 +188,8 @@ input {
   cursor: default;
 }
 
-input {
+input,
+select {
   padding: 0 var(--space-3);
   border: 2px solid var(--edge);
   background: var(--lift);
@@ -461,4 +463,102 @@ blockquote {
   .counts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+
+/* ---------- settings ---------- */
+.settings section {
+  max-width: 36rem;
+}
+
+.settings section > small {
+  display: block;
+  margin-bottom: var(--space-3);
+}
+
+.options {
+  display: grid;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.o {
+  display: block;
+  width: 100%;
+  min-height: var(--min-target);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.o.on {
+  border: 3px solid var(--twin-text);
+  padding: calc(var(--space-3) - 2px) calc(var(--space-4) - 2px);
+}
+
+.o > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.o small {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--soft);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-small);
+  font-weight: var(--weight-bold);
+}
+
+.chip.ok {
+  background: var(--done-pale);
+  color: var(--done);
+}
+
+.pick,
+.in-use {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--line);
+}
+
+.pick label {
+  font-weight: var(--weight-bold);
+}
+
+.pick input,
+.pick select {
+  width: 100%;
+}
+
+.pick ol {
+  margin: 0;
+  padding-left: var(--space-6);
+}
+
+.sends {
+  font-weight: var(--weight-bold);
+}
+
+.pick [role="alert"],
+.in-use [role="alert"] {
+  color: var(--stopped);
+}
+
+.said {
+  color: var(--done);
 }

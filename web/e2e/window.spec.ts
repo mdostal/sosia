@@ -209,3 +209,56 @@ test("movement comes from motion.css, and with less motion asked for nothing tra
   expect(moving.length).toBeGreaterThan(0);
   expect(moving.every((rule) => /mo-|prefers-reduced-motion|data-motion/.test(rule))).toBe(true);
 });
+
+async function openSettings(page: Page) {
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
+}
+
+test("settings with nothing set up say what can be used and how to get it", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  await openSettings(page);
+  await expect(page.getByText("No model is chosen yet.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Ollama/ })).toContainText("Not running on this computer");
+  await page.getByRole("button", { name: /Ollama/ }).click();
+  await expect(page.getByRole("group", { name: "Ollama" })).toContainText("ollama pull");
+  await expect(page.getByRole("button", { name: /Your own key/ })).toBeVisible();
+  await expect(page.getByText(/sign in/i)).toHaveCount(0);
+  // Records still work: back home, the counts are there.
+  await page.getByRole("link", { name: "Home" }).click();
+  await counts(page);
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`axe finds nothing serious on settings, ${scheme}`, async ({ page, serve }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openWindow(page, await serve("models"));
+    await counts(page);
+    await openSettings(page);
+    await page.getByRole("button", { name: /Your own key/ }).click();
+    await expect(page.getByRole("form", { name: "Your own key" })).toBeVisible();
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+}
+
+test("a running Ollama's models are offered without a key, and answer once chosen", async ({ page, serve }) => {
+  await openWindow(page, await serve("models"));
+  await counts(page);
+  await openSettings(page);
+  const ollama = page.getByRole("button", { name: /Ollama/ });
+  await expect(ollama).toContainText("Found, 2 models");
+  await ollama.click();
+  await expect(ollama).toHaveAttribute("aria-pressed", "true");
+  const form = page.getByRole("form", { name: "Ollama" });
+  await form.getByLabel("Model").selectOption("made-up-large:8b");
+  await expect(form.getByLabel(/key/i)).toHaveCount(0);
+  await form.getByRole("button", { name: "Use this model" }).click();
+  const inUse = page.getByRole("group", { name: "In use" });
+  await expect(inUse).toContainText("made-up-large:8b");
+  await inUse.getByRole("button", { name: "Try it" }).click();
+  await expect(inUse).toContainText("It answered");
+  await expect(page.locator(".o.on .chip")).toHaveText("In use");
+});
