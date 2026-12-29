@@ -7,11 +7,13 @@ repo: sosia, gigradar
 depends_on:
 - so-07-gigradar-asks
 - so-09-intake
+- so-23-career-interview
 - so-06-suggest
 - ap-10-backup-and-upgrade
 description: After two weeks without a difference that matters, and only when the owner calls Sosia solid. GigRadar keeps making resumes and asks Sosia for the facts. The old tables turn read-only for two weeks.
 acceptance_criteria:
 - Given the switch, when compared, then every count and link matches, or it does not happen.
+- Given carried GigRadar interviews, when switched, then each session is an interview recording (so-23), taken-back turns left out, and every proposal still waiting is a waiting suggestion or named.
 - Given the way back within two weeks, when used, then anything written since is named.
 references:
 - path: docs/ARCHITECTURE.md

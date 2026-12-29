@@ -341,7 +341,7 @@ Slowly, with GigRadar working at every step.
 
 1. **Mirror.** Copy, compare, answer from the copy. *Done.*
 2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer. *Built; the setting is off.*
-3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar.
+3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar. The career interview is planned in so-23: code picks the questions, the owner's model only reads the answers, and what they show waits for the owner's yes.
 4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
 
 Going back is one setting until the end of step 4.
