@@ -404,6 +404,26 @@ export interface SeenView {
   clients: Array<{ link: string; name: string; named: boolean }>;
 }
 
+/** What a neighbour may ask for (src/neighbours.ts). */
+export type NeighbourRead = "find" | "open" | "prove" | "status" | "words";
+
+/** A program that may ask the twin through sosia mcp --as (ap-07). The token is never in here. */
+export interface Neighbour {
+  id: number;
+  name: string;
+  reads: NeighbourRead[];
+  on: boolean;
+  madeAt: string;
+  lastAskedAt: string | null;
+  lastAnswer: string | null;
+}
+
+/** GET /api/neighbours: whether a caller must give a name, and every neighbour. */
+export interface NeighboursView {
+  names: boolean;
+  neighbours: Neighbour[];
+}
+
 export interface SidesView {
   sides: Side[];
   sources: Array<{ source: string; label: string; side: number | null; count: number }>;
