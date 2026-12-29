@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ -d node_modules ] || npm ci --no-audit --no-fund
+scripts/check-public --history
+scripts/check-licences
 npm run typecheck
 npm test
 echo "VERIFY OK $(git rev-parse HEAD)"

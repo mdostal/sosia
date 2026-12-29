@@ -1,7 +1,7 @@
 id: ap-14-open-source-ready
 epic: sosia-app
 title: Checks that keep the repo fit for the public
-status: pending
+status: done
 complexity: small
 methodology: tdd
 wave: W1

@@ -10,14 +10,24 @@ It is a product of its own, for one person: one install, one owner, one twin. It
 
 ## Status
 
-Version 0.1 reads. It copies the career graph and recordings out of a GigRadar database into its own, and answers from there. GigRadar still owns the records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar).
+Early, and not ready for anybody's real life yet. Version 0.1 reads. It copies the career graph and recordings out of a GigRadar database into its own, and answers from there. GigRadar still owns the records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar).
+
+## Try it
+
+Needs Node 24 or newer and git. There is no build step.
+
+```sh
+git clone https://github.com/mdostal/sosia.git
+cd sosia
+npm ci
+npm test
+```
+
+The tests make up their own people and twins in temporary folders. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest: running every check, how the work is planned and how to send a change.
 
 ## Use
 
-Needs Node 24 or newer. There is no build step.
-
 ```sh
-npm ci
 export SOSIA_HOME=/path/to/a/private/folder
 node src/cli.ts import gigradar --db /path/to/gigs.db --owner "Your Name"   # as the transcripts spell it
 node src/cli.ts find "kiln controller"
@@ -25,6 +35,19 @@ node src/cli.ts open "sosia:recording/1#turn=1"
 node src/cli.ts prove Soldering
 node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open, twin_prove, twin_status
 ```
+
+### Try it with the demo twin
+
+`sosia demo` makes a twin of a made-up person in a folder of its own: skills at every level and proof, one disputed, one denied, one withdrawn, recordings (two of them held) and a suggestion that waits for a yes. It is the same every time, and it never goes into `SOSIA_HOME`.
+
+```sh
+node src/cli.ts demo --home /tmp/sosia-demo          # --mode mirror for a copy; own is the default
+node src/cli.ts status --home /tmp/sosia-demo
+node src/cli.ts prove Terraform --home /tmp/sosia-demo   # disputed
+node src/cli.ts find "jig planner" --home /tmp/sosia-demo
+```
+
+It refuses a folder that is not empty. Without `--home` it goes to `sosia-demo` beside the usual twin folder.
 
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 
@@ -42,4 +65,4 @@ node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open,
 
 ## Open source
 
-MIT, see [LICENSE](LICENSE). The plan is in the repo too: [the design](.pHive/epics/sosia-app/docs/design-discussion.md), [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) and one file per story.
+MIT, see [LICENSE](LICENSE). Help is welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Found a hole? Please report it privately, as [SECURITY.md](SECURITY.md) says. The plan is in the repo too: [the design](.pHive/epics/sosia-app/docs/design-discussion.md), [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) and one file per story.

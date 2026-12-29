@@ -21,13 +21,13 @@ stories:
   complexity: small
   wave: W1
   depends_on: []
-  status: pending
+  status: done
 - id: ap-15-demo-twin
   title: A made-up twin to try and test on
   complexity: small
   wave: W1
   depends_on: [so-18-door-keeps-its-promises]
-  status: pending
+  status: done
 - id: ap-01-design
   title: Look, name and first screens
   complexity: medium

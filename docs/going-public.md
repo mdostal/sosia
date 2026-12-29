@@ -1,0 +1,54 @@
+# Going public
+
+The repository is private today and is to become public before the first download (ap-08). Once it is public, everything in it and in its history is public for good: copies and caches outlive a deletion. This page is what the owner does on that day, and the list of what the history holds.
+
+Nobody but the owner makes the repository public.
+
+## What the checks do
+
+`scripts/check-public` looks through every tracked file, and every new file git does not ignore, for:
+
+| rule | what it finds |
+|---|---|
+| `home-path` | a path inside somebody's home folder on Linux, macOS or Windows. Placeholders such as `you` or `user` pass. |
+| `private-host` | a name on a private network (`.local`, `.lan`, `.internal`, `.home.arpa`, a tailnet), a private IP address, or a login at a machine with no domain |
+| `private-key` | the first line of a private key |
+| `api-key` | the shape of a GitHub, Anthropic, OpenAI, AWS, Slack, Google, GitLab, npm or Stripe key, or a long secret assigned to something called a key, token, secret or password |
+| `email` | an email address, unless its domain is made for examples (`example.com`, `.test`, ...) or nobody reads it (`noreply`) |
+| `private-word` | a word from the owner's own list (below) |
+
+It names the file, the line and the rule, never the value, so its output can go into a public pull request. Pictures and other binary files are skipped: look at them yourself.
+
+`--history` also looks through every line every commit before `HEAD` added, and every commit message. In a commit message, the address on a trailer such as `Co-authored-by:` passes: it is as public as the author's own. A copyright line names its holder on purpose and passes the private-word rule. `--all` looks through every branch and tag.
+
+`scripts/verify` runs `scripts/check-public --history` and `scripts/check-licences` before the tests, so every change is checked from now on. `scripts/check-licences` reads `package-lock.json`: what ships with the app may be MIT, ISC, BSD or Apache-2.0; tools used only in development may also be MPL-2.0.
+
+## The owner's private words
+
+The check cannot know the names of the people, companies and machines in the owner's life, and a list of them in the repository would be the leak. So the list lives outside it, one word or name per line, `#` for a comment:
+
+```sh
+export SOSIA_PRIVATE_WORDS=/path/outside/the/repo/private-words.txt
+scripts/check-public --history --all
+```
+
+Put in it what must never be public: your contacts' and employers' names, your machines' names, your own user name. Agents never see this file.
+
+## On the day
+
+1. On an up-to-date clone, with `SOSIA_PRIVATE_WORDS` set, run `scripts/check-public --history --all`. Every hit is fixed in the files through a pull request, or, if it is in the history only, added to the table below.
+2. Read the table below. A hit there will be public. If one must not be, stop: the way out is a fresh repository from the current files, not a history rewrite of this one.
+3. Delete branches that are merged or abandoned, so only `dev`, `main` and their tags remain to be read.
+4. Look through the pictures in the repository, and through the titles and text of issues and pull requests: they become public too.
+5. In the repository's settings, under **Security**, turn on private vulnerability reporting (`SECURITY.md` sends people there), secret scanning and push protection.
+6. Make the repository public.
+7. Make sure the **Security** tab offers **Report a vulnerability**, and the README, CONTRIBUTING.md and SECURITY.md read right on the repository's page.
+
+## What the history holds
+
+`scripts/check-public --history` fails on any hit in the history that is not in this table, and passes on those that are. Each row is a commit (at least its first 7 characters), the file (or `(commit message)`) and the rule. Never write the value found.
+
+| commit | file | rule |
+|---|---|---|
+
+On 2026-12-29 the check found nothing in the files or the history of any branch, without a private-words list. The owner's run with the list is still to come (step 1).
