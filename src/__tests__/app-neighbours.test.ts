@@ -111,6 +111,22 @@ describe("the neighbours routes", () => {
     expect(fs.statSync(neighboursPath(home)).mode & 0o777).toBe(0o600);
   });
 
+  it("gives a neighbour one side of the owner's life, only one that is there, and takes it away again (so-13)", async () => {
+    const home = path.join(dir, "demo");
+    makeDemo({ home, mode: "own" });
+    const { send } = await begin(home);
+    const { neighbour } = (await send("POST", "/api/neighbours", { name: "Harbor Desk", reads: ["prove"] })).json();
+    expect(neighbour.side).toBeNull();
+    const desk = (await send("POST", "/api/sides", { name: "Front desk", tone: "Warm and plain." })).json().side;
+    expect(desk?.id).toBeGreaterThan(0);
+
+    expect((await send("PUT", `/api/neighbours/${neighbour.id}`, { side: desk.id })).json().neighbour).toMatchObject({ side: desk.id });
+    expect((await send("PUT", `/api/neighbours/${neighbour.id}`, { side: desk.id + 100 })).status).toBe(404);
+    expect((await send("PUT", `/api/neighbours/${neighbour.id}`, { side: "Front desk" })).status).toBe(400);
+    expect((await send("PUT", `/api/neighbours/${neighbour.id}`, { side: null })).json().neighbour).toMatchObject({ side: null });
+    expect((await send("PUT", `/api/neighbours/${neighbour.id}`, { reads: ["prove", "suggest"] })).json().neighbour).toMatchObject({ reads: ["prove", "suggest"] });
+  });
+
   it("says so, in its own words, when the neighbours file is not one Sosia wrote", async () => {
     const home = path.join(dir, "demo");
     makeDemo({ home, mode: "own" });
