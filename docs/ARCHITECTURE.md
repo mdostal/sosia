@@ -197,6 +197,18 @@ A document the owner adds is kept twice: the original file, as it came, under `f
 
 `sosia:document/<id>#line=<n>` opens the document at that line. Lines the owner marks become one suggestion from that link (`suggestFromLines` in `record.ts`), which waits for a yes; once accepted, its evidence carries the same link. No model reads a document here (that is ap-21). Who wrote a pasted text is not kept yet.
 
+### Intake *(built, so-09)*
+
+`src/intake.ts`. The owner names folders on this computer to read new material from, and folders never to open. Both lists are in `intake.json` in the twin's folder (only the owner can read it), never in `twin.db`. `sosia intake sync`, or **Read now** on the Add screen, walks each named folder:
+
+- **A refused folder wins.** Its real path is checked before a folder is listed, so a refused folder inside a named one, a named folder inside a refused one, or a named folder that is a link into a refused one is never opened.
+- **Links are not followed**, and hidden files are left alone. Both are counted in the report.
+- **Recordings and documents go through `addFile`**, the same way as a file the owner added by hand (ap-09): the same holds, the same "that is me", the same document reader. A recording is searchable the moment the sync ends, unless it is held. Its date is the file's.
+- **Mail (`.eml`) goes to `writing.db`** as the owner's own writing, only when the owner sent it (`src/material/mail.ts`, plain text only, quoted replies cut). Mail somebody else sent is counted and left.
+- **A file is read once.** `intake-seen.json` keeps each file's size and time by the hash of its path, so an unchanged file is not read again. It belongs to this computer and is left out of backups: on another one the next sync reads everything again and adds nothing twice.
+
+One file that cannot be read fails by its own name and leaves the others. A mirror refuses before anything is opened. The window uses `GET` and `PUT /api/intake` and `POST /api/intake/sync`.
+
 ### Search by meaning
 
 Through a Mnemosyne instance of Sosia's own on this computer (so-04), with `src/meaning.ts` as the adapter. Four levels, asked in this order:
@@ -341,7 +353,7 @@ Slowly, with GigRadar working at every step.
 
 1. **Mirror.** Copy, compare, answer from the copy. *Done.*
 2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer. *Built; the setting is off.*
-3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar.
+3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar. *Intake of recordings, mail and documents from folders is built (so-09); repositories and the career interview have their own tickets.*
 4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
 
 Going back is one setting until the end of step 4.

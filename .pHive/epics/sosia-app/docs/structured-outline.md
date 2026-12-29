@@ -71,6 +71,7 @@ The routes of slices 1 to 3. A story adds its own and no other:
 | `POST /api/twin`; `POST, DELETE /api/demo` | make the twin; look at the demo and leave it | ap-02 |
 | `POST /api/suggestions/{accept,refuse,take-back}` | what changed | ap-23 |
 | `POST /api/documents`; `GET /api/documents/:id` | text and link of a document | ap-09 |
+| `GET`, `PUT /api/intake`; `POST /api/intake/sync` | the folders read and never read; what one read took | so-09 |
 | `POST /api/recordings/:id/{speaker,release,hold}` | what became searchable | ap-09 |
 | `POST /api/documents/:id/read` | suggestions by the model | ap-21 |
 | `GET /api/themes`, `GET /api/connections?of=&until=` | moments per theme; pairs with their reasons | ap-27 |

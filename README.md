@@ -105,6 +105,15 @@ Nothing in a document becomes true on its own. Open it with **Read and mark**, m
 
 A transcript becomes a recording, with the same holds as an import: it is held when it may be private or when no speaker carries your name. When it says "Speaker 1", press **that is me** beside the one who is you, and your words become searchable. **It is not private** releases a recording held for that reason; **Hold it** holds it again, whatever else is true. A mirror refuses all of this: GigRadar owns the twin.
 
+**Folders** on the Add screen reads new material from folders you name, so you do not add each file by hand. Name a folder by its whole path and say what it holds (anything, recordings, documents or mail), and name the folders Sosia must never open. **Read now** takes what is new: transcripts become recordings with the same holds, documents are added as above, and mail you sent becomes your own writing. A refused folder is never opened, even inside one you named, and links are not followed. The same from the command line:
+
+```sh
+sosia intake add /path/to/Recordings --kind recordings
+sosia intake refuse /path/to/Recordings/Private
+sosia intake sync
+sosia intake list
+```
+
 ### What waits for you
 
 Nothing becomes true in your twin without your yes. A program may suggest a fact, a level, or a source that says yes or no to a skill (`twin_suggest` over `sosia mcp`), always with the words it read and where. A suggestion changes no answer until you decide it, and the same suggestion never comes back after a no.

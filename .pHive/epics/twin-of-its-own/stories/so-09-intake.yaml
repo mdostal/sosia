@@ -1,7 +1,7 @@
 id: so-09-intake
 epic: twin-of-its-own
 title: New recordings, mail and documents land here
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: beside
