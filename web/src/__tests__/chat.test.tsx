@@ -19,7 +19,7 @@ type Line = Record<string, unknown>;
  * A made-up server: /api/model and /api/open answer at once; /api/chat
  * streams the lines a test pushes, one ChatEvent per line, until it ends.
  */
-function server(model: unknown = MODEL, kept: KeptChat[] = []) {
+function server(model: unknown = MODEL, kept: KeptChat[] = [], sides: Array<{ id: number; name: string; tone: string }> = []) {
   const chats = [...kept];
   const calls: Array<{ url: URL; init: RequestInit }> = [];
   let push: (line: Line) => void = () => {};
@@ -28,6 +28,7 @@ function server(model: unknown = MODEL, kept: KeptChat[] = []) {
     const url = new URL(String(input), "http://127.0.0.1:4000/");
     calls.push({ url, init });
     if (url.pathname === "/api/model") return Response.json(model);
+    if (url.pathname === "/api/sides") return Response.json({ sides, sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
     if (url.pathname === "/api/open") return Response.json({ ...OPENED, link: url.searchParams.get("link") });
     if (url.pathname === "/api/chats") return Response.json({ items: chats.map(({ turns, ...rest }) => ({ ...rest, turns: turns.length })), next: null });
     const one = /^\/api\/chats\/(.+)$/.exec(url.pathname);
@@ -265,6 +266,22 @@ describe("kept chats (ap-18)", () => {
     await ask("And when?");
     const body = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
     expect(body).toEqual({ id: KEPT.id, text: "And when?" });
+  });
+
+  it("goes on with a kept chat in its own side, whatever side was picked before", async () => {
+    const sides = [{ id: 1, name: "Work", tone: "" }, { id: 2, name: "Hobby", tone: "" }];
+    const s = server(MODEL, [{ ...KEPT, side: 2 }], sides);
+    render(<Chat onSessionEnded={() => {}} />);
+    const picker = (await screen.findByLabelText("Ask from")) as HTMLSelectElement;
+    await userEvent.selectOptions(picker, "1");
+    const list = await screen.findByRole("region", { name: "Your chats" });
+    await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
+    expect(await screen.findByRole("heading", { name: "What did I braze?" })).toBeTruthy();
+    expect(picker.value).toBe("2");
+    expect(picker.disabled).toBe(true);
+    await ask("And when?");
+    const body = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
+    expect(body).toEqual({ id: KEPT.id, text: "And when?", side: 2 });
   });
 
   it("deletes a chat only after a second press, and it leaves the list", async () => {
