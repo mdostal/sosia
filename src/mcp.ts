@@ -27,7 +27,7 @@ export interface ServerOptions {
 export function buildServer(home: string, sideId?: number, opts: ServerOptions = {}): McpServer {
   if (opts.forOthers && sideId !== undefined) throw new Error("--for-others answers somebody else; a side is for the owner's own chat. Use one or the other.");
   if (opts.forOthers) return othersServer(home);
-  const server = new McpServer({ name: "sosia", version: "0.3.0" });
+  const server = new McpServer({ name: "sosia", version: "0.4.0" });
   // Opened per call, so an import that swaps the file is seen at once.
   const answer = async (read: (db: ReturnType<typeof openTwin>, side?: SideOf) => unknown) => {
     const db = openTwin(home);
@@ -78,7 +78,7 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
 
 /** The same four tools for somebody else. Choices are read per call, so a change the owner makes counts at once. */
 function othersServer(home: string): McpServer {
-  const server = new McpServer({ name: "sosia", version: "0.3.0" });
+  const server = new McpServer({ name: "sosia", version: "0.4.0" });
   const answer = async (read: (db: ReturnType<typeof openTwin>, choices: ReturnType<typeof openChoices>) => unknown) => {
     // No choices yet: make the file, so every piece answers as it was first read.
     if (!fs.existsSync(choicesPath(home))) openChoices(home).close();
