@@ -103,3 +103,51 @@ Output requirements:
 - Keep composition centered and suitable for transparent-background extraction.
 - Do not add extra text outside the intended mark or wordmark.
 ```
+
+Refined on 20261229T0115Z, direction-1 candidate-19 (gemini-nano-banana-3):
+
+```
+You are refining an existing logo concept.
+Preserve the original idea while applying the requested delta cleanly.
+
+Edit instruction:
+Refine the selected mark: tighten geometry, improve balance, maintain identity. Keep the solid figure, the door on its steps and the identical cut-out figure that also reads as a keyhole. Make the two figures exactly the same outline, with round shoulders so that they are people and not chess pawns. Fewer parts, even gaps, clean curves, legible at 16 px. Flat colours: mustard #F6BB35, deep teal #0D5257, paper #F2F5F4. White background, one mark, no text.
+
+Output requirements:
+- Return 2-3 edited logo variants.
+- Keep the result production-minded and easy to vectorize.
+- Avoid adding presentation mockups or unrelated scene elements.
+- Maintain strong contrast and crisp edges.
+```
+
+Refined on 20261229T0115Z, direction-1 candidate-11 (gemini-nano-banana-3):
+
+```
+You are refining an existing logo concept.
+Preserve the original idea while applying the requested delta cleanly.
+
+Edit instruction:
+Refine the selected mark: tighten geometry, improve balance, maintain identity. Keep the dark rounded tile, the light door standing ajar and the identical second figure inside it. Make the two figures exactly the same outline, with round shoulders so that they are people and not chess pawns. Fewer parts, even gaps, clean curves, legible at 16 px. Flat colours: mustard #F6BB35, deep teal #0D5257, paper #F2F5F4. White background, one mark, no text.
+
+Output requirements:
+- Return 2-3 edited logo variants.
+- Keep the result production-minded and easy to vectorize.
+- Avoid adding presentation mockups or unrelated scene elements.
+- Maintain strong contrast and crisp edges.
+```
+
+Refined on 20261229T0115Z, direction-1 candidate-9 (gemini-nano-banana-3):
+
+```
+You are refining an existing logo concept.
+Preserve the original idea while applying the requested delta cleanly.
+
+Edit instruction:
+Refine the selected mark: tighten geometry, improve balance, maintain identity. Keep the open door with its frame and knob and the identical cut-out figure that also reads as a keyhole. Make the two figures exactly the same outline, with round shoulders so that they are people and not chess pawns. Fewer parts, even gaps, clean curves, legible at 16 px. Flat colours: mustard #F6BB35, deep teal #0D5257, paper #F2F5F4. White background, one mark, no text.
+
+Output requirements:
+- Return 2-3 edited logo variants.
+- Keep the result production-minded and easy to vectorize.
+- Avoid adding presentation mockups or unrelated scene elements.
+- Maintain strong contrast and crisp edges.
+```
