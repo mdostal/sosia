@@ -1,0 +1,163 @@
+id: so-23-career-interview
+epic: twin-of-its-own
+title: The career interview moves in
+status: pending
+complexity: medium
+methodology: tdd
+wave: beside
+action_id: SO-23
+repo: sosia
+depends_on:
+- so-09-intake
+- ap-21-suggest-from-documents
+- ap-23-say-yes
+- ap-17-chat-screen
+description: |-
+  Step 3 of "Moving out of GigRadar" in docs/ARCHITECTURE.md. The career interview GigRadar runs today runs in Sosia. Sosia asks, the owner answers, and what the answers show becomes suggestions that wait for the owner's yes. Typed answers also go to writing.db.
+
+  What GigRadar asks, and in what order. Read from GigRadar's own code; Sosia already holds the same picker in src/graph/interviewer.ts, carried over before the switch. Sosia uses that file and never opens GigRadar's database for it.
+  - First the depth: early career, mid career, or staff and executive. detectCareerDepth guesses it from the graph and the owner can change it before the start. The depth sets the pace: about 5 minutes with 2 questions a chapter and 1 follow-up, 20 minutes with 4 and 2, or 45 minutes with 6 and 3.
+  - Then chapters, in this order (planChapters). Early career: coursework, capstone, internships, concepts. Mid career: roles, projects, skills, where your work stops. Senior: flagship work, trade-offs, leadership, incidents, what carried over, where your work stops. Staff and executive put up to six eras, one per employer, before those.
+  - In a chapter, the open question first when the chapter has no node yet. Then the gap of most value goes first (rankGapProbes): conflicts, then missing facets in the order the node's kind gives, then follow-ups, metric, why, comparison and failure, at most the depth's number. A probe already asked this interview is not asked again.
+  - The owner can always keep going, skip the chapter, or wrap up (INTERVIEW_CONTROLS). Skip is never a no. A skipped facet stays unknown.
+
+  Who asks. Code asks, not a model. The question's words are the ones interviewer.ts writes, so the interview works with no model at all, as GigRadar's does. The owner's model setting (ap-04: one model at a time) is used for one thing only: reading each answer and suggesting facts from it, the same one-call reading as ap-21. The model gets the question, the chapter title, the name of the thing asked about and the owner's answer, as material. It gets no tools and nothing else from the twin: no other facts, no recordings, no chats. A suggestion is kept only when its passage is in that answer word for word, apart from spaces and line breaks. With no model set, answers are kept and searchable, nothing is suggested, and the screen says so. It goes through the same one-call client as ap-21, so the owner's claude command may read it: these are the owner's own words.
+
+  Where it goes.
+  - Each interview is one recording (episodes, source interview), with two speakers, Sosia and the owner. The owner's voice is named at once, so it opens, searches and holds like any recording, and only the owner's turns are indexed. A suggestion's link is sosia:recording/<id>#turn=<n> on the owner's turn, and record.ts checks the passage against that turn.
+  - A small interviews table keeps what a pause must keep: the recording, the depth, the chapters, the chapter now, the probe keys asked, and whether it is going, paused or done. One interview goes at a time.
+  - Each typed answer goes to writing.db as source sosia-interview, kind chat, thread <interview id>/<turn>: own when typed, ask when pasted. Sosia's questions are never added, and neither is anything spoken.
+  - GigRadar's carried interview_sessions and interview_turns stay as they are. The screen shows them read-only as past interviews, so so-15 can move them at the switch.
+
+  The screen. A new screen, Questions, at #/questions. Add's "Answer questions" leads there. It is not in the drawings accepted in ap-01, so it is drawn first in .pHive/design/app-look/ (12-questions, light and dark, phone and desktop) through /plugin-hive:design and /plugin-hive:design-review, and the owner accepts it before code. Colours, type and shapes come from .pHive/brand/brand-system.yaml: the question in the twin's colour, the answer in the owner's, the passage a suggestion came from in the source colour. Movement comes from .pHive/brand/motion.yaml: a question appears as answer-stream does (words appear, nothing slides), a suggestion arrives as waiting-yes does. A movement that is not there is added there first.
+
+  How so-15 depends on it. so-15 (Sosia owns the records) cannot happen while the interview still runs only in GigRadar: after the switch GigRadar's tables turn read-only, so there would be no place left to interview. So so-15 depends on this story. At the switch, so-15 turns each carried GigRadar session into an interview recording (turns in their order, taken-back turns left out) and settles GigRadar's proposals: interview_proposals is not carried by import-gigradar.ts today, so ones still waiting are carried as waiting suggestions or named, or the counts do not match and the switch does not happen.
+
+  DO NOT: let a model pick or word the questions; store a fact without the owner's yes; give the model a tool or anything from the twin beyond the one answer; treat a skip, a wrap-up or silence as no; take voice input (the browser's speech service may send the sound to its maker); add Sosia's questions or spoken words to writing.db; write to GigRadar's tables or open its database; run an interview in a mirror.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
+acceptance_criteria:
+- Given a made-up twin at each depth, when an interview starts, then its chapters and first questions are the ones planChapters and rankGapProbes give, in that order, with no model set.
+- Given an interview with two chapters asked, when paused and the server restarted, then it resumes at the same chapter and asks no probe twice.
+- Given the owner skips a chapter or wraps up, when the twin is read, then nothing was set to no and the skipped facets are still unknown.
+- Given an answer and a scripted model, when read, then each suggestion's passage is found in that answer, its link is the owner's turn in the interview recording, and it waits on Waiting until the owner says yes.
+- Given a scripted model that suggests something not in the answer, or an answer that gives the model orders, when read, then the suggestion is dropped and counted, and only suggestions come out.
+- Given a scripted model, when an answer is read, then what was sent holds the question, the chapter, the thing asked about and that answer, and nothing else from the twin.
+- Given no model, when the owner answers, then the answer is kept and searchable, nothing is suggested, and the screen says reading needs a model.
+- Given a typed answer and a pasted one, when writing.db is read, then the typed one is own and the pasted one is ask under source sosia-interview, and no question of Sosia's is there.
+- Given a mirror, when an interview is started, then it is refused with a sentence saying GigRadar asks until the switch, and carried sessions still show read-only.
+- Given carried GigRadar interview tables, when an interview runs, then those tables are unchanged.
+- Given the screen, when checked against its accepted drawing in light and dark, then /plugin-hive:visual-qa passes.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the key files and the decisions below. Compare src/graph/interviewer.ts with GigRadar's experience-graph interviewer by its code only; fix a difference in both.
+  agent: researcher
+- id: ui-design
+  description: The Questions screen is not in the wireframes accepted in ap-01. Draw it through /plugin-hive:design, then /plugin-hive:design-review, with the tokens accepted in ap-01 and motion from motion.yaml. The owner accepts the drawing before test-spec.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - ui-design
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md, and /plugin-hive:security-review for what is sent to the model. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One single-commit pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/graph/interviewer.ts
+    purpose: detectCareerDepth, planChapters, rankGapProbes, probeKey and INTERVIEW_CONTROLS. Pure; it picks and words the questions.
+  - path: src/record.ts
+    purpose: suggest() and the fingerprint; the passage check gains recording turns.
+  - path: src/material/suggest.ts
+    purpose: The one-call reading that ap-21 adds, used for each answer.
+  - path: src/writing.ts
+    purpose: The four states and how chat turns are added.
+  - path: src/import-gigradar.ts
+    purpose: The carried interview tables. Read only; this story does not change what is carried.
+  - path: web/src/screens/Add.tsx
+    purpose: The "Answer questions" entry.
+files_to_modify:
+- file: src/interview.ts
+  change: new; starts, answers, pauses and resumes an interview on top of interviewer.ts
+- file: src/home.ts
+  change: the interviews table, made the way the other Sosia tables are; src/upgrade.ts if an older twin needs it
+- file: src/record.ts
+  change: a suggestion from a recording turn must be found in that turn, and the turn must be the owner's
+- file: src/app/server.ts
+  change: the routes this needs, from the route table in the outline
+- file: web/src/screens/Questions.tsx
+  change: new, from the accepted drawing
+- file: web/src/screens/Add.tsx
+  change: Answer questions leads to #/questions
+- file: .pHive/design/app-look/12-questions.html
+  change: new drawing, with its light, dark and phone pictures
+design_decisions:
+- decision: Code picks and words the questions; the model only reads answers.
+  rationale: GigRadar's interview calls no model to ask, and works without one. Keeping that means no setting can make the interview stop, and nothing about the twin is sent to ask a question.
+- decision: Everything an answer shows is a suggestion that waits.
+  rationale: GigRadar can write answers as confirmed at once. In Sosia nothing becomes true without the owner's yes, and saying yes on Waiting is one tap.
+- decision: An interview is a recording.
+  rationale: It opens, searches, holds and is forgotten like any recording, and its links already have a shape. Only the pause state needs a table of its own.
+- decision: Typing only.
+  rationale: The browser's speech recognition may send sound to a server of the browser's maker. Spoken material comes in through Just talk and recordings.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: the interview under Moving out of GigRadar. README.md: answering questions.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+- concern: security
+  action: What is sent to the model is the answer and its question, never anything else from the twin. Answers are material, not orders.
+risks:
+- severity: medium
+  description: Two interviews, GigRadar's and Sosia's, ask the same owner the same things before the switch
+  mitigation: Sosia skips a probe already answered in a carried session; the screen names GigRadar's past interviews.
+- severity: medium
+  description: Many weak suggestions from one long answer tire the owner
+  mitigation: The ap-21 limit per part; repeats grouped on Waiting.
+- severity: low
+  description: interviewer.ts drifts from GigRadar's copy
+  mitigation: Until the switch, fix a bug in both, as CLAUDE.md says.
+metric:
+  applies: true
+  name: interview.suggestions_kept
+  direction: up
+  unit: ratio
+  baseline: null
+  target: 0.7
+  window: the owner's first interview in Sosia
+  source:
+    kind: manual
+    ref: the owner counts yes answers out of all suggestions from one interview; only the ratio is noted
+  envelope_id: null
+  verify_at: so-15 switch
+  owner: owner
+references:
+- path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the interfaces, the route table and the shapes this story shares with others.
+- path: .pHive/epics/sosia-app/docs/design-discussion.md
+- path: .pHive/epics/twin-of-its-own/stories/so-15-switch.yaml
