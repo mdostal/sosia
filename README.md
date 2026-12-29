@@ -114,6 +114,15 @@ sosia intake sync
 sosia intake list
 ```
 
+**Repositories** work the same way, from the command line for now. Name a repository on this computer and say which commit author is you, by email. A sync reads your commits (never anybody else's) and the names of the files they touched, never their contents, and suggests the skills they show: `src/x.ts` shows TypeScript. Each suggestion is linked to its commit (`sosia:commit/<hash>`) and waits for your yes. A refused folder wins here too, and the twin calls a repository only by the label you give it.
+
+```sh
+sosia repo add /path/to/project --label "my project"
+sosia repo me you@example.org
+sosia repo sync
+sosia repo list
+```
+
 ### What waits for you
 
 Nothing becomes true in your twin without your yes. A program may suggest a fact, a level, or a source that says yes or no to a skill (`twin_suggest` over `sosia mcp`), always with the words it read and where. A suggestion changes no answer until you decide it, and the same suggestion never comes back after a no.

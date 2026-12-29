@@ -140,3 +140,9 @@ stories:
   wave: W6
   depends_on: [so-13-cardea-and-suada]
   status: pending
+- id: so-23-repositories
+  title: Repositories land here too
+  complexity: medium
+  wave: beside
+  depends_on: [so-09-intake, so-06-suggest]
+  status: in_review
