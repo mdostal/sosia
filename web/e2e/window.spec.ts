@@ -239,7 +239,7 @@ test("a side is added with its tone, a whole source gets it, and settings show i
   await add.getByLabel("Name").fill("Work");
   await add.getByLabel("Its tone rules").fill("Short, plain, no jokes");
   await add.getByRole("button", { name: "Add this side" }).click();
-  await expect(page.getByText("Short, plain, no jokes")).toBeVisible();
+  await expect(page.getByText("Short, plain, no jokes", { exact: true })).toBeVisible();
   await expect(page.getByText(/wait for a side|No piece waits/).first()).toBeVisible();
   await page.getByLabel("Side for Recordings").selectOption({ label: "Work" });
   await expect(page.getByLabel("Side for Recordings")).toHaveValue(/\d+/);
@@ -247,7 +247,7 @@ test("a side is added with its tone, a whole source gets it, and settings show i
   await expect(page.getByLabel("Side for Recordings")).toHaveValue(/\d+/);
   await page.getByRole("link", { name: "Back to settings" }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Your sides" })).toBeVisible();
-  await expect(page.getByText("Short, plain, no jokes")).toBeVisible();
+  await expect(page.getByText("Short, plain, no jokes", { exact: true })).toBeVisible();
 });
 
 test("every side picker has a name of its own, even where pieces share a title", async ({ page, serve }) => {
