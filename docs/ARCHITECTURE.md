@@ -378,7 +378,7 @@ Slowly, with GigRadar working at every step.
 
 1. **Mirror.** Copy, compare, answer from the copy. *Done.*
 2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer. *Built; the setting is off.*
-3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar. *Intake of recordings, mail and documents from folders is built (so-09), and of the owner's commits in repositories (so-23); the career interview has its own ticket.*
+3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar. *Intake of recordings, mail and documents from folders is built (so-09), and of the owner's commits in repositories (so-23); the career interview is planned in so-24: code picks the questions, the owner's model only reads the answers, and what they show waits for the owner's yes.*
 4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
 
 Going back is one setting until the end of step 4.
