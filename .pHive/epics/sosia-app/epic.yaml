@@ -51,19 +51,19 @@ stories:
   complexity: medium
   wave: W1
   depends_on: [ap-33-brand-locked, ap-01-design, ap-03-local-server]
-  status: pending
+  status: done
 - id: ap-06-see-everything
   title: Every record in view
   complexity: medium
   wave: W1
   depends_on: [ap-16-window]
-  status: pending
+  status: done
 - id: ap-04-own-model
   title: Whatever model the owner has
   complexity: medium
   wave: W2
   depends_on: [ap-16-window]
-  status: pending
+  status: done
 - id: ap-05-chat-engine
   title: An answer whose claims can be opened
   complexity: medium

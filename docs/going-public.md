@@ -51,7 +51,11 @@ Put in it what must never be public: your contacts' and employers' names, your m
 | commit | file | rule |
 |---|---|---|
 | 6ab3c90 | src/__tests__/meaning.test.ts | private-host |
+| 9e6de8e | src/__tests__/model.test.ts | api-key |
+| 9e6de8e | src/__tests__/model.test.ts | private-host |
 
 On 2026-12-29 the check found nothing in the files or the history of any branch, without a private-words list. The owner's run with the list is still to come (step 1).
 
 The row above is a made-up address in a test of the refusal of addresses that are not on this computer (so-04); the next commit replaced it with an address made for documentation.
+
+The two rows for `9e6de8e` are made-up keys and addresses in the tests of the model setting (ap-04): keys that only look like a company's, and private addresses that the setting must refuse without https. A later commit replaced them with keys of no company's shape and addresses made for documentation.

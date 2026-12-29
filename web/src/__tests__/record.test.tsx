@@ -1,0 +1,283 @@
+// Every record in view (ap-06): the record, a recording, what waits, the source panel. All names are made up.
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { App } from "../App.tsx";
+import { SourcePanel } from "../parts/SourcePanel.tsx";
+import { readRoute } from "../route.ts";
+import { Record } from "../screens/Record.tsx";
+import { Recording } from "../screens/Recording.tsx";
+import { Waiting } from "../screens/Waiting.tsx";
+import { fakeServer, fact, STATUS, type Routes } from "./fake-server.ts";
+
+beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  history.replaceState(null, "", "/");
+});
+
+const fresh = (score: number | null, rusty: boolean | null = null) => ({ score, rusty, basis: score === null ? null : "last_practiced_at", daysSince: score === null ? null : 30, stabilityDays: 365 });
+const SKILLS = [
+  fact(1, "Wheel truing", { level: "advanced", proof: 3, proofMeans: "there is something to show", answer: "proven", confirmed: true, confirmation: "confirmed", lastPracticedAt: "2026-10-01", fresh: fresh(0.9) }),
+  fact(2, "Saddle stitching", { proof: 0, proofMeans: "only mentioned", answer: "not proven yet", fresh: fresh(null) }),
+  fact(3, "Enamel badges", { proof: 1, proofMeans: "on a profile or in a document", answer: "withdrawn", withdrawn: true, fresh: fresh(0.1, true), validTo: "2019" }),
+];
+const page = (items: unknown[], next: string | null = null) => ({ body: { items, next } });
+const OPEN_FACT = {
+  link: "sosia:fact/1",
+  withdrawn: false,
+  fact: { node: { id: 1, kind: "skill", name: "Wheel truing", summary: "Trues wheels by hand." }, evidence: [{ id: 7, sourceKind: "repo", source: "jig-notes", passage: "Trued forty wheels for the club." }], versions: [], edges: [] },
+};
+const HELD_WORDS = "Pick up the parcel before noon";
+const SHOWN = {
+  link: "sosia:recording/4",
+  source: "circleback",
+  date: "2026-09-02T08:00:00Z",
+  held: "may be private",
+  title: "Morning errand",
+  url: null,
+  turns: [
+    { link: "sosia:recording/4#turn=0", at: "0:05", speaker: "Pim Arden", owner: true, text: HELD_WORDS },
+    { link: "sosia:recording/4#turn=1", at: "0:20", speaker: "Tove Rask", owner: false, text: "Noted." },
+  ],
+};
+const OPEN_TURN = {
+  link: "sosia:recording/2#turn=1",
+  title: "Frame shop sync",
+  date: "2026-08-01T10:00:00Z",
+  url: null,
+  held: null,
+  turns: [
+    { at: "0:10", speaker: "Pim Arden", owner: true, here: false, text: "Morning all." },
+    { at: "0:42", speaker: "Pim Arden", owner: true, here: true, text: "I brazed the fork crown." },
+    { at: "1:03", speaker: "Tove Rask", owner: false, here: false, text: "Looks clean." },
+  ],
+};
+
+function opens(extra: Routes = {}): Routes {
+  return {
+    "/api/status": { body: { twin: STATUS } },
+    "/api/facts": (url) => page(url.searchParams.get("kind") === "skill" || !url.searchParams.get("kind") ? SKILLS : []),
+    "/api/open": (url) => {
+      const link = url.searchParams.get("link");
+      if (link === "sosia:fact/1") return { body: OPEN_FACT };
+      if (link === "sosia:evidence/7") return { body: { link, held: null, origin: null, evidence: { source: "jig-notes", source_kind: "repo", passage: "Trued forty wheels for the club." } } };
+      if (link === "sosia:evidence/8") return { body: { link, held: "may be private", evidence: null } };
+      if (link === "sosia:recording/2#turn=1") return { body: OPEN_TURN };
+      if (link === "sosia:recording/4#turn=0") return { body: { link, date: "2026-09-02T08:00:00Z", held: "may be private" } };
+      return { status: 404, body: { error: { code: "not_found", message: "Nothing is here." } } };
+    },
+    "/api/recordings/4": (url) => (url.searchParams.get("show") === "1" ? { body: SHOWN } : { body: { link: "sosia:recording/4", source: "circleback", date: SHOWN.date, held: "may be private", turns: null } }),
+    ...extra,
+  };
+}
+
+describe("the address", () => {
+  it("names a screen, a link to open and a turn", () => {
+    expect(readRoute("")).toEqual({ screen: "home" });
+    expect(readRoute("#/")).toEqual({ screen: "home" });
+    expect(readRoute("#/record")).toEqual({ screen: "record", open: null });
+    expect(readRoute(`#/record?open=${encodeURIComponent("sosia:recording/2#turn=1")}`)).toEqual({ screen: "record", open: "sosia:recording/2#turn=1" });
+    expect(readRoute("#/waiting")).toEqual({ screen: "waiting" });
+    expect(readRoute("#/recording/4?turn=3")).toEqual({ screen: "recording", id: 4, turn: 3 });
+    expect(readRoute("#/recording/x")).toEqual({ screen: "home" });
+  });
+});
+
+describe("the record", () => {
+  it("shows a skill's level, proof, freshness and the owner's yes side by side", async () => {
+    fakeServer(opens());
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Everything on file" })).toBeTruthy();
+    const table = await screen.findByRole("table", { name: "Skills" });
+    const heads = within(table).getAllByRole("columnheader").map((h) => h.textContent);
+    expect(heads).toEqual(["Skill", "Level", "Proof", "Last used", "Your yes"]);
+    const row = (name: string) => within(table).getByRole("button", { name }).closest("tr")!;
+    const cells = (name: string) => within(row(name)).getAllByRole("cell").map((c) => c.textContent);
+    // The skill's name is the row's header; the four answers are its cells.
+    expect(cells("Wheel truing")).toEqual(["Advanced", "Something to show", "2026-10-01", "Yes"]);
+    expect(cells("Saddle stitching")).toEqual(["Not set", "Only mentioned", "Not on file", "Not yet"]);
+    expect(cells("Enamel badges")[2]).toMatch(/2019.*rusty/i);
+    expect(cells("Enamel badges")[3]).toBe("Withdrawn");
+    expect(screen.getByText(/“Not on file” does not mean no/)).toBeTruthy();
+  });
+
+  it("opens a skill's source, and gives focus back to the row on close", async () => {
+    fakeServer(opens());
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    const button = await screen.findByRole("button", { name: "Wheel truing" });
+    await userEvent.click(button);
+    const panel = await screen.findByRole("complementary", { name: "Source" });
+    expect(await within(panel).findByText("Trued forty wheels for the club.")).toBeTruthy();
+    expect(document.activeElement).toBe(within(panel).getByRole("heading", { name: "Source" }));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("opens the link the address names", async () => {
+    fakeServer(opens());
+    render(<Record open="sosia:recording/2#turn=1" onSessionEnded={() => {}} />);
+    const panel = await screen.findByRole("complementary", { name: "Source" });
+    const here = await within(panel).findByText(/I brazed the fork crown/);
+    expect(here.closest(".turn")!.className).toMatch(/here/);
+  });
+
+  it("searches, and filters by kind", async () => {
+    const { calls } = fakeServer(
+      opens({
+        "/api/search": (url) => ({ body: { hits: url.searchParams.get("q") === "fork" ? [{ link: "sosia:recording/2#turn=1", kind: "recording", title: "Frame shop sync at 0:42", text: "I brazed the fork crown.", date: "2026-08-01", standing: "said, not confirmed", found: "words" }] : [], meaning: { on: false, reason: "not set" } } }),
+      }),
+    );
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    await screen.findByRole("table", { name: "Skills" });
+    await userEvent.selectOptions(screen.getByLabelText("Only"), "recording");
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search the twin" }), "fork{Enter}");
+    const results = await screen.findByRole("list", { name: "Found" });
+    expect(results.textContent).toMatch(/Frame shop sync at 0:42/);
+    const search = calls.find((c) => c.url.pathname === "/api/search")!;
+    expect(search.url.searchParams.get("kind")).toBe("recording");
+    await userEvent.click(within(results).getByRole("button", { name: /Frame shop sync/ }));
+    expect(await screen.findByText(/I brazed the fork crown/, { selector: ".turn *, .turn" })).toBeTruthy();
+  });
+
+  it("says nothing found is not on file, never no", async () => {
+    fakeServer(opens({ "/api/search": { body: { hits: [], meaning: { on: false, reason: "not set" } } } }));
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    await screen.findByRole("table", { name: "Skills" });
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search the twin" }), "unicycles{Enter}");
+    const none = await screen.findByRole("region", { name: "Nothing found" });
+    expect(none.textContent).toMatch(/Nothing on file about unicycles\. That does not mean no\./);
+    expect(document.body.textContent).not.toMatch(/\b(no unicycles|never used)\b/i);
+    // Read-only: no way to add or change anything here yet.
+    expect(within(none).queryByRole("button")).toBeNull();
+  });
+
+  it("lists recordings; a held one gives its date and reason only", async () => {
+    fakeServer(
+      opens({
+        "/api/recordings": page([
+          { link: "sosia:recording/2", source: "circleback", date: "2026-08-01T10:00:00Z", held: null, title: "Frame shop sync", url: null, turns: 3, ownTurns: 2 },
+          { link: "sosia:recording/4", source: "circleback", date: "2026-09-02T08:00:00Z", held: "may be private" },
+        ]),
+      }),
+    );
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Recordings" }));
+    const list = await screen.findByRole("list", { name: "Recordings" });
+    expect(within(list).getByRole("link", { name: /Frame shop sync/ }).getAttribute("href")).toBe("#/recording/2");
+    expect(list.textContent).toMatch(/Held: may be private/);
+    expect(list.textContent).not.toMatch(/Morning errand/);
+  });
+
+  it("in a mirror says GigRadar owns it, on the page and in an opened record", async () => {
+    fakeServer(opens({ "/api/status": { body: { twin: { ...STATUS, mode: "mirror" } } } }));
+    render(<Record open="sosia:fact/1" onSessionEnded={() => {}} />);
+    const panel = await screen.findByRole("complementary", { name: "Source" });
+    expect(await within(panel).findByText(/GigRadar owns this/)).toBeTruthy();
+    expect(within(panel).getByText(/Change it in GigRadar/)).toBeTruthy();
+  });
+});
+
+describe("the source panel", () => {
+  it("opens a piece of evidence with its words", async () => {
+    fakeServer(opens());
+    render(<SourcePanel link="sosia:evidence/7" mirror={false} onClose={() => {}} onSessionEnded={() => {}} />);
+    expect(await screen.findByText("Trued forty wheels for the club.")).toBeTruthy();
+    expect(screen.getByText(/jig-notes/)).toBeTruthy();
+  });
+
+  it("a held piece of evidence shows its reason, never its words", async () => {
+    fakeServer(opens());
+    render(<SourcePanel link="sosia:evidence/8" mirror={false} onClose={() => {}} onSessionEnded={() => {}} />);
+    expect(await screen.findByText(/may be private/)).toBeTruthy();
+  });
+
+  it("a held recording keeps its words off the page until the owner asks", async () => {
+    const { calls } = fakeServer(opens());
+    render(<SourcePanel link="sosia:recording/4#turn=0" mirror={false} onClose={() => {}} onSessionEnded={() => {}} />);
+    expect(await screen.findByText(/may be private/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(HELD_WORDS);
+    expect(calls.some((c) => c.url.searchParams.get("show") === "1")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Show it to me" }));
+    expect(await screen.findByText(HELD_WORDS)).toBeTruthy();
+    expect(screen.getByText(HELD_WORDS).closest(".turn")!.className).toMatch(/here/);
+    expect(screen.getByText(/still held/i)).toBeTruthy();
+  });
+
+  it("says when a link is not in the twin, never no", async () => {
+    fakeServer(opens());
+    render(<SourcePanel link="sosia:fact/99" mirror={false} onClose={() => {}} onSessionEnded={() => {}} />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/not on file/i);
+  });
+});
+
+describe("a recording", () => {
+  it("opens at its turn", async () => {
+    fakeServer(
+      opens({
+        "/api/recordings/2": {
+          body: { link: "sosia:recording/2", source: "circleback", date: "2026-08-01T10:00:00Z", held: null, title: "Frame shop sync", url: null, turns: OPEN_TURN.turns.map((t, i) => ({ link: `sosia:recording/2#turn=${i}`, at: t.at, speaker: t.speaker, owner: t.owner, text: t.text })) },
+        },
+      }),
+    );
+    render(<Recording id={2} turn={1} onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Frame shop sync" })).toBeTruthy();
+    const here = screen.getByText("I brazed the fork crown.").closest(".turn")!;
+    expect(here.className).toMatch(/here/);
+    expect(screen.getByText("Looks clean.").closest(".turn")!.textContent).toMatch(/not searched/);
+  });
+
+  it("a held one shows its reason, and its words only after Show it to me", async () => {
+    fakeServer(opens());
+    render(<Recording id={4} turn={null} onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "A held recording" })).toBeTruthy();
+    expect(screen.getByText(/may be private/)).toBeTruthy();
+    expect(document.body.textContent).not.toContain(HELD_WORDS);
+    expect(document.body.textContent).not.toContain("Morning errand");
+    await userEvent.click(screen.getByRole("button", { name: "Show it to me" }));
+    expect(await screen.findByText(HELD_WORDS)).toBeTruthy();
+  });
+});
+
+describe("what waits", () => {
+  it("lists facts and suggestions that wait for a yes, and changes nothing", async () => {
+    fakeServer(
+      opens({
+        "/api/facts": page([SKILLS[1]]),
+        "/api/waiting": page([
+          { id: 1, link: "suggestion/1", kind: "skill", label: "Laser cutting", date: "2026-11-01", from: "sosia:recording/2", held: null },
+          { id: 2, link: "suggestion/2", kind: "skill", label: null, date: "2026-11-02", from: "sosia:recording/4", held: "may be private" },
+        ]),
+      }),
+    );
+    render(<Waiting onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "3 things wait for your yes" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Saddle stitching" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Laser cutting" })).toBeTruthy();
+    expect(document.body.textContent).toMatch(/may be private/);
+    expect(screen.getAllByText(/Nothing is true until you say so/).length).toBeGreaterThan(0);
+    for (const word of [/^yes$/i, /^no$/i, /change it/i, /^later$/i]) expect(screen.queryByRole("button", { name: word })).toBeNull();
+  });
+
+  it("says when nothing waits", async () => {
+    fakeServer(opens({ "/api/facts": page([]), "/api/waiting": page([]) }));
+    render(<Waiting onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Nothing waits for your yes" })).toBeTruthy();
+  });
+});
+
+describe("the window's screens", () => {
+  it("goes to the record and to what waits from the navigation", async () => {
+    fakeServer(opens({ "/api/waiting": page([]) }));
+    render(<App />);
+    await screen.findByRole("list", { name: "In your twin" });
+    await userEvent.click(screen.getByRole("link", { name: /Record/ }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Everything on file" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Record/ }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    await userEvent.click(screen.getByRole("link", { name: /Waiting/ }));
+    expect(await screen.findByRole("heading", { level: 1, name: /wait for your yes|waits for your yes/ })).toBeTruthy();
+  });
+});

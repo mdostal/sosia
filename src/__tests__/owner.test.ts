@@ -13,6 +13,7 @@ import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { buildServer } from "../mcp.ts";
 import * as owner from "../owner.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
+import { prove } from "../twin.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -293,6 +294,37 @@ describe("the agents' door", () => {
     } finally {
       await client.close();
       await server.close();
+    }
+  });
+});
+
+describe("a skill's four answers (ap-06)", () => {
+  it("puts level, proof, freshness and the owner's yes side by side, each as prove() reads it", () => {
+    const db = demo();
+    try {
+      const skills = all((after) => listFacts(db, { kind: "skill", ...(after && { after }) })).items;
+      expect(skills.length).toBeGreaterThan(0);
+      for (const skill of skills) {
+        expect(skill).toHaveProperty("level");
+        expect(skill).toHaveProperty("confirmed");
+        expect([0, 1, 2, 3]).toContain(skill.proof);
+        expect(typeof skill.proofMeans).toBe("string");
+        expect(skill.fresh === null || typeof skill.fresh.score === "number" || skill.fresh.score === null).toBe(true);
+        if (skill.withdrawn) continue;
+        const proved = prove(db, skill.name);
+        expect({ proof: skill.proof, proofMeans: skill.proofMeans, answer: skill.answer, confirmed: skill.confirmed }).toEqual({
+          proof: proved.proof,
+          proofMeans: proved.proofMeans,
+          answer: proved.answer,
+          confirmed: proved.confirmed,
+        });
+        expect(skill.fresh?.score ?? null).toBe((proved as { fresh?: { score: number | null } }).fresh?.score ?? null);
+      }
+      // Something to show and only mentioned both appear in the demo.
+      expect(skills.some((skill) => skill.proof === 3)).toBe(true);
+      expect(skills.some((skill) => skill.withdrawn && skill.answer === "withdrawn" && skill.proof === 0)).toBe(true);
+    } finally {
+      db.close();
     }
   });
 });
