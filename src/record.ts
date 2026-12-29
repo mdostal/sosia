@@ -189,6 +189,12 @@ export function listSuggestions(db: DatabaseSync, state?: SuggestionState): Sugg
 
 type Row = Record<string, string | number | null>;
 /** What a yes changed, kept in the suggestion until it is taken back. */
+interface Marked {
+  id: number;
+  owner_confirmed: number;
+  stance: string | null;
+}
+
 interface Undo {
   /** Counts every yes, so a yes taken back knows whether a later one changed the same fact. */
   seq: number;
@@ -196,8 +202,12 @@ interface Undo {
   /** The fact's row before the yes; null when the yes made it. */
   node: Row | null;
   yes: Row | null;
-  /** Every piece of evidence on the fact before the yes. */
-  evidence: Row[];
+  /** The evidence the yes added: all a take-back removes. */
+  added?: number[];
+  /** Evidence that was there before and that the yes marked, as it was. No passages: a held passage must not live on here. */
+  marked?: Marked[];
+  /** Written before `added`: every piece of evidence before the yes, passages included. Read only to take an old yes back. */
+  evidence?: Row[];
   /** What the yes set aside. */
   setAside: number[];
   change: Change;
@@ -244,7 +254,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const key = careerNodeKey(change.kind, change.name);
   const before = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ?", change.kind, key);
   const target = before ? `node:${Number(before.id)}` : null;
-  const evidenceBefore = target ? many(db, "SELECT * FROM career_evidence WHERE target = ? ORDER BY id", target) : [];
+  const evidenceBefore = target ? (many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ? ORDER BY id", target) as unknown as Marked[]) : [];
   const yesBefore = before ? one(db, "SELECT * FROM owner_yes WHERE node_id = ?", Number(before.id)) : null;
   const denies = change.do === "evidence" && change.stance === "denies";
 
@@ -278,7 +288,14 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   reindex(db, node.id, after);
 
   const seq = Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
-  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, evidence: evidenceBefore, setAside: against, change };
+  const had = new Map(evidenceBefore.map((item) => [Number(item.id), item]));
+  const added = after.filter((item) => !had.has(item));
+  const afterRows = new Map((many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ?", nodeTarget) as unknown as Marked[]).map((item) => [Number(item.id), item]));
+  const marked = evidenceBefore.filter((item) => {
+    const later = afterRows.get(Number(item.id));
+    return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance);
+  });
+  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   return { id: row.id, link: `sosia:fact/${node.id}` };
 }
@@ -336,10 +353,15 @@ export function takeBack(home: string, id: number): void {
 
     const target = `node:${undo.nodeId}`;
     const now = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(target) as Array<{ id: number }>).map((item) => item.id);
-    const aside = db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ? AND suggestion_id = ?");
-    for (const evidenceId of undo.setAside) aside.run(evidenceId, id);
-    db.prepare("DELETE FROM career_evidence WHERE target = ?").run(target);
-    for (const evidence of undo.evidence) putBack(db, "career_evidence", evidence);
+    // Only what the yes did is undone. Evidence the owner removed since stays removed; nothing is put back.
+    const before = new Set((undo.evidence ?? []).map((evidence) => Number(evidence.id)));
+    const added = undo.added ?? now.filter((evidenceId) => !before.has(evidenceId));
+    const marked = undo.marked ?? (undo.evidence ?? []).map((evidence) => ({ id: Number(evidence.id), owner_confirmed: Number(evidence.owner_confirmed), stance: (evidence.stance as string | null) ?? null }));
+    db.prepare("DELETE FROM evidence_set_aside WHERE suggestion_id = ?").run(id);
+    const drop = db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?");
+    for (const evidenceId of added) drop.run(evidenceId, target);
+    const unmark = db.prepare("UPDATE career_evidence SET owner_confirmed = ?, stance = ? WHERE id = ? AND target = ?");
+    for (const item of marked) unmark.run(item.owner_confirmed, item.stance, item.id, target);
     db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(undo.nodeId);
     if (undo.yes) putBack(db, "owner_yes", undo.yes);
     if (undo.node) {
@@ -349,7 +371,7 @@ export function takeBack(home: string, id: number): void {
     } else {
       db.prepare("DELETE FROM career_nodes WHERE id = ?").run(undo.nodeId);
     }
-    reindex(db, undo.nodeId, [...now, ...undo.evidence.map((evidence) => Number(evidence.id))]);
+    reindex(db, undo.nodeId, now);
     db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?").run(id);
   });
 }

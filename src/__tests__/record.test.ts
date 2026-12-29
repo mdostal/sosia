@@ -268,6 +268,42 @@ describe("a yes taken back", () => {
     });
   }
 
+  it("does not bring back evidence the owner removed after the yes", () => {
+    const home = twin();
+    suggest(home, terraform);
+    const id = idOf(home, terraform);
+    accept(home, [id], { now: NOW });
+    const gone = (() => {
+      const db = new DatabaseSync(twinDbPath(home));
+      try {
+        // The evidence that was there before the yes; the owner removes one piece of it.
+        const row = db.prepare("SELECT e.id FROM career_evidence e JOIN career_nodes n ON e.target = 'node:' || n.id WHERE n.name = 'Terraform' AND e.source <> ? AND e.source NOT LIKE 'sosia:suggestion/%' ORDER BY e.id LIMIT 1").get(REPO) as { id: number };
+        db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?").run(row.id);
+        db.prepare("DELETE FROM career_evidence WHERE id = ?").run(row.id);
+        db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:evidence/${row.id}`);
+        return row.id;
+      } finally {
+        db.close();
+      }
+    })();
+    takeBack(home, id);
+    const after = rows(home);
+    expect((after.career_evidence as Array<{ id: number }>).map((row) => row.id)).not.toContain(gone);
+    expect((after.find_index as Array<{ link: string }>).map((row) => row.link)).not.toContain(`sosia:evidence/${gone}`);
+    expect(after.evidence_set_aside).toEqual([]);
+    expect(waiting(home).map((row) => row.id)).toEqual([id]);
+  });
+
+  it("keeps no passage in what it needs to take a yes back", () => {
+    const home = twin();
+    suggest(home, terraform);
+    const id = idOf(home, terraform);
+    const passages = read(home, (db) => (db.prepare("SELECT passage FROM career_evidence").all() as Array<{ passage: string }>).map((row) => row.passage));
+    accept(home, [id], { now: NOW });
+    const undo = read(home, (db) => (db.prepare("SELECT undo FROM suggestions WHERE id = ?").get(id) as { undo: string }).undo);
+    for (const passage of passages) expect(undo).not.toContain(passage);
+  });
+
   it("is refused while a later yes changed the same fact", () => {
     const home = twin();
     const doc = notes(home);
