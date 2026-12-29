@@ -21,7 +21,7 @@ const test = base.extend<{ serve: (scenario: Scenario) => Promise<Served> }>({
   serve: async ({}, use) => {
     const children: ChildProcess[] = [];
     await use(async (scenario) => {
-      const child = spawn(process.execPath, [SERVE, scenario], { stdio: ["ignore", "pipe", "inherit"] });
+      const child = spawn(process.execPath, ["--no-warnings", SERVE, scenario], { stdio: ["ignore", "pipe", "inherit"] });
       children.push(child);
       const line = await new Promise<string>((resolve, reject) => {
         createInterface({ input: child.stdout! }).once("line", resolve);
@@ -53,6 +53,10 @@ async function counts(page: Page) {
 }
 
 test("home shows the demo twin's counts and what is missing", async ({ page, serve }) => {
+  const problems: string[] = [];
+  page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
+  page.on("pageerror", (error) => problems.push(error.message));
+  page.on("requestfailed", (request) => problems.push(`failed: ${request.url()}`));
   const served = await serve("demo");
   await openWindow(page, served);
   const list = await counts(page);
@@ -60,6 +64,8 @@ test("home shows the demo twin's counts and what is missing", async ({ page, ser
   await expect(list).toContainText(/\d+\s*skills/);
   await expect(page.getByRole("list", { name: "What is missing" })).toBeVisible();
   await expect(page).toHaveURL(served.url);
+  // Nothing refused by the CSP, nothing broken, nothing from outside.
+  expect(problems).toEqual([]);
 });
 
 test("a waiting fact opens its source", async ({ page, serve }) => {

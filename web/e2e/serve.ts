@@ -4,13 +4,14 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { Session } from "../../src/app/launch.ts";
 import { startServer } from "../../src/app/server.ts";
 import { makeDemo } from "../../src/demo.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
-import { createTwin, openTwin, twinDbPath } from "../../src/home.ts";
+import { createTwin, twinDbPath } from "../../src/home.ts";
 
 export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
@@ -20,7 +21,7 @@ const scenario = (process.argv[2] ?? "demo") as Scenario;
 if (!SCENARIOS.includes(scenario)) throw new Error(`No such scenario: ${scenario}`);
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-`));
-if (scenario === "demo" || scenario === "html") makeDemo({ home, mode: "own" });
+if (scenario === "demo") makeDemo({ home, mode: "own" });
 if (scenario === "mirror") makeDemo({ home, mode: "mirror" });
 if (scenario === "empty" || scenario === "newer") {
   const db = createTwin(twinDbPath(home), "own");
@@ -28,7 +29,9 @@ if (scenario === "empty" || scenario === "newer") {
   db.close();
 }
 if (scenario === "html") {
-  const db = openTwin(home);
+  // A twin of its own, so the made-up fact is the first one waiting.
+  createTwin(twinDbPath(home), "own").close();
+  const db = new DatabaseSync(twinDbPath(home));
   const node = upsertCareerNode({ kind: "skill", name: HTML_NAME, summary: "<script>window.__pwned=2</script>" }, { db });
   addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: "notes.txt", passage: "<b onclick=\"window.__pwned=3\">said</b> in a note" }, { db });
   db.close();
