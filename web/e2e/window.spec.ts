@@ -26,6 +26,38 @@ test("home shows the demo twin's counts and what is missing", async ({ page, ser
   expect(problems).toEqual([]);
 });
 
+test("headings are in Alegreya and text in Alegreya Sans, both from the app itself", async ({ page, serve }) => {
+  const fonts: string[] = [];
+  page.on("response", (response) => response.url().endsWith(".woff2") && fonts.push(`${new URL(response.url()).origin} ${response.status()}`));
+  const served = await serve("demo");
+  await openWindow(page, served);
+  await counts(page);
+  const heading = page.getByRole("heading").first();
+  await expect(heading).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const used = await heading.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const body = getComputedStyle(document.body);
+    const loaded = [...document.fonts].filter((face) => face.status === "loaded").map((face) => face.family.replace(/["']/g, ""));
+    return {
+      heading: style.fontFamily.split(",")[0]!.replace(/["']/g, "").trim(),
+      body: body.fontFamily.split(",")[0]!.replace(/["']/g, "").trim(),
+      headingReady: document.fonts.check(`${style.fontWeight} ${style.fontSize} ${style.fontFamily}`),
+      loaded: [...new Set(loaded)].sort(),
+    };
+  });
+  expect(used).toEqual({ heading: "Alegreya", body: "Alegreya Sans", headingReady: true, loaded: ["Alegreya", "Alegreya Sans"] });
+  // Every font came from the window's own server.
+  expect(fonts.length).toBeGreaterThan(0);
+  expect(new Set(fonts)).toEqual(new Set([`${new URL(served.url).origin} 200`]));
+  // The licence ships beside them.
+  for (const file of ["OFL-Alegreya.txt", "OFL-Alegreya-Sans.txt"]) {
+    const licence = await page.request.get(new URL(`/assets/fonts/${file}`, served.url).href);
+    expect(licence.status()).toBe(200);
+    expect(await licence.text()).toContain("SIL Open Font License, Version 1.1");
+  }
+});
+
 test("a waiting fact opens its source", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await counts(page);

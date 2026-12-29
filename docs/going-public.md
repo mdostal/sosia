@@ -21,7 +21,7 @@ It names the file, the line and the rule, never the value, so its output can go 
 
 `--history` also looks through every line every commit before `HEAD` added, and every commit message. In a commit message, the address on a trailer such as `Co-authored-by:` passes: it is as public as the author's own. A copyright line names its holder on purpose and passes the private-word rule. `--all` looks through every branch and tag.
 
-`scripts/verify` runs `scripts/check-public --history` and `scripts/check-licences` before the tests, so every change is checked from now on. `scripts/check-licences` reads `package-lock.json`: what ships with the app may be MIT, ISC, BSD or Apache-2.0; tools used only in development may also be MPL-2.0. Fonts from `@fontsource` may also be OFL-1.1 (the SIL Open Font License), which lets them ship inside an MIT app as long as the licence ships beside them: the window serves the licences of its fonts as `fonts/OFL-*.txt`, from `web/public/fonts/`.
+`scripts/verify` runs `scripts/check-public --history` and `scripts/check-licences` before the tests, so every change is checked from now on. `scripts/check-licences` reads `package-lock.json`: what ships with the app may be MIT, ISC, BSD or Apache-2.0; tools used only in development may also be MPL-2.0. Fonts from `@fontsource` may also be OFL-1.1 (the SIL Open Font License), which lets them ship inside an MIT app as long as the licence ships beside them: the window serves the licences of its fonts as `assets/fonts/OFL-*.txt`, from `web/public/assets/fonts/`.
 
 ## The owner's private words
 

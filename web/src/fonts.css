@@ -4,7 +4,7 @@
  * loads nothing from outside (font-src 'self'). Only the weights the brand
  * names, in Latin and Latin Extended; other scripts fall back to the stacks
  * in tokens.css. Both fonts are SIL Open Font License 1.1; the licences ship
- * beside them as dist/fonts/OFL-Alegreya.txt and OFL-Alegreya-Sans.txt.
+ * beside them as dist/assets/fonts/OFL-Alegreya.txt and OFL-Alegreya-Sans.txt.
  */
 
 /* Alegreya: words that belong to somebody. 400 (and italic, a question), 500, 700, 800. */

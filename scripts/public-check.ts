@@ -126,7 +126,7 @@ const DEV_ONLY = (id: string) => SHIPS(id) || id === "MPL-2.0";
 /**
  * Fonts may also be OFL-1.1, which lets them ship inside an MIT app as long as
  * the licence ships beside them and they are not sold on their own
- * (web/public/fonts/). Only for font packages: OFL is a licence for fonts.
+ * (web/public/assets/fonts/). Only for font packages: OFL is a licence for fonts.
  */
 const FONT = /^@fontsource\//;
 const FONT_OK = (ok: (id: string) => boolean) => (id: string) => ok(id) || id === "OFL-1.1";
