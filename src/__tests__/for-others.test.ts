@@ -320,6 +320,6 @@ describe("sosia mcp --for-others", () => {
     const { home, db, choices } = demo();
     db.close();
     choices.close();
-    expect(() => buildServer(home, "work", { forOthers: true })).toThrow();
+    expect(() => buildServer(home, 1, { forOthers: true })).toThrow();
   });
 });
