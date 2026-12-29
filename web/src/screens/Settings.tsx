@@ -9,7 +9,7 @@
 // it only asks whether it is signed in, and never sees how.
 import { useCallback, useEffect, useId, useState } from "react";
 
-import { ApiError, get, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type TryAnswer } from "../api.ts";
+import { ApiError, get, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer } from "../api.ts";
 
 type Picked = "ollama" | "claude" | "heimdall" | "own" | null;
 type Own = Exclude<Provider, "ollama" | "claude" | "heimdall">;
@@ -146,7 +146,47 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         {picked === "own" && <OwnPart model={model} onSaved={saved} ended={ended} />}
         {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} ended={ended} />}
       </section>
+      <YourSides />
     </div>
+  );
+}
+
+/** The sides of one life, as rows of a name and its tone (so-17). A read that fails leaves the rest of the settings alone. */
+function YourSides() {
+  const [view, setView] = useState<SidesView | null>(null);
+  useEffect(() => {
+    let live = true;
+    get<SidesView>("/api/sides")
+      .then((found) => live && setView(found))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  return (
+    <section aria-labelledby="your-sides">
+      <h2 id="your-sides">Your sides</h2>
+      <small className="soft">Skills cross between them. Pieces only with your yes.</small>
+      {view && view.sides.length === 0 && <p className="todo">No side yet. Work, a hobby and private life can each be one.</p>}
+      {view && view.sides.length > 0 && (
+        <ul className="rws">
+          {view.sides.map((side) => (
+            <li key={side.id} className="rw">
+              <span>
+                <b>{side.name}</b>
+                <span className="soft">{side.tone || "No tone rules yet"}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {view && view.waiting > 0 && <p className="waits">{`${view.waiting} ${view.waiting === 1 ? "piece waits" : "pieces wait"} for a side.`}</p>}
+      <p>
+        <a className="mo-link" href="#/sides">
+          Change your sides
+        </a>
+      </p>
+    </section>
   );
 }
 

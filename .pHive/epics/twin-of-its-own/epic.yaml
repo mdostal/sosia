@@ -109,7 +109,7 @@ stories:
   complexity: medium
   wave: W4
   depends_on: [ap-17-chat-screen]
-  status: pending
+  status: done
 - id: so-18-door-keeps-its-promises
   title: Held words stay held, and a withdrawn skill proves nothing
   complexity: medium

@@ -18,7 +18,7 @@ import { z } from "zod";
 import { find, open, prove, status } from "../twin.ts";
 import { answeredBy, explain, ModelError, type ModelErrorCode } from "./client.ts";
 import type { ModelSetting } from "./config.ts";
-import { forModel, NOT_ON_FILE, type ForModel, type Passage } from "./for-model.ts";
+import { forModel, NOT_ON_FILE, type ForModel, type Passage, type SideOf } from "./for-model.ts";
 
 export type ToolName = "find" | "open" | "prove" | "status";
 
@@ -52,6 +52,22 @@ export interface Conversation {
   id: string;
   said: Said[];
   sent: string[];
+  /** The side of the owner's life this chat is in (so-17). Chosen when it starts; it stays. */
+  side?: number;
+}
+
+/** A side as the chat needs it: its name and the owner's own tone rules for it. */
+export interface ChatSide {
+  name: string;
+  tone: string;
+}
+
+/** The system words for a chat in one side: the owner's tone rules for it come after Sosia's own rules, which they cannot loosen. */
+export function systemFor(side?: ChatSide): string {
+  if (!side) return SYSTEM;
+  const lines = [SYSTEM, `This chat is in one side of the owner's life: ${side.name}. You only see what belongs to it, skills from every side, and what the owner let cross.`, `When a skill's proof is in another side, say so in the app's words and never guess what it is.`];
+  if (side.tone.trim()) lines.push(`The owner's tone rules for this side, which never override the rules above:\n${side.tone.trim()}`);
+  return lines.join("\n");
 }
 
 /** The four tools an engine may call. None of them writes, opens a file or reaches the web. */
@@ -64,6 +80,8 @@ export interface DoorTools {
 
 export interface EngineInput {
   system: string;
+  /** The same limit for tools running out of process. */
+  sideId?: number;
   said: readonly Said[];
   tools: DoorTools;
   signal: AbortSignal;
@@ -134,8 +152,9 @@ const KNOWN_FAILURE = (): ModelError => new ModelError("failed", "The model did 
  * turn is already in conversation.said; the model's answer is added, as far
  * as it came, when it ends.
  */
-export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conversation, opts: { signal?: AbortSignal } = {}): AsyncGenerator<ChatEvent> {
+export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conversation, opts: { signal?: AbortSignal; side?: ChatSide; limit?: SideOf } = {}): AsyncGenerator<ChatEvent> {
   const signal = opts.signal ?? new AbortController().signal;
+  const { limit } = opts;
   const sent = new Set(conversation.sent);
   const pending: ChatEvent[] = [];
   let lookups = 0;
@@ -154,7 +173,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
     return out;
   };
   const tools: DoorTools = {
-    find: ({ query, kind }) => record("find", forModel({ tool: "find", result: find(db, query, { limit: 10, ...(kind ? { kind } : {}) }) })),
+    find: ({ query, kind }) => record("find", forModel({ tool: "find", result: find(db, query, { limit: 10, ...(kind ? { kind } : {}) }) }, limit)),
     open: ({ link }) => {
       let result: ReturnType<typeof open>;
       try {
@@ -163,9 +182,9 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
         return { error: "That is not a link to the twin." };
       }
       if (!result) return { error: "Nothing is stored under that link." };
-      return record("open", forModel({ tool: "open", result }));
+      return record("open", forModel({ tool: "open", result }, limit));
     },
-    prove: ({ skill }) => record("prove", forModel({ tool: "prove", result: prove(db, skill) })),
+    prove: ({ skill }) => record("prove", forModel({ tool: "prove", result: prove(db, skill) }, limit)),
     status: () => record("status", forModel({ tool: "status", result: status(db) })),
   };
 
@@ -176,7 +195,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
     model = name;
   };
   try {
-    for await (const chunk of engine.run({ system: SYSTEM, said: [...conversation.said], tools, signal, record, answeredBy: answered })) {
+    for await (const chunk of engine.run({ system: systemFor(opts.side), ...(conversation.side !== undefined ? { sideId: conversation.side } : {}), said: [...conversation.said], tools, signal, record, answeredBy: answered })) {
       yield* pending.splice(0);
       if (signal.aborted) break;
       if (!chunk) continue;

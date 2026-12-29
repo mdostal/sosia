@@ -1130,6 +1130,79 @@ select {
   color: var(--done);
 }
 
+/* ---------- sides of one life (so-17, 9-settings.html "Your sides") ---------- */
+/* A row is a name and what it says, its control beside it. Mustard marks what waits for a side. */
+.rws {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.rw {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.rw > span:first-child {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.rw > span:first-child .soft {
+  overflow-wrap: anywhere;
+}
+
+.rw .pick {
+  flex: 1 1 100%;
+}
+
+.rw-do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rw-do .o {
+  width: auto;
+}
+
+textarea {
+  font: inherit;
+  font-size: var(--text-sm);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+  color: var(--ink);
+}
+
+.waits {
+  padding: var(--space-2) var(--space-3);
+  border-left: 4px solid var(--you-line);
+  background: var(--you-pale);
+  font-weight: var(--weight-bold);
+}
+
+.sides-problem {
+  color: var(--stopped);
+}
+
+.talk-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
 /* ---------- talk to the twin (ap-17, 1-talk.html) ---------- */
 /* The answer reads as a text; its sources are notes beside it. A sentence without a good link stands
    between daggers and says why in words, so colour only repeats it. Nothing here moves by itself. */

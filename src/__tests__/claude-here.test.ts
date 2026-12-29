@@ -422,6 +422,28 @@ describe("in the window", () => {
     expect(JSON.parse((await call("POST", "/api/model/try")).text)).toMatchObject({ ok: false, error: { code: "unsafe_tools" } });
   });
 
+  it("keeps other sides' evidence out of the command's MCP results", async () => {
+    const demo = path.join(dir, "demo");
+    makeDemo({ home: demo });
+    saveModel(demo, CLAUDE);
+    const { command } = standIn({ live: { query: "brazing", extraLink: "sosia:fact/999999" } });
+    const call = await start(command, demo);
+    const add = async (name: string) => JSON.parse((await call("POST", "/api/sides", { name })).text).side.id;
+    const work = await add("Work");
+    const hobby = await add("Hobby");
+    expect((await call("PUT", "/api/sides/sources", { source: "recordings", side: hobby })).status).toBe(200);
+    const askFrom = async (side: number) => {
+      const answer = await call("POST", "/api/chat", { text: "What about brazing?", side });
+      const events = answer.text.trim().split("\n").map((line) => JSON.parse(line) as ChatEvent);
+      expect(events.at(-1)).toEqual({ kind: "done" });
+      return events.flatMap((event) => event.kind === "looked" ? event.passages : []);
+    };
+    expect(await askFrom(hobby)).toContainEqual(expect.objectContaining({ text: expect.stringContaining("fillet brazing") }));
+    const passages = await askFrom(work);
+    expect(passages.some((p) => p.link.startsWith("sosia:fact/"))).toBe(true);
+    expect(passages.every((p) => p.link.startsWith("sosia:fact/"))).toBe(true);
+  }, 30_000);
+
   it("the owner's chat is answered by the command, with the link check on what came back", async () => {
     const demo = path.join(dir, "demo");
     makeDemo({ home: demo });

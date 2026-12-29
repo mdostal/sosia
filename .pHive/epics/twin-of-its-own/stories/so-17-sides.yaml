@@ -1,7 +1,7 @@
 id: so-17-sides
 epic: twin-of-its-own
 title: Sides of one life
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W4
