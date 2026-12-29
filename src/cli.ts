@@ -28,7 +28,7 @@ sosia writing add        reads one JSON piece per line: {source, id, kind, writt
 sosia writing status
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
 sosia update [check|on|off]   looks for a new release, or turns looking on or off
-sosia backup [--to <file>]   writes the whole folder but the model key and what is rebuilt to one file; <home>/backups/ by default
+sosia backup [--to <file>]   writes the whole folder but the model key, the owner token and what is rebuilt to one file; <home>/backups/ by default
 sosia restore <file> [--replace]   puts a backup back, on this computer or another; --replace keeps the twin there aside, whole
 sosia upgrade            upgrades a twin from an older Sosia: a copy is upgraded and checked, the old one is kept as a snapshot
 sosia app                starts the window on this computer only (127.0.0.1) and opens it
