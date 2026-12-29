@@ -1,5 +1,6 @@
-// What only Sosia knows about a piece (so-17): which side of the owner's
-// life it belongs to, and where the owner let it cross. Kept in its own file,
+// What only Sosia knows about a piece: which side of the owner's life it
+// belongs to, and where the owner let it cross (so-17); who besides the owner
+// may see it, and which clients may be named (so-03). Kept in its own file,
 // choices.db, by link, so it works on a mirror and outlives every import.
 // This file is the only writer of choices.db, and it never opens twin.db.
 import fs from "node:fs";
@@ -7,7 +8,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export const CHOICES_APPLICATION_ID = 0x534f5343; // "SOSC"
-export const CHOICES_FORMAT = 1;
+export const CHOICES_FORMAT = 2;
 
 /** A choice the owner cannot make as asked: a name taken, a side that is not there. Its message is for the owner. */
 export class ChoiceError extends Error {}
@@ -20,6 +21,22 @@ export interface Side {
 }
 
 export const choicesPath = (home: string): string => path.join(home, "choices.db");
+
+/** Added in format 2 (so-03). IF NOT EXISTS, so a format 1 file takes them as it is opened. */
+const SEEN_SCHEMA = `
+  -- Who besides the owner may see a whole source: private, described or public.
+  CREATE TABLE IF NOT EXISTS source_seen (
+    source TEXT PRIMARY KEY, seen TEXT NOT NULL CHECK (seen IN ('private', 'described', 'public')), set_at TEXT NOT NULL
+  );
+  -- The same for one piece, by link, with a print of its words when the owner chose.
+  CREATE TABLE IF NOT EXISTS piece_seen (
+    link TEXT PRIMARY KEY, seen TEXT NOT NULL CHECK (seen IN ('private', 'described', 'public')), print TEXT NOT NULL, set_at TEXT NOT NULL
+  );
+  -- The owner's yes to name a client. No row is no yes.
+  CREATE TABLE IF NOT EXISTS client_names (
+    link TEXT PRIMARY KEY, print TEXT NOT NULL, said_at TEXT NOT NULL
+  );
+`;
 
 const SCHEMA = `
   PRAGMA application_id = ${CHOICES_APPLICATION_ID}; PRAGMA user_version = ${CHOICES_FORMAT};
@@ -39,6 +56,7 @@ const SCHEMA = `
     link TEXT NOT NULL, side_id INTEGER NOT NULL REFERENCES sides (id) ON DELETE CASCADE, print TEXT NOT NULL, said_at TEXT NOT NULL,
     PRIMARY KEY (link, side_id)
   );
+  ${SEEN_SCHEMA}
 `;
 
 /** Opens choices.db in the twin's folder, making it the first time. A newer or a foreign file is refused and left as it is. */
@@ -55,11 +73,17 @@ export function openChoices(home: string, opts: { readOnly?: boolean } = {}): Da
   const db = new DatabaseSync(file, { readOnly: true });
   const id = Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id);
   const version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
-  if (opts.readOnly && id === CHOICES_APPLICATION_ID && version <= CHOICES_FORMAT) return db;
+  if (opts.readOnly && id === CHOICES_APPLICATION_ID && version === CHOICES_FORMAT) return db;
   db.close();
   if (id !== CHOICES_APPLICATION_ID) throw new ChoiceError(`${file} is not a choices store; nothing was changed`);
   if (version > CHOICES_FORMAT) throw new ChoiceError(`${file} was written by a newer Sosia; update Sosia to use it. Nothing was changed`);
   const open = new DatabaseSync(file);
+  // An older file only gains empty tables, so even a reader may bring it forward: every choice in it stays.
+  if (version < CHOICES_FORMAT) open.exec(`BEGIN; ${SEEN_SCHEMA} PRAGMA user_version = ${CHOICES_FORMAT}; COMMIT;`);
+  if (opts.readOnly) {
+    open.close();
+    return new DatabaseSync(file, { readOnly: true });
+  }
   open.exec("PRAGMA foreign_keys = ON");
   return open;
 }
@@ -165,4 +189,54 @@ export function crossing(db: DatabaseSync, link: string, sideId: number): { prin
 
 export function crossings(db: DatabaseSync): Array<{ link: string; side: number; print: string }> {
   return (db.prepare("SELECT link, side_id, print FROM crossings ORDER BY link, side_id").all() as Array<{ link: string; side_id: number; print: string }>).map((row) => ({ link: row.link, side: Number(row.side_id), print: row.print }));
+}
+
+/** Who besides the owner may see something (so-03). */
+export type Seen = "private" | "described" | "public";
+export const SEEN: readonly Seen[] = ["private", "described", "public"];
+export const isSeen = (value: unknown): value is Seen => typeof value === "string" && (SEEN as readonly string[]).includes(value);
+
+/** Says who may see a whole source, or with null lets it go back to how it was first read. */
+export function setSourceSeen(db: DatabaseSync, source: string, seen: Seen | null): void {
+  if (seen === null) {
+    db.prepare("DELETE FROM source_seen WHERE source = ?").run(source);
+    return;
+  }
+  db.prepare("INSERT INTO source_seen (source, seen, set_at) VALUES (?, ?, ?) ON CONFLICT (source) DO UPDATE SET seen = excluded.seen, set_at = excluded.set_at").run(source, seen, now());
+}
+
+export function sourceSeen(db: DatabaseSync): Map<string, Seen> {
+  return new Map((db.prepare("SELECT source, seen FROM source_seen").all() as Array<{ source: string; seen: Seen }>).map((row) => [row.source, row.seen]));
+}
+
+/** Says who may see one piece, as its words are now, or with null lets it follow its source again. */
+export function setPieceSeen(db: DatabaseSync, link: string, seen: Seen | null, print: string): void {
+  if (seen === null) {
+    db.prepare("DELETE FROM piece_seen WHERE link = ?").run(link);
+    return;
+  }
+  db.prepare("INSERT INTO piece_seen (link, seen, print, set_at) VALUES (?, ?, ?, ?) ON CONFLICT (link) DO UPDATE SET seen = excluded.seen, print = excluded.print, set_at = excluded.set_at").run(link, seen, print, now());
+}
+
+export function pieceSeen(db: DatabaseSync, link: string): { seen: Seen; print: string } | null {
+  const row = db.prepare("SELECT seen, print FROM piece_seen WHERE link = ?").get(link) as { seen: Seen; print: string } | undefined;
+  return row ? { seen: row.seen, print: row.print } : null;
+}
+
+export function piecesSeen(db: DatabaseSync): Array<{ link: string; seen: Seen; print: string }> {
+  return (db.prepare("SELECT link, seen, print FROM piece_seen ORDER BY link").all() as Array<{ link: string; seen: Seen; print: string }>).map((row) => ({ link: row.link, seen: row.seen, print: row.print }));
+}
+
+/** The owner's yes (or no, which takes the yes back) to name one client. */
+export function setClientName(db: DatabaseSync, link: string, yes: boolean, print: string): void {
+  if (!yes) {
+    db.prepare("DELETE FROM client_names WHERE link = ?").run(link);
+    return;
+  }
+  db.prepare("INSERT INTO client_names (link, print, said_at) VALUES (?, ?, ?) ON CONFLICT (link) DO UPDATE SET print = excluded.print, said_at = excluded.said_at").run(link, print, now());
+}
+
+/** Every yes to name a client, by link, with the print of the client's fact when the owner said it. */
+export function clientNames(db: DatabaseSync): Map<string, string> {
+  return new Map((db.prepare("SELECT link, print FROM client_names").all() as Array<{ link: string; print: string }>).map((row) => [row.link, row.print]));
 }
