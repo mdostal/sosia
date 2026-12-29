@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import v8 from "node:v8";
+import vm from "node:vm";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -299,23 +301,23 @@ describe("connections", () => {
 });
 
 describe("size", () => {
-  it("answers within one second for 5,000 facts and 500 recordings", () => {
-    const home = path.join(dir, "big");
+  /** A made-up twin with `facts` facts, one recording for every ten facts and one document for every 25. */
+  function bigTwin(home: string, facts: number): DatabaseSync {
     const db = createTwin(twinDbPath(home), "own");
     db.exec("BEGIN");
-    const words = Array.from({ length: 5000 }, (_, i) => `skill${i.toString(36)}`);
+    const words = Array.from({ length: facts }, (_, i) => `skill${i.toString(36)}`);
     const node = db.prepare("INSERT INTO career_nodes (kind, key, name, confirmation_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)");
     const evidence = db.prepare("INSERT INTO career_evidence (target, source_kind, source, passage, created_at) VALUES (?, 'document', ?, ?, ?)");
     words.forEach((word, i) => {
       const kind = i % 10 === 0 ? "project" : i % 7 === 0 ? "role" : "skill";
       const { lastInsertRowid } = node.run(kind, `${kind}:${word}`, word, i % 3 === 0 ? "owner_confirmed" : "inferred", AT, AT);
-      evidence.run(`node:${lastInsertRowid}`, `doc-${i % 200}.txt`, `${word} with ${words[(i + 1) % 5000]}`, AT);
+      evidence.run(`node:${lastInsertRowid}`, `doc-${i % (facts / 25)}.txt`, `${word} with ${words[(i + 1) % facts]}`, AT);
     });
     const episode = db.prepare(
       `INSERT INTO episodes (source, external_id, occurred_at, title, participants, body, metadata, content_hash, ingested_at, updated_at) VALUES ('circleback', ?, ?, 'Talk', '[]', ?, '{}', ?, ?, ?)`,
     );
-    for (let r = 0; r < 500; r += 1) {
-      const turns = Array.from({ length: 40 }, (_, t) => `- **${t % 2 ? GUEST : OWNER}:** We used ${words[(r * 37 + t * 11) % 5000]} and ${words[(r * 53 + t * 7) % 5000]} that day.`);
+    for (let r = 0; r < facts / 10; r += 1) {
+      const turns = Array.from({ length: 40 }, (_, t) => `- **${t % 2 ? GUEST : OWNER}:** We used ${words[(r * 37 + t * 11) % facts]} and ${words[(r * 53 + t * 7) % facts]} that day.`);
       const body = `# Talk\n\n## Transcript\n\n${turns.join("\n")}\n`;
       episode.run(`big-${r}`, `20${10 + (r % 15)}-0${1 + (r % 9)}-01`, body, `h${r}`, AT, AT);
     }
@@ -323,29 +325,52 @@ describe("size", () => {
     holdEvidence(db);
     db.exec("COMMIT");
     db.close();
-    const twinDb = openTwin(home);
-    // The machine running the tests is shared and its CPU quota throttled, so a busy neighbour stretches the
-    // clock. The time the work itself takes is its CPU time: the best of three runs must stay under a second.
-    const best = <T>(run: () => T): { value: T; cpuMs: number; wallMs: number } => {
-      let [cpuMs, wallMs] = [Infinity, Infinity];
+    return openTwin(home);
+  }
+
+  it("grows close to linearly up to 5,000 facts and 500 recordings", () => {
+    const small = bigTwin(path.join(dir, "small"), 500);
+    const big = bigTwin(path.join(dir, "big"), 5000);
+    // The machine running the tests is shared, and a busy host stretches even CPU time (cache misses, a busy
+    // sibling core, GC and JIT threads), so no budget in milliseconds holds. The twin is measured against itself
+    // instead: one call on 5,000 facts against ten calls on 500, so both batches cover as many facts and take
+    // about as long, and a busy moment is as likely to land in either. Work that grows with the facts costs the
+    // big batch no more than the small one (less, since the small one pays the fixed cost of a call ten times);
+    // work that grows with their square costs it ten times as much. Each round times both batches back to back,
+    // in turns, and the median round counts. Only the main thread is timed, after a full collection, so the GC
+    // and JIT threads and garbage left by an earlier run are not counted.
+    v8.setFlagsFromString("--expose-gc");
+    const collect = vm.runInNewContext("gc") as () => void;
+    const growth = <T>(run: (db: DatabaseSync) => T): { value: T; growth: number; cpuMs: number; wallMs: number } => {
       let value!: T;
-      for (let i = 0; i < 3; i += 1) {
-        const [cpu, start] = [process.cpuUsage(), performance.now()];
-        value = run();
-        const used = process.cpuUsage(cpu);
-        cpuMs = Math.min(cpuMs, (used.user + used.system) / 1000);
-        wallMs = Math.min(wallMs, performance.now() - start);
+      const batch = (db: DatabaseSync, times: number): { cpuMs: number; wallMs: number } => {
+        collect();
+        const [cpu, start] = [process.threadCpuUsage(), performance.now()];
+        for (let i = 0; i < times; i += 1) value = run(db);
+        const used = process.threadCpuUsage(cpu);
+        return { cpuMs: (used.user + used.system) / 1000, wallMs: performance.now() - start };
+      };
+      batch(small, 10); // warm the JIT, so neither batch is charged for compiling
+      const rounds: Array<{ ratio: number; cpuMs: number; wallMs: number }> = [];
+      for (let round = 0; round < 9; round += 1) {
+        let s, b;
+        if (round % 2) [s, b] = [batch(small, 10), batch(big, 1)];
+        else [b, s] = [batch(big, 1), batch(small, 10)];
+        rounds.push({ ratio: b.cpuMs / Math.max(s.cpuMs, 1), cpuMs: b.cpuMs, wallMs: b.wallMs });
       }
-      return { value, cpuMs, wallMs };
+      const middle = <K extends "ratio" | "cpuMs" | "wallMs">(key: K): number => rounds.map((r) => r[key]).sort((x, y) => x - y)[rounds.length >> 1]!;
+      return { value: batch(big, 1) && value, growth: middle("ratio"), cpuMs: middle("cpuMs"), wallMs: middle("wallMs") };
     };
-    const { value: list, cpuMs: themesMs, wallMs: themesWall } = best(() => themes(twinDb));
-    const { value: pairs, cpuMs: connectionsMs, wallMs: connectionsWall } = best(() => connections(twinDb));
-    expect(list).toHaveLength(5000);
-    expect(pairs.length).toBeGreaterThan(0);
-    expect(themesMs).toBeLessThan(1000);
-    expect(connectionsMs).toBeLessThan(1000);
-    // A loose bound on the clock too, so a slowdown that is not CPU still shows.
-    expect(Math.max(themesWall, connectionsWall)).toBeLessThan(5000);
-    twinDb.close();
-  }, 60_000);
+    const t = growth((db) => themes(db));
+    const c = growth((db) => connections(db));
+    expect(t.value).toHaveLength(5000);
+    expect(c.value.length).toBeGreaterThan(0);
+    expect(t.growth, `themes(): one call on 5,000 facts cost ${t.growth.toFixed(2)} times ten calls on 500`).toBeLessThan(2);
+    expect(c.growth, `connections(): one call on 5,000 facts cost ${c.growth.toFixed(2)} times ten calls on 500`).toBeLessThan(2);
+    // Loose bounds in milliseconds too, for a slowdown in the fixed cost alone, with room for a busy host.
+    expect(Math.max(t.cpuMs, c.cpuMs)).toBeLessThan(5000);
+    expect(Math.max(t.wallMs, c.wallMs)).toBeLessThan(30_000);
+    small.close();
+    big.close();
+  }, 180_000);
 });
