@@ -59,11 +59,12 @@ describe("settings", () => {
     const form = screen.getByRole("form", { name: "Ollama" });
     expect(within(form).queryByLabelText(/key/i)).toBeNull();
     await userEvent.selectOptions(within(form).getByLabelText("Model"), "made-up-large:8b");
-    expect(calls.map((c) => c.init.method ?? "GET")).toEqual(["GET"]);
+    const model = () => calls.filter((c) => c.url.pathname === "/api/model");
+    expect(model().map((c) => c.init.method ?? "GET")).toEqual(["GET"]);
     await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
     expect(await screen.findByText(/In use:/)).toBeTruthy();
-    expect(calls.map((c) => c.init.method ?? "GET")).toEqual(["GET", "PUT"]);
-    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ provider: "ollama", model: "made-up-large:8b" });
+    expect(model().map((c) => c.init.method ?? "GET")).toEqual(["GET", "PUT"]);
+    expect(JSON.parse(String(model()[1]!.init.body))).toEqual({ provider: "ollama", model: "made-up-large:8b" });
     expect(screen.getByRole("group", { name: "In use" }).textContent).not.toMatch(/is sent to/);
   });
 
@@ -81,7 +82,7 @@ describe("settings", () => {
     await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
     const inUse = await screen.findByRole("group", { name: "In use" });
     expect(inUse.textContent).toMatch(/sent to OpenAI; held pieces never are\./);
-    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ provider: "openai", model: "made-up-gpt", key: KEY });
+    expect(JSON.parse(String(calls.filter((c) => c.url.pathname === "/api/model")[1]!.init.body))).toEqual({ provider: "openai", model: "made-up-gpt", key: KEY });
     // The key leaves the field once saved, and the page never shows it.
     expect(key.value).toBe("");
     expect(document.body.textContent).not.toContain(KEY);

@@ -6,7 +6,7 @@
 // hears it once, when it is done, never word by word.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, talk, type ChatEvent, type Claim as Checked, type ModelAnswer, type ModelView } from "../api.ts";
+import { ApiError, get, talk, type ChatEvent, type Claim as Checked, type ModelAnswer, type ModelView, type Side, type SidesView } from "../api.ts";
 import { timelineHref } from "../route.ts";
 import { Claim, hasWords, plainWords, sentences, Words } from "../parts/Claim.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -31,6 +31,8 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [busy, setBusy] = useState(false);
   const [announce, setAnnounce] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [sides, setSides] = useState<Side[]>([]);
+  const [side, setSide] = useState<number | null>(null);
   const chatId = useRef<string | null>(null);
   const stopper = useRef<AbortController | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -45,6 +47,9 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
         setModel({ state: "unknown" });
       });
+    get<SidesView>("/api/sides")
+      .then((view) => live && setSides(view.sides))
+      .catch(() => undefined);
     return () => {
       live = false;
       stopper.current?.abort();
@@ -71,7 +76,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       else show({ ...turn, end: event });
     };
     try {
-      const id = await talk(chatId.current ? { id: chatId.current, text: question } : { text: question }, stop.signal, onEvent, (id) => (chatId.current = id));
+      const id = await talk({ ...(chatId.current ? { id: chatId.current } : {}), text: question, ...(side === null ? {} : { side }) }, stop.signal, onEvent, (id) => (chatId.current = id));
       if (id) chatId.current = id;
       if (!turn.end) show({ ...turn, end: { kind: "done" } });
     } catch (error) {
@@ -121,6 +126,36 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       {(model.state === "set" || model.state === "unknown") && (
         <div className="talk mo-appear">
           {model.state === "unknown" && <p className="soft">Sosia could not read which model is chosen. You can still ask.</p>}
+          {sides.length > 0 && (
+            <p className="talk-side">
+              <label htmlFor="talk-side">Ask from</label>
+              <select id="talk-side" value={side === null ? "" : String(side)} disabled={turns.length > 0} onChange={(event) => setSide(event.target.value === "" ? null : Number(event.target.value))}>
+                <option value="">All of your life</option>
+                {sides.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              {turns.length > 0 && (
+                <>
+                  <span className="soft">A chat stays in its side.</span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={busy}
+                    onClick={() => {
+                      chatId.current = null;
+                      setTurns([]);
+                      setAnnounce("A new chat. Pick its side.");
+                    }}
+                  >
+                    Start a new chat
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           <ol className="talk-turns" aria-label="This chat">
             {turns.map((turn, i) => (
               <li key={i}>
