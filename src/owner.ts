@@ -4,9 +4,10 @@
 // back only when the owner asks for them on purpose (`show`).
 import type { DatabaseSync } from "node:sqlite";
 
-import { computeFreshness, getCareerNode, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type Freshness } from "./graph/index.ts";
+import { careerNodeKey, computeFreshness, getCareerNode, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type Freshness } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
+import { ChangeSchema, type Change } from "./record.ts";
 import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
 import { clock, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
@@ -311,8 +312,23 @@ export function readRecording(db: DatabaseSync, id: number | string, opts: { sho
   };
 }
 
+/** One thing on file or waiting that says the opposite of a suggestion. */
+export interface AgainstRow {
+  /** `sosia:evidence/<id>` for evidence on file, `sosia:suggestion/<id>` for another waiting suggestion. */
+  link: string;
+  /** The suggestion's id, when it is one; the owner can pick it instead. */
+  suggestion: number | null;
+  /** Where it comes from, to open; null when held. */
+  source: string | null;
+  says: string | null;
+  held: string | null;
+  stance: "affirms" | "denies";
+}
+
 export interface WaitingRow {
   id: number;
+  /** "suggestion": the owner can say yes or no here. "proposal": it came with an import, and only waits. */
+  type: "suggestion" | "proposal";
   link: string;
   kind: string;
   /** null when it came from a held recording: the suggestion can repeat what is held. */
@@ -320,20 +336,118 @@ export interface WaitingRow {
   date: string;
   from: string | null;
   held: string | null;
+  /** The words it was read from, null when held. Always null for a proposal. */
+  passage: string | null;
+  place: string | null;
+  /** What a yes would write; null for a proposal, or when held. */
+  change: Change | null;
+  /** What says the opposite: evidence on file that still counts, and other waiting suggestions. Empty when nothing does. */
+  against: AgainstRow[];
 }
 
-/** Suggestions that wait for the owner's yes. Nothing here is true yet. */
+const RECORDING_SOURCE = /^sosia:recording\/(\d+)/;
+const denies = (change: Change): boolean => change.do === "evidence" && change.stance === "denies";
+const wording = (change: Change): string =>
+  change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
+
+/**
+ * Suggestions that wait for the owner's yes, then proposals that came with
+ * an import. Nothing here is true yet. Suggestions page as `s<id>`, proposals
+ * by their id.
+ */
 export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRow> {
   const limit = limitOf(opts.limit);
-  if (!hasTable(db, "consolidation_proposals")) return { items: [], next: null };
-  const rows = db
-    .prepare("SELECT id, episode_id, kind, label, created_at FROM consolidation_proposals WHERE status = 'proposed' AND id > ? ORDER BY id LIMIT ?")
-    .all(afterOf(opts.after), limit + 1) as Array<{ id: number; episode_id: number | null; kind: string; label: string; created_at: string }>;
+  const after = opts.after;
+  if (after !== undefined && !/^s?\d+$/.test(after)) throw new Error(`Not a cursor from this list: ${after}`);
+  const inSuggestions = after === undefined || after.startsWith("s");
+  const items: WaitingRow[] = [];
   const episode = hasTable(db, "episodes") ? db.prepare(`${EPISODE} WHERE id = ?`) : null;
-  const items = rows.map((row): WaitingRow => {
-    const recording = row.episode_id === null ? undefined : (episode?.get(row.episode_id) as EpisodeRow | undefined);
-    const held = recording ? recordingOf(db, recording, () => ownerNames(db)).held : null;
-    return { id: row.id, link: `suggestion/${row.id}`, kind: row.kind, label: held ? null : row.label, date: row.created_at, from: recording ? `sosia:recording/${recording.id}` : null, held };
-  });
-  return page(items, limit, (row) => row.id);
+  const heldOf = (id: number | null): { link: string | null; held: string | null } => {
+    const recording = id === null ? undefined : (episode?.get(id) as EpisodeRow | undefined);
+    return recording ? { link: `sosia:recording/${recording.id}`, held: recordingOf(db, recording, () => ownerNames(db)).held } : { link: null, held: null };
+  };
+
+  if (inSuggestions && hasTable(db, "suggestions")) {
+    const from = after === undefined ? 0 : Number(after.slice(1));
+    const rows = db.prepare("SELECT id, from_source, what, passage, place, made_at FROM suggestions WHERE state = 'waiting' AND id > ? ORDER BY id LIMIT ?").all(from, limit + 1) as Array<{
+      id: number;
+      from_source: string;
+      what: string;
+      passage: string;
+      place: string | null;
+      made_at: string;
+    }>;
+    const waiting = (db.prepare("SELECT id, from_source, what, passage FROM suggestions WHERE state = 'waiting'").all() as Array<{ id: number; from_source: string; what: string; passage: string }>).map((row) => ({
+      ...row,
+      change: ChangeSchema.parse(JSON.parse(row.what)),
+    }));
+    for (const row of rows) {
+      const change = ChangeSchema.parse(JSON.parse(row.what));
+      const recording = RECORDING_SOURCE.exec(row.from_source);
+      const held = recording ? heldOf(Number(recording[1])).held : null;
+      const key = careerNodeKey(change.kind, change.name);
+      items.push({
+        id: row.id,
+        type: "suggestion",
+        link: `sosia:suggestion/${row.id}`,
+        kind: change.kind,
+        label: held ? null : wording(change),
+        date: row.made_at,
+        from: row.from_source,
+        held,
+        passage: held ? null : row.passage,
+        place: held ? null : row.place,
+        change: held ? null : change,
+        against: held ? [] : againstOf(db, row.id, row.from_source, change, key, waiting),
+      });
+    }
+    if (items.length > limit) return { items: items.slice(0, limit), next: `s${items[limit - 1]!.id}` };
+  }
+
+  if (hasTable(db, "consolidation_proposals") && items.length < limit + 1) {
+    const from = after === undefined || after.startsWith("s") ? 0 : Number(after);
+    const room = limit + 1 - items.length;
+    const rows = db
+      .prepare("SELECT id, episode_id, kind, label, created_at FROM consolidation_proposals WHERE status = 'proposed' AND id > ? ORDER BY id LIMIT ?")
+      .all(from, room) as Array<{ id: number; episode_id: number | null; kind: string; label: string; created_at: string }>;
+    for (const row of rows) {
+      const { link, held } = heldOf(row.episode_id);
+      items.push({ id: row.id, type: "proposal", link: `suggestion/${row.id}`, kind: row.kind, label: held ? null : row.label, date: row.created_at, from: link, held, passage: null, place: null, change: null, against: [] });
+    }
+  }
+  if (items.length <= limit) return { items, next: null };
+  const shown = items.slice(0, limit);
+  const last = shown[shown.length - 1]!;
+  return { items: shown, next: last.type === "suggestion" ? `s${last.id}` : String(last.id) };
+}
+
+/** What says the opposite of one suggestion, on file and waiting. Set-aside evidence no longer counts, so it is left out. */
+function againstOf(db: DatabaseSync, id: number, source: string, change: Change, key: string, waiting: Array<{ id: number; from_source: string; passage: string; change: Change }>): AgainstRow[] {
+  const no = denies(change);
+  const opposite = (stance: string | null): boolean => (no ? stance !== "denies" : stance === "denies");
+  const rows: AgainstRow[] = [];
+  const node = db.prepare("SELECT id FROM career_nodes WHERE kind = ? AND key = ?").get(change.kind, key) as { id: number } | undefined;
+  if (node) {
+    const aside = hasTable(db, "evidence_set_aside") ? "AND id NOT IN (SELECT evidence_id FROM evidence_set_aside)" : "";
+    const evidence = db.prepare(`SELECT id, source, passage, stance FROM career_evidence WHERE target = 'node:' || ? ${aside} ORDER BY id`).all(String(node.id)) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
+    for (const piece of evidence) {
+      // The same pieces a yes would set aside (record.ts): for a "no", every piece that does not deny.
+      if (!opposite(piece.stance) || piece.source === source) continue;
+      const held = evidenceHold(db, piece.id);
+      rows.push({ link: `sosia:evidence/${piece.id}`, suggestion: null, source: held ? null : piece.source, says: held ? null : piece.passage, held, stance: no ? "affirms" : "denies" });
+    }
+  }
+  for (const other of waiting) {
+    if (other.id === id || other.change.kind !== change.kind || careerNodeKey(other.change.kind, other.change.name) !== key) continue;
+    if (!opposite(denies(other.change) ? "denies" : "affirms")) continue;
+    const recording = RECORDING_SOURCE.exec(other.from_source);
+    const held = recording ? recordingHoldOf(db, Number(recording[1])) : null;
+    rows.push({ link: `sosia:suggestion/${other.id}`, suggestion: other.id, source: held ? null : other.from_source, says: held ? null : other.passage, held, stance: denies(other.change) ? "denies" : "affirms" });
+  }
+  return rows;
+}
+
+function recordingHoldOf(db: DatabaseSync, id: number): string | null {
+  const recording = hasTable(db, "episodes") ? (db.prepare(`${EPISODE} WHERE id = ?`).get(id) as EpisodeRow | undefined) : undefined;
+  return recording ? recordingOf(db, recording, () => ownerNames(db)).held : null;
 }

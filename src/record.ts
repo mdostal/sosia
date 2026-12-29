@@ -16,7 +16,7 @@ import { z } from "zod";
 import { unfinishedRestores } from "./backup.ts";
 import { addCareerEvidence, careerNodeKey, upsertCareerNode, type CareerEvidence, type FluencyTier } from "./graph/index.ts";
 import { CAREER_NODE_KINDS } from "./graph/schema.ts";
-import { assertTwin, getMeta, openTwin, twinDbPath } from "./home.ts";
+import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
 import { takeLock } from "./lock.ts";
 import type { Level } from "./twin.ts";
 
@@ -62,6 +62,15 @@ export class MirrorError extends Error {
   }
 }
 
+/** A decision that cannot be made: no such suggestion, decided already, or a later yes on the same fact. */
+export class DecisionError extends Error {
+  readonly code: "not_found" | "decided";
+  constructor(code: "not_found" | "decided", message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 /**
  * What makes two suggestions the same: the source, what is to change, the
  * fact's key and, for a level or a piece of evidence, its value. The passage
@@ -95,15 +104,18 @@ function write<T>(home: string, work: (db: DatabaseSync) => T): T {
   try {
     stopped();
     const file = twinDbPath(home);
-    const db = new DatabaseSync(file);
+    // A reader can hold the file for a moment: wait for it, then say what is running, never "database is locked".
+    const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
     try {
-      db.exec("PRAGMA foreign_keys = ON");
-      assertTwin(db, file);
-      if (getMeta(db, "mode") !== "own") throw new MirrorError();
-      db.exec("BEGIN IMMEDIATE");
-      const result = work(db);
-      db.exec("COMMIT");
-      return result;
+      return busyAsBusyError(home, () => {
+        db.exec("PRAGMA foreign_keys = ON");
+        assertTwin(db, file);
+        if (getMeta(db, "mode") !== "own") throw new MirrorError();
+        db.exec("BEGIN IMMEDIATE");
+        const result = work(db);
+        db.exec("COMMIT");
+        return result;
+      });
     } finally {
       if (db.isTransaction) db.exec("ROLLBACK");
       db.close();
@@ -199,8 +211,8 @@ const many = (db: DatabaseSync, sql: string, ...args: Array<string | number | nu
 
 function waitingRow(db: DatabaseSync, id: number): SuggestionRow {
   const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
-  if (!row) throw new Error(`No suggestion ${id}`);
-  if (row.state !== "waiting") throw new Error(`Suggestion ${id} was decided already (${row.state})`);
+  if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
+  if (row.state !== "waiting") throw new DecisionError("decided", `Suggestion ${id} was decided already (${row.state})`);
   return row;
 }
 
@@ -274,17 +286,26 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
 /**
  * The owner's yes, to one or more suggestions, in one transaction. `change`
  * is the owner's own wording of a single suggestion, used in its place.
+ * `refuse`: waiting suggestions on the other side of a dispute, given a no
+ * in the same transaction.
  */
-export function accept(home: string, ids: readonly number[], opts: { change?: Change; now?: string } = {}): Array<{ id: number; link: string }> {
+export function accept(home: string, ids: readonly number[], opts: { change?: Change; refuse?: readonly number[]; now?: string } = {}): Array<{ id: number; link: string }> {
   if (opts.change && ids.length !== 1) throw new Error("A change of wording is for one suggestion at a time");
+  const refused = opts.refuse ?? [];
+  if (refused.some((id) => ids.includes(id))) throw new Error("A suggestion cannot get a yes and a no at once");
   const override = opts.change ? ChangeSchema.parse(opts.change) : null;
   const now = opts.now ?? new Date().toISOString();
-  return write(home, (db) =>
-    ids.map((id) => {
+  return write(home, (db) => {
+    // The other side of a dispute that was still waiting: a no in the same transaction, so the dispute is settled at once.
+    for (const id of refused) {
+      waitingRow(db, id);
+      db.prepare("UPDATE suggestions SET state = 'no', decided_at = ? WHERE id = ?").run(now, id);
+    }
+    return ids.map((id) => {
       const row = waitingRow(db, id);
       return acceptOne(db, row, override ?? ChangeSchema.parse(JSON.parse(row.what)), now);
-    }),
-  );
+    });
+  });
 }
 
 /** The owner's no. Kept with its fingerprint, so the same suggestion never comes back. */
@@ -307,11 +328,11 @@ function putBack(db: DatabaseSync, table: string, row: Row): void {
 export function takeBack(home: string, id: number): void {
   write(home, (db) => {
     const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
-    if (!row) throw new Error(`No suggestion ${id}`);
-    if (row.state !== "yes" || !row.undo) throw new Error(`Suggestion ${id} has no yes to take back`);
+    if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
+    if (row.state !== "yes" || !row.undo) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
     const undo = JSON.parse(row.undo) as Undo;
     const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, undo.nodeId, undo.seq) as { id: number } | undefined;
-    if (later) throw new Error(`A later yes (suggestion ${later.id}) changed the same fact; take that one back first`);
+    if (later) throw new DecisionError("decided", `A later yes (suggestion ${later.id}) changed the same fact; take that one back first`);
 
     const target = `node:${undo.nodeId}`;
     const now = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(target) as Array<{ id: number }>).map((item) => item.id);
