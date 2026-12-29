@@ -35,7 +35,7 @@ A story is built test first: tests from its criteria that fail, then the code th
 
 Mark a breaking change with `!` in the commit subject (`feat!: ...`). Releases read it, and updaters hold those back.
 
-A new dependency is named in the story that adds it. What ships with the app must be MIT, ISC, BSD or Apache-2.0; a tool used only in development may also be MPL-2.0.
+A new dependency is named in the story that adds it. What ships with the app must be MIT, ISC, BSD or Apache-2.0; a tool used only in development may also be MPL-2.0. A font from a `@fontsource/` package may also be OFL-1.1, and nothing else may; the build puts its licence in `assets/OFL.txt` beside the font files.
 
 There is no GitHub Actions run to wait for: the checks run on your machine, and again before the merge.
 

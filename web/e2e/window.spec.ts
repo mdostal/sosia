@@ -26,6 +26,26 @@ test("home shows the demo twin's counts and what is missing", async ({ page, ser
   expect(problems).toEqual([]);
 });
 
+test("headings are in Alegreya and the text in Alegreya Sans, served by the window itself", async ({ page, serve }) => {
+  const fonts: string[] = [];
+  page.on("response", (response) => response.url().endsWith(".woff2") && fonts.push(`${response.status()} ${new URL(response.url()).origin}`));
+  const served = await serve("demo");
+  await openWindow(page, served);
+  await counts(page);
+  const loaded = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts].filter((face) => face.status === "loaded").map((face) => `${face.family.replace(/"/g, "")} ${face.weight}`);
+  });
+  expect(loaded).toContain("Alegreya 700");
+  expect(loaded).toContain("Alegreya Sans 400");
+  expect(fonts.length).toBeGreaterThan(0);
+  expect(new Set(fonts)).toEqual(new Set([`200 ${new URL(served.url).origin}`]));
+  // The OFL asks for its text to go with the fonts.
+  const licence = await page.request.get(new URL("/assets/OFL.txt", served.url).href);
+  expect(licence.status()).toBe(200);
+  expect(await licence.text()).toContain("SIL OPEN FONT LICENSE Version 1.1");
+});
+
 test("a waiting fact opens its source", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await counts(page);

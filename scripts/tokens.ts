@@ -22,6 +22,15 @@ export interface Pair {
   use: string;
   atLeast: number;
 }
+/** A brand font from a Fontsource package: its files are named <package>-<subset>-<weight>-<style>.woff2. */
+export interface FontFace {
+  family: string;
+  package: string;
+  weights: number[];
+  italic: number[];
+  /** Subset name to the letters in it, as a unicode-range. */
+  subsets: Record<string, string>;
+}
 export interface Tokens {
   color: { light: Group; dark: Group };
   typography: Group;
@@ -29,7 +38,7 @@ export interface Tokens {
   "border-radius": Group;
   minimum: Group;
   motion: Record<"duration" | "easing" | "distance" | "scale", Group>;
-  $extensions: { sosia: { contrast: Pair[] } };
+  $extensions: { sosia: { contrast: Pair[]; fonts?: { faces: FontFace[] } } };
 }
 
 type Declarations = [name: string, value: string][];
@@ -91,6 +100,29 @@ function blocks(tokens: Tokens): Block[] {
   ];
 }
 
+/** Every woff2 file the faces name, as Vite resolves it from web/: "@fontsource/<name>/files/<file>". */
+export function fontFiles(tokens: Tokens): { face: FontFace; subset: string; weight: number; style: "normal" | "italic"; url: string }[] {
+  return (tokens.$extensions.sosia.fonts?.faces ?? []).flatMap((face) =>
+    Object.keys(face.subsets).flatMap((subset) =>
+      [...face.weights.map((weight) => [weight, "normal"] as const), ...face.italic.map((weight) => [weight, "italic"] as const)].map(([weight, style]) => ({
+        face,
+        subset,
+        weight,
+        style,
+        url: `${face.package}/files/${face.package.slice(face.package.lastIndexOf("/") + 1)}-${subset}-${weight}-${style}.woff2`,
+      })),
+    ),
+  );
+}
+
+/** One @font-face per file. The window serves the files itself; until one has come, the fallback in the stack is shown. */
+function fontFaces(tokens: Tokens): string[] {
+  return fontFiles(tokens).map(
+    ({ face, subset, weight, style, url }) =>
+      `@font-face {\n  font-family: "${face.family}";\n  font-style: ${style};\n  font-weight: ${weight};\n  font-display: swap;\n  src: url("${url}") format("woff2");\n  unicode-range: ${face.subsets[subset]};\n}\n`,
+  );
+}
+
 /** The whole of web/src/tokens.css. */
 export function toCss(tokens: Tokens): string {
   const body = blocks(tokens).map(({ selector, media, declarations }) => {
@@ -101,7 +133,7 @@ export function toCss(tokens: Tokens): string {
   return `/* Made from .pHive/brand/tokens.json by scripts/check-tokens --write. Do not edit by hand.
    The theme follows the computer; data-theme="light" or "dark" overrides it, on <html> or on one part of a page.
    The --mo- names are those of motion.css, which has the classes. */
-${body.join("\n")}`;
+${[...fontFaces(tokens), ...body].join("\n")}`;
 }
 
 /** The rules of a style sheet without strings that hold braces; @media one level deep. */
