@@ -10,14 +10,24 @@ It is a product of its own, for one person: one install, one owner, one twin. It
 
 ## Status
 
-Version 0.1 reads. It copies the career graph and recordings out of a GigRadar database into its own, and answers from there. GigRadar still owns the records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar).
+Early, and not ready for anybody's real life yet. Version 0.1 reads. It copies the career graph and recordings out of a GigRadar database into its own, and answers from there. GigRadar still owns the records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar).
+
+## Try it
+
+Needs Node 24 or newer and git. There is no build step.
+
+```sh
+git clone https://github.com/mdostal/sosia.git
+cd sosia
+npm ci
+npm test
+```
+
+The tests make up their own people and twins in temporary folders. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest: running every check, how the work is planned and how to send a change.
 
 ## Use
 
-Needs Node 24 or newer. There is no build step.
-
 ```sh
-npm ci
 export SOSIA_HOME=/path/to/a/private/folder
 node src/cli.ts import gigradar --db /path/to/gigs.db --owner "Your Name"   # as the transcripts spell it
 node src/cli.ts find "kiln controller"
@@ -55,4 +65,4 @@ It refuses a folder that is not empty. Without `--home` it goes to `sosia-demo` 
 
 ## Open source
 
-MIT, see [LICENSE](LICENSE). The plan is in the repo too: [the design](.pHive/epics/sosia-app/docs/design-discussion.md), [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) and one file per story.
+MIT, see [LICENSE](LICENSE). Help is welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Found a hole? Please report it privately, as [SECURITY.md](SECURITY.md) says. The plan is in the repo too: [the design](.pHive/epics/sosia-app/docs/design-discussion.md), [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) and one file per story.
