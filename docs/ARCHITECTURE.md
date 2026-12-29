@@ -131,6 +131,18 @@ The yes covers what was there when it was given. Evidence added later, and a pro
 
 `GET /api/themes` and `GET /api/connections?of=&until=` wait for the local server (ap-03).
 
+## Who may call the server
+
+`sosia app` (`src/app/`) serves the window on `127.0.0.1` only, on a port the system picks at each start. It reads the twin, opened per request, and never writes to it.
+
+- **One guard on every route** (`src/app/guard.ts`). The connection must come from this computer, and Host must be `127.0.0.1` or `localhost` with the server's own port, so a web page that rebinds a name to this computer is refused. An Origin, when sent, must be exactly the window's own; a `GET` may come without one, nothing else may.
+- **A key made at each start** on every route but two: `GET` of the window's files, which hold nothing private, and `POST /api/start`, which trades a code for the key. It travels as `Authorization: Bearer`, never in a cookie, so another site cannot make the browser send it. The key and the codes live only in the process, never in a command line or a file but the start page.
+- **How the window gets the key.** A start page, in a new folder only the owner can read, sends the browser to `http://127.0.0.1:<port>/#<code>`. The browser is handed the file's path, never the code. The terminal also shows a short code to type in, for a browser that cannot read the page. Each code works once; ten wrong codes end them all. The page is removed once its code is used. The window keeps the key in the tab's `sessionStorage`.
+- **Every answer** carries a strict content policy (`default-src 'none'`, scripts, styles and calls from the server itself only, no frames), `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Errors are `{ error: { code, message } }` and never carry a path or a record.
+- **Started by the desktop shell**, the server stops when the shell is gone (`SOSIA_PARENT_PID`, `src/app/parent.ts`).
+
+What the guard does not stop: another program the owner runs can read `twin.db` anyway, as it can read any of the owner's files. The guard is for web pages and other users of this computer.
+
 ## Recordings
 
 A recording is searchable at once, without review, because a search result claims nothing. It is held back when it may be private, when no speaker carries the owner's name, or when there is no transcript. Saying something *about* the owner still needs the owner's yes, once per claim.
