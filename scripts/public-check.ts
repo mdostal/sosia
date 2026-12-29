@@ -123,6 +123,9 @@ export function listedInGoingPublic(markdown: string): (hit: Hit) => boolean {
 
 const SHIPS = (id: string) => id === "MIT" || id === "ISC" || id === "Apache-2.0" || id === "0BSD" || /^BSD-\d-Clause/.test(id);
 const DEV_ONLY = (id: string) => SHIPS(id) || id === "MPL-2.0";
+/** A font from Fontsource may also be OFL-1.1: the window bundles it, with OFL.txt beside its files. */
+const FONT = (id: string) => SHIPS(id) || id === "OFL-1.1";
+const isFont = (name: string) => name.startsWith("@fontsource/");
 
 function allowed(expression: string, ok: (id: string) => boolean) {
   const alternatives = expression.replace(/[()]/g, " ").split(/\s+OR\s+/);
@@ -136,7 +139,7 @@ interface Lock {
 /**
  * Every dependency in package-lock.json whose licence does not fit an MIT app:
  * what ships may be MIT, ISC, BSD or Apache-2.0; tools used only in
- * development may also be MPL-2.0.
+ * development may also be MPL-2.0; a font from @fontsource/ may also be OFL-1.1.
  */
 export function checkLicences(lock: Lock): string[] {
   const problems: string[] = [];
@@ -145,7 +148,7 @@ export function checkLicences(lock: Lock): string[] {
     const name = where.slice(where.lastIndexOf("node_modules/") + "node_modules/".length);
     const licence = typeof entry.license === "string" ? entry.license.trim() : "";
     const dev = entry.dev === true;
-    if (licence && allowed(licence, dev ? DEV_ONLY : SHIPS)) continue;
+    if (licence && allowed(licence, dev ? DEV_ONLY : isFont(name) ? FONT : SHIPS)) continue;
     problems.push(`${name}: ${licence || "no licence"} ${dev ? "is used in development" : "ships with the app"}`);
   }
   return problems;

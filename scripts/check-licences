@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Fails on a dependency whose licence does not fit an MIT app. What ships may
 // be MIT, ISC, BSD or Apache-2.0; tools used only in development may also be
-// MPL-2.0. Reads package-lock.json in the current folder.
+// MPL-2.0; a font from @fontsource/ may also be OFL-1.1. Reads package-lock.json
+// in the current folder.
 import fs from "node:fs";
 
 import { checkLicences } from "./public-check.ts";
