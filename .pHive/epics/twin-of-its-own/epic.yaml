@@ -96,14 +96,14 @@ stories:
   title: Sosia owns the records
   complexity: medium
   wave: beside
-  depends_on: [so-07-gigradar-asks, so-09-intake, so-06-suggest, ap-10-backup-and-upgrade]
+  depends_on: [so-07-gigradar-asks, so-09-intake, so-24-career-interview, so-06-suggest, ap-10-backup-and-upgrade]
   status: pending
 - id: so-16-forget
   title: Forget by link
   complexity: medium
   wave: W5
   depends_on: [ap-09-add-documents, ap-18-chats-kept, so-17-sides]
-  status: pending
+  status: done
 - id: so-17-sides
   title: Sides of one life
   complexity: medium
@@ -139,10 +139,16 @@ stories:
   complexity: small
   wave: W6
   depends_on: [so-13-cardea-and-suada]
-  status: pending
+  status: done
 - id: so-23-repositories
   title: Repositories land here too
   complexity: medium
   wave: beside
   depends_on: [so-09-intake, so-06-suggest]
   status: in_review
+- id: so-24-career-interview
+  title: The career interview moves in
+  complexity: medium
+  wave: beside
+  depends_on: [so-09-intake, ap-21-suggest-from-documents, ap-23-say-yes, ap-17-chat-screen]
+  status: pending

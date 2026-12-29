@@ -1,5 +1,7 @@
 // Turns a stored transcript into passages, and decides whose words they are
 // and whether the recording may be searched at all.
+import { createHash } from "node:crypto";
+
 export interface Turn {
   atSeconds: number | null;
   speaker: string;
@@ -107,4 +109,9 @@ const stampOf = (at: number): string => {
 /** Turns in the stored form parseTranscript reads back. */
 export function writeTranscript(turns: readonly Turn[]): string {
   return ["## Transcript", ...turns.map((turn) => `- ${turn.atSeconds === null ? "" : `[${stampOf(turn.atSeconds)}] `}**${turn.speaker.replaceAll("*", "")}:** ${turn.text.replace(/\s+/g, " ")}`)].join("\n");
+}
+
+/** The print a recording is known by wherever it comes from (so-16): its program and its id there. */
+export function recordingPrint(source: string, externalId: string): string {
+  return createHash("sha256").update(`recording\0${source}\0${externalId}`).digest("hex");
 }
