@@ -106,6 +106,35 @@ export interface FactRow {
   held: number;
 }
 
+/** One source at one time: one recording, or one document. A null date is undated, never guessed. */
+export interface Moment {
+  source: string;
+  link: string;
+  date: string | null;
+  mentions: number;
+  found: "on the fact" | "by name";
+}
+
+/** What came up, and when. Moments come dated first, then undated. */
+export interface Theme {
+  link: string;
+  kind: "skill" | "role" | "subject" | "project";
+  factKind: string;
+  name: string;
+  moments: Moment[];
+  sources: number;
+  first: string | null;
+  last: string | null;
+  peak: { year: string; moments: number } | null;
+  undated: number;
+  level: string | null;
+  proof: 0 | 1 | 2 | 3;
+  lastUsed: string | null;
+  confirmed: boolean;
+  answer: Answer;
+  strong: boolean;
+}
+
 export interface Page<T> {
   items: T[];
   next: string | null;

@@ -5,6 +5,7 @@ import logoLight from "./logo-color.svg";
 
 export const NAV = [
   { id: "home", label: "Home", href: "#/" },
+  { id: "timeline", label: "Timeline", href: "#/timeline" },
   { id: "record", label: "Record", href: "#/record" },
   { id: "waiting", label: "Waiting", href: "#/waiting" },
   { id: "settings", label: "Settings", href: "#/settings" },

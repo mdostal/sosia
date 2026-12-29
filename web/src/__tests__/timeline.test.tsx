@@ -163,7 +163,7 @@ describe("the timeline", () => {
     const words = await screen.findByRole("region", { name: "The moment" });
     expect(within(words).getByRole("heading", { name: /12 March 2023, Studio call/ })).toBeTruthy();
     expect(await within(words).findByText(WORDS)).toBeTruthy();
-    expect(within(words).getByText(/with 2 more moments that day/)).toBeTruthy();
+    expect(within(words).getByText(/with 1 more moment that day/)).toBeTruthy();
     expect(dot.getAttribute("aria-pressed")).toBe("true");
     await user.click(within(words).getByRole("button", { name: "Open its source" }));
     const panel = await screen.findByRole("complementary", { name: "Source" });
@@ -244,8 +244,8 @@ describe("the timeline", () => {
   it("opens at the moment a claim links to", async () => {
     fakeServer(opens());
     render(<Timeline at="sosia:recording/13#turn=0" onSessionEnded={() => {}} />);
-    const words = await screen.findByRole("region", { name: "The moment" });
-    expect(within(words).getByRole("heading", { name: /2 February 2020/ })).toBeTruthy();
+    const heading = await screen.findByRole("heading", { name: /2 February 2020/ });
+    expect(heading.closest("section")?.getAttribute("aria-label")).toBe("The moment");
     // The moment's theme was not in the five; it is added so the moment can be seen.
     expect(within(await chart()).getByRole("button", { name: "Tube mitring, 1 moment shown" })).toBeTruthy();
   });
