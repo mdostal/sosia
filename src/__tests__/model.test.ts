@@ -194,7 +194,7 @@ describe("one client for every kind", () => {
 
   it("asks Anthropic, OpenAI and Google at their own addresses", async () => {
     const hosts: string[] = [];
-    const fetch = (async (input: RequestInfo | URL) => {
+    const fetch = (async (input: string | URL | Request) => {
       hosts.push(new URL(String(input instanceof Request ? input.url : input)).host);
       return new Response(JSON.stringify({ error: { message: "made up" } }), { status: 401, headers: { "Content-Type": "application/json" } });
     }) as typeof globalThis.fetch;

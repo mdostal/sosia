@@ -1,0 +1,120 @@
+// One client for every kind of model (story ap-04): Anthropic, OpenAI and
+// Google with the owner's own key, and any address that speaks OpenAI's
+// format, which is also how Ollama on this computer is asked. Built on the
+// `ai` package, which streams and handles tools for the chat (ap-05).
+//
+// A failure becomes one of a few codes with Sosia's own message. A provider's
+// own words are never passed on: they may repeat the key or the question.
+import { createAnthropic } from "@ai-sdk/anthropic";
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createOpenAI } from "@ai-sdk/openai";
+import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import { APICallError, generateText, type LanguageModel } from "ai";
+
+import { destination, isLocal, OLLAMA_ADDRESS, type ModelSetting } from "./config.ts";
+
+/** What can go wrong when a model is asked. */
+export type ModelErrorCode = "no_model" | "bad_key" | "offline" | "too_many" | "model_not_running" | "unknown_model" | "failed";
+
+export class ModelError extends Error {
+  readonly code: ModelErrorCode;
+  constructor(code: ModelErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export type TryAnswer = { ok: true; model: string; said: string } | { ok: false; error: { code: ModelErrorCode; message: string } };
+
+export interface ModelClient {
+  /** The model's name, for the window. */
+  readonly model: string;
+  /** Asks once and gives the whole answer. Throws a ModelError. */
+  ask(prompt: string, opts?: { signal?: AbortSignal }): Promise<string>;
+}
+
+export interface ClientOptions {
+  /** In place of the global fetch, for tests. */
+  fetch?: typeof globalThis.fetch;
+  /** How long one call may take. */
+  timeoutMs?: number;
+}
+
+const TIMEOUT_MS = 60_000;
+
+/** The `ai` package's model for a setting. */
+export function languageModel(setting: ModelSetting, opts: ClientOptions = {}): LanguageModel {
+  const fetch = opts.fetch ? { fetch: opts.fetch } : {};
+  switch (setting.provider) {
+    case "anthropic":
+      return createAnthropic({ apiKey: setting.key ?? "", ...fetch })(setting.model);
+    case "openai":
+      return createOpenAI({ apiKey: setting.key ?? "", ...fetch }).chat(setting.model);
+    case "google":
+      return createGoogleGenerativeAI({ apiKey: setting.key ?? "", ...fetch })(setting.model);
+    case "ollama":
+      return createOpenAICompatible({ name: "ollama", baseURL: `${setting.address ?? OLLAMA_ADDRESS}/v1`, ...fetch })(setting.model);
+    case "address":
+      return createOpenAICompatible({ name: "address", baseURL: setting.address ?? "", ...(setting.key ? { apiKey: setting.key } : {}), ...fetch })(setting.model);
+  }
+}
+
+const NETWORK = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET"]);
+
+/** The first network error code in an error's causes. */
+function networkCode(error: unknown): string | null {
+  let at: unknown = error;
+  for (let depth = 0; at && depth < 6; depth++) {
+    const code = (at as { code?: unknown }).code;
+    if (typeof code === "string" && NETWORK.has(code)) return code;
+    at = (at as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
+/** Turns any failure into a code and Sosia's own words, for this setting. */
+export function explain(error: unknown, setting: ModelSetting): ModelError {
+  if (error instanceof ModelError) return error;
+  const to = destination(setting);
+  const here = setting.provider === "ollama" || (setting.address !== undefined && isLocal(setting.address));
+  const status = APICallError.isInstance(error) ? error.statusCode : undefined;
+  if (status === 401 || status === 403) return new ModelError("bad_key", `The key was refused by ${to}. Check that it is whole and still valid, or make a new one there.`);
+  if (status === 429) return new ModelError("too_many", `${to === "this computer" ? "The model" : to} says there were too many requests, or the plan is used up. Wait a while and try again.`);
+  if (status === 404) return new ModelError("unknown_model", `${to === "this computer" ? "The model on this computer" : to} does not know a model by that name. Check its name.`);
+  const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+  if (networkCode(error) || timedOut || (APICallError.isInstance(error) && status === undefined)) {
+    if (here) return new ModelError("model_not_running", setting.provider === "ollama" ? "Ollama does not answer on this computer. Start it (ollama serve), then try again." : "The model on this computer does not answer. Start it, then try again.");
+    return new ModelError("offline", `Sosia could not reach ${to}. Check the connection to the internet, then try again.`);
+  }
+  return new ModelError("failed", `${to === "this computer" ? "The model" : to} did not answer, for a reason Sosia does not know. Try again, or choose another model.`);
+}
+
+export function modelClient(setting: ModelSetting, opts: ClientOptions = {}): ModelClient {
+  const model = languageModel(setting, opts);
+  const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
+  return {
+    model: setting.model,
+    async ask(prompt, { signal } = {}) {
+      const limit = AbortSignal.timeout(timeoutMs);
+      try {
+        const { text } = await generateText({ model, prompt, maxRetries: 0, abortSignal: signal ? AbortSignal.any([signal, limit]) : limit });
+        return text;
+      } catch (error) {
+        throw explain(error, setting);
+      }
+    },
+  };
+}
+
+/** The test call: a fixed question that holds nothing from the twin. */
+export const TRY_PROMPT = "Answer with the one word OK.";
+
+export async function tryModel(client: ModelClient, opts: { signal?: AbortSignal } = {}): Promise<TryAnswer> {
+  try {
+    const said = await client.ask(TRY_PROMPT, opts);
+    return { ok: true, model: client.model, said: said.slice(0, 200) };
+  } catch (error) {
+    const known = error instanceof ModelError ? error : new ModelError("failed", "The model did not answer, for a reason Sosia does not know.");
+    return { ok: false, error: { code: known.code, message: known.message } };
+  }
+}

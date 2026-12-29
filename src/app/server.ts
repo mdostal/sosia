@@ -18,6 +18,9 @@ import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, status } from "../twin.ts";
+import { modelClient, tryModel, type ModelClient } from "../model/client.ts";
+import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
+import { lookHere } from "../model/on-this-computer.ts";
 import { checkKey, checkPlace } from "./guard.ts";
 import type { Session } from "./launch.ts";
 
@@ -221,6 +224,59 @@ async function trade(req: IncomingMessage, res: ServerResponse, session: Session
   json(res, 200, { key: traded.key });
 }
 
+/** The saved setting, or null; a broken file is told as a problem, never thrown at the window. */
+function savedModel(home: string): { setting: ModelSetting | null; problem: string | null } {
+  try {
+    return { setting: readModel(home), problem: null };
+  } catch (error) {
+    if (error instanceof ModelSettingError) return { setting: null, problem: error.message };
+    throw error;
+  }
+}
+
+/**
+ * The model routes (story ap-04). GET says what is chosen and what is on this
+ * computer; PUT saves a choice; POST /try makes one test call to the chosen
+ * model. None of them works on the twin, and none ever answers with the key or
+ * repeats what was sent.
+ */
+async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (pathname === "/api/model" && req.method === "GET") {
+    const { setting, problem } = savedModel(opts.home);
+    const here = await lookHere({ ...(opts.ollamaAddress ? { ollamaAddress: opts.ollamaAddress } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+    return json(res, 200, { model: setting ? viewOf(setting) : null, here, ...(problem ? { problem } : {}) });
+  }
+  if (pathname === "/api/model" && req.method === "PUT") {
+    if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the setting as JSON.");
+    const body = await readBody(req, 4096);
+    if (body === null) return fail(res, 413, "bad_request", "That setting is too long.");
+    let raw: unknown;
+    try {
+      raw = JSON.parse(body);
+    } catch {
+      return fail(res, 400, "bad_request", "That is not a model setting.");
+    }
+    const input = SettingInput.safeParse(raw);
+    // zod's own message may repeat what was sent, the key included: say it in Sosia's words.
+    if (!input.success) return fail(res, 400, "bad_request", "That is not a model setting. Choose a kind and say which model.");
+    try {
+      // Ollama is saved at the address it was found at.
+      const chosen = input.data.provider === "ollama" && !input.data.address && opts.ollamaAddress ? { ...input.data, address: opts.ollamaAddress } : input.data;
+      return json(res, 200, { model: viewOf(saveModel(opts.home, chosen)) });
+    } catch (error) {
+      if (error instanceof ModelSettingError) return fail(res, 400, "bad_request", error.message);
+      throw error;
+    }
+  }
+  if (pathname === "/api/model/try" && req.method === "POST") {
+    const { setting, problem } = savedModel(opts.home);
+    if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one first." } });
+    const client = (opts.modelClient ?? ((s: ModelSetting) => modelClient(s, opts.fetch ? { fetch: opts.fetch } : {})))(setting);
+    return json(res, 200, await tryModel(client));
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, port: number): Promise<void> {
   const refused = checkPlace(req, port);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
@@ -236,6 +292,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   if (req.method === "POST" && pathname === "/api/start") return trade(req, res, opts.session, opts.onTraded);
   const noKey = checkKey(req, opts.session.key);
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
+  if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
   if (pathname === "/api/status") {
@@ -270,6 +327,12 @@ export interface ServerOptions {
   files?: string;
   /** Told which code was traded, so the start page can go. */
   onTraded?: (which: "page" | "typed") => void;
+  /** Where Ollama is looked for; 127.0.0.1:11434 by default. */
+  ollamaAddress?: string;
+  /** In place of the global fetch for models, for tests. */
+  fetch?: typeof globalThis.fetch;
+  /** Makes the client for a saved setting; for tests, a scripted model. */
+  modelClient?: (setting: ModelSetting) => ModelClient;
 }
 
 export interface AppServer {
