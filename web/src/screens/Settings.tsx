@@ -3,13 +3,15 @@
 // model is saved only with "Use", and asked only with "Try it".
 //
 // There is no sign-in to Claude or ChatGPT here, and never will be: Sosia
-// does not read or keep another program's sign-in.
+// does not read or keep another program's sign-in. When the owner has signed
+// in to the claude command themselves, Sosia can start that command (ap-24);
+// it only asks whether it is signed in, and never sees how.
 import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, get, send, type ModelAnswer, type ModelView, type Provider, type TryAnswer } from "../api.ts";
 
-type Picked = "ollama" | "own" | null;
-type Own = Exclude<Provider, "ollama">;
+type Picked = "ollama" | "claude" | "own" | null;
+type Own = Exclude<Provider, "ollama" | "claude">;
 
 const OWN: Array<{ id: Own; label: string; to: string }> = [
   { id: "anthropic", label: "Anthropic", to: "Anthropic" },
@@ -33,7 +35,13 @@ function receiver(provider: Own, address: string): string | null {
 
 const sends = (to: string) => `What your twin finds for a question is sent to ${to}; held pieces never are.`;
 
-const pickedFor = (model: ModelView | null): Picked => (model ? (model.provider === "ollama" ? "ollama" : "own") : null);
+const pickedFor = (model: ModelView | null): Picked => (model ? (model.provider === "ollama" || model.provider === "claude" ? model.provider : "own") : null);
+
+function claudeSays(found: ModelAnswer["here"]["claude"]): string {
+  if (found.signedIn) return "Signed in on this computer. Answers use your own plan.";
+  if (found.installed) return "Found, not signed in. Run claude in a terminal and sign in there.";
+  return "Not found on this computer.";
+}
 
 export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [answer, setAnswer] = useState<ModelAnswer | null>(null);
@@ -83,6 +91,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
 
   const { model, here } = answer;
   const ollama = here.ollama;
+  const claude = here.claude;
   const inUse = (which: Picked) => pickedFor(model) === which;
 
   return (
@@ -105,6 +114,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
                 : "Not running on this computer. Free, and nothing leaves this computer."
             }
           />
+          <Option title="Your claude command" pressed={picked === "claude"} inUse={inUse("claude")} onPress={() => setPicked("claude")} says={claudeSays(claude)} />
           <Option
             title="Your own key"
             pressed={picked === "own"}
@@ -114,6 +124,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
           />
         </div>
         {picked === "ollama" && <OllamaPart found={ollama} model={model} onSaved={saved} ended={ended} />}
+        {picked === "claude" && <ClaudePart found={claude} model={model} onSaved={saved} ended={ended} />}
         {picked === "own" && <OwnPart model={model} onSaved={saved} ended={ended} />}
         {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} ended={ended} />}
       </section>
@@ -203,6 +214,62 @@ function OllamaPart({ found, model, onSaved, ended }: { found: ModelAnswer["here
   );
 }
 
+function ClaudePart({ found, model, onSaved, ended }: { found: ModelAnswer["here"]["claude"]; model: ModelView | null; onSaved: (m: ModelView) => void; ended: Ended }) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (!found.signedIn) {
+    return (
+      <div className="pick" role="group" aria-label="Your claude command">
+        {found.installed ? (
+          <p>
+            The claude command is on this computer but not signed in. Run <code>claude</code> in a terminal and sign in there, then open these settings again.
+            Sosia never signs in for you.
+          </p>
+        ) : (
+          <p>
+            No claude command was found on this computer. If you use one, install it and sign in there, then open these settings again. Or choose Ollama or your
+            own key.
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  const use = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved((await send<{ model: ModelView }>("PUT", "/api/model", { provider: "claude", model: "default" })).model);
+    } catch (e) {
+      setError(ended(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="pick"
+      aria-label="Your claude command"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void use();
+      }}
+    >
+      <p>
+        Sosia starts the claude command you signed in to and reads its answer. It never sees your sign-in. The command reads your twin through Sosia and gets no
+        other tool, and it answers only you, never a neighbour or a caller.
+      </p>
+      <p className="sends">{sends("Anthropic, on your own plan")}</p>
+      <button type="submit" className="btn mo-press" disabled={busy || model?.provider === "claude"}>
+        Use this command
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+
 /** Where each company hands out a key. A key is paid apart from a chat plan. */
 const GET_A_KEY: Record<Own, string | null> = {
   anthropic: "Make a key at console.anthropic.com, under API keys. Anthropic bills it apart from a Claude plan.",
@@ -213,7 +280,7 @@ const GET_A_KEY: Record<Own, string | null> = {
 
 function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: (m: ModelView) => void; ended: Ended }) {
   const ids = { provider: useId(), model: useId(), address: useId(), key: useId(), keyHint: useId() };
-  const own = model && model.provider !== "ollama" ? model : null;
+  const own = model && model.provider !== "ollama" && model.provider !== "claude" ? model : null;
   const [provider, setProvider] = useState<Own>((own?.provider as Own | undefined) ?? "anthropic");
   const [name, setName] = useState(own?.model ?? "");
   const [address, setAddress] = useState(own?.address ?? "");
@@ -322,7 +389,15 @@ function TryPart({ model, ended }: { model: ModelView; ended: Ended }) {
   return (
     <div className="in-use" role="group" aria-label="In use">
       <p>
-        In use: <b>{model.model}</b>, {model.online ? `at ${model.to}` : "on this computer"}.
+        {model.provider === "claude" ? (
+          <>
+            In use: <b>your claude command</b>, at {model.to}.
+          </>
+        ) : (
+          <>
+            In use: <b>{model.model}</b>, {model.online ? `at ${model.to}` : "on this computer"}.
+          </>
+        )}
       </p>
       {model.sends && <p className="sends">{model.sends}</p>}
       <p className="soft">Trying asks it one short question that holds nothing from your twin.</p>

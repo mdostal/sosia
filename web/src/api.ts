@@ -212,7 +212,7 @@ export interface Opened {
   turns?: Array<{ at: string | null; speaker: string | null; owner: boolean; here: boolean; text: string }>;
 }
 
-export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address";
+export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "claude";
 
 /** The chosen model as the server shows it: never the key. */
 export interface ModelView {
@@ -227,7 +227,7 @@ export interface ModelView {
 
 export interface ModelAnswer {
   model: ModelView | null;
-  here: { ollama: { running: boolean; address: string; models: string[] } };
+  here: { ollama: { running: boolean; address: string; models: string[] }; claude: { installed: boolean; signedIn: boolean } };
   problem?: string;
 }
 

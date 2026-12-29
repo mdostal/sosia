@@ -101,7 +101,8 @@ if (scenario === "models") {
 
 const session = new Session();
 const files = fileURLToPath(new URL("../dist/", import.meta.url));
-const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}` });
+// Never the real claude command either: a path where nothing is.
+const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] } });
 process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode })}\n`);
 
 const stop = async () => {
