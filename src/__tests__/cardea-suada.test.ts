@@ -155,7 +155,7 @@ describe("Suada", () => {
     const { token } = withNeighbours(home, (db) => addNeighbour(db, { name: "Suada", reads: ["prove", "suggest"] }));
     const { call, tools } = await connect(home, { as: "Suada", token });
     // Nothing a neighbour can call says yes, says no, or takes a yes back.
-    expect(tools).toEqual(["twin_find", "twin_open", "twin_prove", "twin_status", "twin_suggest_test"]);
+    expect(tools).toEqual(["twin_find", "twin_hardly_shown", "twin_open", "twin_prove", "twin_status", "twin_suggest_test"]);
 
     const before = await call("twin_prove", { skill: "Brazing" });
     expect(before.answer).toHaveProperty("fresh");
