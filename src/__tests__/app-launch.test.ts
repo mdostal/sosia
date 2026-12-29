@@ -1,6 +1,6 @@
 // `sosia app` (ap-03): the start page, the typed code, the process list, and
 // stopping with the desktop shell. All people and words here are made up.
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -66,7 +66,9 @@ async function runApp(home: string, browser: string): Promise<{ out: () => strin
 function fakeBrowser(): { command: string; seen: string } {
   const seen = path.join(dir, "browser-saw");
   const command = path.join(dir, "browser.sh");
-  fs.writeFileSync(command, `#!/bin/sh\nprintf '%s\\n' "$@" > "${seen}.args"\ncp "$1" "${seen}.page"\nstat -c '%a' "$1" > "${seen}.mode"\nstat -c '%a' "$(dirname "$1")" > "${seen}.dirmode"\n`, { mode: 0o700 });
+  // GNU stat (Linux) takes -c '%a'; BSD stat (macOS) takes -f '%Lp'.
+  const mode = `mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }`;
+  fs.writeFileSync(command, `#!/bin/sh\n${mode}\nprintf '%s\\n' "$@" > "${seen}.args"\ncp "$1" "${seen}.page"\nmode "$1" > "${seen}.mode"\nmode "$(dirname "$1")" > "${seen}.dirmode"\n`, { mode: 0o700 });
   return { command, seen };
 }
 
@@ -81,10 +83,17 @@ async function waitFor(file: string): Promise<string> {
 
 const cmdline = (pid: number): string => {
   try {
+    if (!fs.existsSync("/proc")) return execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], { encoding: "utf8" });
     return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
   } catch {
     return "";
   }
+};
+
+/** Every command line we can see: /proc where there is one (Linux), `ps` where there is not (macOS). */
+const commandLines = (): string[] => {
+  if (fs.existsSync("/proc")) return fs.readdirSync("/proc").filter((p) => /^\d+$/.test(p)).map((p) => cmdline(Number(p)));
+  return execFileSync("ps", ["-axww", "-o", "args="], { encoding: "utf8" }).split("\n");
 };
 
 describe("the session", () => {
@@ -138,7 +147,7 @@ describe("sosia app", () => {
     expect(pageCode).toBeTruthy();
 
     // While it runs: neither code is in any command line we can see.
-    const lines = [cmdline(child!.pid!), args, ...fs.readdirSync("/proc").filter((p) => /^\d+$/.test(p)).map((p) => cmdline(Number(p)))];
+    const lines = [cmdline(child!.pid!), args, ...commandLines()];
     for (const line of lines) {
       expect(line).not.toContain(pageCode!);
       expect(line).not.toContain(app.typed);
