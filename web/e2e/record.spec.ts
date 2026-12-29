@@ -191,3 +191,16 @@ test("390 wide: the record's controls are 44 px high and nothing is cut off", as
     expect(report, path).toEqual({ wide: false, short: [], cut: [] });
   }
 });
+
+// The README's picture, from the made-up demo twin: SOSIA_PICTURES=1 npx playwright test -g "README picture".
+test("README picture of the record", async ({ page, serve }) => {
+  test.skip(!process.env.SOSIA_PICTURES, "only when SOSIA_PICTURES is set");
+  await page.setViewportSize({ width: 1600, height: 820 });
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await openWindow(page, await serve("demo"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  await page.getByRole("table", { name: "Skills" }).getByRole("button").first().click();
+  await expect(source(page).getByRole("status")).toHaveCount(0);
+  await page.screenshot({ path: new URL("../../docs/pictures/record.png", import.meta.url).pathname });
+});

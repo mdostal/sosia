@@ -1,7 +1,7 @@
 id: ap-06-see-everything
 epic: sosia-app
 title: Every record in view
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W1

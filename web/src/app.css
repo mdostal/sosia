@@ -487,7 +487,7 @@ select {
 .table th,
 .table td {
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
   padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--line);
 }
