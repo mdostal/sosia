@@ -1,0 +1,634 @@
+// The map of skills and knowledge (ap-28): what the owner is made of, as words.
+// A bigger word comes up more, a thicker line means two meet more often, a solid
+// outline means proven and a dashed one not yet. Words stay where they are: the layout
+// is worked out, never simulated. The list holds the same words, numbers and connections.
+// Read only: nothing here changes the twin. Unknown is "not on file", never "no".
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+
+import { ApiError, get, type Connection, type Reason, type Status, type Theme } from "../api.ts";
+import { fontSize, layout, MAX_WORDS, NARROW, pill, WIDE, WIDE_FROM, type Layout, type Placed } from "../parts/layout.ts";
+import { Mark } from "../parts/Marks.tsx";
+import { SourcePanel } from "../parts/SourcePanel.tsx";
+import { State } from "../parts/State.tsx";
+import { day } from "../parts/Turns.tsx";
+import { openHref } from "../route.ts";
+
+/** At most this many lines before a word is picked: more is a hairball. */
+export const MAX_LINES = 40;
+const PROOF_SAYS: Record<Theme["proof"], string> = { 0: "Only mentioned", 1: "On a profile or in a document", 2: "You said it", 3: "There is something to show" };
+/** Not on the map: the owner said no, or took it back. The list still has them. */
+const OFF_MAP = new Set<Theme["answer"]>(["denied by the owner", "withdrawn"]);
+
+type Twin = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status };
+type Data = { state: "loading" } | { state: "failed" } | { state: "ready"; themes: Theme[]; connections: Connection[] };
+type Picked = { word: string } | { line: string } | null;
+type OnOpen = (link: string, from: HTMLElement) => void;
+
+const weightOf = (theme: Theme): number => theme.moments.length;
+const proven = (theme: Theme): boolean => theme.answer === "proven";
+const lineKey = (c: Connection): string => `${c.a.link} ${c.b.link}`;
+const together = (c: Connection): number => c.reasons.filter((r) => r.why !== "edge" && r.why !== "close in meaning").length;
+const year = (iso: string | null): string | null => (iso ? iso.slice(0, 4) : null);
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+
+/** How two are joined, in words: times together, and a link on file. */
+function joined(c: Connection): string {
+  const times = together(c);
+  const edge = c.reasons.some((r) => r.why === "edge");
+  const parts = [times ? `together ${plural(times, "time")}` : "", edge ? "linked on file" : ""].filter(Boolean);
+  return parts.join(", ") || plural(c.reasons.length, "reason");
+}
+
+/** The name of where it came from: a recording reads as one, a document by its name. */
+function sourceName(source: string): string {
+  const recording = /^sosia:recording\/(\d+)/.exec(source);
+  return recording ? `recording ${recording[1]}` : source;
+}
+
+function reasonSays(reason: Reason): string {
+  if (reason.why === "same passage") return `In the same passage of ${sourceName(reason.source)}${reason.date ? `, ${day(reason.date)}` : ""}`;
+  if (reason.why === "within 10 turns") return `${plural(reason.turns, "turn")} apart in ${sourceName(reason.source)}${reason.date ? `, ${day(reason.date)}` : ""}`;
+  if (reason.why === "same document") return `In the same document, ${sourceName(reason.source)}`;
+  if (reason.why === "edge") return `On file: ${reason.relation.replace(/_/g, " ")}${reason.rationale ? `. ${reason.rationale}` : ""} (${reason.confirmation.replace(/_/g, " ")})`;
+  return "Close in meaning, found by meaning, not by words";
+}
+
+/** The years the slider stops at, from the first dated moment to the last. */
+function yearsOf(themes: Theme[]): string[] {
+  const dated = themes.flatMap((t) => [year(t.first), year(t.last)]).filter((y): y is string => y !== null);
+  if (dated.length === 0) return [];
+  const from = Number(dated.reduce((a, b) => (a < b ? a : b)));
+  const to = Number(dated.reduce((a, b) => (a > b ? a : b)));
+  return Array.from({ length: to - from + 1 }, (_, i) => String(from + i));
+}
+
+export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
+  const [twin, setTwin] = useState<Twin>({ state: "loading" });
+  const [today, setToday] = useState<Data>({ state: "loading" });
+  const [then, setThen] = useState<Data | null>(null);
+  const [until, setUntil] = useState<string | null>(null);
+  const [view, setView] = useState<"map" | "list">("map");
+  const [picked, setPicked] = useState<Picked>(null);
+  const [centre, setCentre] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  const failed = useCallback(
+    (error: unknown, fallback: () => void) => {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      fallback();
+    },
+    [onSessionEnded],
+  );
+
+  useEffect(() => {
+    let live = true;
+    get<{ twin: Status | null }>("/api/status")
+      .then(({ twin }) => live && setTwin(twin ? { state: "ready", twin } : { state: "none" }))
+      .catch((error: unknown) => {
+        if (!live) return;
+        if (error instanceof ApiError && error.code === "newer_format") return setTwin({ state: "newer" });
+        if (error instanceof ApiError && error.code === "no_twin") return setTwin({ state: "none" });
+        failed(error, () => setTwin({ state: "failed" }));
+      });
+    return () => {
+      live = false;
+    };
+  }, [failed]);
+
+  const ready = twin.state === "ready";
+  useEffect(() => {
+    if (!ready) return;
+    let live = true;
+    Promise.all([get<Theme[]>("/api/themes"), get<Connection[]>("/api/connections")])
+      .then(([themes, connections]) => live && setToday({ state: "ready", themes, connections }))
+      .catch((error: unknown) => live && failed(error, () => setToday({ state: "failed" })));
+    return () => {
+      live = false;
+    };
+  }, [ready, failed]);
+
+  // Going back in time asks again with `until`: only what was on file by then is counted.
+  useEffect(() => {
+    if (until === null) return setThen(null);
+    let live = true;
+    setThen({ state: "loading" });
+    Promise.all([get<Theme[]>("/api/themes", { until }), get<Connection[]>("/api/connections", { until })])
+      .then(([themes, connections]) => live && setThen({ state: "ready", themes, connections }))
+      .catch((error: unknown) => live && failed(error, () => setThen({ state: "failed" })));
+    return () => {
+      live = false;
+    };
+  }, [until, failed]);
+
+  const onOpen: OnOpen = useCallback((link, from) => {
+    opener.current = from;
+    setOpen(link);
+  }, []);
+  const close = useCallback(() => {
+    setOpen(null);
+    (opener.current ?? heading.current)?.focus();
+  }, []);
+
+  const mirror = ready && twin.twin.mode === "mirror";
+  return (
+    <>
+      <h1 ref={heading} tabIndex={-1}>
+        What you are made of
+      </h1>
+      {twin.state === "loading" && <p role="status">Opening your twin…</p>}
+      {twin.state === "none" && <State kind="no_twin" />}
+      {twin.state === "newer" && <State kind="newer_format" />}
+      {(twin.state === "failed" || today.state === "failed") && (
+        <p role="alert" className="mo-appear">
+          Sosia could not read the twin just now. Nothing was changed. Try again in a moment.
+        </p>
+      )}
+      {ready && today.state === "loading" && <p role="status">Drawing the map…</p>}
+      {ready && today.state === "ready" && (
+        <div className="skill-map mo-appear">
+          {mirror && <State kind="mirror" />}
+          {today.themes.length === 0 ? (
+            <p>Nothing on file to map yet. Skills, roles and projects come up here once they are in the twin.</p>
+          ) : (
+            <Drawn
+              today={today}
+              then={then}
+              until={until}
+              onUntil={(y) => {
+                setUntil(y);
+                setPicked(null);
+              }}
+              view={view}
+              onView={setView}
+              picked={picked}
+              onPick={setPicked}
+              centre={centre}
+              onCentre={setCentre}
+              onOpen={onOpen}
+            />
+          )}
+          <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
+        </div>
+      )}
+      {open && <SourcePanel link={open} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+    </>
+  );
+}
+
+interface DrawnProps {
+  today: Extract<Data, { state: "ready" }>;
+  then: Data | null;
+  until: string | null;
+  onUntil: (year: string | null) => void;
+  view: "map" | "list";
+  onView: (view: "map" | "list") => void;
+  picked: Picked;
+  onPick: (picked: Picked) => void;
+  centre: string | null;
+  onCentre: (link: string | null) => void;
+  onOpen: OnOpen;
+}
+
+function Drawn({ today, then, until, onUntil, view, onView, picked, onPick, centre, onCentre, onOpen }: DrawnProps) {
+  const years = useMemo(() => yearsOf(today.themes), [today.themes]);
+  // What is counted: today, or what was on file by the slider's year.
+  const shown = until !== null && then?.state === "ready" ? then : today;
+  const byLink = useMemo(() => new Map(shown.themes.map((t) => [t.link, t])), [shown.themes]);
+  const onMap = useMemo(
+    () =>
+      today.themes
+        .filter((t) => !OFF_MAP.has(t.answer))
+        .sort((a, b) => weightOf(b) - weightOf(a) || (a.name < b.name ? -1 : 1))
+        .slice(0, MAX_WORDS),
+    [today.themes],
+  );
+  const pickedTheme = picked && "word" in picked ? (byLink.get(picked.word) ?? null) : null;
+  const pickedLine = picked && "line" in picked ? (shown.connections.find((c) => lineKey(c) === picked.line) ?? null) : null;
+
+  return (
+    <>
+      <div className="views" role="group" aria-label="Show">
+        <button type="button" className="view mo-press" aria-pressed={view === "map"} onClick={() => onView("map")}>
+          Map
+        </button>
+        <button type="button" className="view mo-press" aria-pressed={view === "list"} onClick={() => onView("list")}>
+          List
+        </button>
+      </div>
+      <p className="map-key">
+        <span>Bigger: comes up more</span> <span>Thicker line: they meet more often</span> <span>Solid outline: proven. Dashed: not yet</span>
+      </p>
+      {years.length > 0 ? (
+        <TimeSlider years={years} until={until} onUntil={onUntil} />
+      ) : (
+        <p className="soft">Nothing on file has a date, so the map cannot go back in time.</p>
+      )}
+      {until !== null && then?.state === "loading" && <p role="status">Going back to {until}…</p>}
+      {until !== null && then?.state === "failed" && <p role="alert">Sosia could not go back to {until} just now. This is today.</p>}
+      {view === "map" ? (
+        <>
+          <WordMap onMap={onMap} counted={shown} past={until !== null} picked={picked} onPick={onPick} centre={centre} />
+          {pickedTheme && (
+            <WordAbout
+              theme={pickedTheme}
+              connections={shown.connections}
+              centred={centre === pickedTheme.link}
+              onCentre={() => onCentre(centre === pickedTheme.link ? null : pickedTheme.link)}
+              onPick={onPick}
+              onOpen={onOpen}
+            />
+          )}
+          {pickedLine && <LineAbout line={pickedLine} onPick={onPick} onOpen={onOpen} />}
+          {!picked && <p className="soft">Pick a word to see what it meets and how it is proven, or a line to see why two are joined.</p>}
+        </>
+      ) : (
+        <WordList themes={shown.themes} onMapCount={onMap.length} connections={shown.connections} past={until !== null} onOpen={onOpen} />
+      )}
+    </>
+  );
+}
+
+function TimeSlider({ years, until, onUntil }: { years: string[]; until: string | null; onUntil: (year: string | null) => void }) {
+  const at = until === null ? years.length : Math.max(0, years.indexOf(until));
+  const says = (i: number) => (i >= years.length ? "Today" : `Up to the end of ${years[i]}`);
+  return (
+    <div className="map-time">
+      <label htmlFor="map-time">Drag to see how it grew</label>
+      <div className="map-time-row">
+        <span aria-hidden="true">{years[0]}</span>
+        <input
+          id="map-time"
+          type="range"
+          min={0}
+          max={years.length}
+          step={1}
+          value={at}
+          aria-valuetext={says(at)}
+          onChange={(event) => {
+            const i = Number(event.currentTarget.value);
+            onUntil(i >= years.length ? null : years[i]!);
+          }}
+        />
+        <span aria-hidden="true">Today</span>
+      </div>
+      <output htmlFor="map-time">{says(at)}</output>
+    </div>
+  );
+}
+
+/** Lays out at the width the map gets: wide from WIDE_FROM, narrow below it. */
+function useLayoutWidth(): [React.RefObject<HTMLDivElement | null>, number] {
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(WIDE);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const w = box.current?.clientWidth ?? 0;
+      setWidth(w > 0 && w < WIDE_FROM ? NARROW : WIDE);
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+  return [box, width];
+}
+
+interface WordMapProps {
+  onMap: Theme[];
+  counted: { themes: Theme[]; connections: Connection[] };
+  past: boolean;
+  picked: Picked;
+  onPick: (picked: Picked) => void;
+  centre: string | null;
+}
+
+function WordMap({ onMap, counted, past, picked, onPick, centre }: WordMapProps) {
+  const [box, width] = useLayoutWidth();
+  const svg = useRef<SVGSVGElement>(null);
+  const today = useMemo(() => new Map(onMap.map((t) => [t.link, t])), [onMap]);
+  const counts = useMemo(() => new Map(counted.themes.map((t) => [t.link, t])), [counted.themes]);
+  // Words not on file yet at the slider's year are left out; the rest keep today's place.
+  const visible = useMemo(() => new Set(onMap.filter((t) => !past || (counts.get(t.link)?.moments.length ?? 0) > 0).map((t) => t.link)), [onMap, counts, past]);
+  const lines = useMemo(() => counted.connections.filter((c) => visible.has(c.a.link) && visible.has(c.b.link)), [counted.connections, visible]);
+
+  const neighbours = useCallback(
+    (link: string) =>
+      lines
+        .filter((c) => c.a.link === link || c.b.link === link)
+        .map((c) => (c.a.link === link ? c.b.link : c.a.link)),
+    [lines],
+  );
+  const placed: Layout = useMemo(
+    () => layout(onMap.map((t) => ({ id: t.link, label: t.name, weight: weightOf(t) })), width, { centre, neighbours: centre ? neighbours(centre) : [] }),
+    [onMap, width, centre, neighbours],
+  );
+  const at = useMemo(() => new Map(placed.words.map((p) => [p.id, p])), [placed]);
+  const heaviest = Math.max(1, ...onMap.map(weightOf));
+
+  const word = picked && "word" in picked ? picked.word : null;
+  const near = useMemo(() => new Set(word ? neighbours(word) : []), [word, neighbours]);
+  // Until a word is picked, only the strongest lines; then only the picked word's lines.
+  const drawn = word ? lines.filter((c) => c.a.link === word || c.b.link === word) : lines.slice(0, MAX_LINES);
+
+  // A last guard: a word wider than its pill in the font this window has is squeezed into it.
+  useLayoutEffect(() => {
+    for (const text of svg.current?.querySelectorAll<SVGTextElement>("text[data-room]") ?? []) {
+      text.removeAttribute("textLength");
+      const room = Number(text.dataset.room);
+      if (typeof text.getComputedTextLength === "function" && text.getComputedTextLength() > room) {
+        text.setAttribute("textLength", String(room));
+        text.setAttribute("lengthAdjust", "spacingAndGlyphs");
+      }
+    }
+  });
+
+  const shownCount = onMap.filter((t) => visible.has(t.link)).length;
+  return (
+    <div className="map-box" ref={box}>
+      <svg ref={svg} className="map-svg" viewBox={`0 0 ${placed.width} ${placed.height}`} role="group" aria-label={`Map of ${plural(shownCount, "word")}. Bigger comes up more. The same is in the list.`}>
+        <g className="map-lines">
+          {drawn.map((c) => {
+            const a = at.get(c.a.link);
+            const b = at.get(c.b.link);
+            if (!a || !b) return null;
+            const key = lineKey(c);
+            const on = picked && "line" in picked && picked.line === key;
+            const thick = Math.min(9, 1.5 + c.reasons.length);
+            const pick = () => onPick(on ? null : { line: key });
+            return (
+              <g
+                key={key}
+                className={`map-line${word ? " near" : ""}${on ? " picked" : ""}`}
+                role="button"
+                tabIndex={0}
+                aria-pressed={Boolean(on)}
+                aria-label={`${c.a.name} and ${c.b.name}: ${joined(c)}`}
+                onClick={pick}
+                onKeyDown={(event) => pressed(event, pick)}
+              >
+                <line className="map-line-hit" x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={18} />
+                <line className="map-line-ink" x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={thick} />
+              </g>
+            );
+          })}
+        </g>
+        {placed.words.map((p) => {
+          const theme = today.get(p.id)!;
+          if (!visible.has(p.id)) return null;
+          const now = counts.get(p.id) ?? theme;
+          return <Word key={p.id} p={p} theme={now} heaviest={heaviest} width={width} past={past} picked={word === p.id} back={word !== null && word !== p.id && !near.has(p.id)} onPick={() => onPick(word === p.id ? null : { word: p.id })} />;
+        })}
+      </svg>
+    </div>
+  );
+}
+
+const pressed = (event: React.KeyboardEvent, act: () => void) => {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  act();
+};
+
+function Word({ p, theme, heaviest, width, past, picked, back, onPick }: { p: Placed; theme: Theme; heaviest: number; width: number; past: boolean; picked: boolean; back: boolean; onPick: () => void }) {
+  // In the past a word is drawn at that year's size, inside today's pill, so nothing moves.
+  const size = past ? Math.min(p.fontSize, fontSize(weightOf(theme), heaviest, width)) : p.fontSize;
+  const then = pill(theme.name, size, p.bold);
+  const w = past ? Math.min(p.w, then.w) : p.w;
+  const h = past ? Math.min(p.h, then.h) : p.h;
+  const cls = ["map-word", proven(theme) ? "proven" : "unproven", theme.strong ? "strong" : "", picked ? "picked" : "", back ? "back" : "", p.bold ? "bold" : ""].filter(Boolean).join(" ");
+  const label = `${theme.name}: ${plural(weightOf(theme), "moment")}, ${proven(theme) ? "proven" : "not proven yet"}${theme.strong ? ", strong" : ""}`;
+  return (
+    <g className={cls} role="button" tabIndex={0} aria-pressed={picked} aria-label={label} data-word={theme.name} onClick={onPick} onKeyDown={(event) => pressed(event, onPick)}>
+      <rect className="map-word-hit" x={p.box.x} y={p.box.y} width={p.box.w} height={p.box.h} />
+      <rect className="map-word-pill" x={p.x - w / 2} y={p.y - h / 2} width={w} height={h} rx={h / 2} />
+      <text x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central" fontSize={size} data-room={Math.max(1, w - 16)}>
+        {theme.name}
+      </text>
+    </g>
+  );
+}
+
+/** What it meets, most often first. */
+function meetsOf(link: string, connections: Connection[]) {
+  return connections
+    .filter((c) => c.a.link === link || c.b.link === link)
+    .map((c) => ({ c, other: c.a.link === link ? c.b : c.a }))
+    .sort((x, y) => y.c.reasons.length - x.c.reasons.length || (x.other.name < y.other.name ? -1 : 1));
+}
+
+function Facts({ theme }: { theme: Theme }) {
+  const since = year(theme.first);
+  return (
+    <dl className="map-facts">
+      <dt>Comes up</dt>
+      <dd>
+        {plural(theme.moments.length, "moment")} in {plural(theme.sources, "source")}
+        {since ? ` since ${since}` : ""}
+        {theme.undated ? `, ${theme.undated.toLocaleString("en")} without a date` : ""}
+      </dd>
+      <dt>Level</dt>
+      <dd>{theme.level ? theme.level.charAt(0).toUpperCase() + theme.level.slice(1) : "No level set"}</dd>
+      <dt>Proof</dt>
+      <dd>{PROOF_SAYS[theme.proof]}</dd>
+      <dt>Last used</dt>
+      <dd>{theme.lastUsed ? day(theme.lastUsed) : "Not on file"}</dd>
+      <dt>Your yes</dt>
+      <dd>{theme.confirmed ? "Confirmed by you" : theme.answer === "denied by the owner" ? "Denied by you" : theme.answer === "withdrawn" ? "Withdrawn" : "Not confirmed by you yet"}</dd>
+    </dl>
+  );
+}
+
+/** What is missing, with the way to add it. Until the owner can add it here, that way is the record. */
+function Stronger({ theme }: { theme: Theme }) {
+  const missing = [theme.proof < 2 ? "Nothing to show for it yet" : "", theme.level ? "" : "No level set", theme.confirmed ? "" : "Not confirmed by you yet"].filter(Boolean);
+  if (missing.length === 0 || OFF_MAP.has(theme.answer)) return null;
+  return (
+    <section className="map-stronger" aria-label={`Make ${theme.name} stronger`}>
+      <h3>Make it stronger</h3>
+      <ul>
+        {missing.map((m) => (
+          <li key={m}>{m}</li>
+        ))}
+      </ul>
+      <a className="btn mo-press" href={openHref(theme.link)}>
+        Open {theme.name} in the record
+      </a>
+    </section>
+  );
+}
+
+function Moments({ theme, onOpen }: { theme: Theme; onOpen: OnOpen }) {
+  if (theme.moments.length === 0) return <p className="soft">Not on file in any recording or document yet.</p>;
+  return (
+    <ul className="map-moments" aria-label={`Where ${theme.name} came up`}>
+      {theme.moments.slice(0, 12).map((m, i) => (
+        <li key={`${m.link} ${i}`}>
+          <SourceLink link={m.link} onOpen={onOpen}>
+            {sourceName(m.source)}
+          </SourceLink>
+          <span className="soft">
+            {" "}
+            · {m.date ? day(m.date) : "no date"} · {m.found === "by name" ? "named" : "on the fact"}
+          </span>
+        </li>
+      ))}
+      {theme.moments.length > 12 && <li className="soft">and {plural(theme.moments.length - 12, "more moment")} in the record</li>}
+    </ul>
+  );
+}
+
+function SourceLink({ link, onOpen, children }: { link: string; onOpen: OnOpen; children: React.ReactNode }) {
+  return (
+    <a
+      className="mo-link"
+      href={openHref(link)}
+      onClick={(event) => {
+        event.preventDefault();
+        onOpen(link, event.currentTarget);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
+interface WordAboutProps {
+  theme: Theme;
+  connections: Connection[];
+  centred: boolean;
+  onCentre: () => void;
+  onPick: (picked: Picked) => void;
+  onOpen: OnOpen;
+}
+
+function WordAbout({ theme, connections, centred, onCentre, onPick, onOpen }: WordAboutProps) {
+  const meets = meetsOf(theme.link, connections);
+  return (
+    <section className="map-about mo-appear" aria-labelledby="map-about-title">
+      <h2 id="map-about-title">{theme.name}</h2>
+      <p>
+        <Mark tone={proven(theme) ? "ok" : "ask"}>{proven(theme) ? "Proven" : "Not proven yet"}</Mark>
+        {theme.strong && <span className="map-strong"> Strong</span>}
+      </p>
+      <Facts theme={theme} />
+      <h3>Meets most often</h3>
+      {meets.length === 0 ? (
+        <p className="soft">Nothing on file meets it yet.</p>
+      ) : (
+        <ul className="map-meets">
+          {meets.slice(0, 8).map(({ c, other }) => (
+            <li key={lineKey(c)}>
+              <button type="button" className="row-button mo-press" onClick={() => onPick({ line: lineKey(c) })}>
+                <span className="fact-name">{other.name}</span>
+                <span className="soft">{joined(c)}. Why?</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3>Where it came up</h3>
+      <Moments theme={theme} onOpen={onOpen} />
+      <Stronger theme={theme} />
+      <div className="map-actions">
+        <button type="button" className="btn mo-press" onClick={onCentre} aria-pressed={centred}>
+          {centred ? "Back to the usual places" : "Put it in the middle"}
+        </button>
+        <button type="button" className="btn mo-press" onClick={() => onPick(null)}>
+          Close
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function LineAbout({ line, onPick, onOpen }: { line: Connection; onPick: (picked: Picked) => void; onOpen: OnOpen }) {
+  return (
+    <section className="map-about mo-appear" aria-labelledby="map-line-title">
+      <h2 id="map-line-title">
+        Why {line.a.name} and {line.b.name} are joined
+      </h2>
+      <p>{joined(line).replace(/^./, (c) => c.toUpperCase())}.</p>
+      <ul className="map-reasons">
+        {line.reasons.map((reason, i) => (
+          <li key={`${reason.link} ${i}`}>
+            <SourceLink link={reason.link} onOpen={onOpen}>
+              {reasonSays(reason)}
+            </SourceLink>
+          </li>
+        ))}
+      </ul>
+      <div className="map-actions">
+        <button type="button" className="btn mo-press" onClick={() => onPick({ word: line.a.link })}>
+          {line.a.name}
+        </button>
+        <button type="button" className="btn mo-press" onClick={() => onPick({ word: line.b.link })}>
+          {line.b.name}
+        </button>
+        <button type="button" className="btn mo-press" onClick={() => onPick(null)}>
+          Close
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Everything the map has, and the words the map leaves out, as a list for keyboards and screen readers. */
+function WordList({ themes, onMapCount, connections, past, onOpen }: { themes: Theme[]; onMapCount: number; connections: Connection[]; past: boolean; onOpen: OnOpen }) {
+  const [opened, setOpened] = useState<string | null>(null);
+  const listed = [...themes].filter((t) => !past || weightOf(t) > 0).sort((a, b) => weightOf(b) - weightOf(a) || (a.name < b.name ? -1 : 1));
+  return (
+    <>
+      <p className="soft">
+        {plural(listed.length, "word")}. The map shows the {plural(onMapCount, "one")} that come up most; denied and withdrawn ones are only here.
+      </p>
+      <ul className="map-list" aria-label="Words">
+        {listed.map((theme) => {
+          const meets = meetsOf(theme.link, connections);
+          const expanded = opened === theme.link;
+          return (
+            <li key={theme.link}>
+              <button type="button" className="row-button mo-press" aria-expanded={expanded} onClick={() => setOpened(expanded ? null : theme.link)}>
+                <span className="fact-name">{theme.name}</span>
+                <span>
+                  {plural(weightOf(theme), "moment")} · <Mark tone={proven(theme) ? "ok" : "ask"}>{proven(theme) ? "Proven" : "Not proven yet"}</Mark>
+                  {theme.strong ? " · Strong" : ""}
+                </span>
+                <span className="soft">{meets.length ? `Meets ${meets.map(({ c, other }) => `${other.name} (${joined(c)})`).join(", ")}` : "Meets nothing on file yet"}</span>
+              </button>
+              {expanded && (
+                <div className="map-list-about">
+                  <Facts theme={theme} />
+                  {meets.length > 0 && (
+                    <>
+                      <h3>Why they are joined</h3>
+                      <ul className="map-reasons">
+                        {meets.map(({ c, other }) => (
+                          <li key={lineKey(c)}>
+                            <span className="fact-name">{other.name}</span>
+                            <ul>
+                              {c.reasons.map((reason, i) => (
+                                <li key={`${reason.link} ${i}`}>
+                                  <SourceLink link={reason.link} onOpen={onOpen}>
+                                    {reasonSays(reason)}
+                                  </SourceLink>
+                                </li>
+                              ))}
+                            </ul>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  <h3>Where it came up</h3>
+                  <Moments theme={theme} onOpen={onOpen} />
+                  <Stronger theme={theme} />
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}

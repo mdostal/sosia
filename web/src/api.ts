@@ -203,3 +203,48 @@ export interface ModelAnswer {
 }
 
 export type TryAnswer = { ok: true; model: string } | { ok: false; error: { code: string; message: string } };
+
+/** One time a theme came up: a recording turn or a piece of evidence. */
+export interface Moment {
+  source: string;
+  link: string;
+  /** null: undated, never guessed. */
+  date: string | null;
+  mentions: number;
+  /** "by name" is a mention, never proof. */
+  found: "on the fact" | "by name";
+}
+
+/** A skill, role, subject or project, with how often and where it came up (connections.ts). */
+export interface Theme {
+  link: string;
+  kind: "skill" | "role" | "subject" | "project";
+  factKind: string;
+  name: string;
+  moments: Moment[];
+  sources: number;
+  first: string | null;
+  last: string | null;
+  peak: { year: string; moments: number } | null;
+  undated: number;
+  level: string | null;
+  proof: 0 | 1 | 2 | 3;
+  lastUsed: string | null;
+  confirmed: boolean;
+  answer: "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
+  strong: boolean;
+}
+
+/** Why two themes are joined. Every reason has a link that opens. */
+export type Reason =
+  | { why: "same passage"; source: string; link: string; date: string | null }
+  | { why: "within 10 turns"; source: string; link: string; date: string | null; turns: number }
+  | { why: "same document"; source: string; link: string; other: string; date: null }
+  | { why: "edge"; relation: string; rationale: string | null; confirmation: string; link: string }
+  | { why: "close in meaning"; link: string; marked: "by meaning, not by words" };
+
+export interface Connection {
+  a: { link: string; name: string; kind: Theme["kind"] };
+  b: { link: string; name: string; kind: Theme["kind"] };
+  reasons: Reason[];
+}

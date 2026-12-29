@@ -579,6 +579,203 @@ select {
   overflow-wrap: anywhere;
 }
 
+/* ---------- the map (ap-28) ---------- */
+/* Size, line and outline carry the meaning; colour only repeats it. Nothing moves by itself. */
+.map-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  font-size: var(--text-sm);
+  color: var(--soft);
+}
+
+.map-time {
+  margin: var(--space-4) 0;
+}
+
+.map-time-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.map-time-row input {
+  flex: 1 1 auto;
+  min-height: var(--min-target);
+  accent-color: var(--twin-text);
+}
+
+.map-time output {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.map-box {
+  width: 100%;
+  margin: var(--space-4) 0;
+}
+
+.map-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.map-line {
+  cursor: pointer;
+  outline: none;
+}
+
+.map-line-hit {
+  stroke: transparent;
+}
+
+.map-line-ink {
+  stroke: var(--line);
+  stroke-linecap: round;
+}
+
+.map-line.near .map-line-ink,
+.map-line.picked .map-line-ink,
+.map-line:focus-visible .map-line-ink {
+  stroke: var(--twin-text);
+}
+
+.map-line:focus-visible .map-line-hit {
+  stroke: var(--you-pale);
+}
+
+.map-word {
+  cursor: pointer;
+  outline: none;
+}
+
+.map-word-hit {
+  fill: transparent;
+}
+
+.map-word-pill {
+  fill: var(--lift);
+  stroke: var(--twin-text);
+  stroke-width: 2px;
+}
+
+.map-word.unproven .map-word-pill {
+  stroke: var(--edge);
+  stroke-dasharray: 5 4;
+}
+
+.map-word.strong .map-word-pill {
+  stroke: var(--ink);
+  stroke-width: 4px;
+}
+
+.map-word.picked .map-word-pill {
+  fill: var(--you);
+  stroke: var(--ink);
+  stroke-width: 4px;
+}
+
+.map-word:focus-visible .map-word-pill {
+  stroke: var(--ink);
+  stroke-width: 4px;
+  stroke-dasharray: none;
+}
+
+.map-word text {
+  font-family: var(--font-heading);
+  font-weight: var(--weight-medium);
+  fill: var(--ink);
+}
+
+.map-word.bold text {
+  font-weight: var(--weight-bold);
+}
+
+.map-word.picked text {
+  fill: var(--on-you);
+}
+
+.map-word.back {
+  opacity: 0.35;
+}
+
+.map-about {
+  margin: var(--space-4) 0;
+  padding: var(--space-4) var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+  background: var(--lift);
+}
+
+.map-about h2 {
+  margin-top: 0;
+}
+
+.map-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-3) 0;
+}
+
+.map-facts dt {
+  color: var(--soft);
+}
+
+.map-facts dd {
+  margin: 0;
+}
+
+.map-meets,
+.map-list,
+.map-moments,
+.map-reasons {
+  padding: 0;
+  list-style: none;
+}
+
+.map-reasons ul {
+  padding-left: var(--space-4);
+  list-style: none;
+}
+
+.map-moments li,
+.map-reasons li {
+  padding: var(--space-1) 0;
+}
+
+.map-moments a,
+.map-reasons a {
+  display: inline-block;
+  min-height: var(--min-target);
+  line-height: var(--min-target);
+}
+
+.map-strong {
+  font-weight: var(--weight-bold);
+}
+
+.map-stronger {
+  margin: var(--space-4) 0;
+}
+
+.map-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.map-list > li {
+  border-bottom: 1px solid var(--line);
+}
+
+.map-list-about {
+  padding: 0 var(--space-4) var(--space-4);
+}
+
 /* ---------- a narrow window ---------- */
 @media (max-width: 760px) {
   .frame {

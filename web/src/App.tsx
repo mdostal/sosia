@@ -9,6 +9,7 @@ import { Frame, type NavId } from "./parts/Frame.tsx";
 import { State } from "./parts/State.tsx";
 import { useRoute, type Route } from "./route.ts";
 import { Home } from "./screens/Home.tsx";
+import { SkillMap } from "./screens/Map.tsx";
 import { Record } from "./screens/Record.tsx";
 import { Recording } from "./screens/Recording.tsx";
 import { Settings } from "./screens/Settings.tsx";
@@ -64,6 +65,7 @@ const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" 
 
 function Screen({ route, onSessionEnded }: { route: Route; onSessionEnded: () => void }) {
   if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
   if (route.screen === "waiting") return <Waiting onSessionEnded={onSessionEnded} />;
   if (route.screen === "settings") return <Settings onSessionEnded={onSessionEnded} />;
   if (route.screen === "recording") return <Recording key={route.id} id={route.id} turn={route.turn} onSessionEnded={onSessionEnded} />;
