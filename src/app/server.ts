@@ -22,6 +22,8 @@ import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, status } from "../twin.ts";
+import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
+import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
 import { claudeClient, type ClaudeCommand } from "../model/claude-here.ts";
 import { explain, heimdallMessage, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
@@ -31,7 +33,8 @@ import { lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
-import { chooseSide, isSource, letCross, sideLimit, sidesView } from "../sides.ts";
+import { chooseSide, isSource, letCross, pieceSideView, sideLimit, sidesView, sourcePieces, SOURCES } from "../sides.ts";
+import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "../for-others.ts";
 import { checkKey, checkPlace } from "./guard.ts";
 import type { Session } from "./launch.ts";
 
@@ -303,12 +306,16 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   if (pathname === "/api/model/try" && req.method === "POST") {
     const { setting, problem } = savedModel(opts.home);
     if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one first." } });
-    const client = (opts.modelClient ?? ((s: ModelSetting) => (s.provider === "claude" ? claudeClient(s, opts.claude ? { command: opts.claude } : {}) : modelClient(s, opts.fetch ? { fetch: opts.fetch } : {}))))(setting);
+    const client = clientFor(opts, setting);
     const tried = await tryModel(client);
     return json(res, 200, tried.ok ? tried : { ...tried, error: await heimdallElse(tried.error, setting, opts) });
   }
   return fail(res, 404, "not_found", "Nothing is here.");
 }
+
+/** The client for one call to the owner's chosen model: the owner's claude command, or the `ai` package. */
+const clientFor = (opts: ServerOptions, setting: ModelSetting): ModelClient =>
+  (opts.modelClient ?? ((s: ModelSetting) => (s.provider === "claude" ? claudeClient(s, opts.claude ? { command: opts.claude } : {}) : modelClient(s, opts.fetch ? { fetch: opts.fetch } : {}))))(setting);
 
 /** Reads a JSON body of at most `max` bytes. Errors are said in Sosia's words, never zod's or JSON's: they may repeat what was sent. */
 async function readJson(req: IncomingMessage, max: number, what: string): Promise<unknown> {
@@ -347,8 +354,9 @@ const SIDE_INPUT = {
  * the rest are the owner's own choices. They write choices.db only: the twin
  * is opened read-only, to know the pieces.
  */
-async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): Promise<void> {
   const one = /^\/api\/sides\/(\d+)$/.exec(pathname);
+  const ofSource = /^\/api\/sides\/sources\/([a-z]{1,40})$/.exec(pathname);
   const choices = openChoicesForRequest(opts.home);
   const twin = () => openForRequest(opts.home);
   const take = <T extends z.ZodType>(schema: T, raw: unknown, words: string): z.infer<T> => {
@@ -370,6 +378,31 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   const view = () => (fs.existsSync(twinDbPath(opts.home)) ? withTwin((db) => sidesView(db, choices)) : { sides: listSides(choices), sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
   try {
     if (pathname === "/api/sides" && req.method === "GET") return json(res, 200, view());
+    if (pathname === "/api/sides/piece" && req.method === "GET") {
+      const link = searchParams.get("link");
+      if (!link || link.length > 500) throw badRequest("Say which piece.");
+      if (!fs.existsSync(twinDbPath(opts.home))) throw notFound("The twin has nothing yet.");
+      try {
+        return json(res, 200, { ...withTwin((db) => pieceSideView(db, choices, link)), sides: listSides(choices) });
+      } catch (error) {
+        if (error instanceof ChoiceError) throw notFound(error.message);
+        throw error;
+      }
+    }
+    if (ofSource && req.method === "GET") {
+      if (!isSource(ofSource[1]!)) throw notFound("Sosia does not know that source.");
+      const source = ofSource[1];
+      const number = (name: string, fallback: number, max: number) => {
+        const raw = searchParams.get(name);
+        const value = raw === null ? fallback : Number(raw);
+        if (!Number.isInteger(value) || value < 0 || value > max) throw badRequest("That is not a page of pieces.");
+        return value;
+      };
+      const from = number("from", 0, 1_000_000);
+      const list = number("list", 50, 500);
+      if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { source, label: SOURCES[source], side: null, count: 0, from, pieces: [] });
+      return json(res, 200, withTwin((db) => sourcePieces(db, choices, source, { from, list })));
+    }
     if (pathname === "/api/sides" && req.method === "POST") {
       const input = take(SIDE_INPUT.add, await readJson(req, 8192, "a side"), "That is not a side. Give it a name.");
       return json(res, 201, { side: addSide(choices, { name: input.name, tone: input.tone ?? "" }) });
@@ -413,7 +446,76 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   }
 }
 
-const ChatInput = z.object({ id: z.string().uuid().optional(), text: z.string().trim().min(1).max(8000), pasted: z.boolean().optional(), side: sideId.optional() });
+const seenLevel = z.enum(["private", "described", "public"]);
+const SEEN_INPUT = {
+  piece: z.object({ link: z.string().max(500), seen: seenLevel.nullable() }),
+  source: z.object({ source: z.string().max(40), seen: seenLevel.nullable() }),
+  client: z.object({ link: z.string().max(500), yes: z.boolean() }),
+};
+
+/**
+ * Who may see each piece (story so-03). GET shows one piece's level and where
+ * it comes from, or every source's level, the pieces with a level of their own
+ * and the clients; the rest are the owner's own choices. They write choices.db
+ * only: the twin is opened read-only, to know the pieces.
+ */
+async function seenRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) {
+    if (pathname === "/api/seen/sources" && req.method === "GET") return json(res, 200, { sources: [], pieces: [], again: [], clients: [] });
+    return fail(res, 404, "not_found", "The twin has nothing yet.");
+  }
+  const db = openForRequest(opts.home);
+  let choices: DatabaseSync;
+  try {
+    choices = openChoicesForRequest(opts.home);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  const take = <T extends z.ZodType>(schema: T, raw: unknown, words: string): z.infer<T> => {
+    const input = schema.safeParse(raw);
+    if (!input.success) throw badRequest(words);
+    return input.data;
+  };
+  try {
+    if (pathname === "/api/seen" && req.method === "GET") {
+      const link = searchParams.get("link");
+      if (!link || link.length > 500) throw badRequest("Say which piece.");
+      try {
+        return json(res, 200, seenOf(db, choices, link));
+      } catch (error) {
+        if (error instanceof ChoiceError) return fail(res, 404, "not_found", error.message);
+        throw error;
+      }
+    }
+    if (pathname === "/api/seen/sources" && req.method === "GET") return json(res, 200, othersView(db, choices));
+    if (pathname === "/api/seen/sources" && req.method === "PUT") {
+      const input = take(SEEN_INPUT.source, await readJson(req, 1024, "who may see a source"), "Say which source, and who may see it, or none.");
+      if (!isSource(input.source)) throw badRequest("Sosia does not know that source.");
+      chooseSourceSeen(choices, input.source, input.seen);
+      return json(res, 200, othersView(db, choices));
+    }
+    if (pathname === "/api/seen/pieces" && req.method === "PUT") {
+      const input = take(SEEN_INPUT.piece, await readJson(req, 2048, "who may see a piece"), "Say which piece, and who may see it, or none.");
+      chooseSeen(db, choices, input.link, input.seen);
+      return json(res, 200, seenOf(db, choices, input.link));
+    }
+    if (pathname === "/api/seen/clients" && req.method === "PUT") {
+      const input = take(SEEN_INPUT.client, await readJson(req, 2048, "a yes or no"), "Say which client, and yes or no.");
+      nameClient(db, choices, input.link, input.yes);
+      return json(res, 200, seenOf(db, choices, input.link));
+    }
+    return fail(res, 404, "not_found", "Nothing is here.");
+  } catch (error) {
+    if (error instanceof ChoiceError) return fail(res, 400, "bad_request", error.message);
+    throw error;
+  } finally {
+    db.close();
+    choices.close();
+  }
+}
+
+const ChatInput = z.object({ id: z.string().uuid().optional(), text: z.string().trim().min(1).max(8000), pasted: z.boolean().optional(), side: sideId.optional(), draft: z.boolean().optional() });
 /** The chats answering right now, per server. Two answers never run in one chat. */
 const busyOf = new WeakMap<ServerOptions, Set<string>>();
 const busyFor = (opts: ServerOptions): Set<string> => {
@@ -506,7 +608,7 @@ async function chatRoute(req: IncomingMessage, res: ServerResponse, opts: Server
       return;
     }
     const limit = side && choices ? { side: { name: side.name, tone: side.tone }, limit: sideLimit(db, choices, side.id) } : {};
-    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit })) write(event.kind === "error" ? await heimdallElse(event, setting, opts) : event);
+    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit, ...(input.data.draft ? { draft: true } : {}) })) write(event.kind === "error" ? await heimdallElse(event, setting, opts) : event);
     // The kept chat as it was, and what came now: its turns and the links sent in them.
     saveChat(chats, { id: kept.id, said: [...kept.said, ...conversation.said.slice(said)], sent: [...kept.sent, ...conversation.sent.slice(sentBefore)], ...(kept.side !== undefined ? { side: kept.side } : {}) }, kept.said.length);
     const writing = openWriting(opts.home);
@@ -565,6 +667,47 @@ function chatsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptio
   }
 }
 
+const DraftInput = z.object({ text: z.string().min(1).max(20_000), side: sideId.optional(), meanIt: z.boolean().optional() });
+
+/**
+ * POST /api/drafts/check (story ap-12): a draft in, what does not fit out.
+ * The tone check by the side's plain rules, and the owner's model reading it
+ * when one is chosen; "I mean it" switches the tone check off. The check on
+ * facts and on pieces from other sides always runs. Nothing is written, the
+ * draft comes back as it went in, and it goes nowhere but the owner's model.
+ */
+async function draftRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions): Promise<void> {
+  const parsed = DraftInput.safeParse(await readJson(req, 96 * 1024, "a draft"));
+  if (!parsed.success) return fail(res, 400, "bad_request", "That is not a draft. Send its text, up to 20000 characters.");
+  const { text, meanIt } = parsed.data;
+  let side: { id: number; name: string; tone: string } | null = null;
+  let choices: DatabaseSync | null = null;
+  if (parsed.data.side !== undefined) {
+    choices = openChoicesForRequest(opts.home);
+    side = getSide(choices, parsed.data.side);
+    if (!side) {
+      choices.close();
+      return fail(res, 404, "not_found", "That side is not there any more.");
+    }
+  }
+  let db: DatabaseSync | null = null;
+  try {
+    if (fs.existsSync(twinDbPath(opts.home))) db = openForRequest(opts.home);
+    const look: (link: string) => LinkLook = db ? lookInTwin(db, side && choices ? sideLimit(db, choices, side.id) : undefined) : () => ({ state: "unknown", why: "there is no twin yet" });
+    const claims = checkDraftClaims(text, look);
+    db?.close();
+    db = null;
+    choices?.close();
+    choices = null;
+    const { setting } = savedModel(opts.home);
+    const tone = await checkTone(text, side ? { name: side.name, tone: side.tone } : { name: "", tone: "" }, { reader: setting && !meanIt ? clientFor(opts, setting) : null, ...(meanIt ? { meanIt } : {}) });
+    return json(res, 200, { draft: text, claims, tone });
+  } finally {
+    db?.close();
+    choices?.close();
+  }
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, port: number): Promise<void> {
   const refused = checkPlace(req, port);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
@@ -583,7 +726,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
-  if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname);
+  if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname, searchParams);
+  if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
+  if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
   if (pathname === "/api/status") {

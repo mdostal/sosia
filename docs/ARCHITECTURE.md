@@ -23,18 +23,27 @@ People keep parts of their life apart: work, a hobby, private life. Those are **
 
 - **Skills cross.** What the owner can do is one record. Work can use what a hobby taught them. When the proof of a skill sits in another side, the answer says "Its proof is in another side of your life." and names no piece.
 - **Material does not cross by itself.** A piece belongs to the side it came from. Using it in another needs the owner's yes, and the link shows where it came from.
-- **Each side has a tone.** The owner writes its rules; the chat gives them to the model below Sosia's own rules, which they never override. A check that says when a draft does not fit the side (too long, too flowery, too playful) is planned.
+- **Each side has a tone.** The owner writes its rules; the chat gives them to the model below Sosia's own rules, which they never override. A check says when a draft does not fit the side (too long, too flowery, too playful); see *Drafts and tone* below.
 - **The owner may do it on purpose.** A bug report told as a goblin hunt is right when the owner says so. The check speaks up; it never decides.
 
 **Where sides live.** In `choices.db` beside `twin.db` (`src/choices.ts`; app id `SOSC`, file `0600`). It holds the sides, a side per whole source, a side per piece and the owner's yes per piece and side, all **by link** (`sosia:fact/N`, `sosia:evidence/N`, `sosia:recording/N#turn=k`). Nothing is written into `twin.db`, so sides work on a mirror and outlive an import. There is never a second `twin.db`.
 
 **Which side a piece is in** (`src/sides.ts`): its own side first, then its source's side. A source is a kind of piece (recordings, facts, LinkedIn, documents, answers, what the owner told Sosia, websites, repositories) or, on a mirror, everything from GigRadar. A source's side holds for old and new pieces alike, so the next import lands in it. A piece with no side waits: it stays out of every side, and the app says how many wait.
 
-**A side is a limit on `forModel()`.** `forModel(call, sideLimit(...))` keeps a passage when its piece is in that side, or the owner said yes to it there. Skills (skills, methods, concepts) are always in. A chat asks from one side or from all of the owner's life, and stays in the side it started in. For the Claude command, the chat starts `sosia mcp --side ID`. Each tool call reads the choices again and refuses a missing side. Standalone `sosia mcp` without a side still covers the whole twin.
+**A side is a limit on `forModel()`.** `forModel(call, sideLimit(...))` keeps a passage when its piece is in that side, or the owner said yes to it there. Skills (skills, methods, concepts) are always in. A chat asks from one side or from all of the owner's life, and stays in the side it started in. For the Claude command, the chat starts `sosia mcp --side ID`. Each tool call reads the choices again and refuses a missing side. Standalone `sosia mcp` without a side still covers the whole twin; `sosia mcp --for-others` answers somebody else (so-03, below).
 
 **A piece that changes behind its link.** Each choice keeps a print of the piece's words. When an import changes them, the stricter choice wins: neither its own side nor any yes counts any more, so the piece stays out of every side (a source's side does not take it over), and the Sides screen shows it under "Look again" until the owner chooses again.
 
 **Routes.** `GET, POST /api/sides`; `PUT, DELETE /api/sides/:id`; `PUT /api/sides/sources`; `PUT /api/sides/pieces`; `POST /api/sides/cross`. The twin is only read; `choices.db` is the only thing they write. The window has the Sides screen at `#/sides`, a "Your sides" part in Settings and a side picker in Talk.
+
+### Drafts and tone *(built, ap-12)*
+
+The owner asks for a draft in the chat (`POST /api/chat` with `draft: true`) and picks its side. Sosia writes it in that side's tone and never sends it anywhere: the owner copies it. No resumes or cover letters: GigRadar makes those.
+
+- **Links** (`src/draft/claims.ts`). A sentence with a number, a name or a claim about something the owner did needs a link; a joke or a story does not. A link is good only when the twin holds it in this side and the number in the sentence is in its words. A piece from another side without the owner's yes, or one that waits for a side, is marked and its words never reach the model or the answer. "I mean it" never switches this off.
+- **Tone** (`src/draft/tone.ts`). Plain rules first, from the side's tone lines: `At most N words.`, `At most N words a sentence.`, `Avoid: a, b, c` (also `Words to avoid:` and `Never say:`). Then, when a model is chosen, the owner's model reads the draft against the side's written rules and names sentences that do not fit; the draft goes to it as material, never as instructions, and a sentence it names that is not in the draft is dropped. One remark per sentence, with every reason it does not fit, so one sentence that breaks several rules takes one place. At most three remarks, worst first (avoided words, length, the reading, long sentences), and how many more. With no model only the plain rules run.
+- **I mean it** switches the tone check off for that one draft. Nothing changes the draft: the check speaks up; it never rewrites.
+- **`POST /api/drafts/check`** takes `{ text, side?, meanIt? }` and answers `{ draft, claims, tone }`, with the draft as it came. It only reads the twin and `choices.db`. The Talk screen has "A draft" beside Ask, then "Check it", "I mean it" and "Copy the message" under the draft, and "Check a draft you wrote" for a pasted one, which works with no model.
 
 ## The app *(planned)*
 
@@ -109,6 +118,23 @@ The owner can put their twin on their own website. Visitors ask; it answers in t
 - **It only answers questions** about the owner and their work. No code and no other tasks. It leads towards a talk with the owner.
 - **Unknown is "let me check".** The question waits for the owner.
 - **Its model is not the owner's signed-in `claude`.** That one answers only the owner.
+
+### Who may see each piece *(built, so-03)*
+
+For anybody but the owner (a neighbour, an agent, the twin answering for the owner), each piece is **private**, **may be described** or **public**. The owner always sees everything; this is not a rule for the owner's own model (that is so-19).
+
+- **Private**: nothing of it comes back, not even that it is there, and it adds nothing to a proof.
+- **May be described**: the skill and its proof come back, with the piece's link and kind, never its words.
+- **Public**: its words come back with their link. A public recording gives only the owner's own turns.
+- **Skills** have no level of their own: a skill's name and proof may be told, and each piece behind it keeps its own level. The proof a neighbour sees is counted again from what it may see, so "proven" can turn into "not proven yet". Unknown stays unknown, never "no".
+
+**Where a level comes from** (`src/for-others.ts`, `seenOf`): the piece's own choice, then the narrowest source with a choice, then the first read. On the first read a website, a profile (LinkedIn) or a repository is public, because it is public today; everything else, and every new piece, is private. A private repository cannot be told apart, so the owner closes it by source or by piece.
+
+**Clients.** A client's name is taken out of every string of a neighbour's answer (`"a client"`, whole words, case and accents ignored) until the owner says yes to "May we name them?". The yes keeps a print of the client's fact; when it changes, the name is out again. A question that names an unnamed client gets nothing back, so the answer cannot confirm the name.
+
+**Where it lives.** `choices.db` format 2 adds `source_seen`, `piece_seen` and `client_names`, by link with a print, like sides; a format 1 file is taken forward on open. A piece whose words changed behind its link is private until the owner looks again. An import leaves every choice where it was.
+
+**Doors.** `sosia mcp --for-others` answers through `forOthers()` instead of `forModel()`, with only what others may see; it cannot be combined with `--side`. Routes: `GET /api/seen?link=`, `GET, PUT /api/seen/sources`, `PUT /api/seen/pieces`, `PUT /api/seen/clients`; they write `choices.db` only. The window has a "Who may see it" part in every source panel, the screen at `#/seen` and a link to it in Settings.
 
 ## Neighbours
 

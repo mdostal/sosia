@@ -320,7 +320,7 @@ export type ChatEvent =
  * ChatEvent per line. Returns the chat's id, for the next question.
  */
 /** Asks in a chat. `onId` hears the chat's id as soon as the answer starts, so a stopped answer keeps its chat. */
-export async function talk(body: { id?: string; text: string; pasted?: boolean; side?: number }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
+export async function talk(body: { id?: string; text: string; pasted?: boolean; side?: number; draft?: boolean }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
@@ -385,11 +385,88 @@ export interface Side {
 }
 
 /** GET /api/sides (src/sides.ts): the sides, whole sources, pieces waiting for a side, and choices to look at again. */
+/** Who may see a piece, for anybody but the owner (so-03). */
+export type Seen = "private" | "described" | "public";
+
+export interface SeenAnswer {
+  link: string;
+  seen: Seen;
+  from: "piece" | "source" | "first read" | "skill";
+  again: boolean;
+  skill: boolean;
+  client?: { named: boolean };
+}
+
+export interface SeenView {
+  sources: Array<{ source: string; label: string; seen: Seen; from: "you" | "first read"; count: number }>;
+  pieces: Array<{ link: string; title: string; seen: Seen }>;
+  again: Array<{ link: string; title: string; seen: Seen }>;
+  clients: Array<{ link: string; name: string; named: boolean }>;
+}
+
 export interface SidesView {
   sides: Side[];
   sources: Array<{ source: string; label: string; side: number | null; count: number }>;
   waiting: number;
   waitingPieces: Array<{ link: string; title: string; text: string; source: string }>;
-  pieces: Array<{ link: string; title: string; side: number; crosses: number[] }>;
+  pieces: Array<{ link: string; title: string; side: number; from: "piece" | "source"; crosses: number[] }>;
   again: Array<{ link: string; title: string; side: number; what: "side" | "crossing" }>;
+}
+
+/** One piece as the owner chooses its side (src/sides.ts): where it is now, why, and who else may see it. */
+export interface PieceSide {
+  link: string;
+  title: string;
+  text: string;
+  side: number | null;
+  from: "piece" | "source" | null;
+  sourceSide: number | null;
+  again: boolean;
+  skill: boolean;
+  crosses: number[];
+}
+
+/** GET /api/sides/sources/:source: a page of one source's pieces. */
+export interface SourcePieces {
+  source: string;
+  label: string;
+  side: number | null;
+  count: number;
+  from: number;
+  pieces: PieceSide[];
+}
+
+/** One thing about a draft that does not fit its side (src/draft/tone.ts). */
+export interface Remark {
+  kind: "word" | "length" | "sentence" | "reading";
+  sentence: string | null;
+  why: string;
+}
+
+/** The tone check: at most three remarks, one per sentence, worst first; `more` says how many were left out. */
+export interface ToneResult {
+  passed: boolean;
+  meantIt: boolean;
+  remarks: Remark[];
+  more: number;
+  reading: "done" | "no_model" | "off" | "failed" | "no_rules";
+  readingMessage?: string;
+}
+
+/** One sentence of a draft as Sosia checked its links (src/draft/claims.ts). */
+export interface DraftClaim extends Claim {
+  needs: Array<"number" | "name" | "claim">;
+  numbers?: string[];
+}
+
+/** POST /api/drafts/check: the draft comes back as it went, never changed. */
+export interface DraftCheck {
+  draft: string;
+  claims: DraftClaim[];
+  tone: ToneResult;
+}
+
+/** Checks a draft for its side: links always, tone unless the owner means it. Nothing is sent anywhere else. */
+export function checkDraft(body: { text: string; side?: number; meanIt?: boolean }): Promise<DraftCheck> {
+  return send<DraftCheck>("POST", "/api/drafts/check", body);
 }

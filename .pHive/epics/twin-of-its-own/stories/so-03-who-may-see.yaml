@@ -1,7 +1,7 @@
 id: so-03-who-may-see
 epic: twin-of-its-own
 title: Who may see each piece
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W6

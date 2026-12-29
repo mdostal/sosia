@@ -141,7 +141,7 @@ stories:
   complexity: medium
   wave: W4
   depends_on: [so-17-sides]
-  status: pending
+  status: done
 - id: ap-13-answer-check
   title: Forty questions before a release
   complexity: medium

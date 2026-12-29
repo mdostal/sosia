@@ -15,7 +15,7 @@ import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { openTwin } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
 import { forModel } from "../model/for-model.ts";
-import { chooseSide, letCross, pieceOf, sideLimit, sideOf, sidesView, waitingForSide } from "../sides.ts";
+import { chooseSide, letCross, pieceOf, pieceSideView, sideLimit, sideOf, sidesView, sourcePieces, waitingForSide } from "../sides.ts";
 import { find, open, prove } from "../twin.ts";
 import { gigradarDb, OWNER } from "./held-fixture.ts";
 
@@ -43,7 +43,7 @@ describe("choices.db", () => {
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     const raw = new DatabaseSync(file, { readOnly: true });
     expect(Number((raw.prepare("PRAGMA application_id").get() as { application_id: number }).application_id)).toBe(CHOICES_APPLICATION_ID);
-    expect(Number((raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(1);
+    expect(Number((raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(2);
     raw.close();
   });
 
@@ -274,6 +274,47 @@ describe("the sides view", () => {
     expect(repo).toMatchObject({ label: "Repositories", side: work.id });
     expect(repo!.count).toBeGreaterThan(0);
     expect(view.sources.find((source) => source.source === "gigradar")).toBeUndefined(); // an own twin did not come from GigRadar
+    db.close();
+    choices.close();
+  });
+
+  it("lets a piece that takes its source's side into another side, and give it its own", () => {
+    const { db, choices } = demo();
+    const work = addSide(choices, { name: "Work", tone: "" });
+    const home = addSide(choices, { name: "Private", tone: "" });
+    for (const source of sidesView(db, choices).sources) setSourceSide(choices, source.source, work.id);
+    setSourceSide(choices, "repo", home.id);
+
+    // Every piece of a source can be found, a page at a time, counted as the screen counts it.
+    const counted = sidesView(db, choices).sources.find((source) => source.source === "repo")!.count;
+    const sites = sourcePieces(db, choices, "repo", { list: 1 });
+    expect(sites).toMatchObject({ source: "repo", label: "Repositories", side: home.id, count: counted, from: 0 });
+    expect(sites.pieces).toHaveLength(1);
+    expect(sites.pieces[0]).toMatchObject({ side: home.id, from: "source", sourceSide: home.id, again: false, skill: false, crosses: [] });
+    if (counted > 1) expect(sourcePieces(db, choices, "repo", { from: 1, list: 1 }).pieces[0]!.link).not.toBe(sites.pieces[0]!.link);
+    expect(sourcePieces(db, choices, "repo", { from: counted }).pieces).toEqual([]);
+
+    // The yes: a repository piece is seen from Work, and the Sides screen shows that yes.
+    const site = sites.pieces[0]!.link;
+    const fromWork = () => forModel({ tool: "open", result: open(db, site) }, sideLimit(db, choices, work.id)).passages.map((passage) => passage.link);
+    expect(fromWork()).toEqual([]);
+    letCross(db, choices, site, work.id, true);
+    expect(fromWork()).toEqual([site]);
+    expect(sidesView(db, choices).pieces).toContainEqual({ link: site, title: sites.pieces[0]!.title, side: home.id, from: "source", crosses: [work.id] });
+    expect(pieceSideView(db, choices, site)).toMatchObject({ side: home.id, from: "source", crosses: [work.id] });
+    letCross(db, choices, site, work.id, false);
+    expect(fromWork()).toEqual([]);
+    expect(sidesView(db, choices).pieces.find((piece) => piece.link === site)).toBeUndefined();
+
+    // One document gets its own side; its source keeps Work.
+    const doc = sourcePieces(db, choices, "document").pieces[0]!.link;
+    chooseSide(db, choices, doc, home.id);
+    expect(pieceSideView(db, choices, doc)).toMatchObject({ side: home.id, from: "piece", sourceSide: work.id });
+    expect(sourcePieces(db, choices, "document").pieces.find((piece) => piece.link === doc)).toMatchObject({ side: home.id, from: "piece" });
+    chooseSide(db, choices, doc, null);
+    expect(pieceSideView(db, choices, doc)).toMatchObject({ side: work.id, from: "source" });
+
+    expect(() => pieceSideView(db, choices, "sosia:evidence/99999")).toThrow(ChoiceError);
     db.close();
     choices.close();
   });

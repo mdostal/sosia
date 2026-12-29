@@ -40,7 +40,7 @@ export function pieceOf(link: string): string | null {
   return match ? `sosia:${match[1]}/${match[2]}` : null;
 }
 
-interface PieceInfo {
+export interface PieceInfo {
   /** Skills cross into every side. */
   skill: boolean;
   /** Widest first. */
@@ -54,9 +54,9 @@ const printOf = (...parts: Array<string | null>): string => createHash("sha256")
 const clip = (text: string, max = 160): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
 
 /** A mirror holds only what came from GigRadar. A twin that owns its records can no longer tell, so it has no GigRadar source. */
-const fromGigradar = (db: DatabaseSync): boolean => getMeta(db, "mode") === "mirror";
+export const fromGigradar = (db: DatabaseSync): boolean => getMeta(db, "mode") === "mirror";
 
-function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceInfo | null {
+export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceInfo | null {
   const match = PIECE.exec(piece);
   if (!match) return null;
   const [, kind, raw] = match;
@@ -135,7 +135,7 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
 }
 
 /** Every piece a side could hold: evidence and recordings that are not held, and facts that are not skills or withdrawn. */
-function* pieces(db: DatabaseSync): Generator<string> {
+export function* pieces(db: DatabaseSync): Generator<string> {
   for (const row of db.prepare("SELECT id FROM career_evidence WHERE id NOT IN (SELECT evidence_id FROM held_evidence) ORDER BY id").iterate() as Iterable<{ id: number }>) yield `sosia:evidence/${row.id}`;
   for (const row of db.prepare("SELECT id FROM episodes WHERE source = 'circleback' AND id NOT IN (SELECT recording_id FROM held_recordings) ORDER BY id").iterate() as Iterable<{ id: number }>) yield `sosia:recording/${row.id}`;
   for (const row of db.prepare(`SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind NOT IN (${[...SKILL_KINDS].map((kind) => `'${kind}'`).join(", ")}) ORDER BY id`).iterate() as Iterable<{ id: number }>) yield `sosia:fact/${row.id}`;
@@ -153,8 +153,8 @@ export interface SidesView {
   waiting: number;
   /** The first of them, for the owner to give a side one by one. */
   waitingPieces: { link: string; title: string; text: string; source: string }[];
-  /** Pieces with a side of their own, and the sides each may be seen from. */
-  pieces: { link: string; title: string; side: number; crosses: number[] }[];
+  /** Pieces with a side of their own, or with a yes to be seen from another side, and the sides each may be seen from. */
+  pieces: { link: string; title: string; side: number; from: "piece" | "source"; crosses: number[] }[];
   /** Choices that stopped counting because the piece changed behind its link. */
   again: { link: string; title: string; side: number; what: "side" | "crossing" }[];
 }
@@ -194,13 +194,84 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
     const found = infoFor(choice.link);
     if (!found) continue;
     if (found.print !== choice.print) again.push({ link: choice.link, title: found.title, side: choice.side, what: "side" });
-    else own.push({ link: choice.link, title: found.title, side: choice.side, crosses: crossed.filter((c) => c.link === choice.link && c.print === found.print).map((c) => c.side) });
+    else own.push({ link: choice.link, title: found.title, side: choice.side, from: "piece", crosses: crossed.filter((c) => c.link === choice.link && c.print === found.print).map((c) => c.side) });
   }
   for (const choice of crossed) {
     const found = infoFor(choice.link);
     if (found && found.print !== choice.print && !again.some((item) => item.link === choice.link)) again.push({ link: choice.link, title: found.title, side: choice.side, what: "crossing" });
   }
+  // A piece that takes its source's side, with a yes to be seen from another: the owner sees that yes here, and can take it back.
+  for (const choice of crossed) {
+    if (own.some((item) => item.link === choice.link) || again.some((item) => item.link === choice.link)) continue;
+    const found = infoFor(choice.link);
+    if (!found || found.print !== choice.print) continue;
+    const answer = resolve(found, pieceSide(choices, choice.link), bySource);
+    if (answer.side === null || answer.from !== "source") continue;
+    own.push({ link: choice.link, title: found.title, side: answer.side, from: "source", crosses: crossed.filter((c) => c.link === choice.link && c.print === found.print && c.side !== answer.side).map((c) => c.side) });
+  }
   return { sides: listSides(choices), sources, waiting, waitingPieces, pieces: own, again };
+}
+
+/** One piece as the owner chooses its side: where it is, why, and the sides that may see it. */
+export interface PieceSide {
+  link: string;
+  title: string;
+  text: string;
+  /** The side it is in now; null while it waits. */
+  side: number | null;
+  from: "piece" | "source" | null;
+  /** The side its source gives it, which it follows unless it has its own. */
+  sourceSide: number | null;
+  again: boolean;
+  /** A skill: it belongs to every side, and nothing here is chosen. */
+  skill: boolean;
+  /** The other sides the owner said may see it, for its words as they are now. */
+  crosses: number[];
+}
+
+function pieceSideOf(choices: DatabaseSync, piece: string, info: PieceInfo, bySource: Map<string, number>, crossed = crossings(choices)): PieceSide {
+  const answer = resolve(info, pieceSide(choices, piece), bySource);
+  const sourceSide = [...info.sources].reverse().map((source) => bySource.get(source)).find((side) => side !== undefined) ?? null;
+  const crosses = answer.side === null || info.skill ? [] : crossed.filter((c) => c.link === piece && c.print === info.print && c.side !== answer.side).map((c) => c.side);
+  return { link: piece, title: info.title, text: info.text, side: answer.side, from: answer.from, sourceSide, again: answer.again, skill: info.skill, crosses };
+}
+
+/** The side of the piece a link points into, for its source panel. */
+export function pieceSideView(db: DatabaseSync, choices: DatabaseSync, link: string): PieceSide {
+  const piece = pieceOf(link);
+  const info = piece ? infoOf(db, piece, fromGigradar(db)) : null;
+  if (!piece || !info) throw new ChoiceError("Nothing is stored under that link.");
+  return pieceSideOf(choices, piece, info, sourceSides(choices));
+}
+
+export interface SourcePieces {
+  source: Source;
+  label: string;
+  side: number | null;
+  /** How many pieces the source holds. */
+  count: number;
+  /** Where this page starts. */
+  from: number;
+  pieces: PieceSide[];
+}
+
+/** The pieces of one source, a page at a time, so each can get its own side or be let into another. */
+export function sourcePieces(db: DatabaseSync, choices: DatabaseSync, source: Source, opts: { from?: number; list?: number } = {}): SourcePieces {
+  const from = Math.max(0, opts.from ?? 0);
+  const list = Math.max(0, opts.list ?? 50);
+  const mirror = fromGigradar(db);
+  const bySource = sourceSides(choices);
+  const crossed = crossings(choices);
+  const page: PieceSide[] = [];
+  let count = 0;
+  for (const piece of pieces(db)) {
+    const found = infoOf(db, piece, mirror);
+    // Counted as the Sides screen counts them: by the narrowest source, and every piece of a mirror under GigRadar.
+    if (!found || !(source === "gigradar" ? found.sources.includes(source) : found.sources.at(-1) === source)) continue;
+    if (count >= from && page.length < list) page.push(pieceSideOf(choices, piece, found, bySource, crossed));
+    count += 1;
+  }
+  return { source, label: SOURCES[source], side: bySource.get(source) ?? null, count, from, pieces: page };
 }
 
 function pieceFor(db: DatabaseSync, link: string): { piece: string; info: PieceInfo } {

@@ -240,6 +240,99 @@ describe("talk to the twin", () => {
   });
 });
 
+// Drafts for a side (story ap-12). The sides, drafts and numbers are made up.
+const SIDES = { sides: [{ id: 1, name: "Work", tone: "Plain and short.\nAvoid: synergy" }], sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] };
+const FLOWERY = "Our sprint blossomed like a meadow of shimmering promise.";
+const DRAFT = `The queue fix cut wait times by 35 percent (sosia:evidence/4). ${FLOWERY}`;
+
+function draftServer(model: unknown = MODEL, kept: KeptChat[] = [], sides: typeof SIDES = SIDES) {
+  const s = server(model, kept);
+  const inner = vi.mocked(globalThis.fetch);
+  const checks: Array<Record<string, unknown>> = [];
+  const outer = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = new URL(String(input), "http://127.0.0.1:4000/");
+    if (url.pathname === "/api/sides") {
+      s.calls.push({ url, init });
+      return Response.json(sides);
+    }
+    if (url.pathname === "/api/drafts/check") {
+      s.calls.push({ url, init });
+      const body = JSON.parse(String(init.body)) as { text: string; meanIt?: boolean };
+      checks.push(body);
+      const held = { text: "It went up 90 percent.", links: [], good: false, why: "no link", needs: ["number"] };
+      const tone = body.meanIt
+        ? { passed: true, meantIt: true, remarks: [], more: 0, reading: "off" }
+        : model === NO_MODEL
+          ? { passed: true, meantIt: false, remarks: [], more: 0, reading: "no_model" }
+          : { passed: false, meantIt: false, remarks: [{ kind: "reading", sentence: FLOWERY, why: "Too flowery for Work: say what happened." }], more: 0, reading: "done" };
+      return Response.json({ draft: body.text, claims: [held], tone });
+    }
+    return inner(input, init);
+  });
+  vi.stubGlobal("fetch", outer);
+  return { ...s, checks };
+}
+
+describe("drafts for a side", () => {
+  it("asks for a draft in a side, says which sentence does not fit and why, and leaves the draft as it was", async () => {
+    const s = draftServer();
+    render(<Chat onSessionEnded={() => {}} />);
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Ask from" }), "Work");
+    await userEvent.click(screen.getByRole("checkbox", { name: "A draft" }));
+    await ask("Write the sprint note for the team.");
+    await s.push({ kind: "text", text: DRAFT });
+    await s.push({ kind: "claims", claims: [{ text: "The queue fix cut wait times by 35 percent (sosia:evidence/4).", links: ["sosia:evidence/4"], good: true }] });
+    await s.push({ kind: "done" });
+    await s.end();
+    const sent = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
+    expect(sent).toMatchObject({ side: 1, draft: true });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Check it" }));
+    const remarks = await screen.findByRole("list", { name: "What does not fit" });
+    expect(remarks.textContent).toContain(FLOWERY);
+    expect(remarks.textContent).toContain("Too flowery for Work");
+    expect(s.checks[0]).toEqual({ text: DRAFT, side: 1 });
+    expect(screen.getByText(/The draft is unchanged/)).toBeTruthy();
+    expect(screen.getByText(/blossomed like a meadow/, { selector: ".talk-text *" })).toBeTruthy();
+    const held = screen.getByRole("list", { name: "Held: not backed by your twin" });
+    expect(held.textContent).toContain("90 percent");
+
+    await userEvent.click(screen.getByRole("button", { name: "I mean it" }));
+    expect(await screen.findByText(/You mean it: the tone is not checked/)).toBeTruthy();
+    expect(s.checks[1]).toEqual({ text: DRAFT, side: 1, meanIt: true });
+    expect(screen.getByRole("list", { name: "Held: not backed by your twin" }).textContent).toContain("90 percent");
+  });
+
+  it("copies the message without its links and sends it nowhere", async () => {
+    const s = draftServer();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<Chat onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "A draft" }));
+    await ask("A note for the team.");
+    await s.push({ kind: "text", text: DRAFT });
+    await s.push({ kind: "done" });
+    await s.end();
+    const before = s.calls.length;
+    await userEvent.click(await screen.findByRole("button", { name: "Copy the message" }));
+    expect(writeText).toHaveBeenCalledWith(`The queue fix cut wait times by 35 percent. ${FLOWERY}`);
+    expect(s.calls.length).toBe(before);
+    expect(screen.getByText("Nothing is sent by itself.")).toBeTruthy();
+  });
+
+  it("with no model, still checks a pasted draft by the plain rules", async () => {
+    const s = draftServer(NO_MODEL);
+    render(<Chat onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByText("Check a draft you wrote"));
+    await userEvent.type(screen.getByRole("textbox", { name: "Your draft" }), "Short and plain.");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "For" }), "Work");
+    await userEvent.click(screen.getByRole("button", { name: "Check this draft" }));
+    expect(await screen.findByText("No model is chosen, so only the plain rules were checked.")).toBeTruthy();
+    expect(s.checks[0]).toEqual({ text: "Short and plain.", side: 1 });
+    expect(s.calls.some((call) => call.url.pathname === "/api/chat")).toBe(false);
+  });
+});
+
 const KEPT: KeptChat = {
   id: "11111111-1111-4111-8111-111111111111",
   title: "What did I braze?",
@@ -315,5 +408,34 @@ describe("kept chats (ap-18)", () => {
     await ask("What did I braze?");
     const body = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
     expect(body).toEqual({ text: "What did I braze?" });
+  });
+});
+
+describe("a draft in a kept chat (ap-12 with ap-18)", () => {
+  it("follows that chat's side: the draft is asked and checked in it, whatever side was picked before", async () => {
+    const twoSides = { ...SIDES, sides: [SIDES.sides[0]!, { id: 2, name: "Hobby", tone: "Warm and loose." }] };
+    const s = draftServer(MODEL, [{ ...KEPT, side: 2 }], twoSides);
+    render(<Chat onSessionEnded={() => {}} />);
+    const picker = (await screen.findByLabelText("Ask from")) as HTMLSelectElement;
+    await vi.waitFor(() => expect(picker.options.length).toBeGreaterThan(2));
+    await userEvent.selectOptions(picker, "1");
+    const list = await screen.findByRole("region", { name: "Your chats" });
+    await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
+    expect(await screen.findByRole("heading", { name: "What did I braze?" })).toBeTruthy();
+    expect(picker.value).toBe("2");
+    // A reopened turn was not kept as a draft, so it has no check row.
+    expect(screen.queryByRole("button", { name: "Check it" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "A draft" }));
+    await ask("Write a note for the club.");
+    await s.push({ kind: "text", text: DRAFT });
+    await s.push({ kind: "done" });
+    await s.end();
+    const sent = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
+    expect(sent).toEqual({ id: KEPT.id, text: "Write a note for the club.", side: 2, draft: true });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Check it" }));
+    await screen.findByRole("list", { name: "What does not fit" });
+    expect(s.checks[0]).toEqual({ text: DRAFT, side: 2 });
   });
 });
