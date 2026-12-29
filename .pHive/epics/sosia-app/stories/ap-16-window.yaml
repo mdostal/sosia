@@ -1,7 +1,7 @@
 id: ap-16-window
 epic: sosia-app
 title: 'The window: frame, home and states'
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W1

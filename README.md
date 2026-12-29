@@ -14,7 +14,7 @@ Early, and not ready for anybody's real life yet. Version 0.1 reads. It copies t
 
 ## Try it
 
-Needs Node 24 or newer and git. There is no build step.
+Needs Node 24 or newer and git. The command line needs no build step; the window does (below).
 
 ```sh
 git clone https://github.com/mdostal/sosia.git
@@ -81,10 +81,11 @@ It refuses a folder that is not empty. Without `--home` it goes to `sosia-demo` 
 ### The window
 
 ```sh
+npm run build:web       # once, and again after changing web/
 node src/cli.ts app      # or with --home <folder>
 ```
 
-`sosia app` starts a server on this computer only (127.0.0.1, a port the system picks) and opens the window in your browser. It also prints a code: if no window opened, go to the address it shows and type the code. Each code works once, and a new start makes new ones. Ctrl-C stops it. Without a twin it still starts and says so. The window itself comes with the next version; until then the server answers the same reads as the command line. Set `SOSIA_BROWSER` to the browser to use, or to `none` to open nothing.
+`sosia app` starts a server on this computer only (127.0.0.1, a port the system picks) and opens the window in your browser. It also prints a code: if no window opened, go to the address it shows and type the code. Each code works once, and a new start makes new ones. Ctrl-C stops it. Without a twin it still starts and says so. The window is built from `web/` (React and Vite) into plain files the server hands out; it loads nothing from anywhere else. Without `npm run build:web` the server still answers the same reads as the command line. To see it with the made-up person: `node src/cli.ts demo --home /tmp/sosia-demo`, then `node src/cli.ts app --home /tmp/sosia-demo`. `npm test -w web` runs the window's own tests and `npm run e2e -w web` drives it in a browser (Playwright's Chromium: `npx playwright install chromium` once). Set `SOSIA_BROWSER` to the browser to use, or to `none` to open nothing.
 
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 

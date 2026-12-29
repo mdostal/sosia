@@ -8,5 +8,11 @@ scripts/check-licences
 scripts/check-tokens
 npm run typecheck
 npm test
+# The window: build it, check its types, run its tests, then drive it in a browser.
+npm run build:web
+npm run typecheck -w web
+npm test -w web
+(cd web && npx playwright install chromium >/dev/null)
+npm run e2e -w web -- --workers=2
 scripts/check-answers
 echo "VERIFY OK $(git rev-parse HEAD)"

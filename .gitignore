@@ -21,3 +21,6 @@ coverage
 
 # Releases are made here, then put on GitHub.
 /release/
+web/dist
+web/test-results
+web/playwright-report
