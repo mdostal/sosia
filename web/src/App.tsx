@@ -16,6 +16,7 @@ import { Record } from "./screens/Record.tsx";
 import { Recording } from "./screens/Recording.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import { Sides } from "./screens/Sides.tsx";
+import { WhoMaySee } from "./screens/WhoMaySee.tsx";
 import { Timeline } from "./screens/Timeline.tsx";
 import { Waiting } from "./screens/Waiting.tsx";
 
@@ -66,7 +67,7 @@ export function App() {
   );
 }
 
-const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" ? "settings" : route.screen);
+const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" || route.screen === "seen" ? "settings" : route.screen);
 
 function Screen({ route, onSessionEnded }: { route: Route; onSessionEnded: () => void }) {
   if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
@@ -76,6 +77,7 @@ function Screen({ route, onSessionEnded }: { route: Route; onSessionEnded: () =>
   if (route.screen === "timeline") return <Timeline at={route.at} onSessionEnded={onSessionEnded} />;
   if (route.screen === "settings") return <Settings onSessionEnded={onSessionEnded} />;
   if (route.screen === "sides") return <Sides onSessionEnded={onSessionEnded} />;
+  if (route.screen === "seen") return <WhoMaySee onSessionEnded={onSessionEnded} />;
   if (route.screen === "recording") return <Recording key={route.id} id={route.id} turn={route.turn} onSessionEnded={onSessionEnded} />;
   return <Home onSessionEnded={onSessionEnded} />;
 }

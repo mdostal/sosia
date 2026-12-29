@@ -32,7 +32,7 @@ sosia backup [--to <file>]   writes the whole folder but the model key and what 
 sosia restore <file> [--replace]   puts a backup back, on this computer or another; --replace keeps the twin there aside, whole
 sosia upgrade            upgrades a twin from an older Sosia: a copy is upgraded and checked, the old one is kept as a snapshot
 sosia app                starts the window on this computer only (127.0.0.1) and opens it
-sosia mcp [--side ID]
+sosia mcp [--side ID | --for-others]   the twin for agents; --for-others answers somebody else, with only what you let others see
 
 The twin lives in SOSIA_HOME, or in --home <folder>. The demo goes to its own folder, never SOSIA_HOME.`;
 
@@ -121,7 +121,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (command === "demo") {
     if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
@@ -129,7 +129,7 @@ async function main(): Promise<unknown> {
   }
   const home = values.home ? path.resolve(values.home) : twinHome();
   const text = rest.join(" ");
-  if (command === "mcp") return (await import("./mcp.ts")).serve(home, values.side === undefined ? undefined : Number(values.side));
+  if (command === "mcp") return (await import("./mcp.ts")).serve(home, values.side === undefined ? undefined : Number(values.side), { forOthers: values["for-others"] === true });
   if (command === "app") return (await import("./app/launch.ts")).launch({ home });
   if (command === "update") return update(home, rest[0]);
   if (command === "check") return check(home, values.cases, values.save ?? false);

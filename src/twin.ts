@@ -121,7 +121,7 @@ const LEVELS: Record<FluencyTier, Level | null> = { exposure: "entry", working: 
 
 export type Proof = 0 | 1 | 2 | 3;
 export const PROOF_MEANS: Record<Proof, string> = { 0: "only mentioned", 1: "on a profile or in a document", 2: "the owner said it", 3: "there is something to show" };
-const PROOF_OF: Record<CareerEvidence["sourceKind"], Proof> = { linkedin: 1, document: 1, answer: 2, owner: 2, site: 3, repo: 3 };
+export const PROOF_OF: Record<CareerEvidence["sourceKind"], Proof> = { linkedin: 1, document: 1, answer: 2, owner: 2, site: 3, repo: 3 };
 
 const SKILL_KINDS = ["skill", "methodology", "concept"] as const;
 /** The skill under this name, a current one before a withdrawn one. */

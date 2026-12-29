@@ -40,7 +40,7 @@ export function pieceOf(link: string): string | null {
   return match ? `sosia:${match[1]}/${match[2]}` : null;
 }
 
-interface PieceInfo {
+export interface PieceInfo {
   /** Skills cross into every side. */
   skill: boolean;
   /** Widest first. */
@@ -54,9 +54,9 @@ const printOf = (...parts: Array<string | null>): string => createHash("sha256")
 const clip = (text: string, max = 160): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
 
 /** A mirror holds only what came from GigRadar. A twin that owns its records can no longer tell, so it has no GigRadar source. */
-const fromGigradar = (db: DatabaseSync): boolean => getMeta(db, "mode") === "mirror";
+export const fromGigradar = (db: DatabaseSync): boolean => getMeta(db, "mode") === "mirror";
 
-function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceInfo | null {
+export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceInfo | null {
   const match = PIECE.exec(piece);
   if (!match) return null;
   const [, kind, raw] = match;
@@ -135,7 +135,7 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
 }
 
 /** Every piece a side could hold: evidence and recordings that are not held, and facts that are not skills or withdrawn. */
-function* pieces(db: DatabaseSync): Generator<string> {
+export function* pieces(db: DatabaseSync): Generator<string> {
   for (const row of db.prepare("SELECT id FROM career_evidence WHERE id NOT IN (SELECT evidence_id FROM held_evidence) ORDER BY id").iterate() as Iterable<{ id: number }>) yield `sosia:evidence/${row.id}`;
   for (const row of db.prepare("SELECT id FROM episodes WHERE source = 'circleback' AND id NOT IN (SELECT recording_id FROM held_recordings) ORDER BY id").iterate() as Iterable<{ id: number }>) yield `sosia:recording/${row.id}`;
   for (const row of db.prepare(`SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind NOT IN (${[...SKILL_KINDS].map((kind) => `'${kind}'`).join(", ")}) ORDER BY id`).iterate() as Iterable<{ id: number }>) yield `sosia:fact/${row.id}`;
