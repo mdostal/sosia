@@ -24,7 +24,7 @@ export class ModelError extends Error {
   }
 }
 
-export type TryAnswer = { ok: true; model: string; said: string } | { ok: false; error: { code: ModelErrorCode; message: string } };
+export type TryAnswer = { ok: true; model: string } | { ok: false; error: { code: ModelErrorCode; message: string } };
 
 export interface ModelClient {
   /** The model's name, for the window. */
@@ -42,16 +42,32 @@ export interface ClientOptions {
 
 const TIMEOUT_MS = 60_000;
 
+/**
+ * Each company's own address, always given: left out, the `ai` package would
+ * take ANTHROPIC_BASE_URL or OPENAI_BASE_URL from the environment, and the key
+ * would go wherever another program pointed it.
+ */
+const COMPANY_ADDRESS = {
+  anthropic: "https://api.anthropic.com/v1",
+  openai: "https://api.openai.com/v1",
+  google: "https://generativelanguage.googleapis.com/v1beta",
+} as const;
+
+/** A fetch that never follows a redirect, so what is sent only goes where the owner chose. */
+function noRedirect(base: typeof globalThis.fetch): typeof globalThis.fetch {
+  return (input, init) => base(input, { ...init, redirect: "error" });
+}
+
 /** The `ai` package's model for a setting. */
 export function languageModel(setting: ModelSetting, opts: ClientOptions = {}): LanguageModel {
-  const fetch = opts.fetch ? { fetch: opts.fetch } : {};
+  const fetch = { fetch: noRedirect(opts.fetch ?? globalThis.fetch) };
   switch (setting.provider) {
     case "anthropic":
-      return createAnthropic({ apiKey: setting.key ?? "", ...fetch })(setting.model);
+      return createAnthropic({ apiKey: setting.key ?? "", baseURL: COMPANY_ADDRESS.anthropic, ...fetch })(setting.model);
     case "openai":
-      return createOpenAI({ apiKey: setting.key ?? "", ...fetch }).chat(setting.model);
+      return createOpenAI({ apiKey: setting.key ?? "", baseURL: COMPANY_ADDRESS.openai, ...fetch }).chat(setting.model);
     case "google":
-      return createGoogleGenerativeAI({ apiKey: setting.key ?? "", ...fetch })(setting.model);
+      return createGoogleGenerativeAI({ apiKey: setting.key ?? "", baseURL: COMPANY_ADDRESS.google, ...fetch })(setting.model);
     case "ollama":
       return createOpenAICompatible({ name: "ollama", baseURL: `${setting.address ?? OLLAMA_ADDRESS}/v1`, ...fetch })(setting.model);
     case "address":
@@ -72,15 +88,28 @@ function networkCode(error: unknown): string | null {
   return null;
 }
 
+/** Whether a fetch stopped at a redirect (see noRedirect). */
+function redirected(error: unknown): boolean {
+  let at: unknown = error;
+  for (let depth = 0; at && depth < 6; depth++) {
+    if (at instanceof Error && /redirect/i.test(at.message)) return true;
+    at = (at as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 /** Turns any failure into a code and Sosia's own words, for this setting. */
 export function explain(error: unknown, setting: ModelSetting): ModelError {
   if (error instanceof ModelError) return error;
   const to = destination(setting);
   const here = setting.provider === "ollama" || (setting.address !== undefined && isLocal(setting.address));
   const status = APICallError.isInstance(error) ? error.statusCode : undefined;
-  if (status === 401 || status === 403) return new ModelError("bad_key", `The key was refused by ${to}. Check that it is whole and still valid, or make a new one there.`);
+  // Google answers a wrong key with 400 and API_KEY_INVALID.
+  const googleKey = setting.provider === "google" && status === 400 && APICallError.isInstance(error) && /API_KEY_INVALID/.test(error.responseBody ?? "");
+  if (status === 401 || status === 403 || googleKey) return new ModelError("bad_key", `The key was refused by ${to}. Check that it is whole and still valid, or make a new one there.`);
   if (status === 429) return new ModelError("too_many", `${to === "this computer" ? "The model" : to} says there were too many requests, or the plan is used up. Wait a while and try again.`);
   if (status === 404) return new ModelError("unknown_model", `${to === "this computer" ? "The model on this computer" : to} does not know a model by that name. Check its name.`);
+  if (redirected(error)) return new ModelError("failed", `${to === "this computer" ? "The model" : to} sent Sosia to another address. Sosia does not follow that; give the address it moved to.`);
   const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
   if (networkCode(error) || timedOut || (APICallError.isInstance(error) && status === undefined)) {
     if (here) return new ModelError("model_not_running", setting.provider === "ollama" ? "Ollama does not answer on this computer. Start it (ollama serve), then try again." : "The model on this computer does not answer. Start it, then try again.");
@@ -111,8 +140,9 @@ export const TRY_PROMPT = "Answer with the one word OK.";
 
 export async function tryModel(client: ModelClient, opts: { signal?: AbortSignal } = {}): Promise<TryAnswer> {
   try {
-    const said = await client.ask(TRY_PROMPT, opts);
-    return { ok: true, model: client.model, said: said.slice(0, 200) };
+    // What it said is not handed back: an address could echo the key it was sent.
+    await client.ask(TRY_PROMPT, opts);
+    return { ok: true, model: client.model };
   } catch (error) {
     const known = error instanceof ModelError ? error : new ModelError("failed", "The model did not answer, for a reason Sosia does not know.");
     return { ok: false, error: { code: known.code, message: known.message } };

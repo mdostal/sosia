@@ -202,6 +202,41 @@ describe("one client for every kind", () => {
     expect(hosts).toEqual(["api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com"]);
   });
 
+  it("never takes a company's address from the environment", async () => {
+    vi.stubEnv("ANTHROPIC_BASE_URL", "http://198.51.100.9:8080/v1");
+    vi.stubEnv("OPENAI_BASE_URL", "http://198.51.100.9:8080/v1");
+    try {
+      const hosts: string[] = [];
+      const fetch = (async (input: string | URL | Request) => {
+        hosts.push(new URL(String(input instanceof Request ? input.url : input)).host);
+        return new Response("{}", { status: 401, headers: { "Content-Type": "application/json" } });
+      }) as typeof globalThis.fetch;
+      for (const provider of ["anthropic", "openai"] as const) await tryModel(modelClient({ provider, model: "made-up", key: KEY }, { fetch }));
+      expect(hosts).toEqual(["api.anthropic.com", "api.openai.com"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("refuses to follow a redirect, so nothing goes somewhere else", async () => {
+    const elsewhere = await standIn(() => ({ body: { choices: [] } }));
+    const mover = await standIn(() => ({ status: 307, body: {}, headers: { Location: `${elsewhere.address}/v1/chat/completions` } }));
+    const answer = await tryModel(modelClient({ provider: "address", model: "m", address: `${mover.address}/v1` }));
+    expect(answer).toMatchObject({ ok: false, error: { code: "failed", message: expect.stringContaining("another address") } });
+    expect(mover.seen).toHaveLength(1);
+    expect(elsewhere.seen).toHaveLength(0);
+  });
+
+  it("a wrong Google key is a wrong key, though Google answers 400", async () => {
+    const fetch = (async () =>
+      new Response(JSON.stringify({ error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }] } }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      })) as typeof globalThis.fetch;
+    const answer = await tryModel(modelClient({ provider: "google", model: "made-up", key: KEY }, { fetch }));
+    expect(answer).toMatchObject({ ok: false, error: { code: "bad_key" } });
+  });
+
   it("gives each failure its own message, and never the key", async () => {
     const said = (status: number) =>
       standIn((seen) => ({ status, body: { error: { message: `refused ${seen.headers.authorization ?? ""}` } } }));
@@ -225,7 +260,9 @@ describe("one client for every kind", () => {
 
   it("a scripted model answers in tests, and fails on cue", async () => {
     const fake = fakeModel(["Hello.", { fail: "too_many" }]);
-    expect(await tryModel(fake)).toMatchObject({ ok: true, said: "Hello." });
+    const first = await tryModel(fake);
+    // What the model said is not handed back: an address could echo the key.
+    expect(first).toEqual({ ok: true, model: expect.any(String) });
     expect(await tryModel(fake)).toMatchObject({ ok: false, error: { code: "too_many" } });
     expect(fake.asked).toHaveLength(2);
   });

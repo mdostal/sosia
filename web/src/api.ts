@@ -127,4 +127,4 @@ export interface ModelAnswer {
   problem?: string;
 }
 
-export type TryAnswer = { ok: true; model: string; said: string } | { ok: false; error: { code: string; message: string } };
+export type TryAnswer = { ok: true; model: string } | { ok: false; error: { code: string; message: string } };

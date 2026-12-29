@@ -203,6 +203,14 @@ function OllamaPart({ found, model, onSaved, ended }: { found: ModelAnswer["here
   );
 }
 
+/** Where each company hands out a key. A key is paid apart from a chat plan. */
+const GET_A_KEY: Record<Own, string | null> = {
+  anthropic: "Make a key at console.anthropic.com, under API keys. Anthropic bills it apart from a Claude plan.",
+  openai: "Make a key at platform.openai.com, under API keys. OpenAI bills it apart from a ChatGPT plan.",
+  google: "Make a key in Google AI Studio, aistudio.google.com, with Get API key.",
+  address: null,
+};
+
 function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: (m: ModelView) => void; ended: Ended }) {
   const ids = { provider: useId(), model: useId(), address: useId(), key: useId(), keyHint: useId() };
   const own = model && model.provider !== "ollama" ? model : null;
@@ -249,6 +257,7 @@ function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: 
           </option>
         ))}
       </select>
+      {GET_A_KEY[provider] && <p className="soft">{GET_A_KEY[provider]}</p>}
       <label htmlFor={ids.model}>Model</label>
       <input id={ids.model} value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" spellCheck={false} required maxLength={200} />
       {provider === "address" && (

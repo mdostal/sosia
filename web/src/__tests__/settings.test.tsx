@@ -29,7 +29,15 @@ describe("settings", () => {
     await userEvent.click(ollama);
     expect(ollama.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("group", { name: "Ollama" }).textContent).toMatch(/ollama\.com/);
-    expect((await option(/Your own key/)).textContent).toMatch(/Anthropic, OpenAI, Google or another address/);
+    const own = await option(/Your own key/);
+    expect(own.textContent).toMatch(/Anthropic, OpenAI, Google or another address/);
+    await userEvent.click(own);
+    const form = screen.getByRole("form", { name: "Your own key" });
+    expect(form.textContent).toMatch(/console\.anthropic\.com/);
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "openai");
+    expect(form.textContent).toMatch(/platform\.openai\.com/);
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "google");
+    expect(form.textContent).toMatch(/aistudio\.google\.com/);
   });
 
   it("never offers a sign-in to Claude or ChatGPT", async () => {
@@ -139,7 +147,7 @@ describe("settings", () => {
   });
 
   it("says when the model answered", async () => {
-    fakeServer({ "/api/model": { body: { ...nothing, model: view({}) } }, "/api/model/try": { body: { ok: true, model: "made-up-sonnet", said: "OK" } } });
+    fakeServer({ "/api/model": { body: { ...nothing, model: view({}) } }, "/api/model/try": { body: { ok: true, model: "made-up-sonnet" } } });
     render(<Settings onSessionEnded={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: "Try it" }));
     expect(await screen.findByText(/It answered/)).toBeTruthy();
