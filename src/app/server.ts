@@ -23,7 +23,7 @@ import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } f
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, status } from "../twin.ts";
 import { aiEngine, ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
-import { explain, languageModel, modelClient, tryModel, type ModelClient } from "../model/client.ts";
+import { explain, heimdallMessage, languageModel, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { lookHere } from "../model/on-this-computer.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
@@ -241,6 +241,26 @@ function savedModel(home: string): { setting: ModelSetting | null; problem: stri
   }
 }
 
+/** Looks for what runs on this computer, where the options say to look. */
+const look = (opts: ServerOptions) =>
+  lookHere({
+    ...(opts.ollamaAddress ? { ollamaAddress: opts.ollamaAddress } : {}),
+    ...(opts.heimdallAddress ? { heimdallAddress: opts.heimdallAddress } : {}),
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+  });
+
+/**
+ * When Heimdall cannot answer, says so with what else can be chosen right
+ * now: Ollama if it runs here, and always the owner's own key (ap-25).
+ * Anything else is passed on as it is.
+ */
+async function heimdallElse<T extends { code: ModelErrorCode; message: string }>(error: T, setting: ModelSetting, opts: ServerOptions): Promise<T> {
+  if (setting.provider !== "heimdall" || (error.code !== "too_many" && error.code !== "model_not_running")) return error;
+  const { ollama } = await look(opts);
+  const choices = ollama.running && ollama.models.length ? "Ollama, which runs here, or your own key" : "your own key";
+  return { ...error, message: heimdallMessage(error.code, choices) };
+}
+
 /**
  * The model routes (story ap-04). GET says what is chosen and what is on this
  * computer; PUT saves a choice; POST /try makes one test call to the chosen
@@ -250,7 +270,7 @@ function savedModel(home: string): { setting: ModelSetting | null; problem: stri
 async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
   if (pathname === "/api/model" && req.method === "GET") {
     const { setting, problem } = savedModel(opts.home);
-    const here = await lookHere({ ...(opts.ollamaAddress ? { ollamaAddress: opts.ollamaAddress } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+    const here = await look(opts);
     return json(res, 200, { model: setting ? viewOf(setting) : null, here, ...(problem ? { problem } : {}) });
   }
   if (pathname === "/api/model" && req.method === "PUT") {
@@ -279,7 +299,8 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
     const { setting, problem } = savedModel(opts.home);
     if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one first." } });
     const client = (opts.modelClient ?? ((s: ModelSetting) => modelClient(s, opts.fetch ? { fetch: opts.fetch } : {})))(setting);
-    return json(res, 200, await tryModel(client));
+    const tried = await tryModel(client);
+    return json(res, 200, tried.ok ? tried : { ...tried, error: await heimdallElse(tried.error, setting, opts) });
   }
   return fail(res, 404, "not_found", "Nothing is here.");
 }
@@ -471,7 +492,7 @@ async function chatRoute(req: IncomingMessage, res: ServerResponse, opts: Server
       return;
     }
     const limit = side && choices ? { side: { name: side.name, tone: side.tone }, limit: sideLimit(db, choices, side.id) } : {};
-    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit })) write(event);
+    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit })) write(event.kind === "error" ? await heimdallElse(event, setting, opts) : event);
   } finally {
     chats.busy.delete(conversation.id);
     choices?.close();
@@ -534,6 +555,8 @@ export interface ServerOptions {
   onTraded?: (which: "page" | "typed") => void;
   /** Where Ollama is looked for; 127.0.0.1:11434 by default. */
   ollamaAddress?: string;
+  /** Where Heimdall is looked for; 127.0.0.1:4870 by default. */
+  heimdallAddress?: string;
   /** In place of the global fetch for models, for tests. */
   fetch?: typeof globalThis.fetch;
   /** Makes the client for a saved setting; for tests, a scripted model. */

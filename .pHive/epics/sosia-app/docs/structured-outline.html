@@ -281,6 +281,7 @@ forModel(result: DoorResult): { answer?: ProveAnswer; status?: Status; passages:
 type ChatEvent =
   | { kind: <span class="hl-s">'text'</span>; text: string }
   | { kind: <span class="hl-s">'looked'</span>; tool: <span class="hl-s">'find'</span> | <span class="hl-s">'open'</span> | <span class="hl-s">'prove'</span> | <span class="hl-s">'status'</span>; passages: Passage[] }
+  | { kind: <span class="hl-s">'model'</span>; model: string }  <span class="hl-c">// which model answered, when the answer said so (ap-25)</span>
   | { kind: <span class="hl-s">'claims'</span>; claims: { text: string; links: string[]; good: boolean; why?: string }[] }
   | { kind: <span class="hl-s">'done'</span> } | { kind: <span class="hl-s">'stopped'</span> }
   | { kind: <span class="hl-s">'error'</span>; code: <span class="hl-s">'no_model'</span> | <span class="hl-s">'bad_key'</span> | <span class="hl-s">'offline'</span> | <span class="hl-s">'too_many'</span> | <span class="hl-s">'model_not_running'</span> }

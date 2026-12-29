@@ -110,6 +110,7 @@ forModel(result: DoorResult): { answer?: ProveAnswer; status?: Status; passages:
 type ChatEvent =
   | { kind: 'text'; text: string }
   | { kind: 'looked'; tool: 'find' | 'open' | 'prove' | 'status'; passages: Passage[] }
+  | { kind: 'model'; model: string }  // which model answered, when the answer said so (ap-25)
   | { kind: 'claims'; claims: { text: string; links: string[]; good: boolean; why?: string }[] }
   | { kind: 'done' } | { kind: 'stopped' }
   | { kind: 'error'; code: 'no_model' | 'bad_key' | 'offline' | 'too_many' | 'model_not_running' }

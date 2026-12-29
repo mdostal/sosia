@@ -154,6 +154,42 @@ describe("settings", () => {
     expect(await screen.findByText(/It answered/)).toBeTruthy();
   });
 
+  it("offers Heimdall when it runs here and can carry a request, without a provider key", async () => {
+    const heimdall = { running: true, offered: true, available: true, tokenRequired: true, address: "http://127.0.0.1:4870/v1" };
+    const { calls } = fakeServer({
+      "/api/model": (_url, init): Reply =>
+        init.method === "PUT"
+          ? { body: { model: view({ provider: "heimdall", model: "auto", address: heimdall.address, hasKey: true, to: "Heimdall", sends: "What your twin finds for a question is sent through Heimdall to the company of whichever of your plans it picks; held pieces never are." }) } }
+          : { body: { ...nothing, here: { ...nothing.here, heimdall } } },
+      "/api/model/try": { body: { ok: true, model: "made-up-plan-b" } },
+    });
+    render(<Settings onSessionEnded={() => {}} />);
+    const option_ = await option(/Heimdall/);
+    expect(option_.textContent).toMatch(/your plans/i);
+    await userEvent.click(option_);
+    const form = screen.getByRole("form", { name: "Heimdall" });
+    expect(within(form).queryByLabelText(/^Your key$/)).toBeNull();
+    expect(form.textContent).toMatch(/Sosia never reads Heimdall/);
+    await userEvent.type(within(form).getByLabelText(/app token/i), "made-up-app-for-a-window-test");
+    const model = () => calls.filter((c) => c.url.pathname === "/api/model");
+    expect(model().map((c) => c.init.method ?? "GET")).toEqual(["GET"]);
+    await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
+    expect(await screen.findByText(/In use:/)).toBeTruthy();
+    expect(JSON.parse(String(model()[1]!.init.body))).toEqual({ provider: "heimdall", model: "auto", address: heimdall.address, key: "made-up-app-for-a-window-test" });
+    await userEvent.click(screen.getByRole("button", { name: "Try it" }));
+    expect((await screen.findByText(/It answered/)).textContent).toMatch(/made-up-plan-b/);
+  });
+
+  it("does not offer an older Heimdall, or none, and nothing breaks", async () => {
+    for (const here of [nothing.here, { ...nothing.here, heimdall: { running: true, offered: false, available: false, tokenRequired: false, address: null } }]) {
+      fakeServer({ "/api/model": { body: { model: null, here } } });
+      const { unmount } = render(<Settings onSessionEnded={() => {}} />);
+      await option(/Your own key/);
+      expect(screen.queryByRole("button", { name: /Heimdall/ })).toBeNull();
+      unmount();
+    }
+  });
+
   it("hands a closed window back", async () => {
     fakeServer({ "/api/model": { status: 401, body: { error: { code: "session_ended", message: "x" } } } });
     const ended = vi.fn();

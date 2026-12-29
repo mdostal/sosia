@@ -15,7 +15,7 @@ import { isStepCount, streamText, tool, type LanguageModel, type ModelMessage } 
 import { z } from "zod";
 
 import { find, open, prove, status } from "../twin.ts";
-import { explain, ModelError, type ModelErrorCode } from "./client.ts";
+import { answeredBy, explain, ModelError, type ModelErrorCode } from "./client.ts";
 import type { ModelSetting } from "./config.ts";
 import { forModel, NOT_ON_FILE, type ForModel, type Passage, type SideOf } from "./for-model.ts";
 
@@ -33,6 +33,8 @@ export type ChatEvent =
   | { kind: "text"; text: string }
   | { kind: "looked"; tool: ToolName; passages: Passage[] }
   | { kind: "claims"; claims: Claim[] }
+  /** Which model answered, when the answer said so: Heimdall picks one of the owner's plans (ap-25). */
+  | { kind: "model"; model: string }
   | { kind: "done" }
   | { kind: "stopped" }
   | { kind: "error"; code: ModelErrorCode; message: string };
@@ -80,6 +82,8 @@ export interface EngineInput {
   said: readonly Said[];
   tools: DoorTools;
   signal: AbortSignal;
+  /** Called with the name of the model that answered a step, when the answer says so. */
+  answeredBy?: (model: string) => void;
 }
 
 /** Turns a conversation into text, calling the tools on the way. Throws a ModelError when the model fails. */
@@ -177,8 +181,12 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
 
   let text = "";
   let end: ChatEvent = { kind: "done" };
+  let model: string | null = null;
+  const answered = (name: string): void => {
+    model = name;
+  };
   try {
-    for await (const chunk of engine.run({ system: systemFor(opts.side), said: [...conversation.said], tools, signal })) {
+    for await (const chunk of engine.run({ system: systemFor(opts.side), said: [...conversation.said], tools, signal, answeredBy: answered })) {
       yield* pending.splice(0);
       if (signal.aborted) break;
       if (!chunk) continue;
@@ -202,6 +210,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
   }
   // What came stays, whether the answer ended, was stopped or failed; and it is checked the same way.
   conversation.said.push({ by: "model", text });
+  if (model) yield { kind: "model", model };
   yield { kind: "claims", claims: checkClaims(text, sent) };
   yield end;
 }
@@ -226,7 +235,7 @@ const TOOL_TEXT = {
 export function aiEngine(model: LanguageModel, setting: ModelSetting, opts: { timeoutMs?: number; maxSteps?: number } = {}): Engine {
   const timeoutMs = opts.timeoutMs ?? 120_000;
   return {
-    async *run({ system, said, tools, signal }) {
+    async *run({ system, said, tools, signal, answeredBy: answered }) {
       const limit = AbortSignal.timeout(timeoutMs);
       const result = streamText({
         model,
@@ -244,6 +253,10 @@ export function aiEngine(model: LanguageModel, setting: ModelSetting, opts: { ti
       });
       for await (const part of result.fullStream) {
         if (part.type === "text-delta") yield part.text;
+        else if (part.type === "finish-step") {
+          const name = answeredBy(part.response.modelId, setting);
+          if (name) answered?.(name);
+        }
         else if (part.type === "error") throw explain(part.error, setting);
         else if (part.type === "abort") {
           if (signal.aborted) return;
