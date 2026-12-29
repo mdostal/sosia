@@ -1,0 +1,124 @@
+id: so-23-repositories
+epic: twin-of-its-own
+title: Repositories land here too
+status: in_review
+complexity: medium
+methodology: tdd
+wave: beside
+repo: sosia
+depends_on:
+- so-09-intake
+- so-06-suggest
+description: |-
+  The follow-up so-09 left out: "A repository is not a file of words, so it gets its own ticket." The owner names a repository on this computer (a local checkout) the way they name a folder for intake. `sosia repo sync` reads what the owner did in it: the commits whose author is the owner, and the names of the files those commits touched. Each becomes, at most, a suggestion that a skill is shown by that commit, linked to it (`sosia:commit/<hash>`). It waits in the owner's Waiting list like any other, and nothing is true without the owner's yes.
+
+  The owner says once which author is them ("that is me", by the author's email), as they name their voice on a recording. Commits by anybody else are counted and left. Sosia reads the history with `git log` and never opens a file's contents: what a commit shows is the commit's message and the names of the files it touched.
+
+  Only an own twin takes a repository. A mirror refuses, like intake, and says so.
+
+  DO NOT: read a repository under a refused folder, or name in the twin a file under one; read the contents of any file; keep the repository's path or folder name in twin.db; take somebody else's commit as the owner's; send a commit's text or code to a model without the owner's choice; or make anything true without the owner's yes.
+
+  Rules: Made-up people and repositories only. Never open a real twin or read SOSIA_HOME.
+acceptance_criteria:
+- Given a named repository with commits by an author the owner said is them, when synced, then for each skill the newest of their commits shows (by the files it touched), one suggestion waits, from sosia:commit/<hash>, whose passage is the names of those files, and no fact or level changed.
+- Given the owner's yes to such a suggestion, then the skill carries evidence of kind repo (proof 3, something to show) whose source is sosia:commit/<hash>, and open() on that link gives the commit's message and the files it touched, each line with its own link.
+- Given commits by an author the owner has not said is them, when synced, then nothing is taken from them, and the report lists that author with a count so the owner can say "that is me".
+- Given the owner says an author is them, when synced again, then that author's commits are read; when they take it back, later syncs take nothing more from that author.
+- Given a repository under a refused folder, or named through a symbolic link into one, when synced, then git is not run in it and nothing from it is in twin.db.
+- Given a refused folder inside a named repository, when synced, then no file under it is named in twin.db, and a commit that touched only such files suggests nothing.
+- Given the same repository synced twice with no new commits, then nothing is added the second time, and a suggestion the owner said no to does not come back.
+- Given a mirror, when synced, then nothing is written, git is not run, and the answer says the twin is a copy.
+- Given a sync, then twin.db holds neither the repository's path nor its folder's name, and no file's contents.
+- Given a folder that is not a repository, or a computer without git, when synced, then that one says why and the others are read.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md (Intake, One writer, What an answer about a skill carries), src/intake.ts, src/record.ts (suggest, accept, sourceKindOf) and src/twin.ts (open).
+  agent: researcher
+- id: test-spec
+  description: Failing tests from the criteria, with made-up repositories made in temporary folders by git itself.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs named below.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/intake.ts
+    purpose: the refuse list, and how a named folder is read
+  - path: src/record.ts
+    purpose: suggest, accept and the source kind of evidence; the only writer
+  - path: src/twin.ts
+    purpose: open() and PROOF_OF (repo is proof 3)
+files_to_modify:
+- file: src/repositories.ts
+  change: 'new: the named repositories and the owner''s authors in <home>/repositories.json, and syncRepositories'
+- file: src/record.ts
+  change: addCommit keeps one commit as a record; a suggestion from sosia:commit/<hash> is checked against it, and its evidence is of kind repo
+- file: src/twin.ts
+  change: open() opens sosia:commit/<hash>, at a line
+- file: src/check.ts
+  change: the held-back check blanks a commit's record the same as a document's
+- file: src/added.ts
+  change: the Add screen's list leaves commits out; the owner did not add them by hand
+- file: src/cli.ts
+  change: sosia repo list | add <folder> [--label NAME] | remove <folder> | me <email> | not-me <email> | sync
+- file: src/__tests__/repositories.test.ts
+  change: new
+design_decisions:
+- decision: A commit is a record, kept in documents, and its link is sosia:commit/<hash>
+  rationale: A suggestion's passage must be found word for word in what it came from, and open() must show it. The commit's own hash names it for good, outlives a re-sync and says nothing about where the repository sits. Its row in documents carries hash "commit:<hash>" so the same commit is kept once and its link finds it, with no new table and no new format of twin.db.
+- decision: What a commit shows is the names of the files it touched, never their contents
+  rationale: A file name tells the language (src/x.ts is TypeScript) without Sosia reading code. Code can hold anything, including somebody else's secrets, so it is never read.
+- decision: The owner says once which author is them, by email
+  rationale: Like "that is me" on a recording. A name is shared by many people and spelled many ways; an email is one person's. The list is in repositories.json with the repositories, and applies to every repository, because the owner is the same person in each.
+- decision: One suggestion per skill per repository per sync, from the newest commit that shows it
+  rationale: A repository has thousands of commits; one suggestion each would bury the Waiting list. The newest is the freshest proof. A sync with no new commits makes the same suggestion again, which is "seen" and never comes back after a no.
+- decision: The lists live in <home>/repositories.json, outside twin.db
+  rationale: A path can say more than the owner meant, as in so-09. The record names the repository only by the label the owner gave it, or "a repository".
+- decision: The refuse list from so-09 wins, by real path
+  rationale: A repository whose real path is under a refused folder is never opened, not even by git. A file touched under a refused folder inside a repository is left out of the record, by the real path it would have.
+- decision: git log is run with what it needs and nothing else
+  rationale: Sosia runs `git log` with hooks, the file system monitor, signatures, the pager and replacements turned off, so a repository's own settings cannot make it run anything else. A repository is read, never written to.
+- decision: A mirror refuses
+  rationale: As in so-09, GigRadar owns a mirror's records until the switch, and anything taken here would be lost at the next import.
+- decision: No model reads a commit here
+  rationale: The suggestion comes from a fixed table of file kinds, on this computer. A model reads a commit only when the owner chooses to send it one, as for a document (ap-21).
+- decision: No window yet
+  rationale: The command line covers the owner's choices. The Add screen part, like so-09's Folders, is its own ticket, so this one stays reviewable.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: Repositories under Four ways of keeping things, next to Intake; the link in "Links look like". README.md: sosia repo.'
+- concern: open-source
+  action: Repositories, authors and emails in tests are made up and made in temporary folders. scripts/check-public passes.
+risks:
+- severity: high
+  description: A private folder, or the contents of a file, ends up in the twin
+  mitigation: The refuse list is checked by real path before git runs and for every touched file; git is asked only for names; the tests plant a marker in a refused folder and in file contents and look for it in twin.db.
+- severity: medium
+  description: A repository's own git settings run a program
+  mitigation: git is run with hooks, fsmonitor, signatures, the pager and replace objects off, and with no shell.
+- severity: medium
+  description: The Waiting list fills with one suggestion per commit
+  mitigation: One per skill per repository per sync, from the newest commit.
+metric:
+  applies: false
+  justification: Reading commits is checked against made-up repositories with known history. No number is collected from a twin.
+references:
+- path: .pHive/epics/twin-of-its-own/stories/so-09-intake.yaml
+  relevant_excerpt: 'Repositories and the career interview are not in this story. A repository is not a file of words, so it gets its own ticket.'
+- path: docs/ARCHITECTURE.md
