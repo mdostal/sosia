@@ -17,8 +17,8 @@ import { checkModelAddress, MODEL_FILE, readModel, saveModel, viewOf } from "../
 import { fakeModel } from "../model/fake.ts";
 import { lookHere } from "../model/on-this-computer.ts";
 
-const KEY = "sk-made-up-0123456789abcdefSECRET";
-const OTHER_KEY = "sk-made-up-other-9876543210ZZZ";
+const KEY = "made-up-key-0123456789abcdefSECRET";
+const OTHER_KEY = "made-up-key-other-9876543210ZZZ";
 
 let dir: string;
 let home: string;
@@ -129,7 +129,7 @@ describe("the setting", () => {
 
   it("refuses an address on another computer without https", () => {
     expect(checkModelAddress("http://models.example.org/v1")).toMatch(/https/);
-    expect(() => saveModel(home, { provider: "address", model: "a", address: "http://10.1.2.3:8080/v1", key: KEY })).toThrow(/https/);
+    expect(() => saveModel(home, { provider: "address", model: "a", address: "http://203.0.113.7:8080/v1", key: KEY })).toThrow(/https/);
     expect(fs.existsSync(path.join(home, MODEL_FILE))).toBe(false);
     expect(checkModelAddress("http://127.0.0.1:8080/v1")).toBeNull();
     expect(checkModelAddress("http://localhost:8080/v1")).toBeNull();
@@ -300,7 +300,7 @@ describe("the model routes", () => {
     expect(saved.json().model).toMatchObject({ provider: "address", hasKey: true });
     bodies.push((await call("GET", "/api/model")).text);
     bodies.push((await call("POST", "/api/model/try")).text);
-    bodies.push((await call("PUT", "/api/model", { provider: "address", model: "m", address: "http://10.0.0.9/v1", key: KEY })).text);
+    bodies.push((await call("PUT", "/api/model", { provider: "address", model: "m", address: "http://198.51.100.9/v1", key: KEY })).text);
     bodies.push((await call("PUT", "/api/model", { provider: "nope", key: KEY })).text);
     stderr.mockRestore();
     stdout.mockRestore();
