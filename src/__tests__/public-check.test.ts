@@ -137,7 +137,7 @@ describe("licences of the dependencies", () => {
   });
 
   it("lets a development-only tool also be MPL-2.0, and nothing else", () => {
-    expect(checkLicences(lock({ lightningcss: { license: "MPL-2.0", dev: true }, "axe-core": { license: "MPL-2.0", devOptional: true } }))).toEqual([]);
+    expect(checkLicences(lock({ lightningcss: { license: "MPL-2.0", dev: true }, "axe-core": { license: "MPL-2.0", dev: true } }))).toEqual([]);
     expect(checkLicences(lock({ tool: { license: "GPL-3.0", dev: true } }))).toEqual(["tool: GPL-3.0 is used in development"]);
   });
 

@@ -1,0 +1,74 @@
+#!/usr/bin/env node
+// Looks through the repo for what must not be public: home folders, private
+// network names, private keys, API key shapes, real email addresses and the
+// owner's own private words (SOSIA_PRIVATE_WORDS, a file outside the repo).
+//
+//   scripts/check-public                   tracked files, and new ones git does not ignore
+//   scripts/check-public --history         the same, then every commit before HEAD
+//   scripts/check-public --history --all   every branch and tag, for the day it goes public
+//
+// It names the file, the line and the rule, never the value. A hit in the
+// history cannot be fixed without rewriting it, so the owner lists it in
+// docs/going-public.md by commit, file and rule. See that page.
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { parseArgs } from "node:util";
+
+import { listedInGoingPublic, readPrivateWords, scanDiff, scanText } from "./public-check.ts";
+
+const { values } = parseArgs({ options: { history: { type: "boolean" }, all: { type: "boolean" } } });
+const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 30 });
+const root = git("rev-parse", "--show-toplevel").trim();
+process.chdir(root);
+
+let privateWords;
+try {
+  privateWords = readPrivateWords(process.env);
+} catch (error) {
+  console.error(`check-public: ${error.message}`);
+  process.exit(2);
+}
+
+const lines = [];
+const files = [...new Set(git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0").filter(Boolean))];
+let scanned = 0;
+for (const file of files) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile()) continue;
+  const bytes = fs.readFileSync(file);
+  if (bytes.subarray(0, 8000).includes(0)) continue; // a picture or other binary: look at it yourself
+  scanned++;
+  for (const hit of scanText(file, bytes.toString("utf8"), { privateWords })) lines.push(`${hit.file}:${hit.line}: ${hit.rule}`);
+}
+
+let summary = `${scanned} files`;
+if (values.history) {
+  const range = values.all ? ["--all"] : ["HEAD"];
+  const hits = scanDiff(git("log", "-p", "--no-color", "--no-ext-diff", "--no-renames", "--unified=0", "--format=%x00commit %H", ...range), { privateWords });
+  const messages = git("log", "--format=%x00%H%x00%B", ...range).split("\0").slice(1);
+  for (let i = 0; i + 1 < messages.length; i += 2) {
+    for (const hit of scanText("(commit message)", messages[i + 1], { privateWords })) hits.push({ ...hit, commit: messages[i] });
+  }
+  const page = path.join("docs", "going-public.md");
+  const listed = listedInGoingPublic(fs.existsSync(page) ? fs.readFileSync(page, "utf8") : "");
+  let known = 0;
+  const seen = new Set();
+  for (const hit of hits) {
+    if (listed(hit)) {
+      known++;
+      continue;
+    }
+    const line = `${hit.commit.slice(0, 12)} ${hit.file}:${hit.line}: ${hit.rule}`;
+    if (!seen.has(line)) lines.push(line);
+    seen.add(line);
+  }
+  summary += `, ${git("rev-list", "--count", ...range).trim()} commits, ${known} listed in docs/going-public.md`;
+}
+
+if (lines.length) {
+  console.log(lines.join("\n"));
+  console.error(`check-public: ${lines.length} hit(s) (${summary}). Fix them in the files; a hit in the history goes into docs/going-public.md by commit, file and rule.`);
+  process.exit(1);
+}
+console.log(`check-public OK (${summary})`);
