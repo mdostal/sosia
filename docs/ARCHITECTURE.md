@@ -68,10 +68,28 @@ Each answers a different question. Only the first two are the truth. The other t
 | --- | --- | --- | --- |
 | **Files** | words the owner would edit: stories, positions, rules | plain text | planned |
 | **Database** (`twin.db`) | counting, joining, dates, proof | facts, links between them, evidence, recordings, decisions | **built** |
-| **Index** | "where did I say that?" | short entries with a link | word search **built**; search by meaning through Sosia's own Mnemosyne instance next |
+| **Index** | "where did I say that?" | short entries with a link | word search and search by meaning (Sosia's own Mnemosyne instance) **built** |
 | **Personal model** | sounding like the owner | a small add-on trained on the owner's own words | trial |
 
 **An index says where, the record says what.** Anything sent, printed or decided is read from the record.
+
+### Search by meaning
+
+Through a Mnemosyne instance of Sosia's own on this computer (so-04), with `src/meaning.ts` as the adapter. Four levels, asked in this order:
+
+| Level | Where | What |
+| --- | --- | --- |
+| quick | `find_index` in `twin.db` | words. Answers with or without the instance |
+| subject | the instance's `twin` layer | meaning plus words. One entry per searchable piece (a current fact, evidence that is not held, an owner's own turn in a recording that is not held), keyed by its `sosia:` link |
+| links | the graph's edges in `twin.db` | not copied: the record has them, and a copy could drift |
+| record | `twin.db` | every hit, from either level, is read again here. Gone, held or withdrawn by now: dropped. The text is the record's |
+
+- **`search(db, query, { meaning })`** gives `{ hits, meaning: { on, reason } }`, words first. Each hit says `found: "words"` or `"meaning"`. `find()` stays words only. `sosia find`, `twin_find` and `GET /api/search` go through `search()`; `GET /api/find` stays as it was.
+- **Optional.** Not set, no answer within 2 seconds, no layer file, or an embedder that searched by words only: word search answers and `meaning.reason` says why.
+- **On this computer only.** The address must be loopback (`127.0.0.1`, `::1`, `localhost`), redirects are refused, and the instance's embedder must run here (none, or Ollama), checked on `/config` before anything is sent or asked. Install it with `--local-only`, which refuses a hosted embedder too.
+- **Trusted writers only.** A hit counts when its writer is `sosia` and its link is a twin link that still reads from the record. Text another program wrote into the instance is never returned.
+- **Sync by link.** `sosia meaning sync` saves a piece again when its text changed (the instance replaces the note under that link) and forgets a piece that went away, was held or withdrawn. What was sent is kept as link and hash, never text, in `<home>/meaning-sent.json`, outside `twin.db`, so a mirror stays untouched. Nothing here writes to `twin.db`.
+- **Setup.** `sosia meaning layers` prints the layer file; `mnemosyne install --home <folder> --local-only --layer-file <file>` makes the instance; `sosia meaning use <address> [--token-file <file>]` keeps its address in `<home>/meaning.json`; `sosia meaning status` says whether it answers; `sosia meaning off` goes back to words alone.
 
 ### The personal model
 
@@ -126,7 +144,7 @@ The yes covers what was there when it was given. Evidence added later, and a pro
 - **A moment is one source at one time**: one recording, or one document. Ten mentions in one call are one moment. A mention is the owner's own turn in a recording that is not held, or a piece of evidence that is not held, naming the fact by its whole name. Held recordings, held evidence, other people's turns and evidence the owner denied add nothing.
 - **A mention found by name is a mention, never proof.** `themes()` gives each fact its moments (source, date, link), its first, last and busiest year, and the four values of the table above, still apart. Proof stays what the evidence says.
 - **Undated stays undated.** A moment without a date is counted as undated and kept off the timeline (`byYear`); no date is guessed. Evidence from a document has no date of its own, so it is undated.
-- **A connection is a pair with reasons**: they came up in the same passage, or within 10 turns of one recording; they share a source document; or the graph has an edge between them, with its rationale where the relation needs one. A pair needs two sources together, or an edge, so one shared word joins nothing. A document naming more than 100 facts is a list and joins no pair. Every reason carries a link that opens. Search by meaning (so-04) may later add "close in meaning", marked as such.
+- **A connection is a pair with reasons**: they came up in the same passage, or within 10 turns of one recording; they share a source document; or the graph has an edge between them, with its rationale where the relation needs one. A pair needs two sources together, or an edge, so one shared word joins nothing. A document naming more than 100 facts is a list and joins no pair. Every reason carries a link that opens. Search by meaning (so-04, built) may later add "close in meaning" here, marked as such.
 - **Strong is one rule**, the same in `isStrong()` and on the screen: proof 2 or more, the owner's yes, nothing against it, and moments in at least 3 sources. Being mentioned often never makes a fact strong.
 
 `GET /api/themes` and `GET /api/connections?of=&until=` wait for the local server (ap-03).

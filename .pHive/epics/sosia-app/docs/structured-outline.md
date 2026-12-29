@@ -61,6 +61,7 @@ The routes of slices 1 to 3. A story adds its own and no other:
 | `POST /api/start` | `{ code }` once, for `{ key }`; no key yet | ap-03 |
 | `GET /api/status` | mode, counts, last import, or `{ twin: null }` | ap-03 |
 | `GET /api/find?q=`, `/api/open?link=`, `/api/prove?skill=` | as the door | ap-03 |
+| `GET /api/search?q=&kind=&limit=` | `{ hits, meaning: { on, reason } }`: words first, then by meaning through Sosia's own instance; each hit has `found: "words" \| "meaning"` | so-04 |
 | `GET /api/facts`, `/evidence`, `/recordings`, `/waiting` | a page | ap-03 |
 | `GET /api/recordings/:id?show=1` | a whole recording; `show` for a held one | ap-03 |
 | `GET, PUT /api/model`; `POST /api/model/try` | the setting, never the key; one test call | ap-04 |

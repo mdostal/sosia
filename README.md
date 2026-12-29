@@ -36,6 +36,19 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open, twin_prove, twin_status
 ```
 
+`find` searches by words. To search by meaning too, give Sosia a Mnemosyne instance of its own on this computer. Nothing goes to any other address, and the instance's embedder must run here (none, or Ollama):
+
+```sh
+node src/cli.ts meaning layers > layers.json
+mnemosyne install --home /path/to/a/private/folder/mnemosyne --local-only --layer-file layers.json
+node src/cli.ts meaning use http://127.0.0.1:<port>   # --token-file <file> when the instance needs its admin token
+node src/cli.ts meaning sync     # sends what is searchable now; held and withdrawn things never go
+node src/cli.ts meaning status
+node src/cli.ts meaning off      # words alone again
+```
+
+Without it, or when it does not answer, `find` answers by words and says so.
+
 ### Try it with the demo twin
 
 `sosia demo` makes a twin of a made-up person in a folder of its own: skills at every level and proof, one disputed, one denied, one withdrawn, recordings (two of them held) and a suggestion that waits for a yes. It is the same every time, and it never goes into `SOSIA_HOME`.
