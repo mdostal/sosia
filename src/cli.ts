@@ -7,9 +7,10 @@ import { parseArgs } from "node:util";
 import { LEFT_OUT, makeBackup, restoreBackup, unfinishedRestores } from "./backup.ts";
 import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./check.ts";
 import { demoHome, makeDemo } from "./demo.ts";
+import { forget, whatGoes } from "./forget.ts";
 import { openTwin, twinDbPath, twinHome } from "./home.ts";
 import { importGigradar } from "./import-gigradar.ts";
-import { addWriting, dropBoilerplate, KINDS, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
+import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
 import { open, prove, status } from "./twin.ts";
 import { twinFormat, upgradeTwin } from "./upgrade.ts";
@@ -26,6 +27,9 @@ sosia check [--cases <file>] [--save]   the held-back answers check; the set is 
 sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-up person to try things on
 sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
 sosia writing status
+sosia writing list       every piece, with its link (sosia:writing/<n>), not its words
+sosia forget <link> [--yes]   says what goes with a document, recording or piece of writing; --yes removes it from
+                         the record, the index, the files, the chats, the training set and this folder's backups, and keeps it out
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
 sosia update [check|on|off]   looks for a new release, or turns looking on or off
 sosia backup [--to <file>]   writes the whole folder but the model key, the owner token and what is rebuilt to one file; <home>/backups/ by default
@@ -39,10 +43,11 @@ sosia mcp [--side ID | --for-others | --as NAME]   the twin for agents; --for-ot
 The twin lives in SOSIA_HOME, or in --home <folder>. The demo goes to its own folder, never SOSIA_HOME.`;
 
 async function writing(home: string, action: string | undefined, said: string | undefined, which: { kind?: string; reason?: string }): Promise<unknown> {
-  if (action !== "add" && action !== "status" && !(action === "say" && (said === "own" || said === "held"))) throw new Error(USAGE);
+  if (action !== "add" && action !== "status" && action !== "list" && !(action === "say" && (said === "own" || said === "held"))) throw new Error(USAGE);
   const db = openWriting(home);
   try {
     if (action === "status") return writingStatus(db);
+    if (action === "list") return listWriting(db).map(({ link, source, kind, title, writtenAt, state }) => ({ link, source, kind, title, writtenAt, state }));
     if (action === "say") return { changed: ownerSays(db, said as "own" | "held", which) };
     let line = 0;
     db.exec("BEGIN");
@@ -123,7 +128,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, yes: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (command === "demo") {
     if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
@@ -148,6 +153,11 @@ async function main(): Promise<unknown> {
     return { ...made, leftOut: LEFT_OUT };
   }
   if (command === "restore" && rest[0]) return restoreBackup({ file: path.resolve(rest[0]), home, replace: values.replace ?? false });
+  if (command === "forget" && rest[0]) {
+    // Said first, done only with --yes: forgetting cannot be undone.
+    if (!values.yes) return { goes: whatGoes(home, rest[0]), forgotten: false, toForget: `sosia forget ${rest[0]} --yes` };
+    return { goes: forget(home, rest[0]), forgotten: true };
+  }
   if (command === "upgrade") {
     const done = upgradeTwin(home);
     return done ? { upgraded: true, ...done } : { upgraded: false, format: twinFormat(home) };

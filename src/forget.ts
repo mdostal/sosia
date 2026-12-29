@@ -6,20 +6,20 @@
 //
 // A mirror is not Sosia's to write, but what it shows is: the piece is taken
 // out here and left where it came from. The next import leaves it out.
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
-import { foldText, keyTokens } from "./graph/text-key.ts";
+import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
 import { takeLock } from "./lock.ts";
-import { parseTranscript, recordingPrint } from "./recordings.ts";
+import { recordingPrint } from "./recordings.ts";
 import { SOSIA_CHAT, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
 
-export { ForgottenError, forgottenIn, recordingPrint };
+export { ForgottenError, forgottenIn, keepForgottenOut, recordingPrint };
 
 export type SourceKind = "document" | "recording" | "writing";
 const LINK = /^sosia:(document|recording|writing)\/(\d+)$/;
@@ -56,19 +56,6 @@ export interface WhatGoes {
 const OUT_OF_REACH =
   "Backups written outside this folder, and copies a restore set aside beside it, are not changed. A model already trained on it keeps what it learned until it is trained again.";
 
-const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
-/** A kept file is named by the hash of its bytes. */
-const fileHash = (file: string | null | undefined): string | null => /^[0-9a-f]{64}/.exec(path.basename(file ?? ""))?.[0] ?? null;
-
-const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE name = ? AND type IN ('table', 'view')").get(table));
-const hasColumn = (db: DatabaseSync, table: string, column: string): boolean =>
-  (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).some((c) => c.name === column);
-const pragma = (db: DatabaseSync, name: string): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0]);
-
-/** Words only, padded, so a quote matches whole words whatever the punctuation (as held.ts does). */
-const squeeze = (text: string): string => ` ${keyTokens(foldText(text)).join(" ")} `;
-/** A quote shorter than this says too little to tell where it came from. */
-const QUOTE_MIN = 24;
 
 function parse(link: string): { kind: SourceKind; id: number } {
   const match = LINK.exec(link.trim());
@@ -97,170 +84,6 @@ function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number):
 }
 
 /** What a scrub of one twin-shaped file takes out. */
-interface Plan {
-  documents: Array<{ id: number; file: string | null; text: string }>;
-  episodes: Array<{ id: number; file: string | null; body: string }>;
-  /** The source links, here: `sosia:document/<id>`, `sosia:recording/<id>`. */
-  links: string[];
-  evidence: Set<number>;
-  suggestions: number[];
-  nodesGone: Array<{ id: number; name: string }>;
-  weaker: Array<{ id: number; name: string }>;
-  edgesGone: number[];
-  versionsGone: number[];
-}
-
-const startsWith = (value: string, link: string): boolean => value === link || value.startsWith(`${link}#`);
-
-/** Finds every document and recording known by one of the prints, and everything that hangs on them. Reads only. */
-function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
-  const documents = hasTable(db, "documents")
-    ? (db.prepare("SELECT id, hash, file, text FROM documents").all() as Array<{ id: number; hash: string; file: string | null; text: string }>).filter(
-        (row) => prints.has(row.hash) || prints.has(sha256(row.text)) || prints.has(fileHash(row.file) ?? ""),
-      )
-    : [];
-  const episodeCols = hasTable(db, "episodes") ? ["content_hash", "file_path"].filter((c) => hasColumn(db, "episodes", c)) : null;
-  const episodes = episodeCols
-    ? (db.prepare(`SELECT id, source, external_id, body${episodeCols.map((c) => `, ${c}`).join("")} FROM episodes`).all() as Array<{ id: number; source: string; external_id: string; body: string; content_hash?: string | null; file_path?: string | null }>).filter(
-        (row) => prints.has(recordingPrint(row.source, row.external_id)) || prints.has(row.content_hash ?? "") || prints.has(fileHash(row.file_path) ?? ""),
-      )
-    : [];
-  const links = [...documents.map((row) => `sosia:document/${row.id}`), ...episodes.map((row) => `sosia:recording/${row.id}`)];
-  const episodeSources = new Set(episodes.map((row) => `episode:${row.source}:${row.external_id}`));
-  const result: Plan = {
-    documents: documents.map((row) => ({ id: Number(row.id), file: row.file, text: row.text })),
-    episodes: episodes.map((row) => ({ id: Number(row.id), file: row.file_path ?? null, body: row.body })),
-    links,
-    evidence: new Set(),
-    suggestions: [],
-    nodesGone: [],
-    weaker: [],
-    edgesGone: [],
-    versionsGone: [],
-  };
-  if (!links.length || !hasTable(db, "career_evidence")) return result;
-
-  // The words of the source, line by line and turn by turn, to find evidence that quotes it without naming it.
-  const wholes = [...documents.map((row) => row.text), ...episodes.map((row) => parseTranscript(row.body).map((turn) => turn.text).join("\n"))].map(squeeze);
-  const units = [...documents.flatMap((row) => row.text.split("\n")), ...episodes.flatMap((row) => parseTranscript(row.body).map((turn) => turn.text))]
-    .map(squeeze)
-    .filter((unit) => unit.length >= QUOTE_MIN);
-  const quotes = (passage: string): boolean => {
-    const said = squeeze(passage);
-    return units.some((unit) => said.includes(unit)) || (said.length >= QUOTE_MIN && wholes.some((whole) => whole.includes(said)));
-  };
-
-  if (hasTable(db, "suggestions")) {
-    result.suggestions = (db.prepare("SELECT id, from_source FROM suggestions").all() as Array<{ id: number; from_source: string }>)
-      .filter((row) => links.some((link) => startsWith(row.from_source, link)))
-      .map((row) => Number(row.id));
-  }
-  const ownerEvidence = new Set(result.suggestions.map((id) => `sosia:suggestion/${id}`));
-  const rows = db.prepare("SELECT id, target, source, passage FROM career_evidence").all() as Array<{ id: number; target: string; source: string; passage: string }>;
-  const targets = new Set<string>();
-  for (const row of rows) {
-    if (links.some((link) => startsWith(row.source, link)) || episodeSources.has(row.source) || ownerEvidence.has(row.source) || quotes(row.passage)) {
-      result.evidence.add(Number(row.id));
-      targets.add(row.target);
-    }
-  }
-  const left = (target: string): number => rows.filter((row) => row.target === target && !result.evidence.has(Number(row.id))).length;
-  const nodeName = (id: number): string | null => (db.prepare("SELECT name FROM career_nodes WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? null;
-  const edges = new Set<number>();
-  const versions = new Set<number>();
-  for (const target of targets) {
-    const [what, raw] = target.split(":") as [string, string];
-    const id = Number(raw);
-    const empty = left(target) === 0;
-    if (what === "node") {
-      const name = nodeName(id);
-      if (name === null) continue;
-      if (empty) result.nodesGone.push({ id, name });
-      else result.weaker.push({ id, name });
-    } else if (what === "edge" && empty) edges.add(id);
-    else if (what === "version" && empty) versions.add(id);
-  }
-  // A fact that goes takes its links and versions with it, and what proved them.
-  for (const node of result.nodesGone) {
-    if (hasTable(db, "career_edges")) for (const row of db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?").all(node.id, node.id) as Array<{ id: number }>) edges.add(Number(row.id));
-    if (hasTable(db, "career_skill_versions")) for (const row of db.prepare("SELECT id FROM career_skill_versions WHERE skill_id = ?").all(node.id) as Array<{ id: number }>) versions.add(Number(row.id));
-  }
-  for (const row of rows) {
-    const [what, raw] = row.target.split(":") as [string, string];
-    if ((what === "edge" && edges.has(Number(raw))) || (what === "version" && versions.has(Number(raw)))) result.evidence.add(Number(row.id));
-  }
-  result.edgesGone = [...edges];
-  result.versionsGone = [...versions];
-  return result;
-}
-
-/** The links a plan takes out of the index and out of anything that points at them. */
-function goneLinks(p: Plan): string[] {
-  return [...p.links, ...[...p.evidence].map((id) => `sosia:evidence/${id}`), ...p.nodesGone.map((node) => `sosia:fact/${node.id}`), ...p.suggestions.map((id) => `sosia:suggestion/${id}`)];
-}
-
-/** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */
-function apply(db: DatabaseSync, p: Plan): void {
-  const run = (sql: string, ...values: Array<string | number>): void => {
-    db.prepare(sql).run(...values);
-  };
-  const ifTable = (table: string, sql: string, ...values: Array<string | number>): void => {
-    if (hasTable(db, table)) run(sql, ...values);
-  };
-  for (const id of p.evidence) {
-    run("DELETE FROM career_evidence WHERE id = ?", id);
-    ifTable("held_evidence", "DELETE FROM held_evidence WHERE evidence_id = ?", id);
-    ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE evidence_id = ?", id);
-  }
-  for (const id of p.suggestions) {
-    ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE suggestion_id = ?", id);
-    run("DELETE FROM suggestions WHERE id = ?", id);
-  }
-  for (const id of p.edgesGone) run("DELETE FROM career_edges WHERE id = ?", id);
-  for (const id of p.versionsGone) run("DELETE FROM career_skill_versions WHERE id = ?", id);
-  for (const node of p.nodesGone) {
-    ifTable("career_facets", "DELETE FROM career_facets WHERE node_id = ?", node.id);
-    ifTable("owner_yes", "DELETE FROM owner_yes WHERE node_id = ?", node.id);
-    run("UPDATE career_nodes SET supersedes_id = NULL WHERE supersedes_id = ?", node.id);
-    run("DELETE FROM career_nodes WHERE id = ?", node.id);
-  }
-  // A fact that stays, with nothing of the owner's left behind it, is no longer confirmed: the yes went with its source.
-  const ownerKind = hasColumn(db, "career_evidence", "owner_confirmed") ? "owner_confirmed = 1 OR source_kind = 'owner'" : "source_kind = 'owner'";
-  for (const node of p.weaker) {
-    if (db.prepare(`SELECT 1 FROM career_evidence WHERE target = ? AND (${ownerKind})`).get(`node:${node.id}`)) continue;
-    ifTable("owner_yes", "DELETE FROM owner_yes WHERE node_id = ?", node.id);
-    if (hasColumn(db, "career_nodes", "confirmation_state")) run("UPDATE career_nodes SET confirmation_state = 'inferred' WHERE id = ? AND confirmation_state = 'owner_confirmed'", node.id);
-  }
-  for (const episode of p.episodes) {
-    ifTable("passages", "DELETE FROM passages WHERE recording_id = ?", episode.id);
-    ifTable("held_recordings", "DELETE FROM held_recordings WHERE recording_id = ?", episode.id);
-    if (hasTable(db, "consolidation_proposals") && hasColumn(db, "consolidation_proposals", "episode_id")) run("DELETE FROM consolidation_proposals WHERE episode_id = ?", episode.id);
-    run("DELETE FROM episodes WHERE id = ?", episode.id);
-  }
-  for (const document of p.documents) run("DELETE FROM documents WHERE id = ?", document.id);
-  if (hasTable(db, "career_facets") && hasColumn(db, "career_facets", "source")) for (const link of p.links) run("DELETE FROM career_facets WHERE source = ? OR substr(source, 1, ?) = ?", link, link.length + 1, `${link}#`);
-  if (hasTable(db, "find_index")) {
-    const drop = db.prepare("DELETE FROM find_index WHERE link = ?");
-    for (const link of goneLinks(p)) drop.run(link);
-    for (const link of p.links) run("DELETE FROM find_index WHERE substr(link, 1, ?) = ?", link.length + 1, `${link}#`);
-    // Merges the index into one piece, so no word of what was taken out is left in an older one.
-    run("INSERT INTO find_index (find_index) VALUES ('optimize')");
-  }
-}
-
-/**
- * Leaves forgotten recordings and documents out of a twin being built (the
- * import, story so-16). Runs after the tables are copied and before they are
- * indexed. True when anything was taken out; the caller vacuums the file.
- */
-export function keepForgottenOut(db: DatabaseSync, prints: ReadonlySet<string>): boolean {
-  if (!prints.size) return false;
-  db.exec("PRAGMA secure_delete = ON");
-  const p = plan(db, prints);
-  if (!p.links.length) return false;
-  apply(db, p);
-  return true;
-}
 
 /** Scrubs one twin-shaped file on disk. The links it took out, or null when it held nothing of the source. */
 function scrubTwinFile(file: string, prints: ReadonlySet<string>): { links: string[]; plan: Plan } | null {

@@ -7,7 +7,8 @@ import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { assertTwin, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts";
-import { forgottenIn, keepForgottenOut } from "./forget.ts";
+import { forgottenIn } from "./choices.ts";
+import { keepForgottenOut } from "./forget-twin.ts";
 import { holdEvidence } from "./held.ts";
 import { withLock } from "./lock.ts";
 import { indexRecordings } from "./index-recordings.ts";
