@@ -1,0 +1,82 @@
+id: so-25-gigradar-half
+epic: twin-of-its-own
+title: GigRadar's half of the switch
+status: in_review
+complexity: medium
+methodology: tdd
+wave: beside
+repo: gigradar
+ticket: PANT-4191
+depends_on:
+- so-15-switch
+- so-07-gigradar-asks
+description: >
+  Step 4 of "Moving out of GigRadar", GigRadar's side. Once Sosia owns the
+  records (so-15), GigRadar's career tables refuse writes for the two weeks of
+  the way back, and GigRadar keeps making drafts by asking Sosia for the facts
+  through the door, with no fallback to its own tables. A refused write is
+  named, never lost.
+acceptance_criteria:
+- Given Sosia says it owns the records, when anything in GigRadar writes to a career table, then the write is refused with an error that names the table, what was tried and since when Sosia owns, and nothing is written.
+- Given Sosia says it owns the records, when a draft is made, then the requirements come from Sosia (named, then prove) and not from GigRadar's tables.
+- Given Sosia owns the records and does not answer, when a draft is made, then no draft is saved and GigRadar says Sosia did not answer, never falling back to its own tables.
+- Given the owner goes back within the two weeks, when GigRadar next asks, then Sosia says mirror and the career tables take writes again, exactly as they were at the switch.
+- Given GigRadar has seen own and cannot ask Sosia, when it checks, then it keeps acting on own; it never assumes mirror.
+- Given the setting is off or Sosia never switched, when a draft is made, then nothing changed (so-07 behaviour).
+- Given the daily recording intake, when the tables are read-only, then it skips with a note instead of failing on every recording.
+- Given npm run eval:apply, when run, then it exits 0.
+design_decisions:
+- id: D1 how GigRadar learns
+  decision: >
+    GigRadar asks Sosia, through the command its so-07 setting already names,
+    `sosia switch state`, and keeps the last answer in its own sosia_switch
+    table. One setting in Sosia decides; there is no second one in GigRadar to
+    forget, so the way back flips GigRadar on its own. When Sosia cannot be
+    asked, the last answer stands, and once own was seen GigRadar never
+    assumes mirror. It asks before each draft and on each daily intake.
+- id: D2 read-only, refused and named
+  decision: >
+    While Sosia owns, SQLite triggers on every career table (career_nodes,
+    career_edges, career_skill_versions, career_evidence, career_facets,
+    episodes, corpus_sources, consolidation_proposals, interview_sessions,
+    interview_turns, interview_proposals) abort each insert, update and delete
+    with a message naming the table, the operation and the date of the switch.
+    The triggers live in gigs.db, so every writer, including MCP tools and
+    scripts, is refused, and they survive GigRadar's schema checks. The error
+    goes back to whoever tried (the screen, the MCP caller, the log), which is
+    how nothing is lost silently. A log table of refusals was rejected: an
+    aborted write rolls back its own log row.
+- id: D3 the way back
+  decision: >
+    When Sosia says mirror again, GigRadar drops the triggers. Its tables are
+    exactly as they were at the switch, because nothing could write to them,
+    so there is nothing to merge back. What was said in Sosia meanwhile stays
+    in Sosia's after-switch copy (so-15); the next import replaces the mirror.
+- id: D4 then go
+  decision: >
+    The tables do not go in this story. The tailored resume still builds from
+    GigRadar's whole graph (employers, roles, projects, edges), which the door
+    does not give. They stay frozen and read-only until a follow-up moves the
+    tailored resume to Sosia; then they are emptied and the triggers kept (a
+    dropped table would come back from GigRadar's schema checks).
+- id: D5 drafts ask Sosia, no fallback
+  decision: >
+    Once switched, a draft's requirements come from `sosia named <listing>`
+    (the owner's skills the listing names, each as prove gives it) plus a
+    prove per domain the listing's wording points to. proven becomes direct
+    experience with the evidence that counts; anything else is unknown, never
+    no. Cross-knowledge (transferable experience) is not given by the door and
+    is left out until a follow-up. If Sosia does not answer, the draft stops
+    with a named error before anything is saved. The so-07 comparison is
+    skipped: there is no own answer left to compare.
+- id: D6 a read that is not a list
+  decision: >
+    The door answers questions and does not list (see The door). `named` takes
+    the caller's text and returns only skills whose whole name is already in
+    it, so it gives away nothing the caller did not write.
+risks:
+- The switch is built in so-15 (sosia#77) and not merged yet; GigRadar's half reads `sosia switch state` and falls back to "not switched" when Sosia has no switch command, which keeps so-07 behaviour.
+- Cross-knowledge drops out of drafts after the switch until the door can answer it.
+references:
+- path: docs/ARCHITECTURE.md
+  section: Moving out of GigRadar

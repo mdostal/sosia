@@ -14,7 +14,7 @@ import { addFolder, allowFolder, FOLDER_KINDS, type FolderKind, readIntake, refu
 import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
 import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
-import { open, prove, status } from "./twin.ts";
+import { named, open, prove, status } from "./twin.ts";
 import { twinFormat, upgradeTwin } from "./upgrade.ts";
 import { installedVersion, look, readUpdateKey, setUpdates, updatesOn } from "./app/update.ts";
 
@@ -24,6 +24,7 @@ sosia meaning use <address> [--token-file <file>]   search by meaning through So
 sosia meaning off | sync | status | layers   layers prints the layer file to install the instance with
 sosia open <link>
 sosia prove <skill>
+sosia named <text>     the skills a text (a job listing) names, each as prove gives it
 sosia status
 sosia check [--cases <file>] [--save]   the held-back answers check; the set is <home>/held-back.json, --save keeps the scores as the baseline
 sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-up person to try things on
@@ -209,6 +210,7 @@ async function main(): Promise<unknown> {
     },
     open: (db) => open(db, text) ?? "Nothing is stored under that link",
     prove: (db) => prove(db, text),
+    named: (db) => named(db, text),
     status,
   };
   const read = command ? reads[command] : undefined;
