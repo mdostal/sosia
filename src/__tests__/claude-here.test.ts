@@ -120,12 +120,18 @@ describe("finding claude on this computer", () => {
 
   it("is part of what is looked for here", async () => {
     const { command } = standIn({ auth: { loggedIn: true }, authExit: 0 });
-    const here = await lookHere({ ollamaAddress: "http://127.0.0.1:9", claude: command, timeoutMs: 200 });
+    const here = await lookHere({ ollamaAddress: "http://127.0.0.1:9", heimdallAddress: "http://127.0.0.1:9", claude: command, timeoutMs: 200 });
     expect(here.claude).toEqual({ installed: true, signedIn: true });
   });
 });
 
 describe("the setting", () => {
+  it("drops the Heimdall token and address when switching to claude", () => {
+    saveModel(home, { provider: "heimdall", model: "auto", key: "made-up-app-token" });
+    saveModel(home, { provider: "claude", model: "default" });
+    expect(readModel(home)).toEqual({ provider: "claude", model: "default" });
+  });
+
   it("keeps no key and no address for claude, and says Anthropic gets what is sent", () => {
     const saved = saveModel(home, { provider: "claude", model: "default", key: "made-up-key", address: "https://models.example.org/v1" });
     expect(saved).toEqual({ provider: "claude", model: "default" });
@@ -379,7 +385,7 @@ describe("in the window", () => {
 
   async function start(command: ClaudeCommand, twin = home) {
     const session = new Session();
-    server = await startServer({ home: twin, session, ollamaAddress: "http://127.0.0.1:9", claude: command });
+    server = await startServer({ home: twin, session, ollamaAddress: "http://127.0.0.1:9", heimdallAddress: "http://127.0.0.1:9", claude: command });
     const origin = `http://127.0.0.1:${server.port}`;
     const traded = await fetch(`${origin}/api/start`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ code: session.pageCode }) });
     const { key } = (await traded.json()) as { key: string };

@@ -22,6 +22,7 @@ const OTHER_KEY = "made-up-key-other-9876543210ZZZ";
 
 let dir: string;
 let home: string;
+const noClaude = () => ({ file: path.join(home, "no-such-claude"), args: [] });
 const closers: Array<() => Promise<void>> = [];
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-model-"));
@@ -156,21 +157,21 @@ describe("the setting", () => {
 describe("what is on this computer", () => {
   it("offers a running Ollama's models without a key, and only asked for its list", async () => {
     const stand = await ollama();
-    const found = await lookHere({ ollamaAddress: stand.address });
+    const found = await lookHere({ claude: noClaude(), ollamaAddress: stand.address, heimdallAddress: `http://127.0.0.1:${await closedPort()}` });
     expect(found.ollama).toEqual({ running: true, address: stand.address, models: ["made-up-small:1b", "made-up-large:8b"] });
     expect(stand.seen.map((s) => `${s.method} ${s.url}`)).toEqual(["GET /api/tags"]);
     expect(stand.seen[0]!.headers.authorization).toBeUndefined();
   });
 
   it("says Ollama is not running when nothing answers, without throwing", async () => {
-    const found = await lookHere({ ollamaAddress: `http://127.0.0.1:${await closedPort()}` });
+    const found = await lookHere({ claude: noClaude(), ollamaAddress: `http://127.0.0.1:${await closedPort()}`, heimdallAddress: `http://127.0.0.1:${await closedPort()}` });
     expect(found.ollama.running).toBe(false);
     expect(found.ollama.models).toEqual([]);
   });
 
   it("never looks anywhere but this computer", async () => {
     const fetch = vi.fn();
-    const found = await lookHere({ ollamaAddress: "http://models.example.org:11434", fetch: fetch as unknown as typeof globalThis.fetch });
+    const found = await lookHere({ claude: noClaude(), ollamaAddress: "http://models.example.org:11434", heimdallAddress: "http://heimdall.example.org:4870", fetch: fetch as unknown as typeof globalThis.fetch });
     expect(fetch).not.toHaveBeenCalled();
     expect(found.ollama.running).toBe(false);
   });
@@ -277,8 +278,7 @@ describe("the model routes", () => {
 
   async function start(opts: { ollamaAddress?: string; fetch?: typeof globalThis.fetch } = {}) {
     const session = new Session();
-    // No claude command here (ap-24 tests it with a stand-in), so the real one is never asked.
-    server = await startServer({ home, session, ollamaAddress: opts.ollamaAddress ?? `http://127.0.0.1:${await closedPort()}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+    server = await startServer({ home, session, claude: noClaude(), ollamaAddress: opts.ollamaAddress ?? `http://127.0.0.1:${await closedPort()}`, heimdallAddress: `http://127.0.0.1:${await closedPort()}`, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
     const origin = `http://127.0.0.1:${server.port}`;
     const traded = await fetch(`${origin}/api/start`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ code: session.pageCode }) });
     const { key } = (await traded.json()) as { key: string };
