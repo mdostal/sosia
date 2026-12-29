@@ -3,8 +3,8 @@
 // A change that lowers a score fails here, so scripts/verify, the merge gate
 // and scripts/release refuse it. Never reads SOSIA_HOME or a real twin.
 //
-//   scripts/check-answers          compares with scripts/check-baseline.json
-//   scripts/check-answers --save   writes the new scores as the baseline, on purpose
+//   scripts/check-held-back          compares with scripts/check-baseline.json
+//   scripts/check-held-back --save   writes the new scores as the baseline, on purpose
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,7 +20,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE = path.join(root, "scripts", "check-baseline.json");
 const { values } = parseArgs({ options: { save: { type: "boolean" } } });
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-check-answers-"));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-check-held-back-"));
 let result;
 try {
   const home = path.join(dir, "demo");
@@ -33,15 +33,15 @@ try {
 const line = Object.entries(result.scores).map(([score, value]) => `${score} ${value}`).join(", ");
 if (values.save) {
   fs.writeFileSync(BASELINE, `${JSON.stringify({ fingerprint: result.fingerprint, scores: result.scores }, null, 2)}\n`);
-  console.log(`check-answers: baseline saved: ${line}`);
+  console.log(`check-held-back: baseline saved: ${line}`);
   process.exit(0);
 }
 const baseline = fs.existsSync(BASELINE) ? JSON.parse(fs.readFileSync(BASELINE, "utf8")) : null;
 const verdict = compareScores(baseline, result);
 if (!verdict.release) {
-  console.error(`check-answers: not released: ${verdict.reason}`);
+  console.error(`check-held-back: not released: ${verdict.reason}`);
   for (const item of verdict.lowered) console.error(`  ${item.score}: ${item.before} -> ${item.now}`);
   for (const one of result.cases) console.error(`  ${one.id}: right ${one.right}, link ${one.link}, voice ${one.voice}, let me check ${one.letMeCheck}`);
   process.exit(1);
 }
-console.log(`check-answers OK: ${line}`);
+console.log(`check-held-back OK: ${line}`);
