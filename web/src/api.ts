@@ -1,0 +1,95 @@
+// Talking to the local server. The key lives for this tab only (sessionStorage).
+
+const KEY = "sosia-key";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export const getKey = (): string | null => sessionStorage.getItem(KEY);
+export const dropKey = (): void => sessionStorage.removeItem(KEY);
+
+async function answer<T>(res: Response): Promise<T> {
+  const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+  if (!res.ok) throw new ApiError(res.status, body?.error?.code ?? "internal", body?.error?.message ?? "Something went wrong in Sosia.");
+  return body as T;
+}
+
+/** Trades a code (from the address or typed) for the key, and keeps it. */
+export async function start(code: string): Promise<void> {
+  const res = await fetch("/api/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+  const { key } = await answer<{ key?: string }>(res);
+  if (!key) throw new ApiError(403, "forbidden", "That code is not right.");
+  sessionStorage.setItem(KEY, key);
+}
+
+/** A read. A key the server no longer takes is dropped, and the error says session_ended. */
+export async function get<T>(route: string, params: Record<string, string | number | undefined> = {}): Promise<T> {
+  const query = new URLSearchParams(Object.entries(params).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])));
+  const url = query.size ? `${route}?${query}` : route;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${getKey() ?? ""}` } });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  return answer<T>(res);
+}
+
+/** The code the start page put in the address, taken out of it at once. */
+export function takeCodeFromAddress(): string | null {
+  const hash = location.hash.slice(1);
+  if (!hash || hash.startsWith("/")) return null;
+  history.replaceState(null, "", location.pathname + location.search);
+  return decodeURIComponent(hash);
+}
+
+export interface Status {
+  skills: number;
+  skillsWithLevel: number;
+  facts: number;
+  factsConfirmed: number;
+  evidence: number;
+  ownPassages: number;
+  heldEvidence: number;
+  held: Record<string, number>;
+  mode: "own" | "mirror";
+  importedAt: string | null;
+}
+
+export interface FactRow {
+  link: string;
+  kind: string;
+  name: string;
+  summary: string | null;
+  level: string | null;
+  confirmation: string;
+  confirmed: boolean;
+  withdrawn: boolean;
+  evidence: number;
+  held: number;
+}
+
+export interface Page<T> {
+  items: T[];
+  next: string | null;
+}
+
+export interface Opened {
+  link: string;
+  withdrawn?: boolean;
+  held?: string | null;
+  fact?: {
+    node: { id: number; kind: string; name: string; summary: string | null };
+    evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; createdAt: string }>;
+  };
+  evidence?: { source: string; source_kind: string; passage: string } | null;
+  title?: string;
+  date?: string;
+  turns?: Array<{ at: string | null; speaker: string | null; owner: boolean; here: boolean; text: string }>;
+}

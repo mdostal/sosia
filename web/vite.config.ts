@@ -8,5 +8,5 @@ export default defineConfig({
   base: "/",
   build: { outDir: "dist", emptyOutDir: true, assetsDir: "assets", assetsInlineLimit: 0 },
   server: { fs: { allow: [".", "../.pHive/brand"] } },
-  test: { environment: "happy-dom", include: ["src/**/*.test.tsx"], setupFiles: ["src/test-setup.ts"] },
+  test: { environment: "happy-dom", include: ["src/**/*.test.{ts,tsx}"], setupFiles: ["src/test-setup.ts"] },
 });
