@@ -93,7 +93,7 @@ stories:
   complexity: small
   wave: W2
   depends_on: [ap-17-chat-screen]
-  status: pending
+  status: done
 - id: ap-10-backup-and-upgrade
   title: Back up, move and upgrade
   complexity: medium

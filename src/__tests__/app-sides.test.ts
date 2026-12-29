@@ -165,4 +165,37 @@ describe("a chat in one side", () => {
     expect(made[1]!.seen[0]!.input.system).toContain("Speak like a colleague.");
     expect((await send("POST", "/api/chat", { text: "Hi", side: 999 })).status).toBe(404);
   });
+
+  it("a kept chat goes on in its side after a restart, under the same side rules as a new question", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    const first = await begin(home, [["Yes."]]);
+    const work = (await first.send("POST", "/api/sides", { name: "Work", tone: "Speak like a colleague." })).json().side;
+    const hobby = (await first.send("POST", "/api/sides", { name: "Hobby" })).json().side;
+    await first.send("PUT", "/api/sides/sources", { source: "repo", side: hobby.id });
+    await first.send("PUT", "/api/sides/sources", { source: "linkedin", side: hobby.id });
+    const started = await first.send("POST", "/api/chat", { text: "Do I know TypeScript?", side: work.id });
+    const id = started.headers["sosia-chat-id"] as string;
+    expect((await first.send("GET", `/api/chats/${id}`)).json().side).toBe(work.id);
+    expect((await first.send("GET", "/api/chats")).json().items[0].side).toBe(work.id);
+    await server!.close();
+
+    // After a restart the kept chat still knows its side; the owner need not send it again.
+    const again = await begin(home, [[{ call: "prove", input: { skill: "TypeScript" } }, "Yes."], ["More."]]);
+    expect((await again.send("POST", "/api/chat", { id, text: "And now?", side: hobby.id })).status).toBe(400);
+    const next = await again.send("POST", "/api/chat", { id, text: "Show me the proof." });
+    expect(next.status).toBe(200);
+    const seen = again.made[0]!.seen[0]!;
+    expect(seen.input.system).toContain("Speak like a colleague.");
+    const result = seen.results[0] as { answer: { evidence: unknown[]; elsewhere: number } };
+    expect(result.answer).toMatchObject({ evidence: [], elsewhere: 2 });
+    expect(JSON.stringify(result)).not.toContain("jig-planner");
+    const looked = lines(next.body).find((event) => event.kind === "looked");
+    expect(looked.passages.every((p: { link: string }) => !p.link.startsWith("sosia:evidence/"))).toBe(true);
+
+    // A side removed since: the chat cannot go on outside it, as a new question in that side could not.
+    expect((await again.send("DELETE", `/api/sides/${work.id}`)).status).toBe(200);
+    expect((await again.send("POST", "/api/chat", { id, text: "Still there?" })).status).toBe(404);
+    expect((await again.send("POST", "/api/chat", { text: "Still there?", side: work.id })).status).toBe(404);
+  });
 });
