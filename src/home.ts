@@ -8,6 +8,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { ensureCareerGraphSchema } from "./graph/index.ts";
+import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
@@ -115,11 +116,18 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
 export function openTwin(home: string): DatabaseSync {
   const file = twinDbPath(home);
   if (!fs.existsSync(file)) throw new Error(`No twin in ${home}. Make one with: sosia import gigradar --db <gigs.db> --owner "<name>"`);
-  const db = new DatabaseSync(file, { readOnly: true });
+  let db = new DatabaseSync(file, { readOnly: true });
   try {
-    assertTwin(db, file);
+    assertTwin(db, file, { olderIsFine: true });
+    if (Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version) < TWIN_FORMAT) {
+      // Written by an older Sosia: upgraded on a copy first (story ap-10). If that fails, the old file is untouched.
+      db.close();
+      upgradeTwin(home);
+      db = new DatabaseSync(file, { readOnly: true });
+      assertTwin(db, file);
+    }
   } catch (error) {
-    db.close();
+    if (db.isOpen) db.close();
     throw error;
   }
   return db;

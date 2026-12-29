@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { assertTwin, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts";
 import { holdEvidence } from "./held.ts";
+import { withLock } from "./lock.ts";
 import { holdReason, isOwner, parseTranscript } from "./recordings.ts";
 
 /** Parents first, so foreign keys hold while copying. */
@@ -129,6 +130,11 @@ export function importGigradar(input: {
 }): ImportReport {
   if (!input.ownerNames.some((name) => name.trim())) throw new Error("Name the owner as the transcripts spell it, or nobody's words can be told apart");
   if (!fs.existsSync(input.source)) throw new Error(`${input.source} does not exist`);
+  // One lock for the folder (ap-10): never under a restore, an upgrade, a backup or the switch.
+  return withLock(input.home, "import", () => build(input));
+}
+
+function build(input: Parameters<typeof importGigradar>[0]): ImportReport {
   const file = twinDbPath(input.home);
   if (fs.existsSync(file)) {
     const current = new DatabaseSync(file, { readOnly: true });
