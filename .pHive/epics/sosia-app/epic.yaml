@@ -81,7 +81,7 @@ stories:
   complexity: small
   wave: W2
   depends_on: [ap-04-own-model, ap-05-chat-engine]
-  status: pending
+  status: done
 - id: ap-17-chat-screen
   title: Talk to the twin
   complexity: medium

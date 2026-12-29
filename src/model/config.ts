@@ -12,8 +12,12 @@ import { z } from "zod";
 
 export const MODEL_FILE = "model.json";
 
-/** The kinds of model. `address` is any address that speaks OpenAI's format. */
-export const PROVIDERS = ["ollama", "anthropic", "openai", "google", "address"] as const;
+/**
+ * The kinds of model. `address` is any address that speaks OpenAI's format.
+ * `heimdall` is one too: Heimdall on this computer, which picks one of the
+ * owner's own plans for each question (story ap-25).
+ */
+export const PROVIDERS = ["ollama", "anthropic", "openai", "google", "address", "heimdall"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 /** The kinds that take the owner's own key, and need one. */
@@ -24,10 +28,13 @@ export const COMPANY: Readonly<Record<"anthropic" | "openai" | "google", string>
 /** Where Ollama listens when nothing else is said. */
 export const OLLAMA_ADDRESS = "http://127.0.0.1:11434";
 
+/** Where Heimdall listens when nothing else is said. */
+export const HEIMDALL_ADDRESS = "http://127.0.0.1:4870";
+
 export interface ModelSetting {
   provider: Provider;
   model: string;
-  /** For `address` and `ollama` only. */
+  /** For `address`, `ollama` and `heimdall` only. */
   address?: string;
   key?: string;
 }
@@ -81,6 +88,7 @@ const tidy = (address: string): string => address.trim().replace(/\/+$/, "");
 /** Who gets what is sent, in words. */
 export function destination(setting: Pick<ModelSetting, "provider" | "address">): string {
   if (setting.provider === "ollama") return "this computer";
+  if (setting.provider === "heimdall") return "Heimdall";
   if (setting.provider === "address") {
     if (!setting.address) return "the address";
     if (isLocal(setting.address)) return "this computer";
@@ -102,6 +110,9 @@ export function isOnline(setting: Pick<ModelSetting, "provider" | "address">): b
 /** The one sentence the settings show for an online model. */
 export const sendsSentence = (to: string): string => `What your twin finds for a question is sent to ${to}; held pieces never are.`;
 
+/** Heimdall passes what it is sent on to the company of whichever plan it picks. */
+const HEIMDALL_SENDS = "What your twin finds for a question is sent through Heimdall to the company of whichever of your plans it picks; held pieces never are.";
+
 export function viewOf(setting: ModelSetting): ModelView {
   const online = isOnline(setting);
   const to = destination(setting);
@@ -112,7 +123,7 @@ export function viewOf(setting: ModelSetting): ModelView {
     hasKey: Boolean(setting.key),
     online,
     to,
-    sends: online ? sendsSentence(to) : null,
+    sends: online ? (setting.provider === "heimdall" ? HEIMDALL_SENDS : sendsSentence(to)) : null,
   };
 }
 
@@ -161,6 +172,9 @@ export function saveModel(home: string, input: SettingInput): ModelSetting {
   } else if (provider === "ollama") {
     address = tidy(input.address?.trim() || OLLAMA_ADDRESS);
     if (!isLocal(address)) throw new ModelSettingError("Ollama is looked for on this computer only. For one elsewhere, use another address.");
+  } else if (provider === "heimdall") {
+    address = tidy(input.address?.trim() || `${HEIMDALL_ADDRESS}/v1`);
+    if (!isLocal(address)) throw new ModelSettingError("Heimdall is asked on this computer only.");
   }
   if (address) {
     const refused = checkModelAddress(address);
@@ -176,6 +190,7 @@ export function saveModel(home: string, input: SettingInput): ModelSetting {
   const same = previous !== null && previous.provider === provider && (previous.address ?? null) === (address ?? null);
   const typed = input.key?.trim() || undefined;
   // Ollama takes no key. Otherwise a key is the one typed now, or the old one for the very same place.
+  // For Heimdall the "key" is the app token the owner made in Heimdall for Sosia, never a provider key.
   const key = provider === "ollama" ? undefined : (typed ?? (same ? previous?.key : undefined));
   if ((KEYED as readonly string[]).includes(provider) && !key) throw new ModelSettingError(`${COMPANY[provider as (typeof KEYED)[number]]} needs your own key.`);
 

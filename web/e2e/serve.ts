@@ -124,9 +124,14 @@ if (scenario === "models") {
   await new Promise((resolve) => closed.close(resolve));
 }
 
+// No real Heimdall is ever asked: it is looked for on a port nothing listens on.
+const noHeimdall = http.createServer();
+const heimdallPort = await listen(noHeimdall);
+await new Promise((resolve) => noHeimdall.close(resolve));
+
 const session = new Session();
 const files = fileURLToPath(new URL("../dist/", import.meta.url));
-const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
+const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
 process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode })}\n`);
 
 const stop = async () => {
