@@ -19,6 +19,7 @@ import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 import { assertTwin, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { LOCK_FILE, takeLock } from "./lock.ts";
 import { KEYED, MODEL_FILE } from "./model/config.ts";
+import { copyWithoutOwnerToken, keptOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
 export const BACKUP_APPLICATION_ID = 0x534f5342; // "SOSB"
 export const BACKUP_FORMAT = 1;
@@ -29,6 +30,7 @@ export const BACKUP_SUFFIX = ".sosia";
 /** The short named list: what a backup never holds, and why. Everything else in the folder goes in. */
 export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "the model key", why: "a key belongs to this computer's owner and company account; model.json goes in without it, and the key is typed again after a restore" },
+  { what: "the owner token", why: "it lets the owner's own chat read everything through sosia mcp; neighbours.db goes in without it, rebuilt so not even its bytes are left, and a restore makes a new one" },
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
   { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
@@ -36,6 +38,16 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "database side files (*-journal, *-wal, *-shm)", why: "each database is copied whole through SQLite, so they are already in it" },
   { what: "links to elsewhere", why: "a symbolic link points outside the folder, at something that is not the twin's" },
 ];
+
+/** What a backup keeps that may look like a secret, and why. */
+export const KEPT: ReadonlyArray<{ what: string; why: string }> = [
+  { what: "neighbours.db", why: "the programs the owner let in stay, each with a print of its token (never the token), its switch and what it may read, so they keep working after a move" },
+];
+
+const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
+
+/** Left in the folder a restore puts the old twin in, while the swap runs. Found beside the twin's folder, it says the swap was stopped. */
+export const RESTORE_NOT_FINISHED = "RESTORE-NOT-FINISHED.txt";
 
 const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json"]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
@@ -111,8 +123,10 @@ export interface BackupReport {
   file: string;
   /** How many files went in. */
   files: number;
-  /** Paths in the folder that were not taken, with why: links, or a file that held the model key. */
+  /** Paths in the folder that were not taken, with why: links, or a file that held the model key or the owner token. */
   skipped: Array<{ path: string; why: string }>;
+  /** What went in that may look like a secret, and why (KEPT). */
+  kept: typeof KEPT;
 }
 
 /**
@@ -156,6 +170,7 @@ export async function makeBackup(input: {
     meta.run("twin_format", String(TWIN_FORMAT));
     const insert = db.prepare("INSERT INTO files (path, kind, mode, size, sha256, data) VALUES (?, ?, ?, ?, ?, ?)");
     const key = readKey(home)?.key ?? null;
+    const owner = keptOwnerToken(home);
     const skipped: BackupReport["skipped"] = [];
     let files = 0;
 
@@ -189,8 +204,23 @@ export async function makeBackup(input: {
           } finally {
             source.close();
           }
-          data = fs.readFileSync(copy);
-          fs.rmSync(copy, { force: true });
+          if (rel === NEIGHBOURS_FILE) {
+            // The owner token stays on this computer: the copy is rebuilt without it.
+            const clean = path.join(work, `${files}-clean.db`);
+            try {
+              copyWithoutOwnerToken(copy, clean);
+              data = fs.readFileSync(clean);
+            } catch {
+              skipped.push({ path: rel, why: "it cannot be read, and may hold the owner token" });
+              continue;
+            } finally {
+              fs.rmSync(copy, { force: true });
+              fs.rmSync(clean, { force: true });
+            }
+          } else {
+            data = fs.readFileSync(copy);
+            fs.rmSync(copy, { force: true });
+          }
         } else if (rel === MODEL_FILE) {
           try {
             const { key: _left, ...rest } = JSON.parse(fs.readFileSync(full, "utf8")) as Record<string, unknown>;
@@ -202,6 +232,10 @@ export async function makeBackup(input: {
         } else data = fs.readFileSync(full);
         if (key && data.includes(key)) {
           skipped.push({ path: rel, why: "it holds the model key" });
+          continue;
+        }
+        if (owner && data.includes(owner)) {
+          skipped.push({ path: rel, why: "it holds the owner token" });
           continue;
         }
         insert.run(rel, "file", stat.mode & 0o777, data.length, sha256(data), data);
@@ -227,7 +261,7 @@ export async function makeBackup(input: {
     fsyncFile(part);
     fs.renameSync(part, target);
     fsyncDir(path.dirname(target));
-    return { file: target, files, skipped };
+    return { file: target, files, skipped, kept: KEPT };
   } finally {
     if (db?.isTransaction) db.exec("ROLLBACK");
     db?.close();
@@ -285,6 +319,8 @@ export interface RestoreReport {
   aside: string | null;
   /** The model needs its key typed again on this computer. */
   keyNeeded: boolean;
+  /** A new owner token was made (names are on): the old one is refused from now on. */
+  newOwnerToken: boolean;
 }
 
 /**
@@ -292,7 +328,14 @@ export interface RestoreReport {
  * was there goes to a folder beside it. Takes the folder's lock first, so an
  * import, upgrade or another restore never runs under it.
  */
-export async function restoreBackup(input: { file: string; home: string; replace?: boolean; now?: Date }): Promise<RestoreReport> {
+export async function restoreBackup(input: {
+  file: string;
+  home: string;
+  replace?: boolean;
+  now?: Date;
+  /** Called once the old twin is aside and before the backup comes in. For tests: a swap that fails. */
+  midSwap?: () => void;
+}): Promise<RestoreReport> {
   const home = path.resolve(input.home);
   const now = input.now ?? new Date();
   const release = takeLock(home, "restore", now);
@@ -362,6 +405,14 @@ export async function restoreBackup(input: { file: string; home: string; replace
       }
     }
 
+    // A backup holds no owner token: a new one, when names are on. A neighbours file this Sosia cannot use is left as it is.
+    let newOwnerToken = false;
+    try {
+      newOwnerToken = makeNewOwnerToken(staging);
+    } catch (error) {
+      if (!(error instanceof NeighbourError)) throw error;
+    }
+
     // The swap: what was there goes aside, what was unpacked comes in. Undone as far as it got if a step fails.
     const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR);
     let aside: string | null = null;
@@ -372,11 +423,16 @@ export async function restoreBackup(input: { file: string; home: string; replace
         aside = `${base}.before-restore-${stamp(now)}`;
         if (fs.existsSync(path.join(parent, aside))) aside = `${aside}-${randomBytes(3).toString("hex")}`;
         fs.mkdirSync(path.join(parent, aside), { mode: 0o700 });
+        // Taken away when the swap is done: if Sosia is stopped before, the next start finds it and tells the owner.
+        fs.writeFileSync(path.join(parent, aside, RESTORE_NOT_FINISHED), notFinishedNote(home, path.join(parent, aside)), { mode: 0o600 });
+        fsyncDir(path.join(parent, aside));
+        fsyncDir(parent);
         for (const name of there) {
           fs.renameSync(path.join(home, name), path.join(parent, aside, name));
           movedAside.push(name);
         }
       }
+      input.midSwap?.();
       for (const name of fs.readdirSync(staging)) {
         fs.renameSync(path.join(staging, name), path.join(home, name));
         movedIn.push(name);
@@ -384,13 +440,54 @@ export async function restoreBackup(input: { file: string; home: string; replace
     } catch (error) {
       for (const name of movedIn) fs.rmSync(path.join(home, name), { recursive: true, force: true });
       for (const name of movedAside) fs.renameSync(path.join(parent, aside!, name), path.join(home, name));
-      if (aside && !fs.readdirSync(path.join(parent, aside)).length) fs.rmdirSync(path.join(parent, aside));
+      if (aside) {
+        fs.rmSync(path.join(parent, aside, RESTORE_NOT_FINISHED), { force: true });
+        if (!fs.readdirSync(path.join(parent, aside)).length) fs.rmdirSync(path.join(parent, aside));
+      }
       throw error;
     }
     fsyncDir(home);
-    return { files, aside, keyNeeded };
+    if (aside) {
+      fs.rmSync(path.join(parent, aside, RESTORE_NOT_FINISHED), { force: true });
+      fsyncDir(path.join(parent, aside));
+    }
+    return { files, aside, keyNeeded, newOwnerToken };
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
     release();
   }
+}
+
+const notFinishedNote = (home: string, aside: string): string =>
+  `Sosia was putting a backup in ${home} and stopped before it was done.\n` +
+  `This folder holds the twin that was there before, whole. Nothing in it was deleted.\n` +
+  `To go back to it, move its files back into ${home}. To finish, restore the backup again.\n` +
+  `Sosia takes this file away when a restore finishes; it never deletes this folder.\n`;
+
+/**
+ * Restores that were stopped in the swap (the process killed, the computer
+ * off): folders beside the twin's that still hold RESTORE_NOT_FINISHED. Read
+ * when Sosia starts, so the owner is told where the old twin is. Reads only;
+ * deletes nothing.
+ */
+export function unfinishedRestores(home: string): Array<{ folder: string; say: string }> {
+  const resolved = path.resolve(home);
+  const parent = path.dirname(resolved);
+  const prefix = `${path.basename(resolved)}.before-restore-`;
+  let names: string[];
+  try {
+    names = fs.readdirSync(parent);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.startsWith(prefix) && fs.existsSync(path.join(parent, name, RESTORE_NOT_FINISHED)))
+    .sort()
+    .map((name) => {
+      const folder = path.join(parent, name);
+      return {
+        folder,
+        say: `A restore was stopped before it was done. The twin that was here before is safe, whole, in ${folder}. Nothing was deleted. The twin here may hold only part of the backup: restore the backup again, or move the old twin's files back from that folder.`,
+      };
+    });
 }
