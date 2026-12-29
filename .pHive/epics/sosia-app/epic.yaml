@@ -50,7 +50,7 @@ stories:
   title: 'The window: frame, home and states'
   complexity: medium
   wave: W1
-  depends_on: [ap-01-design, ap-03-local-server]
+  depends_on: [ap-33-brand-locked, ap-01-design, ap-03-local-server]
   status: pending
 - id: ap-06-see-everything
   title: Every record in view
@@ -152,7 +152,7 @@ stories:
   title: Download for Linux and macOS
   complexity: large
   wave: W5
-  depends_on: [ap-02-first-run, so-05-review-by-talking, ap-13-answer-check, ap-14-open-source-ready, so-14-updates-itself, so-16-forget]
+  depends_on: [ap-34-ariadne-judges, ap-02-first-run, so-05-review-by-talking, ap-13-answer-check, ap-14-open-source-ready, so-14-updates-itself, so-16-forget]
   status: pending
 - id: ap-19-windows
   title: Download for Windows
@@ -207,4 +207,16 @@ stories:
   complexity: medium
   wave: W7
   depends_on: [ap-31-ask-my-twin]
+  status: pending
+- id: ap-33-brand-locked
+  title: The logo, the brand and the design tokens, locked
+  complexity: small
+  wave: W1
+  depends_on: [ap-01-design]
+  status: done
+- id: ap-34-ariadne-judges
+  title: Ariadne goes through the whole app and judges it
+  complexity: large
+  wave: W5
+  depends_on: [ap-12-drafts-and-tone, ap-26-timeline, ap-28-map, ap-29-hardly-shown, so-05-review-by-talking]
   status: pending

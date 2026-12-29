@@ -1,8 +1,163 @@
+# The brand of Sosia. Read by /plugin-hive:logo-exploration and /plugin-hive:design-system. See brand-guide.html.
+# pms values are the nearest match by eye: check them against a printed swatch book.
+# cmyk values are plain arithmetic from the screen colour: have the printer proof them.
 name: Sosia
-idea: One face in two halves. One is you, the other is your twin.
-logo: .pHive/brand/logo.svg
-tokens: web/src/tokens.css
-rules: .pHive/design/app-look/brief.md
-colors: {you: '#f6bb35', twin: '#0f4345', source: '#a0123c', ink: '#16211d', paper: '#f2f5f4'}
-typography: {somebodys_words: Alegreya, the_program: Alegreya Sans, license: OFL-1.1}
-voice: Plain and short. Says where it got something. Says "not on file" and never "no".
+story: >-
+  In a Roman comedy the servant Sosia comes home and meets his own double at the door. His
+  name goes back to a Greek word for safe and whole. Sosia is that double: a digital twin
+  that keeps what you know safe and whole, stays at your side, and can show where it got it.
+colors:
+  primary:
+    name: "Twin teal"
+    hex: "#0d5257"
+    rgb: "rgb(13, 82, 87)"
+    cmyk: "cmyk(85, 6, 0, 66)"
+    pms: "PMS 7476 C"
+    usage: "The twin: its words, its half of a screen, and buttons that make it do something. Text on it: #f3fbfa"
+  secondary:
+    name: "Mustard"
+    hex: "#f6bb35"
+    rgb: "rgb(246, 187, 53)"
+    cmyk: "cmyk(0, 24, 78, 4)"
+    pms: "PMS 143 C"
+    usage: "You: your words, what waits for you, and the button that gives your yes. Text on it: #2b1d00. Never as text on paper"
+  accent:
+    name: "Madder"
+    hex: "#a0123c"
+    rgb: "rgb(160, 18, 60)"
+    cmyk: "cmyk(0, 89, 62, 37)"
+    pms: "PMS 7426 C"
+    usage: "Sources and nothing else: note numbers, the line under a claim, links that open a source, daggers around a claim without one"
+  neutral:
+    name: "Ink"
+    hex: "#16211d"
+    rgb: "rgb(22, 33, 29)"
+    cmyk: "cmyk(33, 0, 12, 87)"
+    pms: "PMS Black 3 C"
+    usage: "Reading text, headings, plain buttons, and where you are in the menu"
+  surface:
+    name: "Paper"
+    hex: "#f2f5f4"
+    rgb: "rgb(242, 245, 244)"
+    cmyk: "cmyk(1, 0, 0, 4)"
+    pms: "PMS 7541 C (30% tint)"
+    usage: "The page. Parts laid on top of it are white (#ffffff)"
+  light:  # every role on a light screen
+    paper: "#f2f5f4"  # page
+    lift: "#ffffff"  # a part laid on the page
+    ink: "#16211d"  # text
+    soft: "#4b5a54"  # softer text
+    line: "#c5cfca"  # dividing lines, decoration only
+    edge: "#6d7d76"  # outline of fields and other controls, at least 3:1
+    you: "#f6bb35"  # fill: your words, your turn, your yes
+    on_you: "#2b1d00"  # text on you
+    you_field: "#f6bb35"  # your half of the Work screen
+    on_you_field: "#2b1d00"  # text on your half
+    you_pale: "#fdeec8"  # behind something that waits for you
+    you_line: "#f6bb35"  # thick line under something you can answer; never text
+    twin: "#0d5257"  # fill: the twin's words and its buttons
+    on_twin: "#f3fbfa"  # text on twin
+    twin_field: "#d6e7e4"  # the twin's half of the Work screen
+    twin_text: "#0d5257"  # the twin's colour as text or outline
+    source_on_twin: "#ffc2d0"  # note number on twin
+    source: "#a0123c"  # note numbers, source lines, source links, daggers
+    source_pale: "#f7d9e1"  # behind the exact words a claim rests on
+    done: "#24633a"  # done; with a tick and a word
+    done_pale: "#dcecdf"  # behind done
+    stopped: "#963405"  # something went wrong; with a cross and a word
+    stopped_pale: "#fbe3d6"  # behind stopped
+  dark:  # every role on a dark screen
+    paper: "#111917"  # page
+    lift: "#1b2522"  # a part laid on the page
+    ink: "#e8eeeb"  # text
+    soft: "#a9b7b1"  # softer text
+    line: "#35433e"  # dividing lines, decoration only
+    edge: "#7d8d86"  # outline of fields and other controls, at least 3:1
+    you: "#f2b632"  # fill: your words, your turn, your yes
+    on_you: "#2b1d00"  # text on you
+    you_field: "#3b2c08"  # your half of the Work screen
+    on_you_field: "#ffe9b5"  # text on your half
+    you_pale: "#3b2c08"  # behind something that waits for you
+    you_line: "#f2b632"  # thick line under something you can answer; never text
+    twin: "#20696c"  # fill: the twin's words and its buttons
+    on_twin: "#f3fbfa"  # text on twin
+    twin_field: "#17302f"  # the twin's half of the Work screen
+    twin_text: "#8ad2cb"  # the twin's colour as text or outline
+    source_on_twin: "#ffd3dd"  # note number on twin
+    source: "#ff93ac"  # note numbers, source lines, source links, daggers
+    source_pale: "#4a1c2b"  # behind the exact words a claim rests on
+    done: "#92d5a3"  # done; with a tick and a word
+    done_pale: "#183322"  # behind done
+    stopped: "#ffab85"  # something went wrong; with a cross and a word
+    stopped_pale: "#43200f"  # behind stopped
+  rules:
+    - "Mustard is you, teal is the twin, madder is a source. No other job for any of the three."
+    - "Never colour alone: there is always a word, a line or a shape too."
+    - "You are always the lighter of the two fills and the twin the darker, on both screens, so the pair works without seeing colour."
+    - "Waiting for you is mustard with a question mark. Held is a dashed outline with the word held. Neither is an error."
+typography:
+  heading_font: "Alegreya"
+  body_font: "Alegreya Sans"
+  scale: [15, 17, 21, 27, 36, 56, 88]
+  weights:
+    - {weight: 400, name: "Regular", usage: "Reading text; in italic, a question somebody asked"}
+    - {weight: 500, name: "Medium", usage: "Quoted words, names in lists"}
+    - {weight: 700, name: "Bold", usage: "Headings, buttons, where you are"}
+    - {weight: 800, name: "ExtraBold", usage: "The name and very large words, 36 px and up, Alegreya only"}
+  line_height: {small: 1.4, text: 1.5, answer: 1.6, heading: 1.2, display: 0.95}
+  usage_guidance: "Alegreya for words that belong to somebody: a question, an answer, a quote, a title. Alegreya Sans for the program itself. Old-style figures in running text; lining, equal-width figures (font-variant-numeric: lining-nums tabular-nums) in lists and counts."
+  licence: "SIL Open Font License 1.1, both on Google Fonts, shipped inside the app"
+spacing:
+  base: 4
+  scale: [4, 8, 12, 16, 24, 40, 64, 96]
+radius: {small: 4, medium: 8, large: 14, full: 9999}
+join:  # the brand's own shape
+  rule: "Where two parts belong together, the edge between them is straight and shared. Only outer corners are round (large). Used for your words and the twin's draft; never as decoration."
+personality:
+  statement: "Your double, with good manners: it knows you well and always says where it got it."
+  tone: "warm, exact, a little playful"
+  voice_principles:
+    - "Short and plain. No jargon."
+    - "Say where it comes from."
+    - "Unknown is 'not on file', never 'no'."
+    - "The owner decides; Sosia only asks."
+    - "To its owner it says 'you'. To a visitor it says 'I', and says first that it is a digital twin."
+    - "The jokes are in the manners, never in the facts, and never when something went wrong."
+contrast:  # WCAG 2 ratios, computed; text needs 4.5, control outlines need 3
+  - {on: paper, use: ink, light: 15.08, dark: 15.19}
+  - {on: paper, use: soft, light: 6.62, dark: 8.58}
+  - {on: paper, use: source, light: 7.23, dark: 8.52}
+  - {on: paper, use: twin_text, light: 8.10, dark: 10.34}
+  - {on: paper, use: done, light: 6.55, dark: 10.43}
+  - {on: paper, use: stopped, light: 6.86, dark: 9.71}
+  - {on: lift, use: ink, light: 16.54, dark: 13.38}
+  - {on: lift, use: soft, light: 7.26, dark: 7.56}
+  - {on: lift, use: source, light: 7.93, dark: 7.51}
+  - {on: lift, use: twin_text, light: 8.89, dark: 9.11}
+  - {on: lift, use: done, light: 7.18, dark: 9.19}
+  - {on: lift, use: stopped, light: 7.52, dark: 8.55}
+  - {on: you, use: on_you, light: 9.44, dark: 9.00}
+  - {on: you_field, use: on_you_field, light: 9.44, dark: 11.34}
+  - {on: twin_field, use: ink, light: 12.92, dark: 11.90}
+  - {on: twin_field, use: soft, light: 5.67, dark: 6.72}
+  - {on: twin_field, use: twin_text, light: 6.94, dark: 8.10}
+  - {on: twin_field, use: source, light: 6.20, dark: 6.67}
+  - {on: twin, use: on_twin, light: 8.46, dark: 6.06}
+  - {on: twin, use: source_on_twin, light: 5.87, dark: 4.73}
+  - {on: source_pale, use: ink, light: 12.57, dark: 11.96}
+  - {on: source_pale, use: source, light: 6.03, dark: 6.71}
+  - {on: you_pale, use: on_you_field, light: 14.26, dark: 11.34}
+  - {on: done_pale, use: done, light: 5.85, dark: 7.99}
+  - {on: stopped_pale, use: stopped, light: 6.11, dark: 7.86}
+  - {on: paper, use: edge, light: 3.95, dark: 5.12}
+  - {on: lift, use: edge, light: 4.33, dark: 4.51}
+  - {on: twin_field, use: edge, light: 3.38, dark: 4.01}
+concept_directions:
+  - "A square teal #0D5257 door. The twin is a person-shaped opening cut upright in it, bright paper #F2F5F4. From its feet the same outline, you, falls forward across the tile in mustard #F6BB35, slanted, like light on a floor. Both share one foot line. Shoulders round, head tipped forward, so no chess pawn. At 16 px: one paper figure, one slanted mustard one."
+  - "A tall teal #0D5257 doorway stands on one broad teal step. A mustard #F6BB35 person waits on the step. The identical outline, same size, is cut from the door in paper #F2F5F4, exactly one step higher and one step right, partly hidden behind the first. Round shoulders, head bent towards the door: neither toilet sign nor pawn. At 16 px: two stepped figures, one block."
+  - "Two tall slanted panels meet at one upright spine, like a book standing open or double doors ajar: left mustard #F6BB35, right teal #0D5257, exact mirror images. One paper #F2F5F4 person is cut across the spine, half in each leaf, and folds with them. Sloping shoulders running off the bottom edge avoid the pawn. At 16 px: two leaves, one bright person between."
+
+# Judged by Ariadne on 2026-12-28, light and dark: no text under WCAG AA. Two floors came out of it.
+minimums:
+  touch_target: "44px high, also for words and dots you can press on the map and timeline (the area may be larger than the shape)"
+  text: "13px, note numbers included"
