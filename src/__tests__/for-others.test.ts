@@ -9,6 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ChoiceError, CHOICES_FORMAT, openChoices } from "../choices.ts";
@@ -17,6 +19,7 @@ import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { openTwin } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
 import { askForOthers, chooseSeen, chooseSourceSeen, nameClient, othersView, scrubText, seenOf, unnamedClients } from "../for-others.ts";
+import { buildServer } from "../mcp.ts";
 import { gigradarDb, OWNER } from "./held-fixture.ts";
 
 let dir: string;
@@ -291,5 +294,32 @@ describe("choices.db, format 2", () => {
     expect(read.prepare("SELECT count(*) AS n FROM source_seen").get()).toEqual({ n: 0 });
     read.close();
     expect(CHOICES_FORMAT).toBe(2);
+  });
+});
+
+describe("sosia mcp --for-others", () => {
+  it("answers over MCP with only what others may see, and never names an unnamed client", async () => {
+    const { home, db, choices } = demo();
+    const own = `sosia:evidence/${evidenceId(db, "source_kind = 'owner' AND passage LIKE '%SQLite%'")}`;
+    db.close();
+    choices.close();
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    await Promise.all([buildServer(home, undefined, { forOthers: true }).connect(a), client.connect(b)]);
+    const call = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> }).content[0]!.text);
+    for (const answer of [await call("twin_find", { query: "cargo frame" }), await call("twin_prove", { skill: "Cargo bike design" }), await call("twin_find", { query: "Quarry Lane Bakery" })]) {
+      expect(JSON.stringify(answer).toLowerCase()).not.toContain("quarry lane");
+    }
+    expect(await call("twin_open", { link: own })).toEqual({ error: "Nothing is stored under that link" });
+    expect(JSON.stringify(await call("twin_find", { query: "SQLite" }))).not.toMatch(/SQLite/);
+    expect((await call("twin_prove", { skill: "TypeScript" })).answer).toMatchObject({ answer: "proven" });
+    await client.close();
+  });
+
+  it("does not mix a side with --for-others", () => {
+    const { home, db, choices } = demo();
+    db.close();
+    choices.close();
+    expect(() => buildServer(home, "work", { forOthers: true })).toThrow();
   });
 });
