@@ -87,7 +87,7 @@ stories:
   complexity: medium
   wave: W2
   depends_on: [ap-05-chat-engine, ap-06-see-everything]
-  status: pending
+  status: done
 - id: ap-18-chats-kept
   title: Chats stay here, and teach the owner's own model
   complexity: small

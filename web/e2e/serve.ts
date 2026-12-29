@@ -12,10 +12,12 @@ import { fileURLToPath } from "node:url";
 import { Session } from "../../src/app/launch.ts";
 import { startServer } from "../../src/app/server.ts";
 import { makeDemo } from "../../src/demo.ts";
+import type { Engine } from "../../src/model/chat.ts";
+import { saveModel } from "../../src/model/config.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
 import { createTwin, twinDbPath } from "../../src/home.ts";
 
-export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html", "models", "forty"] as const;
+export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html", "models", "forty", "chat"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -32,7 +34,7 @@ const scenario = (process.argv[2] ?? "demo") as Scenario;
 if (!SCENARIOS.includes(scenario)) throw new Error(`No such scenario: ${scenario}`);
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-`));
-if (scenario === "demo" || scenario === "models") makeDemo({ home, mode: "own" });
+if (scenario === "demo" || scenario === "models" || scenario === "chat") makeDemo({ home, mode: "own" });
 if (scenario === "mirror") makeDemo({ home, mode: "mirror" });
 if (scenario === "empty" || scenario === "newer") {
   const db = createTwin(twinDbPath(home), "own");
@@ -59,6 +61,29 @@ if (scenario === "forty") {
   });
   db.close();
 }
+
+// "chat": the demo twin with a model chosen, and a scripted model instead of a real one. It picks
+// what to say from the owner's last question and links only what the twin's own tools gave it.
+const OUTSIDE = { picture: "https://shop.example/frame.png", link: "https://shop.example/frames" };
+const scripted: Engine = {
+  async *run({ said, tools, signal }) {
+    const question = said.filter((turn) => turn.by === "owner").at(-1)?.text ?? "";
+    const link = tools.find({ query: "TypeScript" }).passages[0]?.link ?? "sosia:none";
+    if (/wait/i.test(question)) {
+      yield "Part of the answer. ";
+      await new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
+      return;
+    }
+    if (/shop/i.test(question)) {
+      yield `They write TypeScript every day (${link}). `;
+      yield `Here is a picture ![a made-up frame](${OUTSIDE.picture}) from [the shop](${OUTSIDE.link}).`;
+      return;
+    }
+    yield `They write TypeScript every day (${link}). `;
+    yield "They are faster than most builders.";
+  },
+};
+if (scenario === "chat") saveModel(home, { provider: "ollama", model: "made-up-large:8b" });
 
 // Where the window looks for Ollama. Never the real one on 11434: a port that
 // was just closed (nothing there), or for "models" a stand-in with made-up models.
@@ -102,7 +127,7 @@ if (scenario === "models") {
 const session = new Session();
 const files = fileURLToPath(new URL("../dist/", import.meta.url));
 // Never the real claude command either: a path where nothing is.
-const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] } });
+const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
 process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode })}\n`);
 
 const stop = async () => {
