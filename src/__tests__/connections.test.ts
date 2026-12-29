@@ -338,28 +338,34 @@ describe("size", () => {
     // big batch no more than the small one (less, since the small one pays the fixed cost of a call ten times);
     // work that grows with their square costs it ten times as much. Each round times both batches back to back,
     // in turns, and the median round counts. Only the main thread is timed, after a full collection, so the GC
-    // and JIT threads and garbage left by an earlier run are not counted.
+    // and JIT threads and garbage left by an earlier run are not counted. A loaded host can make a round take many
+    // seconds, so rounds stop once each function has had ROUNDS_MS of them (three at least, nine at most): a
+    // square-growing twin costs ten times as much in every round, so three still catch it.
     v8.setFlagsFromString("--expose-gc");
     const collect = vm.runInNewContext("gc") as () => void;
+    const ROUNDS_MS = 30_000;
     const growth = <T>(run: (db: DatabaseSync) => T): { value: T; growth: number; cpuMs: number; wallMs: number } => {
-      let value!: T;
-      const batch = (db: DatabaseSync, times: number): { cpuMs: number; wallMs: number } => {
+      const batch = (db: DatabaseSync, times: number): { value: T; cpuMs: number; wallMs: number } => {
+        let value!: T;
         collect();
         const [cpu, start] = [process.threadCpuUsage(), performance.now()];
         for (let i = 0; i < times; i += 1) value = run(db);
         const used = process.threadCpuUsage(cpu);
-        return { cpuMs: (used.user + used.system) / 1000, wallMs: performance.now() - start };
+        return { value, cpuMs: (used.user + used.system) / 1000, wallMs: performance.now() - start };
       };
       batch(small, 10); // warm the JIT, so neither batch is charged for compiling
       const rounds: Array<{ ratio: number; cpuMs: number; wallMs: number }> = [];
-      for (let round = 0; round < 9; round += 1) {
+      let value!: T;
+      const end = performance.now() + ROUNDS_MS;
+      for (let round = 0; round < 9 && (round < 3 || performance.now() < end); round += 1) {
         let s, b;
         if (round % 2) [s, b] = [batch(small, 10), batch(big, 1)];
         else [b, s] = [batch(big, 1), batch(small, 10)];
+        value = b.value;
         rounds.push({ ratio: b.cpuMs / Math.max(s.cpuMs, 1), cpuMs: b.cpuMs, wallMs: b.wallMs });
       }
       const middle = <K extends "ratio" | "cpuMs" | "wallMs">(key: K): number => rounds.map((r) => r[key]).sort((x, y) => x - y)[rounds.length >> 1]!;
-      return { value: batch(big, 1) && value, growth: middle("ratio"), cpuMs: middle("cpuMs"), wallMs: middle("wallMs") };
+      return { value, growth: middle("ratio"), cpuMs: middle("cpuMs"), wallMs: middle("wallMs") };
     };
     const t = growth((db) => themes(db));
     const c = growth((db) => connections(db));
@@ -372,5 +378,5 @@ describe("size", () => {
     expect(Math.max(t.wallMs, c.wallMs)).toBeLessThan(30_000);
     small.close();
     big.close();
-  }, 180_000);
+  }, 600_000);
 });
