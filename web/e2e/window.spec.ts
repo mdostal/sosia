@@ -1,0 +1,205 @@
+// The built window on the real server, against made-up twins only.
+import { spawn, type ChildProcess } from "node:child_process";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test as base, type Page } from "@playwright/test";
+
+import type { Scenario } from "./serve.ts";
+
+interface Served {
+  url: string;
+  code: string;
+  typed: string;
+}
+
+const SERVE = fileURLToPath(new URL("./serve.ts", import.meta.url));
+
+/** Starts serve.ts for one scenario; the test's own child, stopped after it. */
+const test = base.extend<{ serve: (scenario: Scenario) => Promise<Served> }>({
+  serve: async ({}, use) => {
+    const children: ChildProcess[] = [];
+    await use(async (scenario) => {
+      const child = spawn(process.execPath, [SERVE, scenario], { stdio: ["ignore", "pipe", "inherit"] });
+      children.push(child);
+      const line = await new Promise<string>((resolve, reject) => {
+        createInterface({ input: child.stdout! }).once("line", resolve);
+        child.once("exit", (code) => reject(new Error(`serve.ts ${scenario} ended with ${code}`)));
+      });
+      return JSON.parse(line) as Served;
+    });
+    await Promise.all(
+      children.map(
+        (child) =>
+          new Promise<void>((resolve) => {
+            if (child.exitCode !== null) return resolve();
+            child.once("exit", () => resolve());
+            child.kill("SIGTERM");
+          }),
+      ),
+    );
+  },
+});
+
+async function openWindow(page: Page, served: Served): Promise<void> {
+  await page.goto(`${served.url}#${served.code}`);
+}
+
+async function counts(page: Page) {
+  const list = page.getByRole("list", { name: "In your twin" });
+  await expect(list).toBeVisible();
+  return list;
+}
+
+test("home shows the demo twin's counts and what is missing", async ({ page, serve }) => {
+  const served = await serve("demo");
+  await openWindow(page, served);
+  const list = await counts(page);
+  await expect(list).toContainText(/\d+\s*facts/);
+  await expect(list).toContainText(/\d+\s*skills/);
+  await expect(page.getByRole("list", { name: "What is missing" })).toBeVisible();
+  await expect(page).toHaveURL(served.url);
+});
+
+test("a waiting fact opens its source", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  const waiting = page.getByRole("list", { name: "Waiting for your yes" }).getByRole("button").first();
+  await waiting.click();
+  const source = page.getByRole("complementary", { name: "Source" });
+  await expect(source).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(source).toBeHidden();
+  await expect(waiting).toBeFocused();
+});
+
+for (const [scenario, title, says] of [
+  ["none", "No twin yet", /no twin in this folder/i],
+  ["empty", "Empty", /knows nothing yet/i],
+  ["newer", "Newer format", /newer Sosia wrote this twin/i],
+  ["mirror", "GigRadar owns this", /This twin is a copy/i],
+] as const) {
+  test(`says what happened and what to do: ${title}`, async ({ page, serve }) => {
+    await openWindow(page, await serve(scenario));
+    const state = page.getByRole("region", { name: title });
+    await expect(state).toContainText(says);
+    await expect(state.locator(".todo")).not.toBeEmpty();
+  });
+}
+
+test("a window without its code says the session ended and takes the typed code", async ({ page, serve }) => {
+  const served = await serve("demo");
+  await page.goto(served.url);
+  await expect(page.getByRole("region", { name: "Session ended" })).toBeVisible();
+  await page.getByLabel("Code from the terminal").fill(served.typed.toLowerCase());
+  await page.getByLabel("Code from the terminal").press("Enter");
+  await counts(page);
+});
+
+test("a key that stopped working ends the session, nothing is lost", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  await page.evaluate(() => sessionStorage.setItem("sosia-key", "not-the-key"));
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Session ended" })).toContainText(/Nothing is lost/);
+});
+
+test("the keyboard reaches every control in order, with focus showing", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  const controls = await page.locator("a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex='-1'])").evaluateAll((els) =>
+    els.filter((el) => (el as HTMLElement).offsetParent !== null || el.matches(".skip")).map((el) => el.outerHTML),
+  );
+  const reached: string[] = [];
+  for (let i = 0; i < controls.length; i++) {
+    await page.keyboard.press("Tab");
+    const info = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
+      const style = getComputedStyle(el);
+      return { html: el.outerHTML, outline: style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2 };
+    });
+    expect(info.outline, `focus shows on ${info.html.slice(0, 80)}`).toBe(true);
+    reached.push(info.html);
+  }
+  expect(reached).toEqual(controls);
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`axe finds nothing serious on home, ${scheme}`, async ({ page, serve }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openWindow(page, await serve("demo"));
+    await counts(page);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+}
+
+for (const scenario of ["demo", "none", "newer"] as const) {
+  test(`one main part and one h1: ${scenario}`, async ({ page, serve }) => {
+    await openWindow(page, await serve(scenario));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+    await expect(page.getByRole("main")).toHaveCount(1);
+  });
+}
+
+test("390 wide: nothing cut off, controls 44 px high, text 13 px or more", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  const report = await page.evaluate(() => {
+    const wide = document.documentElement.scrollWidth > window.innerWidth;
+    const small: string[] = [];
+    const short: string[] = [];
+    const cut: string[] = [];
+    for (const el of Array.from(document.body.querySelectorAll<HTMLElement>("*"))) {
+      if (el.offsetParent === null && getComputedStyle(el).position !== "fixed") continue;
+      const hasText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent!.trim());
+      if (hasText && parseFloat(getComputedStyle(el).fontSize) < 13) small.push(el.outerHTML.slice(0, 60));
+      const box = el.getBoundingClientRect();
+      if (el.matches("a[href]:not(.skip), button, input") && box.height < 44) short.push(el.outerHTML.slice(0, 60));
+      if (box.width > 0 && (box.right > window.innerWidth + 0.5 || box.left < -0.5) && !el.matches(".skip")) cut.push(el.outerHTML.slice(0, 60));
+    }
+    return { wide, small, short, cut };
+  });
+  expect(report).toEqual({ wide: false, small: [], short: [], cut: [] });
+});
+
+test("record text that looks like HTML stays text", async ({ page, serve }) => {
+  await openWindow(page, await serve("html"));
+  await counts(page);
+  const item = page.getByRole("button", { name: /Brazing/ });
+  await expect(item).toContainText('<img src=x onerror="window.__pwned=1">Brazing');
+  await item.click();
+  const source = page.getByRole("complementary", { name: "Source" });
+  await expect(source).toContainText("<script>window.__pwned=2</script>");
+  await expect(source).toContainText('<b onclick="window.__pwned=3">said</b> in a note');
+  expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+  await expect(page.locator("main img[src='x'], main script, main b[onclick]")).toHaveCount(0);
+});
+
+test("movement comes from motion.css, and with less motion asked for nothing travels", async ({ page, serve }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  const slide = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--mo-slide").trim());
+  expect(await slide()).toBe("0px");
+  // The choice kept in this browser wins over the system's, both ways.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => localStorage.setItem("sosia-motion", "reduce"));
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Session ended" }).or(page.getByRole("list", { name: "In your twin" }))).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.dataset.motion)).toBe("reduce");
+  expect(await slide()).toBe("0px");
+  // Every rule that moves anything sits in one stylesheet, and only motion.css has keyframes.
+  const moving = await page.evaluate(() =>
+    Array.from(document.styleSheets).flatMap((sheet) =>
+      Array.from(sheet.cssRules)
+        .filter((r) => r.cssText.includes("@keyframes") || /(^|[\s;{])(animation|transition)(-[a-z]+)?:/.test(r.cssText))
+        .map((r) => r.cssText.slice(0, 40)),
+    ),
+  );
+  expect(moving.length).toBeGreaterThan(0);
+  expect(moving.every((rule) => /mo-|prefers-reduced-motion|data-motion/.test(rule))).toBe(true);
+});
