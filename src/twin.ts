@@ -28,7 +28,8 @@ export const clock = (at: number): string => {
 interface PassageRow { recording_id: number; seq: number; at_seconds: number | null; speaker: string; text: string; own: number; title: string; occurred_at: string; metadata: string }
 const PASSAGE = "SELECT p.*, e.title, e.occurred_at, e.metadata FROM passages p JOIN episodes e ON e.id = p.recording_id";
 
-function describe(db: DatabaseSync, link: string, kind: FindKind): Hit | null {
+/** A link read again from the record; null when it is gone, held or withdrawn. */
+export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | null {
   const [id, turn] = (link.match(/\d+/g) ?? []).map(Number) as [number, number?];
   if (kind === "recording") {
     if (recordingHold(db, id) !== null) return null;
@@ -56,7 +57,7 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   const run = (match: string) => search.all(...(opts.kind ? [match, opts.kind, limit] : [match, limit])) as Array<{ link: string; kind: FindKind }>;
   let rows = run(words.join(" AND "));
   if (!rows.length && words.length > 1) rows = run(words.join(" OR "));
-  return rows.map((row) => describe(db, row.link, row.kind)).filter((hit) => hit !== null);
+  return rows.map((row) => readHit(db, row.link, row.kind)).filter((hit) => hit !== null);
 }
 
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;

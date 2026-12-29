@@ -7,11 +7,14 @@ import { demoHome, makeDemo } from "./demo.ts";
 import { openTwin, twinHome } from "./home.ts";
 import { importGigradar } from "./import-gigradar.ts";
 import { addWriting, dropBoilerplate, KINDS, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
-import { find, open, prove, status } from "./twin.ts";
+import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
+import { open, prove, status } from "./twin.ts";
 import { installedVersion, look, readUpdateKey, setUpdates, updatesOn } from "./app/update.ts";
 
 const USAGE = `sosia import gigradar --db <gigs.db> --owner "<name>" [--owner "<other spelling>"]
-sosia find <words> [--kind fact|evidence|recording]
+sosia find <words> [--kind fact|evidence|recording]   by words, and by meaning when the instance is set
+sosia meaning use <address> [--token-file <file>]   search by meaning through Sosia's own Mnemosyne instance on this computer
+sosia meaning off | sync | status | layers   layers prints the layer file to install the instance with
 sosia open <link>
 sosia prove <skill>
 sosia status
@@ -50,6 +53,38 @@ async function writing(home: string, action: string | undefined, said: string | 
   }
 }
 
+async function meaning(home: string, action: string | undefined, address: string | undefined, tokenFile: string | undefined): Promise<unknown> {
+  if (action === "layers") return layerFile();
+  if (action === "use" && address) return { set: useMeaning(home, address, tokenFile ? { tokenFile } : {}) };
+  if (action === "off") {
+    meaningOff(home);
+    return { meaning: "off" };
+  }
+  if (action === "status") {
+    const settings = readMeaning(home);
+    if (!settings) return { set: null, answering: false, reason: "not set; set it with: sosia meaning use <address>" };
+    const refused = checkAddress(settings.address);
+    if (refused) return { set: settings, answering: false, reason: refused };
+    try {
+      await meaningClient(settings).check();
+      return { set: settings, answering: true, reason: null };
+    } catch (error) {
+      return { set: settings, answering: false, reason: error instanceof MeaningError ? error.message : "the instance's answer could not be read" };
+    }
+  }
+  if (action === "sync") {
+    const client = meaningFor(home);
+    if (!client) throw new Error("Search by meaning is not set; set it with: sosia meaning use <address>");
+    const db = openTwin(home);
+    try {
+      return await syncMeaning(db, home, client);
+    } finally {
+      db.close();
+    }
+  }
+  throw new Error(USAGE);
+}
+
 async function update(home: string, action = "check"): Promise<unknown> {
   if (action === "on" || action === "off") {
     setUpdates(home, action === "on");
@@ -63,7 +98,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" } } });
   const [command, ...rest] = positionals;
   if (command === "demo") {
     if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
@@ -74,13 +109,14 @@ async function main(): Promise<unknown> {
   if (command === "mcp") return (await import("./mcp.ts")).serve(home);
   if (command === "app") return (await import("./app/launch.ts")).launch({ home });
   if (command === "update") return update(home, rest[0]);
+  if (command === "meaning") return meaning(home, rest[0], rest[1], values["token-file"]);
   if (command === "writing") return writing(home, rest[0], rest[1], { ...(values.kind ? { kind: values.kind } : {}), ...(values.reason ? { reason: values.reason } : {}) });
   if (command === "import" && rest[0] === "gigradar" && values.db) return importGigradar({ source: values.db, home, ownerNames: values.owner ?? [] });
   const reads: Record<string, (db: ReturnType<typeof openTwin>) => unknown> = {
     find: (db) => {
       const { kind } = values;
       if (kind !== undefined && kind !== "fact" && kind !== "evidence" && kind !== "recording") throw new Error(`Unknown kind: ${kind}`);
-      return find(db, text, kind ? { kind } : {});
+      return search(db, text, { ...(kind ? { kind } : {}), meaning: meaningFor(home) });
     },
     open: (db) => open(db, text) ?? "Nothing is stored under that link",
     prove: (db) => prove(db, text),
@@ -93,7 +129,7 @@ async function main(): Promise<unknown> {
   }
   const db = openTwin(home);
   try {
-    return read(db);
+    return await read(db);
   } finally {
     db.close();
   }
