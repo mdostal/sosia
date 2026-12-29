@@ -41,7 +41,18 @@ The stories are in `.pHive/epics/sosia-app/`.
 
 ### The window's screens (ap-06)
 
-The window (`web/`) routes by the address's `#`: `#/` home, `#/record` everything on file, `#/record?open=<link>` the same with one `sosia:` link open in the source panel, `#/recording/<id>?turn=<n>` a whole recording at its turn, and `#/waiting` what waits for the owner's yes. They read only `/api/status`, `/api/search`, `/api/open`, `/api/facts`, `/api/evidence`, `/api/recordings` and `/api/waiting`; nothing in the window changes the twin yet, and in a mirror every screen says GigRadar owns it. One source panel (`web/src/parts/SourcePanel.tsx`) opens every kind of link; a held recording shows its reason and opens its words only on "Show it to me", still held afterwards. Unknown always reads "Not on file", never "no".
+The window (`web/`) routes by the address's `#`: `#/` home, `#/record` everything on file, `#/record?open=<link>` the same with one `sosia:` link open in the source panel, `#/recording/<id>?turn=<n>` a whole recording at its turn, `#/timeline?at=<link>` the timeline of a life opened at one moment (ap-26; ribbon thickness is moments per period and nothing else, and a moment counts only in periods its date is known to), and `#/waiting` what waits for the owner's yes. They read only `/api/status`, `/api/themes`, `/api/search`, `/api/open`, `/api/facts`, `/api/evidence`, `/api/recordings` and `/api/waiting`; nothing in the window changes the twin yet, and in a mirror every screen says GigRadar owns it. One source panel (`web/src/parts/SourcePanel.tsx`) opens every kind of link; a held recording shows its reason and opens its words only on "Show it to me", still held afterwards. Unknown always reads "Not on file", never "no".
+
+### The map (ap-28)
+
+`#/map` (`web/src/screens/Map.tsx`) draws `/api/themes` and `/api/connections` as words. Nothing on it is told by colour alone; each mark is also said in words, and the list under "List" carries the same words, numbers and connections for a keyboard or a screen reader.
+
+- **Size is how often a word comes up**: its moments, on a square-root scale, so one busy word does not drown the rest. Words with at least half the moments of the busiest are also bold. At most 40 words show at once, the busiest first; the list has all of them.
+- **A line's thickness is how many reasons join two words** (together in a passage, a shared document, an edge in the graph). Until a word is picked only the 40 strongest lines show; a picked word shows only its own, and its neighbours stay in front while the rest go back.
+- **A solid outline is proven, a dashed one not yet.** "Strong" is `isStrong()` from above, said in the word's label. A word the owner denied or withdrew stays in the list but not on the map.
+- **The layout is worked out, never simulated** (`web/src/parts/layout.ts`): words in a fixed order go on a spiral from the middle, each to the first place where it overlaps nothing. The same twin always gives the same places; nothing moves by itself. A picked word can become the middle.
+- **The slider goes back by year**: it asks for `until=<year>`, so it counts only what was on file by then. Words not yet on file are hidden, the rest keep their places.
+- **Digging and making stronger**: a picked word shows level, proof, last use, the owner's yes, what it meets most and where it came up; each reason opens its source. What is missing (proof, level, yes) is said, with a link to the word in the record.
 
 ### The model setting
 

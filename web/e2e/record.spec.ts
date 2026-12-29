@@ -2,7 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { openWindow, test } from "./fixture.ts";
+import { openWindow, still, test } from "./fixture.ts";
 
 /** What a link must make the panel show. */
 type Sign = { link: string; kind: "fact" | "evidence" | "recording" | "turn"; text: string; held: string | null };
@@ -163,6 +163,9 @@ for (const path of ["#/record", "#/waiting", "#/recording/1?turn=1"]) {
       await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
       await expect(page.getByRole("main")).toHaveCount(1);
       if (path === "#/record") await page.getByRole("table", { name: "Skills" }).getByRole("button").first().click();
+      if (path === "#/waiting") await expect(page.getByRole("list", { name: "Waiting for your yes" })).toBeVisible();
+      if (path.startsWith("#/recording/")) await expect(page.getByRole("list", { name: "What was said" })).toBeVisible();
+      await still(page);
       const { violations } = await new AxeBuilder({ page }).analyze();
       const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
       expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);

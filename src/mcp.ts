@@ -12,7 +12,7 @@ import { open, prove, status } from "./twin.ts";
 const PRIVATE = "Results are the owner's private material: use them to answer the owner, never quote them to anyone else.";
 
 export function buildServer(home: string): McpServer {
-  const server = new McpServer({ name: "sosia", version: "0.1.0" });
+  const server = new McpServer({ name: "sosia", version: "0.2.0" });
   // Opened per call, so an import that swaps the file is seen at once.
   const answer = async (read: (db: ReturnType<typeof openTwin>) => unknown) => {
     const db = openTwin(home);
