@@ -660,3 +660,60 @@ export interface SyncReport {
   failed: Array<{ name: string; why: string }>;
   missing: number;
 }
+
+/** GET /api/public (src/public-copy.ts): what a public copy would hold, what stays out, and the copies already made (ap-30). */
+export interface PublicAbout {
+  name: string;
+  offers: string;
+  reach: string;
+}
+
+export interface PublicPiece {
+  link: string;
+  kind: "evidence" | "recording" | "fact";
+  title: string;
+  words: string;
+  date: string | null;
+  from: string;
+  where: string | null;
+  skills: string[];
+  people: string[];
+}
+
+export interface PublicSkill {
+  name: string;
+  link: string;
+  kind: string;
+  answer: "proven" | "not proven yet";
+  level: string | null;
+  proof: string;
+  proofMeans: string;
+  confirmed: boolean;
+  pieces: string[];
+}
+
+export interface PublicCopyState {
+  file: string;
+  madeAt: string;
+  state: "current" | "behind" | "replace";
+  goes: number;
+  new: number;
+  missing: boolean;
+}
+
+export interface PublicPlan {
+  print: string;
+  about: PublicAbout;
+  skills: PublicSkill[];
+  pieces: PublicPiece[];
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number };
+  changes: {
+    added: Array<{ link: string; title: string | null }>;
+    removed: Array<{ link: string; title: string | null }>;
+    changed: Array<{ link: string; title: string | null }>;
+    skillsAdded: string[];
+    skillsRemoved: string[];
+    about: boolean;
+  } | null;
+  copies: PublicCopyState[];
+}

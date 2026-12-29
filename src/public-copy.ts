@@ -1,0 +1,511 @@
+// A public copy with only what the owner made public (story ap-30). The
+// website reads public.db; the twin itself is never reachable from the
+// internet. The copy is a new SQLite file written row by row from what the
+// owner marked public, never twin.db copied and cut down: SQLite keeps
+// deleted text in free pages, so a cut-down copy could still hold it.
+//
+// Only a piece the owner marked public goes: its own choice with the print it
+// has now, or the narrowest source the owner chose for. A piece that is merely
+// public on first read (a website, a profile) is not marked and stays out, and
+// so does one whose words changed since the owner chose. Unnamed clients are
+// put as "a client" in every word that goes. Nothing is written without the
+// owner's yes to the plan as it is now, and nothing is sent anywhere.
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import {
+  type PublicAbout,
+  type PublicCopyRecord,
+  openChoices,
+  pieceSeen,
+  publicAbout,
+  publicCopies,
+  recordPublicCopy,
+  setPublicAbout,
+  sourceSeen,
+} from "./choices.ts";
+import { scrubText, unnamedClients } from "./for-others.ts";
+import { originOf } from "./held.ts";
+import { getMeta, openTwin } from "./home.ts";
+import { takeLock } from "./lock.ts";
+import { fromGigradar, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
+import { PROOF_MEANS, PROOF_OF, type Proof, prove } from "./twin.ts";
+
+export const PUBLIC_APPLICATION_ID = 0x534f5350; // "SOSP"
+export const PUBLIC_FORMAT = 1;
+export const PUBLIC_FILE = "public.db";
+export const publicPath = (home: string): string => path.join(home, PUBLIC_FILE);
+
+export class PublicCopyError extends Error {
+  readonly code: "not_seen" | "bad_place";
+  constructor(code: "not_seen" | "bad_place", message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** One piece as it goes into the copy. `people` is for the owner's look only and is never written. */
+export interface PublicPiece {
+  link: string;
+  kind: "evidence" | "recording" | "fact";
+  title: string;
+  words: string;
+  /** A recording's day; null for anything else. */
+  date: string | null;
+  /** Where it came from, in words for a stranger. */
+  from: string;
+  /** A web address for a website, a profile or a repository; null for anything else. */
+  where: string | null;
+  /** The public skills it backs. */
+  skills: string[];
+  /** Other people the words seem to name, pointed out before the yes. */
+  people: string[];
+}
+
+export interface PublicSkill {
+  name: string;
+  link: string;
+  kind: string;
+  answer: "proven" | "not proven yet";
+  level: string | null;
+  /** Proof from public pieces only. */
+  proof: Proof;
+  proofMeans: string;
+  confirmed: boolean;
+  /** The public pieces behind it. */
+  pieces: string[];
+}
+
+export interface PlanItem {
+  link: string;
+  title: string | null;
+}
+
+export interface PlanChanges {
+  added: PlanItem[];
+  removed: PlanItem[];
+  changed: PlanItem[];
+  skillsAdded: string[];
+  skillsRemoved: string[];
+  about: boolean;
+}
+
+export interface CopyState {
+  file: string;
+  madeAt: string;
+  /** current: as the plan is now; behind: lacks something newly public; replace: holds something that may no longer go. */
+  state: "current" | "behind" | "replace";
+  /** Pieces and skills in it that may no longer go, or went with other words. */
+  goes: number;
+  /** Pieces and skills the plan has that it lacks. */
+  new: number;
+  /** The file is not where it was written. */
+  missing: boolean;
+}
+
+export interface Plan {
+  /** What the owner says yes to. Any change to what would go changes it. */
+  print: string;
+  about: PublicAbout;
+  skills: PublicSkill[];
+  pieces: PublicPiece[];
+  /** How many pieces stay out, and why. Only numbers. */
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number };
+  /** What differs from the last copy made; null before the first. */
+  changes: PlanChanges | null;
+  copies: CopyState[];
+}
+
+type Mark = "public" | "private" | "described" | "unmarked" | "changed";
+
+const sha = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+/** Words for a stranger, never the owner's own file names or raw sources. */
+const FROM: Readonly<Record<string, string>> = {
+  linkedin: "LinkedIn",
+  document: "A document",
+  answer: "In the owner's words",
+  owner: "In the owner's words",
+  site: "A website",
+  repo: "A repository",
+  test: "A passed test",
+  recordings: "A recording",
+  facts: "A fact",
+};
+const WEB = new Set(["site", "linkedin", "repo"]);
+const SKILL_KINDS = ["skill", "methodology", "concept"];
+
+/** Capitalised words in a row: a guess at a person's name, only to point it out. */
+const NAME_LIKE = /\b\p{Lu}[\p{Ll}'’-]+(?:\s+\p{Lu}[\p{Ll}'’-]+)+/gu;
+const SPEAKER = /^speaker\s*\d+$/i;
+
+function markOf(info: PieceInfo, own: { seen: string; print: string } | null, bySource: Map<string, string>): Mark {
+  if (own) return own.print === info.print ? (own.seen as Mark) : "changed";
+  for (const source of [...info.sources].reverse()) {
+    const seen = bySource.get(source);
+    if (seen) return seen as Mark;
+  }
+  return "unmarked";
+}
+
+function ownerNames(db: DatabaseSync): string[] {
+  try {
+    const names = JSON.parse(getMeta(db, "owner_names") ?? "[]") as unknown;
+    return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+const fold = (name: string): string => name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+function peopleIn(texts: string[], known: string[], owner: string[]): string[] {
+  const own = new Set(owner.map(fold));
+  const ownParts = new Set(owner.flatMap((name) => fold(name).split(" ")));
+  const found = new Map<string, string>();
+  const add = (name: string) => {
+    const key = fold(name);
+    if (!key || own.has(key) || SPEAKER.test(name.trim()) || found.has(key)) return;
+    found.set(key, name.trim().replace(/\s+/g, " "));
+  };
+  for (const text of texts) {
+    const folded = fold(text);
+    for (const name of known) if (name && folded.includes(fold(name))) add(name);
+    for (const match of text.matchAll(NAME_LIKE)) {
+      // "Marlo Quill" is the owner; a guess made only of the owner's names is not someone else.
+      if (fold(match[0]).split(" ").every((part) => ownParts.has(part))) continue;
+      add(match[0]);
+    }
+  }
+  return [...found.values()];
+}
+
+function participantsOf(db: DatabaseSync, recordingId: number): string[] {
+  const row = db.prepare("SELECT participants FROM episodes WHERE id = ?").get(recordingId) as { participants: string | null } | undefined;
+  try {
+    const list = JSON.parse(row?.participants ?? "[]") as unknown;
+    return Array.isArray(list) ? list.map((item) => (item && typeof item === "object" ? String((item as { name?: unknown }).name ?? "") : String(item ?? ""))).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The row a piece is written as; its print is the print of exactly this. */
+const pieceRow = (piece: PublicPiece) => ({ link: piece.link, kind: piece.kind, title: piece.title, words: piece.words, date: piece.date, from: piece.from, where: piece.where, skills: piece.skills });
+const skillRow = (skill: PublicSkill) => ({ name: skill.name, link: skill.link, kind: skill.kind, answer: skill.answer, level: skill.level, proof: skill.proof, confirmed: skill.confirmed });
+const piecePrint = (piece: PublicPiece): string => sha(pieceRow(piece));
+/** A skill's print leaves out its list of pieces: a piece that goes is counted once, as a piece. */
+const skillPrint = (skill: PublicSkill): string => sha(skillRow(skill));
+const aboutPrint = (about: PublicAbout): string => sha(about);
+
+interface Content {
+  about: PublicAbout;
+  skills: PublicSkill[];
+  pieces: PublicPiece[];
+}
+const contentPrint = (content: Content): string => sha({ about: content.about, skills: content.skills.map((skill) => ({ ...skillRow(skill), pieces: skill.pieces })), pieces: content.pieces.map(pieceRow) });
+
+/** What would go now, and how many pieces stay out. */
+function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content; out: Plan["out"] } {
+  const mirror = fromGigradar(db);
+  const bySource = sourceSeen(choices) as Map<string, string>;
+  const unnamed = unnamedClients(db, choices);
+  const scrub = (text: string): string => scrubText(text, unnamed);
+  const owner = ownerNames(db);
+  const out: Plan["out"] = { private: 0, described: 0, unmarked: 0, changed: 0, held: 0, unnamedClient: 0 };
+  out.held =
+    Number((db.prepare("SELECT count(*) AS n FROM held_evidence").get() as { n: number }).n) +
+    Number((db.prepare("SELECT count(*) AS n FROM held_recordings").get() as { n: number }).n);
+  const clientNames = (db.prepare("SELECT name FROM career_nodes WHERE kind = 'client'").all() as Array<{ name: string }>).map((row) => row.name);
+
+  // First, which pieces are marked public.
+  const marked = new Map<string, PieceInfo>();
+  for (const link of allPieces(db)) {
+    const info = infoOf(db, link, mirror);
+    if (!info) continue;
+    const mark = markOf(info, pieceSeen(choices, link), bySource);
+    if (mark === "public") marked.set(link, info);
+    else out[mark] += 1;
+  }
+
+  const found: PublicPiece[] = [];
+  for (const [link, info] of marked) {
+    const [, kind, raw] = /^sosia:(\w+)\/(\d+)$/.exec(link)!;
+    const id = Number(raw);
+    if (kind === "evidence") {
+      const row = db.prepare("SELECT source, source_kind, passage FROM career_evidence WHERE id = ?").get(id) as { source: string; source_kind: string; passage: string };
+      const origin = originOf(db, { source: row.source, sourceKind: row.source_kind as never });
+      const words = scrub(row.passage);
+      let title: string;
+      let where: string | null = null;
+      let from = FROM[row.source_kind] ?? FROM.document!;
+      const named: string[] = [];
+      if (origin.from === "recording" || origin.from === "recording that cannot be found" || origin.from === "episode") {
+        from = FROM.recordings!;
+        title = "From a recording";
+        if (origin.from === "recording") {
+          const recording = origin.link;
+          named.push(...participantsOf(db, Number(recording.split("/")[1])));
+          // The recording's title goes only when the recording itself goes.
+          if (marked.has(recording)) title = scrub(marked.get(recording)!.title.startsWith("From ") ? marked.get(recording)!.title : `From ${marked.get(recording)!.title}`);
+        }
+      } else if (WEB.has(row.source_kind) && /^https?:\/\/\S+$/i.test(row.source) && scrub(row.source) === row.source) {
+        where = row.source;
+        title = row.source;
+      } else title = from;
+      found.push({ link, kind: "evidence", title, words, date: null, from, where, skills: [], people: peopleIn([words, title], [...named, ...clientNames], owner) });
+    } else if (kind === "recording") {
+      const row = db.prepare("SELECT occurred_at FROM episodes WHERE id = ?").get(id) as { occurred_at: string | null };
+      const turns = (db.prepare("SELECT text FROM passages WHERE recording_id = ? AND own = 1 ORDER BY seq").all(id) as Array<{ text: string }>).map((turn) => turn.text.trim()).filter(Boolean);
+      const words = scrub(turns.join("\n"));
+      const title = scrub(info.title);
+      const date = /^\d{4}-\d{2}-\d{2}/.test(row.occurred_at ?? "") ? row.occurred_at!.slice(0, 10) : null;
+      found.push({ link, kind: "recording", title, words, date, from: FROM.recordings!, where: null, skills: [], people: peopleIn([title, words, ...participantsOf(db, id)], [...participantsOf(db, id), ...clientNames], owner) });
+    } else {
+      const row = db.prepare("SELECT kind, name, summary FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null };
+      const title = scrub(`${row.kind}: ${row.name}`);
+      if (row.kind === "client" && title !== `${row.kind}: ${row.name}`) {
+        out.unnamedClient += 1;
+        continue;
+      }
+      const words = scrub(row.summary ?? "");
+      found.push({ link, kind: "fact", title, words, date: null, from: FROM.facts!, where: null, skills: [], people: peopleIn([title, words], clientNames.filter((name) => !unnamed.includes(name)), owner) });
+    }
+  }
+  const byLink = new Map(found.map((piece) => [piece.link, piece]));
+
+  // Then the skills a public piece backs; their proof counts only public pieces.
+  const skills: PublicSkill[] = [];
+  const nodes = db.prepare(`SELECT id, kind, name FROM career_nodes WHERE invalidated_at IS NULL AND kind IN (${SKILL_KINDS.map(() => "?").join(", ")}) ORDER BY name, id`).all(...SKILL_KINDS) as Array<{ id: number; kind: string; name: string }>;
+  for (const node of nodes) {
+    const link = `sosia:fact/${node.id}`;
+    const r = prove(db, node.name);
+    if (r.answer !== "proven" && r.answer !== "not proven yet") continue;
+    if (r.link !== link) continue;
+    const backing = r.evidence.filter((item) => byLink.has(item.link) && item.counts && !item.setAside && item.stance !== "denies");
+    if (!backing.length) continue;
+    const proof = Math.max(...backing.map((item) => PROOF_OF[item.from])) as Proof;
+    const answer = r.answer === "proven" && proof >= 2 ? "proven" : "not proven yet";
+    skills.push({ name: r.skill, link, kind: node.kind, answer, level: r.level, proof, proofMeans: PROOF_MEANS[proof], confirmed: r.confirmed, pieces: backing.map((item) => item.link) });
+    for (const item of backing) byLink.get(item.link)!.skills.push(r.skill);
+  }
+  for (const piece of found) piece.skills = [...new Set(piece.skills)].sort();
+  return { content: { about: publicAbout(choices), skills, pieces: found }, out };
+}
+
+function titleNow(db: DatabaseSync, link: string): string | null {
+  return infoOf(db, link, fromGigradar(db))?.title ?? null;
+}
+
+function changesFrom(db: DatabaseSync, content: Content, last: PublicCopyRecord | undefined): PlanChanges | null {
+  if (!last) return null;
+  const was = new Map(last.pieces);
+  const now = new Map(content.pieces.map((piece) => [piece.link, piecePrint(piece)]));
+  const titles = new Map(content.pieces.map((piece) => [piece.link, piece.title]));
+  const skillsWas = new Map(last.skills);
+  const skillsNow = new Set(content.skills.map((skill) => skill.link));
+  const skillName = (link: string): string => {
+    const row = db.prepare("SELECT name FROM career_nodes WHERE id = ?").get(Number(link.split("/")[1])) as { name: string } | undefined;
+    return row?.name ?? link;
+  };
+  return {
+    added: content.pieces.filter((piece) => !was.has(piece.link)).map((piece) => ({ link: piece.link, title: piece.title })),
+    changed: [...now].filter(([link, print]) => was.has(link) && was.get(link) !== print).map(([link]) => ({ link, title: titles.get(link) ?? null })),
+    removed: [...was.keys()].filter((link) => !now.has(link)).map((link) => ({ link, title: titleNow(db, link) })),
+    skillsAdded: content.skills.filter((skill) => !skillsWas.has(skill.link)).map((skill) => skill.name),
+    skillsRemoved: [...skillsWas.keys()].filter((link) => !skillsNow.has(link)).map(skillName),
+    about: last.about !== aboutPrint(content.about),
+  };
+}
+
+function stateOf(record: PublicCopyRecord, content: Content): CopyState {
+  const pieceNow = new Map(content.pieces.map((piece) => [piece.link, piecePrint(piece)]));
+  const skillNow = new Map(content.skills.map((skill) => [skill.link, skillPrint(skill)]));
+  const pieceWas = new Map(record.pieces);
+  const skillWas = new Map(record.skills);
+  const goes = record.pieces.filter(([link, print]) => pieceNow.get(link) !== print).length + record.skills.filter(([link, print]) => skillNow.get(link) !== print).length;
+  const added =
+    [...pieceNow].filter(([link, print]) => pieceWas.get(link) !== print).length +
+    [...skillNow].filter(([link, print]) => skillWas.get(link) !== print).length +
+    (record.about === aboutPrint(content.about) ? 0 : 1);
+  return { file: record.file, madeAt: record.madeAt, state: goes > 0 ? "replace" : added > 0 ? "behind" : "current", goes, new: added, missing: !fs.existsSync(record.file) };
+}
+
+function planFrom(db: DatabaseSync, choices: DatabaseSync): { plan: Plan; content: Content } {
+  const { content, out } = contentOf(db, choices);
+  const records = publicCopies(choices);
+  const plan: Plan = {
+    print: contentPrint(content),
+    about: content.about,
+    skills: content.skills,
+    pieces: content.pieces,
+    out,
+    changes: changesFrom(db, content, records[0]),
+    copies: records.map((record) => stateOf(record, content)),
+  };
+  return { plan, content };
+}
+
+function withBoth<T>(home: string, work: (db: DatabaseSync, choices: DatabaseSync) => T): T {
+  const db = openTwin(home);
+  try {
+    const choices = openChoices(home);
+    try {
+      return work(db, choices);
+    } finally {
+      choices.close();
+    }
+  } finally {
+    db.close();
+  }
+}
+
+/** What a copy would hold now, what stays out, what changed since the last copy, and how each copy made stands. */
+export function planCopy(home: string): Plan {
+  return withBoth(home, (db, choices) => planFrom(db, choices).plan);
+}
+
+/** How each copy made stands against what may go now. */
+export function copiesOf(home: string): CopyState[] {
+  return planCopy(home).copies;
+}
+
+/** What the owner offers and how to reach them. Goes into the next copy, after the owner's yes. */
+export function setAbout(home: string, input: Partial<PublicAbout>, opts: { now?: string } = {}): PublicAbout {
+  const choices = openChoices(home);
+  try {
+    return setPublicAbout(choices, input, opts.now);
+  } finally {
+    choices.close();
+  }
+}
+
+/** Where a copy may go: the twin's folder only as public.db, anywhere else the owner names. */
+function placeOf(home: string, to: string | undefined): string {
+  const inFolder = path.resolve(publicPath(home));
+  if (!to) return inFolder;
+  const file = path.resolve(to);
+  if (file === inFolder) return file;
+  const rel = path.relative(path.resolve(home), file);
+  if (!rel.startsWith("..") && !path.isAbsolute(rel)) throw new PublicCopyError("bad_place", "Inside the twin's folder the copy is public.db and nothing else.");
+  if (fs.existsSync(file) && !isPublicCopy(file)) throw new PublicCopyError("bad_place", "Something that is not a public copy is already there; nothing was written.");
+  return file;
+}
+
+function isPublicCopy(file: string): boolean {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      return Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id) === PUBLIC_APPLICATION_ID;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** Writes the copy into a new file beside the target and renames it over: never an old file cut down. */
+function writeFile(file: string, content: Content, madeAt: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${Date.now()}.new`);
+  fs.closeSync(fs.openSync(tmp, "wx", 0o600));
+  try {
+    const db = new DatabaseSync(tmp);
+    try {
+      db.exec(`
+        PRAGMA application_id = ${PUBLIC_APPLICATION_ID};
+        PRAGMA user_version = ${PUBLIC_FORMAT};
+        PRAGMA journal_mode = DELETE;
+        CREATE TABLE about (name TEXT NOT NULL, offers TEXT NOT NULL, reach TEXT NOT NULL, made_at TEXT NOT NULL);
+        CREATE TABLE skills (name TEXT PRIMARY KEY, kind TEXT NOT NULL, answer TEXT NOT NULL, level TEXT, proof INTEGER NOT NULL, proof_means TEXT NOT NULL, confirmed INTEGER NOT NULL, link TEXT NOT NULL, pieces TEXT NOT NULL);
+        CREATE TABLE pieces (link TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, words TEXT NOT NULL, date TEXT, from_source TEXT NOT NULL, place TEXT, skills TEXT NOT NULL);
+      `);
+      db.exec("BEGIN");
+      db.prepare("INSERT INTO about (name, offers, reach, made_at) VALUES (?, ?, ?, ?)").run(content.about.name, content.about.offers, content.about.reach, madeAt);
+      const skill = db.prepare("INSERT INTO skills (name, kind, answer, level, proof, proof_means, confirmed, link, pieces) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+      for (const item of content.skills) skill.run(item.name, item.kind, item.answer, item.level, item.proof, item.proofMeans, item.confirmed ? 1 : 0, item.link, JSON.stringify(item.pieces));
+      const piece = db.prepare("INSERT INTO pieces (link, kind, title, words, date, from_source, place, skills) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      for (const item of content.pieces) piece.run(item.link, item.kind, item.title, item.words, item.date, item.from, item.where, JSON.stringify(item.skills));
+      db.exec("COMMIT");
+    } finally {
+      db.close();
+    }
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
+}
+
+function record(choices: DatabaseSync, file: string, content: Content, madeAt: string): void {
+  recordPublicCopy(choices, {
+    file,
+    madeAt,
+    print: contentPrint(content),
+    pieces: content.pieces.map((piece) => [piece.link, piecePrint(piece)]),
+    skills: content.skills.map((skill) => [skill.link, skillPrint(skill)]),
+    about: aboutPrint(content.about),
+  });
+}
+
+/**
+ * Writes the copy the owner said yes to. `yes` is the print of the plan the
+ * owner saw; when what would go has changed since, nothing is written. The
+ * copy is only written to a file: Sosia sends it nowhere.
+ */
+export function makeCopy(home: string, opts: { yes: string; to?: string; now?: string }): { file: string; plan: Plan } {
+  const release = takeLock(home, "public");
+  try {
+    return withBoth(home, (db, choices) => {
+      const { plan, content } = planFrom(db, choices);
+      if (!opts.yes || opts.yes !== plan.print) throw new PublicCopyError("not_seen", "What would go has changed since you looked, or you have not looked yet. Look again and say yes to it; nothing was written.");
+      const file = placeOf(home, opts.to);
+      const madeAt = opts.now ?? new Date().toISOString();
+      writeFile(file, content, madeAt);
+      record(choices, file, content, madeAt);
+      return { file, plan: planFrom(db, choices).plan };
+    });
+  } finally {
+    release();
+  }
+}
+
+/**
+ * After something is forgotten or taken back: the copy in the twin's folder is
+ * written again with only what it held that may still go, as it was, so the
+ * folder keeps nothing of it. Nothing new goes in without a yes. Copies
+ * elsewhere cannot be reached; they are returned so the owner is told to
+ * replace them. Takes no lock: the caller holds one.
+ */
+export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState[] {
+  if (!fs.existsSync(path.join(home, "choices.db"))) return [];
+  return withBoth(home, (db, choices) => {
+    const records = publicCopies(choices);
+    const file = path.resolve(publicPath(home));
+    const own = records.find((item) => item.file === file);
+    if (own && fs.existsSync(file)) {
+      const { content } = contentOf(db, choices);
+      const keepPiece = new Map(own.pieces);
+      const keepSkill = new Map(own.skills);
+      const pieces = content.pieces.filter((piece) => keepPiece.get(piece.link) === piecePrint(piece));
+      const kept = new Set(pieces.map((piece) => piece.link));
+      const skills = content.skills.filter((skill) => keepSkill.get(skill.link) === skillPrint(skill)).map((skill) => ({ ...skill, pieces: skill.pieces.filter((link) => kept.has(link)) }));
+      const names = new Set(skills.map((skill) => skill.name));
+      const shrunk: Content = {
+        about: own.about === aboutPrint(content.about) ? content.about : { name: "", offers: "", reach: "" },
+        skills,
+        pieces: pieces.map((piece) => ({ ...piece, skills: piece.skills.filter((name) => names.has(name)) })),
+      };
+      const madeAt = opts.now ?? new Date().toISOString();
+      writeFile(file, shrunk, madeAt);
+      record(choices, file, shrunk, madeAt);
+    }
+    return planFrom(db, choices).plan.copies.filter((copy) => copy.file !== file && copy.state === "replace");
+  });
+}
+
