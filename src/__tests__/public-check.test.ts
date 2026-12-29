@@ -151,9 +151,12 @@ describe("licences of the dependencies", () => {
 
   it("lets a font from Fontsource also be OFL-1.1, and nothing else", () => {
     expect(checkLicences(lock({ "@fontsource/alegreya": { license: "OFL-1.1" }, "@fontsource/alegreya-sans": { license: "OFL-1.1" } }))).toEqual([]);
-    expect(checkLicences(lock({ "@fontsource/made-up": { license: "GPL-3.0" }, "made-up-font": { license: "OFL-1.1" } }))).toEqual([
+    expect(
+      checkLicences(lock({ "@fontsource/made-up": { license: "GPL-3.0" }, "made-up-font": { license: "OFL-1.1" }, "@fontsourcery/look-alike": { license: "OFL-1.1" } })),
+    ).toEqual([
       "@fontsource/made-up: GPL-3.0 ships with the app",
       "made-up-font: OFL-1.1 ships with the app",
+      "@fontsourcery/look-alike: OFL-1.1 ships with the app",
     ]);
   });
 
