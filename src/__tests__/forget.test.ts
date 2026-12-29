@@ -1,0 +1,196 @@
+// Forget by link (story so-16): one command takes a source out of the record,
+// the index, the kept files, the chats and the training set, and keeps it out.
+// Made-up twins and made-up people only: every test makes its own folder.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { saveChat, openChats, listChats } from "../app/chats.ts";
+import { makeBackup } from "../backup.ts";
+import { makeDemo } from "../demo.ts";
+import { forget, ForgottenError, whatGoes } from "../forget.ts";
+import { openTwin, twinDbPath } from "../home.ts";
+import { importGigradar } from "../import-gigradar.ts";
+import { accept, addFile, addText, addTranscript, listSuggestions, suggestFromLines } from "../record.ts";
+import { find, prove } from "../twin.ts";
+import { addWriting, listWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
+import { gigradarDb, HELD_TURN, OWNER } from "./held-fixture.ts";
+
+let root: string;
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-forget-"));
+});
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+const NOW = "2026-07-01T10:00:00.000Z";
+/** A word no stemmer changes and nothing else in a demo twin says. */
+const MARKER = "zq7731xq";
+const NOTES = ["Studio notes", `I fire raku in the ${MARKER} pit every spring.`, `The ${MARKER} glaze uses copper carbonate.`].join("\n");
+
+function twin(mode: "own" | "mirror" = "own"): string {
+  const home = path.join(root, `twin-${mode}`);
+  makeDemo({ home, mode });
+  return home;
+}
+function read<T>(home: string, work: (db: ReturnType<typeof openTwin>) => T): T {
+  const db = openTwin(home);
+  try {
+    return work(db);
+  } finally {
+    db.close();
+  }
+}
+/** Every file under the folder, as bytes, by its path in the folder. */
+function everyFile(dir: string, prefix = ""): Array<[string, Buffer]> {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return everyFile(full, rel);
+    return entry.isFile() ? [[rel, fs.readFileSync(full)] as [string, Buffer]] : [];
+  });
+}
+const holding = (home: string, word: string) => everyFile(home).filter(([, bytes]) => bytes.includes(word)).map(([rel]) => rel);
+
+/** A document with the marker, its line accepted as a new skill. */
+async function rakuNotes(home: string): Promise<{ id: number; link: string; fact: string }> {
+  const added = await addFile(home, { name: "raku-notes.md", bytes: Buffer.from(NOTES) }, { now: NOW });
+  expect(suggestFromLines(home, { document: added.id, from: 2, change: { do: "fact", kind: "skill", name: "Raku firing" } }, { now: NOW })).toBe("added");
+  const waiting = read(home, (db) => listSuggestions(db, "waiting")).find((s) => s.change.name === "Raku firing")!;
+  const [done] = accept(home, [waiting.id], { now: NOW });
+  return { id: added.id, link: `sosia:document/${added.id}`, fact: done!.link };
+}
+
+describe("forgetting a document", () => {
+  it("leaves no trace of its words in any file of the folder, older snapshots and backups included", async () => {
+    const home = twin();
+    const notes = await rakuNotes(home);
+    const evidence = read(home, (db) => db.prepare("SELECT id FROM career_evidence WHERE source LIKE ?").get(`${notes.link}#%`) as { id: number });
+    // A chat that was sent the document's line, and its turn in the training set.
+    const chatId = "00000000-0000-4000-8000-0000000000aa";
+    const chats = openChats(home);
+    saveChat(chats, { id: chatId, said: [{ by: "owner", text: "What do I fire?" }, { by: "model", text: `Raku, in the ${MARKER} pit (sosia:evidence/${evidence.id}).` }], sent: [`sosia:evidence/${evidence.id}`] }, 0);
+    chats.close();
+    const writing = openWriting(home);
+    addWriting(writing, { source: SOSIA_CHAT, id: `${chatId}/0`, kind: "chat", writtenAt: "2026-07-01", text: `Tell me what I fire in the ${MARKER} pit and how long it takes`, thread: chatId });
+    writing.close();
+    // An older snapshot, as an upgrade leaves it, and a backup in the folder.
+    fs.copyFileSync(twinDbPath(home), path.join(home, "twin.db.before-format-3-2026-06-30T10-00-00Z"));
+    await makeBackup({ home, now: new Date(NOW) });
+
+    expect(holding(home, MARKER).length).toBeGreaterThanOrEqual(5);
+    forget(home, notes.link, { now: NOW });
+    expect(holding(home, MARKER)).toEqual([]);
+    expect(holding(home, "raku-notes")).toEqual([]);
+    // The rest of the twin is still there.
+    expect(read(home, (db) => find(db, "brazing").length)).toBeGreaterThan(0);
+    const after = openChats(home);
+    expect(listChats(after).items.map((chat) => chat.id)).not.toContain(chatId);
+    after.close();
+  });
+
+  it("is refused when the same words are added again, as text or as a file", async () => {
+    const home = twin();
+    const notes = await rakuNotes(home);
+    forget(home, notes.link, { now: NOW });
+    expect(() => addText(home, { name: "again", text: NOTES })).toThrow(ForgottenError);
+    await expect(addFile(home, { name: "copy.md", bytes: Buffer.from(NOTES) })).rejects.toThrow(ForgottenError);
+    // Other documents still come in.
+    expect(addText(home, { name: "other", text: "I throw porcelain on a kick wheel." }).added).toBe(true);
+  });
+});
+
+describe("a skill whose only proof is forgotten", () => {
+  it("is not proven any more", async () => {
+    const home = twin();
+    const notes = await rakuNotes(home);
+    expect(read(home, (db) => prove(db, "Raku firing").answer)).toBe("proven");
+    forget(home, notes.link, { now: NOW });
+    expect(read(home, (db) => prove(db, "Raku firing").answer)).not.toBe("proven");
+    expect(read(home, (db) => find(db, "raku"))).toEqual([]);
+    // The owner's yes went with it: nothing is left that could prove it.
+    expect(read(home, (db) => db.prepare("SELECT count(*) AS n FROM career_evidence WHERE source LIKE 'sosia:suggestion/%' OR passage LIKE '%raku%'").get())).toEqual({ n: 0 });
+  });
+});
+
+describe("forgetting a recording", () => {
+  const KILN_TALK = [
+    "[00:02] Speaker 1: Today I want to show how the downdraft kiln breathes.",
+    "[00:15] Robin Vale: How long does a reduction firing take?",
+    "[00:21] Speaker 1: About eleven hours with the salt glaze cone ten schedule.",
+  ].join("\n");
+
+  it("keeps an added transcript out when it is added again", () => {
+    const home = twin();
+    const added = addTranscript(home, { name: "kiln-walkthrough.txt", text: KILN_TALK, date: "2026-06-01" });
+    forget(home, added.link, { now: NOW });
+    expect(read(home, (db) => db.prepare("SELECT count(*) AS n FROM episodes WHERE source = 'transcript'").get())).toEqual({ n: 0 });
+    expect(() => addTranscript(home, { name: "again.txt", text: KILN_TALK })).toThrow(ForgottenError);
+  });
+
+  it("stays out of a mirror when GigRadar is imported again, and the app says it is still in GigRadar", () => {
+    const source = path.join(root, "gigradar.db");
+    gigradarDb(source);
+    const home = path.join(root, "mirror");
+    importGigradar({ source, home, ownerNames: [OWNER], now: NOW });
+    const id = read(home, (db) => (db.prepare("SELECT id FROM episodes WHERE external_id = 'markerexternal'").get() as { id: number }).id);
+    const link = `sosia:recording/${id}`;
+    expect(whatGoes(home, link)).toMatchObject({ link, stillIn: "GigRadar" });
+
+    forget(home, link, { now: NOW });
+    importGigradar({ source, home, ownerNames: [OWNER], now: NOW });
+    read(home, (db) => {
+      expect(db.prepare("SELECT count(*) AS n FROM episodes WHERE external_id = 'markerexternal'").get()).toEqual({ n: 0 });
+      expect(db.prepare("SELECT count(*) AS n FROM career_evidence WHERE source = 'episode:circleback:markerexternal' OR instr(passage, ?) > 0").get(HELD_TURN)).toEqual({ n: 0 });
+      // The other recordings stay.
+      expect(db.prepare("SELECT count(*) AS n FROM episodes WHERE external_id = 'open-1'").get()).toEqual({ n: 1 });
+    });
+    expect(holding(home, "markerspoken")).toEqual([]);
+    // GigRadar's own records are not touched.
+    expect(fs.readFileSync(source).includes("markerspoken")).toBe(true);
+  });
+});
+
+describe("the training set", () => {
+  it("no longer lists a piece once it is forgotten, and does not take it back", () => {
+    const home = twin();
+    const db = openWriting(home);
+    const piece = { source: "mail", id: "m-1", kind: "email" as const, writtenAt: "2025-03-02", text: `Dear Ada,\n\nThe ${MARKER} kiln is free on Thursday if you want to bring your bisque ware over.\n\nMarlo` };
+    expect(addWriting(db, piece)).toBe("own");
+    const listed = listWriting(db).find((p) => p.source === "mail")!;
+    db.close();
+
+    forget(home, listed.link, { now: NOW });
+    const again = openWriting(home);
+    try {
+      expect(listWriting(again).map((p) => p.link)).not.toContain(listed.link);
+      expect(addWriting(again, piece)).toBe("left out");
+      expect(listWriting(again).filter((p) => p.state === "own")).toEqual([]);
+    } finally {
+      again.close();
+    }
+    expect(holding(home, MARKER)).toEqual([]);
+  });
+});
+
+describe("what goes", () => {
+  it("is said before anything is removed", async () => {
+    const home = twin();
+    const notes = await rakuNotes(home);
+    const before = fs.readFileSync(twinDbPath(home));
+    const goes = whatGoes(home, notes.link);
+    expect(goes).toMatchObject({ link: notes.link, name: "raku-notes.md", kind: "document", stillIn: null });
+    expect(goes.facts.gone).toEqual(["Raku firing"]);
+    expect(goes.evidence).toBeGreaterThanOrEqual(1);
+    expect(goes.files).toBe(1);
+    expect(fs.readFileSync(twinDbPath(home)).equals(before)).toBe(true);
+    expect(holding(home, MARKER).length).toBeGreaterThan(0);
+  });
+
+  it("refuses a link that is not a source", () => {
+    const home = twin();
+    expect(() => whatGoes(home, "sosia:fact/1")).toThrow(/document, a recording or a piece of writing/);
+    expect(() => whatGoes(home, "sosia:document/999")).toThrow(/no document 999/i);
+  });
+});
