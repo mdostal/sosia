@@ -1,0 +1,237 @@
+"""Trial of a small voice model: rewrites a plain draft the way the owner writes.
+
+Everything stays on this computer. No command prints the owner's words: only counts and scores.
+
+  voice.py prepare --writing <writing.db> --out <folder>   a plain version of each piece, made by the untrained model
+  voice.py train   --out <folder>                          trains the add-on on plain -> the owner's own words
+  voice.py drafts  --out <folder>                          20 kept-back drafts: trained model against the same model shown samples
+  voice.py cards   --out <folder> --voices a,b             a deck of invented messages, each written by two voices
+"""
+import argparse, json, math, os, random, re, sqlite3, time
+from collections import Counter
+from difflib import SequenceMatcher
+from pathlib import Path
+
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+MODEL = "Qwen/Qwen3-4B"
+REVISION = "1cfa9a7208912126459214e8b04321603b3df60c"
+PLAIN = ("Rewrite the message in plain, formal, neutral English, as if a stranger had written it for the sender. Change the wording and the sentence "
+         "order wherever you can. Remove slang, jokes, habits and exclamation marks. Keep every name, number, date, link, request, question and opinion. "
+         "Keep the greeting name and the signature name. Add nothing. Do not answer the message.\n\nMessage:\n")
+# Made-up examples: a small model copies the message unless it is shown what plain means.
+SHOWN = [
+    ("yo Dana, so the boiler man never turned up AGAIN lol. can u ring them before 4? im stuck in meetings til then. cheers, P",
+     "Hello Dana,\n\nThe boiler engineer has once more failed to arrive. I am in meetings until 4. Could you please call the company before then?\n\nThank you,\nP"),
+    ("Thanks for this! I'd lean towards the second option, mostly because it's cheaper and we can always change our minds later. Thoughts?",
+     "Thank you for sending this. My preference is the second option. The main reason is its lower cost, and the decision can be changed at a later time. What is your opinion?"),
+    ("Hey Omar - quick one. Did the 12 chairs land? If not I'll go bug Priya about it tomorrow. Also the hall was gorgeous, nice work!! - Jo",
+     "Hello Omar,\n\nI have a short question. Have the 12 chairs been delivered? If they have not, I will ask Priya about them tomorrow. In addition, the hall looked very beautiful. You did good work.\n\nRegards,\nJo"),
+]
+VOICE = "Rewrite this draft in my voice. Keep every fact, name and number, and add none.\n\nDraft:\n"
+
+
+def parts(text: str, most=300):
+    """A long paper as runs of whole paragraphs, so that one example fits the model."""
+    if len(text.split()) <= 350: return [text]
+    found, now = [], []
+    for block in (x.strip() for x in re.split(r"\n\s*\n|\n", text) if x.strip()):
+        if now and len(" ".join([*now, block]).split()) > most: found.append("\n\n".join(now)); now = []
+        now.append(block)
+    return found + (["\n\n".join(now)] if now else [])
+
+
+def pieces(db: str, kinds: str):
+    """Only pieces that are the owner's own. Waiting, held and left-out writing is never read."""
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    rows = con.execute(f"SELECT id, text, held_back, written_at, kind FROM pieces WHERE state = 'own' AND kind IN ({','.join('?' * len(kinds.split(',')))}) ORDER BY id", kinds.split(",")).fetchall()
+    con.close()
+    return [{"id": f"{i}#{n}" if n else i, "own": part, "kept_back": bool(h), "year": int(at[:4]) if at else None, "kind": k}
+            for i, t, h, at, k in rows for n, part in enumerate(parts(t)) if 12 <= len(part.split()) <= 350]
+
+
+def load(adapter=None):
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    tok = AutoTokenizer.from_pretrained(MODEL, revision=REVISION, padding_side="left")
+    model = AutoModelForCausalLM.from_pretrained(MODEL, revision=REVISION, dtype=torch.bfloat16, attn_implementation="sdpa", use_kernels=False).to("cuda")
+    model.set_use_kernels(False)  # no code from the internet: only what is installed here
+    if adapter:
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, adapter)
+    return tok, model
+
+
+def prompt(tok, text, shown=()):
+    turns = [t for ask, answer in shown for t in ({"role": "user", "content": ask}, {"role": "assistant", "content": answer})]
+    return tok.apply_chat_template([*turns, {"role": "user", "content": text}], tokenize=False, add_generation_prompt=True, enable_thinking=False)
+
+
+def write(tok, model, texts, sample=False, room=1.6, shown=()):
+    import torch
+    batch = tok([prompt(tok, t, shown) for t in texts], return_tensors="pt", padding=True, add_special_tokens=False).to("cuda")
+    longest = max(len(tok(t).input_ids) for t in texts)
+    how = {"do_sample": True, "temperature": 0.7, "top_p": 0.9} if sample else {"do_sample": False, "temperature": None, "top_p": None, "top_k": None}
+    with torch.inference_mode():
+        out = model.generate(**batch, max_new_tokens=min(700, int(longest * room) + 40), pad_token_id=tok.pad_token_id, **how)
+    return [t.strip() for t in tok.batch_decode(out[:, batch.input_ids.shape[1]:], skip_special_tokens=True)]
+
+
+def added(draft: str, text: str):
+    """Numbers, addresses and names in the text that the draft does not have."""
+    has = draft.lower()
+    found = set(re.findall(r"\d[\d.,:/-]*\d|\d|https?://\S+|\S+@\S+", text))
+    found |= set(re.findall(r"(?<![.!?\n] )(?<!^)\b[A-Z][a-z]{2,}\b", text, re.M))
+    return sorted(w for w in found if w.lower() not in has)
+
+
+def alike(a: str, b: str):
+    """Share of the owner's three-word runs that the plain version repeats. A copy teaches nothing."""
+    runs = lambda t: {tuple(w[i: i + 3]) for w in [re.findall(r"[\w']+", t.lower())] for i in range(len(w) - 2)}
+    own = runs(a); return len(own & runs(b)) / max(1, len(own))
+
+
+def judge_pair(own: str, plain: str):
+    """Why a pair may not be used, or an empty text."""
+    ratio = len(plain.split()) / max(1, len(own.split()))
+    if not 0.4 <= ratio <= 2.2: return "length"
+    if added(own, plain): return "plain adds a fact"
+    if added(plain, own): return "plain lost a fact"
+    return "too alike" if alike(own, plain) > 0.5 else ""
+
+
+def chosen(a):
+    """The usable pairs of this voice. The state is read again, so a piece that was taken back is not used."""
+    now = {p["id"]: p for p in pieces(a.writing, a.kind)}; out = Path(a.out)
+    rows = [{**r, **now[r["id"]]} for k in a.kind.split(",") for r in lines(out / f"pairs-{k}.jsonl") if r["ok"] and r["id"] in now and now[r["id"]]["own"] == r["own"]]
+    return [r for r in rows if (r["year"] is None and a.undated) or (r["year"] is not None and a.since <= r["year"] <= a.until)]
+
+
+def lines(path: Path):
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def prepare(a):
+    out = Path(a.out); file = out / f"pairs-{a.kind}.jsonl"
+    done = {r["id"] for r in lines(file)}
+    todo = sorted((p for p in pieces(a.writing, a.kind) if p["id"] not in done), key=lambda p: len(p["own"]))[: a.limit]
+    print(f"{len(done)} done, {len(todo)} to do", flush=True)
+    tok, model = load(); start = time.time(); count = Counter()
+    with file.open("a") as f:
+        for at in range(0, len(todo), a.batch):
+            part = todo[at: at + a.batch]
+            for piece, plain in zip(part, write(tok, model, [PLAIN + p["own"] for p in part], shown=[(PLAIN + ask, answer) for ask, answer in SHOWN])):
+                why = judge_pair(piece["own"], plain); count[why or "usable"] += 1
+                f.write(json.dumps({**piece, "plain": plain, "ok": not why, "why": why}) + "\n")
+            f.flush()
+            print(f"{at + len(part)}/{len(todo)} {dict(count)} {time.time() - start:.0f}s", flush=True)
+
+
+def train(a):
+    import torch
+    from peft import LoraConfig, get_peft_model
+    out = Path(a.out); rows = chosen(a)
+    teach = [r for r in rows if not r["kept_back"]]; judge = [r for r in rows if r["kept_back"]]
+    tok, model = load(); tok.padding_side = "right"
+    model.config.use_cache = False
+    model.gradient_checkpointing_enable(); model.enable_input_require_grads()
+    model = get_peft_model(model, LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"], task_type="CAUSAL_LM"))
+
+    def encode(r):
+        q = tok(prompt(tok, VOICE + r["plain"]), add_special_tokens=False).input_ids
+        w = tok(r["own"] + tok.eos_token, add_special_tokens=False).input_ids
+        return (q + w)[:1024], ([-100] * len(q) + w)[:1024]
+
+    def batches(data, size):
+        for i in range(0, len(data), size):
+            part = data[i: i + size]; n = max(len(x) for x, _ in part)
+            yield (torch.tensor([x + [tok.pad_token_id] * (n - len(x)) for x, _ in part]).cuda(), torch.tensor([y + [-100] * (n - len(y)) for _, y in part]).cuda(), torch.tensor([[1] * len(x) + [0] * (n - len(x)) for x, _ in part]).cuda())
+
+    def loss_on(data):
+        model.eval(); total = count = 0
+        with torch.inference_mode():
+            for x, y, m in batches(data, 4):
+                n = int((y != -100).sum()); total += float(model(input_ids=x, attention_mask=m, labels=y).loss) * n; count += n
+        model.train(); return total / count
+
+    learn, test = [encode(r) for r in teach], [encode(r) for r in judge]
+    print(f"teach {len(learn)}, kept back {len(test)}", flush=True)
+    scores = [loss_on(test)]; print(f"before: kept-back loss {scores[0]:.3f}", flush=True)
+    params = [p for p in model.parameters() if p.requires_grad]; opt = torch.optim.AdamW(params, lr=a.rate, weight_decay=0.01)
+    steps = a.epochs * math.ceil(len(learn) / a.batch); step = 0; start = time.time(); best = scores[0]; rng = random.Random(7)
+    for epoch in range(a.epochs):
+        rng.shuffle(learn)
+        for x, y, m in batches(learn, a.batch):
+            for g in opt.param_groups: g["lr"] = a.rate * min(1, (step + 1) / 20) * 0.5 * (1 + math.cos(math.pi * step / steps))
+            loss = model(input_ids=x, attention_mask=m, labels=y).loss; loss.backward()
+            if not torch.isfinite(loss): raise SystemExit("the loss is not a number; stopped")
+            torch.nn.utils.clip_grad_norm_(params, 1.0); opt.step(); opt.zero_grad(set_to_none=True); step += 1
+            if step % 25 == 0: print(f"step {step}/{steps} loss {float(loss):.3f} {time.time() - start:.0f}s {torch.cuda.max_memory_allocated() / 1e9:.1f} GB", flush=True)
+        scores.append(loss_on(test)); print(f"round {epoch + 1}: kept-back loss {scores[-1]:.3f}", flush=True)
+        if scores[-1] < best: best = scores[-1]; model.save_pretrained(out / f"voice-{a.name}"); print("kept this round", flush=True)
+    (out / f"scores-{a.name}.json").write_text(json.dumps({"model": MODEL, "teach": len(learn), "kept_back": len(test), "loss": scores}))
+
+
+def drafts(a):
+    out = Path(a.out); usable = chosen(a)
+    fits = lambda r: 25 <= len(r["own"].split()) <= 180
+    pick = random.Random(11); rows = [r for r in usable if r["kept_back"] and fits(r)]; pick.shuffle(rows); rows = rows[:20]
+    # The other side sees a few of the owner's own pieces, as any good assistant would. None of them is a test piece.
+    samples = [r for r in usable if not r["kept_back"] and fits(r)]; pick.shuffle(samples)
+    shown = [(VOICE + r["plain"], r["own"]) for r in samples[:5]]
+    tok, model = load(out / f"voice-{a.name}"); asks = [VOICE + r["plain"] for r in rows]; result = {"trained": [], "shown samples": []}
+    for i in range(0, len(asks), 10):
+        result["trained"] += write(tok, model, asks[i: i + 10])
+        with model.disable_adapter(): result["shown samples"] += write(tok, model, asks[i: i + 10], shown=shown)
+    for name, texts in result.items():
+        clean = sum(not added(r["plain"], t) for r, t in zip(rows, texts)); print(f"{name}: {clean} of {len(rows)} drafts add no name, number or address", flush=True)
+    (out / f"drafts-{a.name}.json").write_text(json.dumps([{"id": r["id"], "plain": r["plain"], "own": r["own"], **{n: t[i] for n, t in result.items()}} for i, r in enumerate(rows)]))
+
+
+# Everyday moments for cards that teach. All invented: no owner's text goes in, so nothing is used up.
+WHO = ["a close friend", "your brother or sister", "a parent", "a neighbour", "a colleague you like", "a boss", "a client", "an old teacher", "a landlord", "someone you just met", "a group of friends", "a customer service desk"]
+WHAT = ["you are running late", "you cannot come after all", "thank them for a gift", "ask for a small favour", "disagree politely with their plan", "share good news", "say sorry for a late reply", "suggest a place to eat",
+        "ask how they are after a hard week", "give your honest opinion of their idea", "remind them of something they promised", "recommend a book or film", "explain why something broke", "plan a weekend trip",
+        "turn down an offer", "cheer them up", "ask a question about something you do not understand", "tell a short funny thing that happened today", "ask to be paid", "say goodbye before moving away"]
+
+
+def cards(a):
+    """Invented messages, each written by two voices, as a deck. --voices names two trained voices."""
+    from peft import PeftModel
+    out = Path(a.out); names = a.voices.split(","); pick = random.Random(a.seed)
+    moments = pick.sample([(w, t) for w in WHO for t in WHAT], a.limit if a.limit < 240 else 60)
+    asks = [f"Write one plain, neutral message to {w}: {t}. Two to five sentences with one or two concrete made-up details. No subject line, no placeholders, no signature. Give only the message." for w, t in moments]
+    tok, model = load(out / f"voice-{names[0]}"); model.load_adapter(out / f"voice-{names[1]}", adapter_name="other")
+    plain, sides = [], ([], [])
+    for i in range(0, len(asks), 20):
+        with model.disable_adapter():
+            invented = write(tok, model, asks[i: i + 20], sample=True, room=5)
+            # The voices learned from stiff drafts. A draft that already chats leaves them nothing to change.
+            plain += write(tok, model, [PLAIN + t for t in invented], shown=[(PLAIN + ask, answer) for ask, answer in SHOWN])
+    for part in model.modules():  # how strongly the voice is laid over the model
+        if isinstance(getattr(part, "scaling", None), dict):
+            for k in part.scaling: part.scaling[k] *= a.strength
+    for n, adapter in enumerate(["default", "other"]):
+        model.set_adapter(adapter)
+        for i in range(0, len(plain), 20): sides[n].extend(write(tok, model, [VOICE + t for t in plain[i: i + 20]], sample=a.loose))
+    taught = {run for k in ("email", "document") for r in lines(out / f"pairs-{k}.jsonl") if not r["kept_back"] for run in runs_of(r["own"])}
+    count, deck = Counter(), []
+    for (w, t), base, x, y in zip(moments, plain, *sides):
+        why = "too alike" if SequenceMatcher(None, x.split(), y.split()).ratio() > a.alike else "adds a fact" if added(base, x) or added(base, y) else "repeats taught words" if ((runs_of(x) | runs_of(y)) & taught) - runs_of(base) else ""
+        count[why or "good"] += 1
+        if not why: deck.append({"id": f"moment-{a.seed}-{len(deck)}", "to": w, "about": t, "plain": base, "versions": [{"voice": names[0], "text": x}, {"voice": names[1], "text": y}], "teaches": True})
+    (out / f"deck-{'-'.join(names)}.json").write_text(json.dumps(deck)); print(dict(count), flush=True)
+    print("words a message:", *(f"{n} {sum(len(c['versions'][i]['text'].split()) for c in deck) / max(1, len(deck)):.0f}" for i, n in enumerate(names)), flush=True)
+
+
+def runs_of(text: str, n=8):
+    """Runs of eight words. A trained voice that repeats one from a taught piece may be giving away a private sentence."""
+    w = re.findall(r"[\w']+", text.lower()); return {tuple(w[i: i + n]) for i in range(len(w) - n + 1)}
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    p = argparse.ArgumentParser(); p.add_argument("do", choices=["prepare", "train", "drafts", "cards"]); p.add_argument("--writing"); p.add_argument("--out", required=True)
+    p.add_argument("--strength", type=float, default=1.0); p.add_argument("--alike", type=float, default=0.75); p.add_argument("--loose", action="store_true"); p.add_argument("--voices", default="early,email"); p.add_argument("--seed", type=int, default=1); p.add_argument("--kind", default="email"); p.add_argument("--name", default=""); p.add_argument("--since", type=int, default=0); p.add_argument("--until", type=int, default=9999); p.add_argument("--undated", action="store_true"); p.add_argument("--batch", type=int, default=8); p.add_argument("--limit", type=int, default=10**9)
+    p.add_argument("--epochs", type=int, default=3); p.add_argument("--rate", type=float, default=2e-4)
+    a = p.parse_args(); a.name = a.name or a.kind; Path(a.out).mkdir(parents=True, exist_ok=True); globals()[a.do](a)

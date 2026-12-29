@@ -5,3 +5,15 @@ designs:
   accepted: 2026-12-28
   brief: .pHive/design/app-look/brief.md
   tokens: web/src/tokens.css
+- id: voice-cards
+  story: vt-04-hand-of-cards
+  status: accepted
+  accepted: 2026-12-29
+  selected_rendition: 3
+  note: v3 is the default; v2, v1 and a mix are choices in Settings
+  brief: .pHive/design/voice-cards/brief.md
+  export_paths: [.pHive/design/voice-cards/v1.png, .pHive/design/voice-cards/v2.png, .pHive/design/voice-cards/v3.png]
+  recommended_rendition: 1
+  constraint_doc_path: .pHive/design/voice-cards/accessibility-constraints.md
+  animations_constraint_doc_path: .pHive/design/voice-cards/animations-constraints.md
+  source: standalone
