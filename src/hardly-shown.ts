@@ -1,0 +1,395 @@
+// Story ap-29: strong, but hardly shown. Two lists, read from the twin and never written to it:
+// - skills that meet the rule for strong (isStrong) and that a public source on file does not name;
+// - words that come up in at least WORD_SOURCES_MIN of the owner's own sources and are not on file.
+// "Shown" means named in a LinkedIn export, in a document the owner marks as a resume or a website, or in
+// evidence of kind linkedin or site. With none of those on file it cannot know, and says so: unknown is never "no".
+// A frequent word only becomes a suggestion (record.ts) when the owner asks for one, and a fact only on their yes.
+// The owner's choices here (which documents are public, which skills are named in other words, which words
+// are refused) sit beside the twin in HARDLY_SHOWN_FILE, never in twin.db.
+// Somebody else (GigRadar through the door) gets othersHardlyShown(): held pieces never, private ones not
+// even by name, the words list only with the "words" read, and counted from public pieces only.
+import fs from "node:fs";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+
+import { themes, type Moment } from "./connections.ts";
+import { getMeta } from "./home.ts";
+import { foldText, keyTokens } from "./graph/text-key.ts";
+import { listSuggestions, suggest } from "./record.ts";
+import type { SeenLimit } from "./for-others.ts";
+import type { SideOf } from "./model/for-model.ts";
+
+export const HARDLY_SHOWN_FILE = "hardly-shown.json";
+/** A word must come up in this many of the owner's sources before it is offered, so everyday words stay out. */
+export const WORD_SOURCES_MIN = 5;
+/** Shorter words are left out: they are rarely a skill and often noise. */
+export const WORD_LENGTH_MIN = 4;
+/** The most words one read offers. */
+export const WORDS_MAX = 30;
+export const CANNOT_KNOW = "Sosia cannot know yet what your public profiles leave out: no LinkedIn export, website or resume is on file.";
+export const ADD_ONE = { label: "Add your LinkedIn export, a website or a resume", to: "#/add" } as const;
+
+export type PublicKind = "linkedin" | "site" | "resume";
+export const PUBLIC_KINDS: Readonly<Record<PublicKind, string>> = { linkedin: "LinkedIn", site: "a website", resume: "a resume" };
+
+export interface HardlyShownChoices {
+  /** Documents the owner says are public: `sosia:document/<id>` -> what it is. */
+  public: Record<string, "site" | "resume">;
+  /** Skills the owner says a public source names in other words. They leave the list and stay away. */
+  shown: string[];
+  /** Words the owner does not want offered. They never come back. */
+  refused: string[];
+}
+
+const EMPTY: HardlyShownChoices = { public: {}, shown: [], refused: [] };
+const DOCUMENT_LINK = /^sosia:document\/(\d+)$/;
+const FACT_LINK = /^sosia:fact\/(\d+)$/;
+const LINKEDIN_TEXT = /^LinkedIn export: (Positions|Skills|Education|Publications)\.csv$/m;
+
+/** A word as the lists keep it: folded, one token. Null when it is not one word. */
+export function wordKey(word: string): string | null {
+  const tokens = keyTokens(foldText(word.trim()));
+  return tokens.length === 1 ? tokens[0]! : null;
+}
+
+/** The owner's choices. Empty, and nothing written, until the owner makes one. */
+export function readHardlyShown(home: string): HardlyShownChoices {
+  let raw: Partial<HardlyShownChoices> | null;
+  try {
+    raw = JSON.parse(fs.readFileSync(path.join(home, HARDLY_SHOWN_FILE), "utf8")) as Partial<HardlyShownChoices>;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ...EMPTY, public: {}, shown: [], refused: [] };
+    throw new Error(`${HARDLY_SHOWN_FILE} cannot be read: ${(error as Error).message}`);
+  }
+  const pub: HardlyShownChoices["public"] = {};
+  if (raw?.public && typeof raw.public === "object") {
+    for (const [link, as] of Object.entries(raw.public)) if (DOCUMENT_LINK.test(link) && (as === "site" || as === "resume")) pub[link] = as;
+  }
+  const strings = (list: unknown): string[] => (Array.isArray(list) ? list.filter((s): s is string => typeof s === "string") : []);
+  return { public: pub, shown: strings(raw?.shown).filter((l) => FACT_LINK.test(l)), refused: strings(raw?.refused) };
+}
+
+/** Writes beside the file and moves it into place, readable by the owner only. */
+function save(home: string, choices: HardlyShownChoices): HardlyShownChoices {
+  const file = path.join(home, HARDLY_SHOWN_FILE);
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const part = `${file}.${process.pid}.part`;
+  fs.writeFileSync(part, `${JSON.stringify(choices, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(part, file);
+  return choices;
+}
+
+export class HardlyShownError extends Error {}
+
+/** Says a document is public (a resume or a website), or null to take that back. A LinkedIn export is public already. */
+export function markPublic(home: string, db: DatabaseSync, link: string, as: "site" | "resume" | null): HardlyShownChoices {
+  const match = DOCUMENT_LINK.exec(link.trim());
+  const row = match ? (db.prepare("SELECT hash FROM documents WHERE id = ?").get(Number(match[1])) as { hash: string } | undefined) : undefined;
+  if (!row || row.hash.startsWith("commit:")) throw new HardlyShownError("There is no such document.");
+  const choices = readHardlyShown(home);
+  if (as) choices.public[link.trim()] = as;
+  else delete choices.public[link.trim()];
+  return save(home, choices);
+}
+
+/** The owner says a public source names this skill in other words: it leaves the list and stays away. */
+export function sayNamedOtherwise(home: string, db: DatabaseSync, link: string): HardlyShownChoices {
+  const match = FACT_LINK.exec(link.trim());
+  if (!match || !db.prepare("SELECT 1 FROM career_nodes WHERE id = ?").get(Number(match[1]))) throw new HardlyShownError("There is no such skill.");
+  const choices = readHardlyShown(home);
+  if (!choices.shown.includes(link.trim())) choices.shown.push(link.trim());
+  return save(home, choices);
+}
+
+/** The owner does not want this word offered. It never comes back. */
+export function refuseWord(home: string, word: string): HardlyShownChoices {
+  const key = wordKey(word);
+  if (!key) throw new HardlyShownError("Give one word.");
+  const choices = readHardlyShown(home);
+  if (!choices.refused.includes(key)) choices.refused.push(key);
+  return save(home, choices);
+}
+
+interface PublicSource {
+  link: string;
+  kind: PublicKind;
+  name: string;
+  /** Facts that hang evidence from this source. */
+  nodes: Set<number>;
+  text: string;
+}
+
+const hasTable = (db: DatabaseSync, name: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+const ownerOf = (target: string, skill: number | null): number | null => (target.startsWith("node:") ? Number(target.slice(5)) : skill);
+
+/** The public sources on file: LinkedIn exports, documents the owner marked, and linkedin or site evidence that is not held. */
+function publicSources(db: DatabaseSync, choices: HardlyShownChoices): PublicSource[] {
+  const found: PublicSource[] = [];
+  const byDocument = new Map<number, PublicSource>();
+  if (hasTable(db, "documents")) {
+    for (const row of db.prepare("SELECT id, name, hash, text FROM documents ORDER BY id").all() as Array<{ id: number; name: string; hash: string; text: string }>) {
+      if (row.hash.startsWith("commit:")) continue;
+      const link = `sosia:document/${row.id}`;
+      const kind: PublicKind | undefined = LINKEDIN_TEXT.test(row.text) ? "linkedin" : choices.public[link];
+      if (!kind) continue;
+      const source = { link, kind, name: row.name, nodes: new Set<number>(), text: row.text };
+      found.push(source);
+      byDocument.set(row.id, source);
+    }
+  }
+  const held = hasTable(db, "held_evidence") ? "AND e.id NOT IN (SELECT evidence_id FROM held_evidence)" : "";
+  const rows = db
+    .prepare(
+      `SELECT e.id, e.target, e.source, e.source_kind, e.passage, v.skill_id
+       FROM career_evidence e LEFT JOIN career_skill_versions v ON e.target = 'version:' || v.id
+       WHERE (e.stance IS NULL OR e.stance != 'denies') ${held} ORDER BY e.id`,
+    )
+    .all() as Array<{ id: number; target: string; source: string; source_kind: string; passage: string; skill_id: number | null }>;
+  const byEvidence = new Map<string, PublicSource>();
+  for (const row of rows) {
+    const owner = ownerOf(row.target, row.skill_id);
+    // Evidence read from a public document is shown there.
+    const doc = /^sosia:document\/(\d+)/.exec(row.source);
+    const inDocument = doc ? byDocument.get(Number(doc[1])) : undefined;
+    if (inDocument) {
+      if (owner !== null) inDocument.nodes.add(owner);
+      continue;
+    }
+    if (row.source_kind !== "linkedin" && row.source_kind !== "site") continue;
+    const key = `${row.source_kind}\u0000${row.source}`;
+    let source = byEvidence.get(key);
+    if (!source) {
+      source = { link: `sosia:evidence/${row.id}`, kind: row.source_kind, name: row.source, nodes: new Set(), text: "" };
+      byEvidence.set(key, source);
+      found.push(source);
+    }
+    if (owner !== null) source.nodes.add(owner);
+    source.text += `\n${row.passage}`;
+  }
+  return found;
+}
+
+/** Whether the words of `name` stand whole, in order, in `text`. */
+function names(text: string[], name: string[]): boolean {
+  if (!name.length) return false;
+  for (let at = 0; at + name.length <= text.length; at += 1) if (name.every((w, i) => text[at + i] === w)) return true;
+  return false;
+}
+
+export interface SourceRef {
+  /** Opens with the door's `open`. */
+  link: string;
+  kind: PublicKind;
+  name: string;
+}
+
+export interface HardlyShownSkill {
+  link: string;
+  name: string;
+  proof: number;
+  level: string | null;
+  /** What makes it strong: the moments behind it, each with a link that opens. */
+  moments: Moment[];
+  sources: number;
+  shownIn: SourceRef[];
+  missingFrom: SourceRef[];
+}
+
+export interface HardlyShown {
+  /** False when no public source is on file: it cannot know yet, and offers to add one. */
+  known: boolean;
+  say: string | null;
+  offer: typeof ADD_ONE | null;
+  rule: string;
+  publicSources: SourceRef[];
+  skills: HardlyShownSkill[];
+  words: FrequentWord[];
+}
+
+/** Strong skills that a public source on file does not name. With no public source, it says it cannot know yet. */
+export function strongButHidden(db: DatabaseSync, choices: HardlyShownChoices): Pick<HardlyShown, "known" | "say" | "offer" | "publicSources" | "skills"> {
+  const sources = publicSources(db, choices);
+  if (!sources.length) return { known: false, say: CANNOT_KNOW, offer: ADD_ONE, publicSources: [], skills: [] };
+  const ref = (s: PublicSource): SourceRef => ({ link: s.link, kind: s.kind, name: s.name });
+  const words = sources.map((s) => keyTokens(foldText(s.text)));
+  const away = new Set(choices.shown);
+  const skills: HardlyShownSkill[] = [];
+  for (const theme of themes(db)) {
+    if (theme.kind !== "skill" || !theme.strong || away.has(theme.link)) continue;
+    const id = Number(theme.link.split("/")[1]);
+    const name = keyTokens(foldText(theme.name));
+    const shownIn: SourceRef[] = [];
+    const missingFrom: SourceRef[] = [];
+    sources.forEach((s, i) => (s.nodes.has(id) || names(words[i]!, name) ? shownIn : missingFrom).push(ref(s)));
+    if (!missingFrom.length) continue;
+    skills.push({ link: theme.link, name: theme.name, proof: theme.proof, level: theme.level, moments: theme.moments, sources: theme.sources, shownIn, missingFrom });
+  }
+  skills.sort((a, b) => b.missingFrom.length - a.missingFrom.length || b.sources - a.sources || a.name.localeCompare(b.name));
+  return { known: true, say: null, offer: null, publicSources: sources.map(ref), skills };
+}
+
+export interface FrequentWord {
+  word: string;
+  /** How many of the owner's sources it comes up in. */
+  sources: number;
+  /** Where it first came up, so a suggestion carries the exact words it was read from. */
+  from: { link: string; passage: string };
+  /** "waiting" once suggested: it is still no fact until the yes. */
+  state: "new" | "waiting";
+}
+
+// Everyday words that are never a skill. Five sources keep most of them out too.
+const COMMON = new Set(
+  (
+    "about above after again against also although always among another anyone anything around because been before being below between both bring came cannot could does doing done down during each either else enough even ever every everyone everything fine first from getting give going good gonna great have having hello here himself however into itself just keep know last later least less like little look looking made make making many maybe mean might more most much must myself need never next nothing okay only other ours over perhaps please pretty quite rather really right said same saying says should since some something sometimes still such sure take talk than thank thanks that their them themselves then there these they thing things think this those though thought through time today together told took toward under until upon used using very want wanted wasn week well went were what whatever when where whether which while whom whose will with within without would yeah year years your yours yourself actually basically probably definitely kind sort stuff work worked working people point part back come comes coming find found getting goes gone guess help lets live long lot lots means move moved need needs nice once open place play put said says seem seems show side small start started tell tried trying turn use way ways yes year"
+  )
+    .toLowerCase()
+    .split(/\s+/),
+);
+
+interface WordSource {
+  key: string;
+  link: string;
+  text: string;
+}
+
+/** The owner's own sources: their turns in recordings that are not held, and documents (not commits). */
+function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }): Generator<WordSource> {
+  const ok = (link: string) => (!opts.seen || opts.seen(link) === "public") && (!opts.side || opts.side(link) !== "elsewhere");
+  if (hasTable(db, "passages")) {
+    const held = hasTable(db, "held_recordings") ? "AND recording_id NOT IN (SELECT recording_id FROM held_recordings)" : "";
+    for (const row of db.prepare(`SELECT recording_id, seq, text FROM passages WHERE own = 1 ${held} ORDER BY recording_id, seq`).iterate() as Iterable<{ recording_id: number; seq: number; text: string }>) {
+      const link = `sosia:recording/${row.recording_id}#turn=${row.seq}`;
+      if (ok(link)) yield { key: `sosia:recording/${row.recording_id}`, link, text: row.text };
+    }
+  }
+  // A document is never a piece another may see: it counts for the owner only.
+  if (!opts.seen && hasTable(db, "documents")) {
+    for (const row of db.prepare("SELECT id, hash, text FROM documents ORDER BY id").iterate() as Iterable<{ id: number; hash: string; text: string }>) {
+      if (row.hash.startsWith("commit:")) continue;
+      const lines = row.text.split("\n");
+      for (let i = 0; i < lines.length; i += 1) if (lines[i]!.trim()) yield { key: `sosia:document/${row.id}`, link: `sosia:document/${row.id}#line=${i + 1}`, text: lines[i]! };
+    }
+  }
+}
+
+/** Words that are on file, or that name a person: never offered. */
+function notOffered(db: DatabaseSync, choices: HardlyShownChoices, more: readonly string[]): Set<string> {
+  const out = new Set<string>(choices.refused);
+  const add = (text: string) => keyTokens(foldText(text)).forEach((t) => out.add(t));
+  for (const row of db.prepare("SELECT name FROM career_nodes").all() as Array<{ name: string }>) add(row.name);
+  try {
+    for (const name of JSON.parse(getMeta(db, "owner_names") ?? "[]") as string[]) add(name);
+  } catch {
+    // No owner names: nothing to leave out.
+  }
+  if (hasTable(db, "passages")) for (const row of db.prepare("SELECT DISTINCT speaker FROM passages").all() as Array<{ speaker: string }>) add(row.speaker);
+  for (const name of more) add(name);
+  return out;
+}
+
+/** The word as it was written where it came up, or the key. */
+function asWritten(text: string, key: string): string {
+  for (const token of text.match(/\.?[\p{L}\p{N}][\p{L}\p{N}\p{M}+#.]*/gu) ?? []) {
+    const clean = token.replace(/\.+$/, "");
+    if (foldText(clean) === key) return clean;
+  }
+  return key;
+}
+
+/**
+ * Words that come up in at least WORD_SOURCES_MIN of the owner's sources and are not on file. A word
+ * refused here, or a suggestion of it the owner said no to, never comes back. Nothing here writes.
+ */
+export function frequentWords(db: DatabaseSync, choices: HardlyShownChoices, opts: { seen?: SeenLimit; side?: SideOf; leaveOut?: readonly string[]; limit?: number } = {}): FrequentWord[] {
+  const skip = notOffered(db, choices, opts.leaveOut ?? []);
+  const said = new Map<string, "waiting" | "yes" | "no">();
+  for (const s of listSuggestions(db)) {
+    if (s.change.do !== "fact" || !["skill", "methodology", "concept"].includes(s.change.kind)) continue;
+    const key = wordKey(s.change.name);
+    if (!key) continue;
+    // A no anywhere keeps it away; a yes made it a fact; a waiting one is shown as waiting.
+    const rank = { waiting: 0, yes: 1, no: 2 } as const;
+    const before = said.get(key);
+    if (before === undefined || rank[s.state] > rank[before]) said.set(key, s.state);
+  }
+  const counts = new Map<string, { sources: Set<string>; first: { link: string; passage: string } }>();
+  for (const source of ownSources(db, opts)) {
+    for (const token of new Set(keyTokens(foldText(source.text)))) {
+      if (token.length < WORD_LENGTH_MIN || COMMON.has(token) || skip.has(token) || !/\p{L}/u.test(token)) continue;
+      let entry = counts.get(token);
+      if (!entry) counts.set(token, (entry = { sources: new Set(), first: { link: source.link, passage: source.text.trim() } }));
+      entry.sources.add(source.key);
+    }
+  }
+  const words: FrequentWord[] = [];
+  for (const [key, { sources, first }] of counts) {
+    if (sources.size < WORD_SOURCES_MIN) continue;
+    const state = said.get(key);
+    if (state === "no" || state === "yes") continue;
+    words.push({ word: asWritten(first.passage, key), sources: sources.size, from: first, state: state === "waiting" ? "waiting" : "new" });
+  }
+  words.sort((a, b) => b.sources - a.sources || a.word.localeCompare(b.word));
+  return words.slice(0, opts.limit ?? WORDS_MAX);
+}
+
+/** Both lists, for the owner. */
+export function hardlyShown(db: DatabaseSync, choices: HardlyShownChoices): HardlyShown {
+  return { ...strongButHidden(db, choices), rule: `Strong, and not named in a public source on file. A word needs ${WORD_SOURCES_MIN} of your sources.`, words: frequentWords(db, choices) };
+}
+
+/**
+ * Suggests a frequent word as a skill, from the exact words it came up in. It waits for the owner's yes
+ * like any suggestion: until then it is in no fact, no search and no proof.
+ */
+export function suggestWord(home: string, db: DatabaseSync, word: string): "added" | "seen" | "refused" {
+  const key = wordKey(word);
+  if (!key) throw new HardlyShownError("Give one word.");
+  const choices = readHardlyShown(home);
+  const found = frequentWords(db, choices, { limit: Number.MAX_SAFE_INTEGER }).find((w) => wordKey(w.word) === key);
+  if (!found) throw new HardlyShownError("That word is not on the list.");
+  const recording = /^(sosia:recording\/\d+)#turn=(\d+)$/.exec(found.from.link);
+  const document = /^(sosia:document\/\d+)#line=(\d+)$/.exec(found.from.link);
+  const place = recording ? `turn ${recording[2]}` : document ? `line ${document[2]}` : undefined;
+  return suggest(home, { source: found.from.link, change: { do: "fact", kind: "skill", name: found.word }, passage: found.from.passage, ...(place && { place }) });
+}
+
+/** What somebody else gets: kinds of public source by kind, never a private name or a held piece's words. */
+export interface OthersHardlyShown {
+  known: boolean;
+  say: string | null;
+  skills: Array<{ link: string; name: string; proof: number; shownIn: PublicKind[]; missingFrom: PublicKind[]; moments: Array<{ link: string; date: string | null }> }>;
+  /** Only with the "words" read; counted from public pieces only. */
+  words?: Array<{ word: string; sources: number; from: string }>;
+}
+
+/**
+ * Both lists for somebody else, as far as the owner lets them see. Skill names may always be told;
+ * moments come out only when their piece is public (and in the caller's side); public sources come out
+ * by kind only ("a resume"), never by a document's name. Client names the owner has not let out are left out.
+ */
+export function othersHardlyShown(
+  db: DatabaseSync,
+  choices: HardlyShownChoices,
+  look: { seen: SeenLimit; side?: SideOf; words: boolean; clients: readonly string[]; scrub: (text: string) => string },
+): OthersHardlyShown {
+  const mine = strongButHidden(db, choices);
+  if (!mine.known) return { known: false, say: CANNOT_KNOW, skills: [] };
+  const clientWords = new Set(look.clients.flatMap((c) => keyTokens(foldText(c))));
+  const kinds = (refs: SourceRef[]) => [...new Set(refs.map((r) => r.kind))];
+  const skills = mine.skills
+    .filter((s) => !keyTokens(foldText(s.name)).some((t) => clientWords.has(t)))
+    .map((s) => ({
+      link: s.link,
+      name: look.scrub(s.name),
+      proof: s.proof,
+      shownIn: kinds(s.shownIn),
+      missingFrom: kinds(s.missingFrom),
+      moments: s.moments.filter((m) => look.seen(m.link) === "public" && (!look.side || look.side(m.link) !== "elsewhere")).map((m) => ({ link: m.link, date: m.date })),
+    }));
+  const out: OthersHardlyShown = { known: true, say: null, skills };
+  if (look.words) {
+    out.words = frequentWords(db, choices, { seen: look.seen, ...(look.side && { side: look.side }), leaveOut: look.clients }).map((w) => ({ word: w.word, sources: w.sources, from: w.from.link }));
+  }
+  return out;
+}
