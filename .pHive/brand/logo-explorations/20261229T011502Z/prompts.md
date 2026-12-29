@@ -175,3 +175,51 @@ Output requirements:
 - Avoid adding presentation mockups or unrelated scene elements.
 - Maintain strong contrast and crisp edges.
 ```
+
+Refined, E1-1, F1 (gemini-nano-banana-3):
+
+```
+You are refining an existing logo concept.
+Preserve the original idea while applying the requested delta cleanly.
+
+Edit instruction:
+Refine the selected mark: tighten geometry, improve balance, maintain identity. Make every white gap wider and exactly even: between the noses, between the book and the faces, and the fold of the book. Turn the thin upper page strips into one bold page each. The book stays a plain open book in crimson #A0123C, its lower corner resting between the two noses. Keep the two facing profiles, the round outline and the colours mustard #F6BB35 left, deep teal #0D5257 right. Flat solid colours, no gradients, no thin lines, clean curves. White background, exactly one mark, large and centred, no text.
+
+Output requirements:
+- Return 2-3 edited logo variants.
+- Keep the result production-minded and easy to vectorize.
+- Avoid adding presentation mockups or unrelated scene elements.
+- Maintain strong contrast and crisp edges.
+```
+
+Refined, E1-1, F2 (gemini-nano-banana-3):
+
+```
+You are refining an existing logo concept.
+Preserve the original idea while applying the requested delta cleanly.
+
+Edit instruction:
+Simplify the selected mark into its smallest version for a 16 px icon: two faces with only forehead, nose and chin, no lips; one plain open book of two solid crimson #A0123C pages with a wide white fold; very wide even white gaps. Keep the two facing profiles, the round outline and the colours mustard #F6BB35 left, deep teal #0D5257 right. Flat solid colours, no gradients, no thin lines, clean curves. White background, exactly one mark, large and centred, no text.
+
+Output requirements:
+- Return 2-3 edited logo variants.
+- Keep the result production-minded and easy to vectorize.
+- Avoid adding presentation mockups or unrelated scene elements.
+- Maintain strong contrast and crisp edges.
+```
+
+Refined, E1-1, F3 (gemini-nano-banana-3):
+
+```
+You are refining an existing logo concept.
+Preserve the original idea while applying the requested delta cleanly.
+
+Edit instruction:
+Refine the selected mark and let the book follow the faces: the sides of the open book lean outwards along the two foreheads like a V, so book and faces fit together like three pieces of one disc. Two bold pages plus one bold second page each, wide even white gaps. Book in crimson #A0123C. Keep the two facing profiles, the round outline and the colours mustard #F6BB35 left, deep teal #0D5257 right. Flat solid colours, no gradients, no thin lines, clean curves. White background, exactly one mark, large and centred, no text.
+
+Output requirements:
+- Return 2-3 edited logo variants.
+- Keep the result production-minded and easy to vectorize.
+- Avoid adding presentation mockups or unrelated scene elements.
+- Maintain strong contrast and crisp edges.
+```
