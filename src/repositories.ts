@@ -195,7 +195,7 @@ function parseLog(out: string): Commit[] {
     const fields = part.split("\x1f");
     if (fields.length < 6) continue;
     const [hash, email, name, date, message] = fields as [string, string, string, string, string];
-    const files = fields.slice(5).join("\x1f").split("\0").map((file, i) => (i === 0 ? file.replace(/^\n+/, "") : file)).filter(Boolean);
+    const files = fields.slice(5).join("\x1f").split("\0").map((file) => file.replace(/^\n+/, "")).filter(Boolean);
     commits.push({ hash: hash.trim().toLowerCase(), email: email.trim().toLowerCase(), name: name.trim(), date: date.trim(), message: message.trim(), files });
   }
   return commits;
