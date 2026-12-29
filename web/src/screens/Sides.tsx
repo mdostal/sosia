@@ -28,7 +28,7 @@ const firstWords = (text: string, many = 6): string => {
  * controls: a title that repeats gets the piece's first words, and names that
  * still repeat get their place among them.
  */
-const pickNames = (items: Array<{ title: string; text?: string }>): string[] => {
+const pickNames = (items: Array<{ link: string; title: string; text?: string }>): Map<string, string> => {
   const count = (names: string[]) => names.reduce((m, n) => m.set(n, (m.get(n) ?? 0) + 1), new Map<string, number>());
   const titles = count(items.map((i) => i.title));
   const named = items.map((i) => {
@@ -37,13 +37,16 @@ const pickNames = (items: Array<{ title: string; text?: string }>): string[] => 
   });
   const left = count(named);
   const seen = new Map<string, number>();
-  return named.map((n) => {
-    const of = left.get(n) ?? 0;
-    if (of < 2) return `Side for ${n}`;
-    const place = (seen.get(n) ?? 0) + 1;
-    seen.set(n, place);
-    return `Side for ${n} (${place} of ${of})`;
-  });
+  return new Map(
+    items.map((item, at) => {
+      const n = named[at] ?? item.title;
+      const of = left.get(n) ?? 0;
+      if (of < 2) return [item.link, `Side for ${n}`];
+      const place = (seen.get(n) ?? 0) + 1;
+      seen.set(n, place);
+      return [item.link, `Side for ${n} (${place} of ${of})`];
+    }),
+  );
 };
 
 export function Sides({ onSessionEnded }: { onSessionEnded: () => void }) {
@@ -115,8 +118,7 @@ type Change = (doing: () => Promise<unknown>, done: string) => Promise<boolean>;
 function Ready({ view, change }: { view: SidesView; change: Change }) {
   const { sides } = view;
   const waitingNames = pickNames(view.waitingPieces);
-  const againSide = view.again.filter((piece) => piece.what === "side");
-  const againNames = new Map(pickNames(againSide).map((name, at) => [againSide[at].link, name]));
+  const againNames = pickNames(view.again.filter((piece) => piece.what === "side"));
   return (
     <>
       <section aria-labelledby="sides-list" className="mo-appear">
@@ -138,13 +140,13 @@ function Ready({ view, change }: { view: SidesView; change: Change }) {
             <p className={view.waiting ? "waits" : "soft"}>{view.waiting ? `${pieces(view.waiting)} wait for a side. Until then no side sees them.` : "No piece waits for a side."}</p>
             {view.waitingPieces.length > 0 && (
               <ul className="rws">
-                {view.waitingPieces.map((piece, at) => (
+                {view.waitingPieces.map((piece) => (
                   <li key={piece.link} className="rw">
                     <span>
                       <b>{piece.title}</b>
                       <span className="soft">{piece.text}</span>
                     </span>
-                    <SidePick label={waitingNames[at]} sides={sides} value={null} onPick={(side) => change(() => send("PUT", "/api/sides/pieces", { link: piece.link, side }), `${piece.title}: ${nameOf(sides, side)}.`)} />
+                    <SidePick label={waitingNames.get(piece.link) ?? `Side for ${piece.title}`} sides={sides} value={null} onPick={(side) => change(() => send("PUT", "/api/sides/pieces", { link: piece.link, side }), `${piece.title}: ${nameOf(sides, side)}.`)} />
                   </li>
                 ))}
               </ul>
