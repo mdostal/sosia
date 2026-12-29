@@ -41,6 +41,20 @@ export async function get<T>(route: string, params: Record<string, string | numb
   return answer<T>(res);
 }
 
+/** A change: PUT or POST with a JSON body. Like get, a key the server no longer takes is dropped. */
+export async function send<T>(method: "PUT" | "POST", route: string, body?: unknown): Promise<T> {
+  const res = await fetch(route, {
+    method,
+    headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  return answer<T>(res);
+}
+
 /** The code the start page put in the address, taken out of it at once. */
 export function takeCodeFromAddress(): string | null {
   const hash = location.hash.slice(1);
@@ -168,3 +182,24 @@ export interface Opened {
   url?: string | null;
   turns?: Array<{ at: string | null; speaker: string | null; owner: boolean; here: boolean; text: string }>;
 }
+
+export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address";
+
+/** The chosen model as the server shows it: never the key. */
+export interface ModelView {
+  provider: Provider;
+  model: string;
+  address: string | null;
+  hasKey: boolean;
+  online: boolean;
+  to: string;
+  sends: string | null;
+}
+
+export interface ModelAnswer {
+  model: ModelView | null;
+  here: { ollama: { running: boolean; address: string; models: string[] } };
+  problem?: string;
+}
+
+export type TryAnswer = { ok: true; model: string } | { ok: false; error: { code: string; message: string } };

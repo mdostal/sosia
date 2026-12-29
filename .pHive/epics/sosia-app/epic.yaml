@@ -63,7 +63,7 @@ stories:
   complexity: medium
   wave: W2
   depends_on: [ap-16-window]
-  status: pending
+  status: done
 - id: ap-05-chat-engine
   title: An answer whose claims can be opened
   complexity: medium

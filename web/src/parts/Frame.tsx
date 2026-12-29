@@ -7,6 +7,7 @@ export const NAV = [
   { id: "home", label: "Home", href: "#/" },
   { id: "record", label: "Record", href: "#/record" },
   { id: "waiting", label: "Waiting", href: "#/waiting" },
+  { id: "settings", label: "Settings", href: "#/settings" },
 ] as const;
 export type NavId = (typeof NAV)[number]["id"];
 
