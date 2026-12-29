@@ -16,6 +16,36 @@ type Ended = (error: unknown) => string;
 const nameOf = (sides: Side[], id: number | null): string => (id === null ? "No side" : (sides.find((s) => s.id === id)?.name ?? "not on file"));
 const pieces = (n: number) => `${n} ${n === 1 ? "piece" : "pieces"}`;
 
+/** The first words of a piece, so two pieces with one title can be told apart. */
+const firstWords = (text: string, many = 6): string => {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  return words.length > many ? `${words.slice(0, many).join(" ")}…` : words.join(" ");
+};
+
+/**
+ * A name of its own for each picker in one list (PANT-4076). Several pieces can
+ * share a title, and a screen reader must not hear one name for different
+ * controls: a title that repeats gets the piece's first words, and names that
+ * still repeat get their place among them.
+ */
+const pickNames = (items: Array<{ title: string; text?: string }>): string[] => {
+  const count = (names: string[]) => names.reduce((m, n) => m.set(n, (m.get(n) ?? 0) + 1), new Map<string, number>());
+  const titles = count(items.map((i) => i.title));
+  const named = items.map((i) => {
+    const words = i.text ? firstWords(i.text) : "";
+    return (titles.get(i.title) ?? 0) > 1 && words ? `${i.title}, ${words}` : i.title;
+  });
+  const left = count(named);
+  const seen = new Map<string, number>();
+  return named.map((n) => {
+    const of = left.get(n) ?? 0;
+    if (of < 2) return `Side for ${n}`;
+    const place = (seen.get(n) ?? 0) + 1;
+    seen.set(n, place);
+    return `Side for ${n} (${place} of ${of})`;
+  });
+};
+
 export function Sides({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const [said, setSaid] = useState("");
@@ -84,6 +114,9 @@ type Change = (doing: () => Promise<unknown>, done: string) => Promise<boolean>;
 
 function Ready({ view, change }: { view: SidesView; change: Change }) {
   const { sides } = view;
+  const waitingNames = pickNames(view.waitingPieces);
+  const againSide = view.again.filter((piece) => piece.what === "side");
+  const againNames = new Map(pickNames(againSide).map((name, at) => [againSide[at].link, name]));
   return (
     <>
       <section aria-labelledby="sides-list" className="mo-appear">
@@ -105,13 +138,13 @@ function Ready({ view, change }: { view: SidesView; change: Change }) {
             <p className={view.waiting ? "waits" : "soft"}>{view.waiting ? `${pieces(view.waiting)} wait for a side. Until then no side sees them.` : "No piece waits for a side."}</p>
             {view.waitingPieces.length > 0 && (
               <ul className="rws">
-                {view.waitingPieces.map((piece) => (
+                {view.waitingPieces.map((piece, at) => (
                   <li key={piece.link} className="rw">
                     <span>
                       <b>{piece.title}</b>
                       <span className="soft">{piece.text}</span>
                     </span>
-                    <SidePick label={`Side for ${piece.title}`} sides={sides} value={null} onPick={(side) => change(() => send("PUT", "/api/sides/pieces", { link: piece.link, side }), `${piece.title}: ${nameOf(sides, side)}.`)} />
+                    <SidePick label={waitingNames[at]} sides={sides} value={null} onPick={(side) => change(() => send("PUT", "/api/sides/pieces", { link: piece.link, side }), `${piece.title}: ${nameOf(sides, side)}.`)} />
                   </li>
                 ))}
               </ul>
@@ -147,7 +180,7 @@ function Ready({ view, change }: { view: SidesView; change: Change }) {
                       <span className="soft">{piece.what === "side" ? `Was in ${nameOf(sides, piece.side)}` : `Was seen from ${nameOf(sides, piece.side)}`}</span>
                     </span>
                     {piece.what === "side" ? (
-                      <SidePick label={`Side for ${piece.title}`} sides={sides} value={null} onPick={(side) => change(() => send("PUT", "/api/sides/pieces", { link: piece.link, side }), `${piece.title}: ${nameOf(sides, side)}.`)} />
+                      <SidePick label={againNames.get(piece.link) ?? `Side for ${piece.title}`} sides={sides} value={null} onPick={(side) => change(() => send("PUT", "/api/sides/pieces", { link: piece.link, side }), `${piece.title}: ${nameOf(sides, side)}.`)} />
                     ) : (
                       <span className="rw-do">
                         <button type="button" className="btn mo-press" onClick={() => void change(() => send("POST", "/api/sides/cross", { link: piece.link, side: piece.side, yes: true }), `${piece.title} is seen from ${nameOf(sides, piece.side)} again.`)}>
