@@ -13,6 +13,8 @@ depends_on:
 description: |-
   The waiting screen gets its buttons: yes, no, change it first, take it back. Two sources that disagree are shown side by side. twin_suggest lets an agent suggest over MCP.
 
+  Drawn in .pHive/design/app-look/8-waiting.html.
+
   DO NOT: offer a button that says yes to everything, or let MCP accept anything.
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.

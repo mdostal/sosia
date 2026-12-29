@@ -2,11 +2,12 @@
 
 ## What Sosia is for
 
-One person, answered for truthfully, with proof. Three uses, in order:
+A working model of one person: their data, what they know, how it hangs together, and how they say it. Answered for truthfully, with proof. The uses, in order:
 
 1. **Answers with evidence.** Ask what the owner knows or did; every claim that comes back opens its source.
 2. **The other tools know the owner.** An assistant can answer a call, a learning tool can see what is missing.
-3. **Sounding like the owner.** Drafts that need less rewriting.
+3. **The owner knows themselves.** What keeps coming back, what belongs together, what is strong and hardly shown.
+4. **Sounding like the owner.** Drafts that need less rewriting, and later a twin that visitors of the owner's website can ask.
 
 Making resumes is not one of them. GigRadar does that, and may ask Sosia for the facts.
 
@@ -33,9 +34,19 @@ Sosia is to be a program anybody can download: install it, make your twin, talk 
 - **Everything can be seen.** Facts, evidence, recordings, what is held and what waits for a yes.
 - **The store stays on the machine.** The model is whatever the owner has: a signed-in `claude` command, a local model, Heimdall, or their own key. It may be an online one. The settings say that what the twin finds is sent to it, and each answer shows what was sent. Held pieces never are. A way to lock down what may leave comes later (so-19).
 - **Chats are kept here.** An old chat is never sent to a model. The owner's own typed words join their writing, to train their own model.
+- **A timeline and a map.** What the owner did and what came up, by year; and their skills as words, bigger when they come up more, joined when they meet. Each connection says why. It is counted from the record, and nothing becomes true by being counted.
 - **Links are optional.** GigRadar, Cardea, Suada and others connect through adapters, and one page shows what each may read.
 
 The stories are in `.pHive/epics/sosia-app/`.
+
+### Ask my twin *(planned, ap-30 to ap-32)*
+
+The owner can put their twin on their own website. Visitors ask; it answers in the owner's voice and says that it is a digital twin.
+
+- **It reads a separate file.** `public.db` holds only pieces the owner marked public. The twin at home is never reachable from the internet.
+- **It only answers questions** about the owner and their work. No code and no other tasks. It leads towards a talk with the owner.
+- **Unknown is "let me check".** The question waits for the owner.
+- **Its model is not the owner's signed-in `claude`.** That one answers only the owner.
 
 ## Neighbours
 

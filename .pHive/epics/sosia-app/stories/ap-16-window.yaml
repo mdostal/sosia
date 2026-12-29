@@ -13,6 +13,8 @@ depends_on:
 description: |-
   web/ holds the screens: React and Vite, built to plain files the server hands out. This story makes the frame, navigation, home (what is in the twin, what is missing) and the shared parts every screen uses: source panel, marks, states.
 
+  Drawn in .pHive/design/app-look/: the navigation has Talk, Work together, Timeline, Map, Record, Add, Waiting and Settings. A screen that is not built yet is left out of it. 11-states.html has the words for each state.
+
   DO NOT: load anything from outside, or add a screen that ap-06 or later stories own.
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.

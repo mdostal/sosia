@@ -1,0 +1,60 @@
+/* The look of Sosia (ap-01). Rules: .pHive/design/app-look/brief.md */
+:root {
+  color-scheme: light dark;
+  --bg: #f2f5f4;
+  --lift: #ffffff;
+  --ink: #16211d;
+  --soft: #4f5e58;
+  --line: #c5cfca;
+  /* sources, and what needs a look */
+  --red: #a0123c;
+  --mark: #f7d9e1;
+  /* you */
+  --you: #f6bb35;
+  --on-you: #2b1d00;
+  /* the twin */
+  --twin: #0f4345;
+  --on-twin: #f3fbfa;
+  --twin-line: #0f4345;
+  --twin-pale: #dfeae7;
+
+  /* somebody's words; the program's words */
+  --serif: "Alegreya", Georgia, serif;
+  --sans: "Alegreya Sans", system-ui, sans-serif;
+  --text-small: 0.90625rem;
+  --text: 1.03125rem;
+  --text-answer: 1.3125rem;
+  --text-heading: 1.3125rem;
+  --text-title: 1.875rem;
+  --line-text: 1.48;
+  --line-answer: 1.6;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2.5rem;
+  --radius-small: 4px;
+  --radius: 14px;
+  --nav: 9.875rem;
+  --margin-notes: 20rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131a18;
+    --lift: #1b2421;
+    --ink: #e8eeeb;
+    --soft: #a3b1ab;
+    --line: #33403b;
+    --red: #ff8fa9;
+    --mark: #4a1c2b;
+    --you: #5f460b;
+    --on-you: #ffedc0;
+    --twin: #1d5a5c;
+    --on-twin: #f3fbfa;
+    --twin-line: #8fd0cb;
+    --twin-pale: #1c2b28;
+  }
+}

@@ -1,0 +1,7 @@
+designs:
+- id: app-look
+  story: ap-01-design
+  status: accepted
+  accepted: 2026-12-28
+  brief: .pHive/design/app-look/brief.md
+  tokens: web/src/tokens.css

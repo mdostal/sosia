@@ -12,6 +12,8 @@ depends_on:
 description: |-
   A new owner opens the app, gives the name their documents and transcripts use, and has an empty twin that owns its records. It then shows an empty twin and what can be done next. The other two ways in are a look at the demo twin, which lives in its own folder and can be left again, and a GigRadar import.
 
+  Drawn in .pHive/design/app-look/10-first-run.html.
+
   DO NOT: ask for an account, an address or a model before the twin exists, or make a second twin.
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.

@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>C. The ribbon</title><meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Martian+Mono:wght@400;600&display=swap">
+<style>
+:root{--bg:#fff;--pane:#eaf0f1;--ink:#10232b;--soft:#4b616a;--line:#c3d0d4;--go:#0a6e5a;--hot:#d9480f;--hotbg:#ffe6da}
+[data-dark]{--bg:#0f1c21;--pane:#16272d;--ink:#e6eff1;--soft:#9fb4bb;--line:#2f444c;--go:#5fd3b8;--hot:#ff9a6b;--hotbg:#47230f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 "Instrument Sans",sans-serif}
+.app{min-height:760px;display:grid;grid-template-rows:auto auto 1fr auto}
+header{display:flex;gap:24px;padding:16px 30px;align-items:baseline;color:var(--soft)}header b{font-size:20px;font-weight:700;color:var(--ink);margin-right:20px}header a[aria-current]{color:var(--ink);font-weight:600}
+.rib{background:var(--pane);padding:20px 30px 12px;position:relative}.rib svg{width:100%;height:132px;display:block;overflow:visible}
+text{font:400 11.5px "Martian Mono";fill:var(--soft)}text.h{fill:var(--hot);font-weight:600}
+.body{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:56px;padding:34px 30px}
+h1{font-weight:600;font-size:27px;line-height:1.2;margin:0 0 22px;letter-spacing:-.01em;text-wrap:balance}
+ol{list-style:none;margin:0;padding:0}li{display:grid;grid-template-columns:92px 1fr;gap:16px;padding:12px 0;border-top:1px solid var(--line);font-size:17.5px;line-height:1.42}li time{font:400 12px/25px "Martian Mono";color:var(--go)}li.on{background:var(--hotbg);margin:0 -14px;padding:12px 14px;border-radius:8px;border-color:transparent}li.on time{color:var(--hot);font-weight:600}li.no{color:var(--soft)}li.no time{color:var(--soft)}
+.p h2{font-size:18px;margin:0 0 2px}.p small{color:var(--soft);font-size:14.5px}.turn{margin:14px 0;display:grid;grid-template-columns:52px 1fr;gap:10px}.turn time{font:400 12px/24px "Martian Mono";color:var(--soft)}.turn.me p{font-weight:600}.turn p{margin:0}
+dl{display:grid;grid-template-columns:repeat(4,auto);gap:4px 18px;margin:22px 0 0;font-size:14.5px}dt{color:var(--soft);grid-row:1}dd{margin:0;font-weight:600}
+footer{border-top:1px solid var(--line);padding:16px 30px;display:flex;justify-content:space-between;color:var(--soft)}
+</style><body><div class="app"><header><b>Sosia</b><a aria-current="page">Talk</a><a>Record</a><a>Recordings</a><a>Waiting 6</a><a>Add</a><a>Settings</a></header>
+<div class="rib"><svg viewBox="0 0 1140 132" preserveAspectRatio="none" id="s" role="img" aria-label="Your record from 2019 to 2026, with the two sources of this answer marked"></svg></div>
+<div class="body"><section><h1>What do I know about kiln controllers, and what shows it?</h1><ol><li class="on"><time>Mar 2025</time><span>You rebuilt the controller on the studio’s second kiln.</span></li><li><time>Apr 2025</time><span>You wrote the cone 6 firing schedule the studio still uses.</span></li><li class="no"><time>no source</time><span>You are quicker at this than most technicians. <br><b>Not from your twin</b></span></li><li class="no"><time>not on file</time><span>Gas kilns. <u>Add something about them</u></span></li></ol></section>
+<section class="p"><h2>Studio call</h2><small>12 March 2025, recording, 34 minutes</small><div class="turn"><time>0:32</time><p>Is the second kiln still down?</p></div><div class="turn me"><time>0:41</time><p>The relay was gone, so I took the old controller out and rebuilt it over the weekend.</p></div><div class="turn"><time>0:55</time><p>And it held through the last firing?</p></div><dl><dt>Level</dt><dd>Advanced</dd><dt>Proof</dt><dd>You said it</dd><dt>Last used</dt><dd>9 months ago</dd><dt>Confirmed</dt><dd>Yes</dd></dl></section></div>
+<footer><span>Ask your twin…</span><span>Read by Claude on this computer: 2 passages</span></footer></div>
+<script>let h='',x=7;const r=()=>(x=(x*16807)%2147483647)/2147483647;const css=n=>`var(--${n})`;for(let y=0;y<8;y++){const X=10+y*145;h+=`<text x="${X}" y="128">${2019+y}</text>`}
+for(let i=0;i<170;i++){const t=Math.pow(r(),.6),X=10+t*1110,H=8+r()*38*(.4+t);h+=`<rect x="${X}" y="${100-H}" width="2.4" height="${H}" fill="${css('go')}" opacity=".62"/>`}
+for(const [X,l,c,y] of [[908,'0:41 Studio call','hot',14],[923,'Cone 6 notes','go',36]])h+=`<rect x="${X}" y="${y+4}" width="3.5" height="${96-y}" fill="${css(c)}"/><circle cx="${X+1.7}" cy="${y+2}" r="5" fill="${css(c)}"/><text x="${X+12}" y="${y+6}" class="${c=='hot'?'h':''}">${l}</text>`;s.innerHTML=h+`<line x1="0" x2="1140" y1="100.5" y2="100.5" stroke="${css('ink')}"/>`</script></body></html>

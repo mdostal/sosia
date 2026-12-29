@@ -219,7 +219,7 @@
 </head>
 <body>
   <div class="page-wrap">
-    <nav class="toc-nav"><h4>Contents</h4><ol><li><a href="#1-layers">1. Layers</a></li><li><a href="#2-what-each-needs">2. What each needs</a></li><li class="toc-h3"><a href="#record">Record</a></li><li class="toc-h3"><a href="#door">Door</a></li><li class="toc-h3"><a href="#model">Model</a></li><li class="toc-h3"><a href="#local-server-srcapp">Local server (src/app/)</a></li><li class="toc-h3"><a href="#window-web">Window (web/)</a></li><li class="toc-h3"><a href="#package-desktop">Package (desktop/)</a></li><li class="toc-h3"><a href="#neighbours">Neighbours</a></li><li class="toc-h3"><a href="#project">Project</a></li><li><a href="#3-what-leans-on-what">3. What leans on what</a></li><li><a href="#4-layer-map">4. Layer map</a></li><li><a href="#5-size">5. Size</a></li></ol></nav>
+    <nav class="toc-nav"><h4>Contents</h4><ol><li><a href="#1-layers">1. Layers</a></li><li><a href="#2-what-each-needs">2. What each needs</a></li><li class="toc-h3"><a href="#record">Record</a></li><li class="toc-h3"><a href="#door">Door</a></li><li class="toc-h3"><a href="#model">Model</a></li><li class="toc-h3"><a href="#local-server-srcapp">Local server (src/app/)</a></li><li class="toc-h3"><a href="#window-web">Window (web/)</a></li><li class="toc-h3"><a href="#connections-srcconnectionsts">Connections (src/connections.ts)</a></li><li class="toc-h3"><a href="#public-srcpublic-copyts-site">Public (src/public-copy.ts, site/)</a></li><li class="toc-h3"><a href="#package-desktop">Package (desktop/)</a></li><li class="toc-h3"><a href="#neighbours">Neighbours</a></li><li class="toc-h3"><a href="#project">Project</a></li><li><a href="#3-what-leans-on-what">3. What leans on what</a></li><li><a href="#4-layer-map">4. Layer map</a></li><li><a href="#5-size">5. Size</a></li></ol></nav>
     <div class="content">
       <h1 id="horizontal-plan-what-each-layer-needs">Horizontal plan: what each layer needs</h1>
 <p>No order here; that is in <a href="vertical-plan.md">the vertical plan</a>.</p>
@@ -261,9 +261,19 @@
 </div></details><details open><summary id="window-web">Window (web/)</summary><div class="details-body">
 <ul>
 <li>React, Vite, built to <code>web/dist</code>.</li>
-<li>Screens: Home, Record, Recording, Chat, Waiting, Add, Sides, Neighbours, Settings, First run.</li>
+<li>Screens: Talk, Work together, Timeline, Map, Record, Add, Waiting, Settings (with model, sides, neighbours and the public copy), First run. Drawn in <code>.pHive/design/app-look/</code>.</li>
 <li>Shared: source panel, proof and level marks, held mark, states (empty, loading, error, session ended).</li>
 <li>Works by keyboard and screen reader; light and dark.</li>
+</ul>
+</div></details><details open><summary id="connections-srcconnectionsts">Connections (src/connections.ts)</summary><div class="details-body">
+<ul>
+<li>Moments per theme, and why two things belong together. Counted from the record, nothing new becomes true.</li>
+<li><code>src/hardly-shown.ts</code>: strong skills the public sources miss; words that come up often and are not on file.</li>
+</ul>
+</div></details><details open><summary id="public-srcpublic-copyts-site">Public (src/public-copy.ts, site/)</summary><div class="details-body">
+<ul>
+<li><code>public.db</code>: a new file with only what the owner made public.</li>
+<li><code>site/</code>: a small server and page for the owner's website. It never reaches the owner's computer.</li>
 </ul>
 </div></details><details open><summary id="package-desktop">Package (desktop/)</summary><div class="details-body">
 <ul>
@@ -287,6 +297,8 @@
 <li>Drafts need sides; sides need <code>choices.db</code>.</li>
 <li>The download needs a public repo, or nobody can fetch an update.</li>
 <li>Neighbours need &quot;who may see&quot;, which needs <code>choices.db</code>.</li>
+<li>The timeline and the map need connections; connections need only the owner's reads.</li>
+<li>The website needs the public copy, which needs &quot;who may see&quot; and forgetting.</li>
 </ul>
 </section><section class="story-card"><h2 id="4-layer-map">4. Layer map</h2>
 <figure class="diagram">

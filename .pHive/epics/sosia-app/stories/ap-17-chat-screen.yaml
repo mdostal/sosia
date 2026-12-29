@@ -13,6 +13,8 @@ depends_on:
 description: |-
   The chat screen: question, streamed answer, claims with their sources, and the passage next to the claim. Under each answer, what was sent and to whom.
 
+  Drawn in .pHive/design/app-look/1-talk.html, the edition: the answer as a text, its sources as notes in the margin, a claim without a source between daggers.
+
   DO NOT: show pictures or open links from a model's answer by themselves.
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.

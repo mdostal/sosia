@@ -12,6 +12,8 @@ depends_on:
 description: |-
   A settings screen for one model at a time. It first shows what is already on this computer: a signed-in claude command (ap-24), a running Ollama, later Heimdall (ap-25). Below that: the owner's own key for Anthropic, OpenAI or Google, or any address that speaks OpenAI's format. A key sits in model.json beside the twin, readable by the owner only. This story builds the screen, the search for what is there, keys, and addresses; the two lanes plug into it.
 
+  Drawn in .pHive/design/app-look/9-settings.html, left side.
+
   DO NOT: show a sign-in for Claude or ChatGPT, or read, copy or store another program's sign-in: Anthropic does not allow that. Send anything before the owner has chosen. Build rules about what may leave: that is so-19.
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.

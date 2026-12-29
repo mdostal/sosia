@@ -30,6 +30,14 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Chat** — the owner talking to their twin through a model they chose. Kept in `chats.db`, on their computer.
 - **Choices** — what only Sosia knows about a piece: its side and, later, who may see it. Kept in `choices.db`, so an import does not wipe it.
 - **Neighbour** — a program that asks Sosia or gives to it through an adapter: GigRadar, Cardea, Suada.
+- **Moment** — one source at one time where something came up. Ten mentions in one call are one moment.
+- **Theme** — a skill, subject or project and its moments over the years.
+- **Connection** — two things that belong together, with the reasons why.
+- **Strong** — proof 2 or more, confirmed, and moments in at least 3 sources. A rule, not a score.
+- **Hardly shown** — strong, and missing from the owner's public sources.
+- **Public copy** — `public.db`, a new file with only what the owner made public.
+- **Ask my twin** — the page on the owner's website that reads the public copy.
+- **Talk / Work together** — the two chat rooms: asking the twin, and writing something with it.
 - **Panel** — fifty made-up personas that try to make the twin overclaim or leak.
 
 ## Key paths
