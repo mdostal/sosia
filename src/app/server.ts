@@ -30,7 +30,7 @@ import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, h
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
-import { hardlyShown, HardlyShownError, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
+import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, readDocument, status } from "../twin.ts";
@@ -1001,7 +1001,12 @@ const HardlyShownPublic = z.object({ document: z.string().trim().regex(/^sosia:d
  */
 async function hardlyShownRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
-  const list = () => withTwin(opts.home, (db) => hardlyShown(db, readHardlyShown(opts.home)));
+  // The owner's own screen also gets the documents that could be marked as a resume or a website.
+  const list = () =>
+    withTwin(opts.home, (db) => {
+      const choices = readHardlyShown(opts.home);
+      return { ...hardlyShown(db, choices), documents: markableDocuments(db, choices) };
+    });
   if (pathname === "/api/hardly-shown" && req.method === "GET") {
     const { value, importedAt } = list();
     return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});

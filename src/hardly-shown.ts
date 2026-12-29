@@ -169,6 +169,23 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices): PublicSou
   return found;
 }
 
+/** The owner's documents that could be a resume or a website, and what each is marked as. A LinkedIn export is public already. */
+export interface MarkableDocument {
+  link: string;
+  name: string;
+  as: "site" | "resume" | null;
+}
+
+export function markableDocuments(db: DatabaseSync, choices: HardlyShownChoices): MarkableDocument[] {
+  if (!hasTable(db, "documents")) return [];
+  return (db.prepare("SELECT id, name, hash, text FROM documents ORDER BY id").all() as Array<{ id: number; name: string; hash: string; text: string }>)
+    .filter((row) => !row.hash.startsWith("commit:") && !LINKEDIN_TEXT.test(row.text))
+    .map((row) => {
+      const link = `sosia:document/${row.id}`;
+      return { link, name: row.name, as: choices.public[link] ?? null };
+    });
+}
+
 /** Whether the words of `name` stand whole, in order, in `text`. */
 function names(text: string[], name: string[]): boolean {
   if (!name.length) return false;

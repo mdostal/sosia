@@ -70,6 +70,7 @@ describe("/api/hardly-shown", () => {
     expect(marked.status).toBe(200);
     expect(marked.json().known).toBe(true);
     expect(marked.json().publicSources.some((s: { kind: string }) => s.kind === "resume")).toBe(true);
+    expect(marked.json().documents).toContainEqual(expect.objectContaining({ link, as: "resume" }));
 
     const refused = await send(port, key, "POST", "/api/hardly-shown/refuse", { word: "Lighthouse" });
     expect(refused.status).toBe(200);
