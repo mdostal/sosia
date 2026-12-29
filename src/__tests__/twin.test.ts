@@ -142,7 +142,8 @@ describe("the door", () => {
   });
   it("says let me check, never no, when it does not know", () => {
     const answer = prove(db, "Welding");
-    expect(answer).toMatchObject({ answer: "unknown", say: "Let me check with the team." });
+    expect(answer).toMatchObject({ answer: "unknown" });
+    expect(answer).not.toHaveProperty("say"); // the wording is the caller's
     expect(answer).not.toHaveProperty("level");
   });
   it("every link it hands out opens", () => {

@@ -117,7 +117,7 @@ describe("held words stay held", () => {
   });
 
   it("a withdrawn fact backs nothing", () => {
-    expect(prove(db, "Fortran")).toMatchObject({ answer: "withdrawn", proof: 0, confirmed: false, level: null, evidence: [], say: "Let me check with the team." });
+    expect(prove(db, "Fortran")).toMatchObject({ answer: "withdrawn", proof: 0, confirmed: false, level: null, evidence: [] });
     expect(find(db, "fortran solvers")).toEqual([]);
     const { id } = db.prepare("SELECT id FROM career_nodes WHERE name = 'Fortran'").get() as { id: number };
     expect(open(db, `sosia:fact/${id}`)).toMatchObject({ withdrawn: true });
