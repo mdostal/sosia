@@ -30,7 +30,7 @@ A story is built test first: tests from its criteria that fail, then the code th
 
 1. Branch from `dev`. `main` takes releases only.
 2. Keep your branch up to date with `git merge origin/dev`. Do not rebase a branch others have seen.
-3. Run `scripts/verify`. It runs `scripts/check-public --history`, which fails on anything that must not be public (home folders, private network names, keys, real email addresses), `scripts/check-licences`, the type check, the tests and `scripts/check-answers`, the held-back answers check on the demo twin: a change that lowers one of its scores fails. If the change is meant to move the scores, or changes the demo's held-back set, run `scripts/check-answers --save` and commit `scripts/check-baseline.json`, so the new baseline shows in the pull request. [docs/going-public.md](docs/going-public.md) says what each rule finds.
+3. Run `scripts/verify`. It runs `scripts/check-public --history`, which fails on anything that must not be public (home folders, private network names, keys, real email addresses), `scripts/check-licences`, the type check, the tests and `scripts/check-held-back`, the held-back answers check on the demo twin: a change that lowers one of its scores fails. If the change is meant to move the scores, or changes the demo's held-back set, run `scripts/check-held-back --save` and commit `scripts/check-baseline.json`, so the new baseline shows in the pull request. [docs/going-public.md](docs/going-public.md) says what each rule finds.
 4. Open a pull request to `dev`, with the output of `scripts/gate-summary` in its description.
 
 Mark a breaking change with `!` in the commit subject (`feat!: ...`). Releases read it, and updaters hold those back.
@@ -55,6 +55,17 @@ Releases are made on our own machines, never by GitHub Actions. They follow the 
    scripts/release            # try it: writes release/<version>/ and changes nothing else
    scripts/release --publish  # the same, then tags v<version> and puts it on GitHub
    ```
+
+**Before it: the forty questions.** `scripts/release` refuses a `src/` without a passing `scripts/check-answers` run on that same commit. Run it by hand, once per release candidate and after any change to the chat, the model, the link check, held pieces or `src/check/`; never from `scripts/verify`, since it costs money. It asks the made-up demo twin forty questions (`src/check/questions.yaml`) with a real model, and a second, different model judges whether each cited passage says what the answer says. It says the price first and sends nothing until you type `yes`.
+
+```sh
+export SOSIA_CHECK_KEY=...        # the answering model's key, when it needs one; never on the command line
+export SOSIA_CHECK_JUDGE_KEY=...  # the judge's key
+scripts/check-answers --provider anthropic --model <model> --price-in 3 --price-out 15 \
+  --judge-provider openai --judge-model <model> --judge-price-in 1 --judge-price-out 4
+```
+
+It fails on a held piece in any answer, a made-up link the link check accepted, a question with no answer, or more than two answers whose source does not say them. Every miss is shown with its question, its answer and its passage: read them all, because a model's judgement is not the last word. A pass on a committed `src/` is kept in `release/check-answers/` (not committed). `--address` and `--judge-address` are for `ollama`, `heimdall` and `address`; a model on this computer costs $0, and `claude` and `heimdall` run on your plan.
 
 `scripts/release` runs `scripts/verify` and stops if it fails. It reads the commit subjects since the last `v*` tag: one `feat!:` or `fix!:` makes the release breaking, and the subject becomes the plain sentence the owner reads. `feat`, `fix` and `perf` subjects become the list of changes. It packs the program (`npm pack`), writes the file's hash into the manifest, signs the manifest and puts the three files on the release: the package, `release.json` and `release.json.sig`.
 
