@@ -622,3 +622,21 @@ export interface OpenedDocument {
   lineCount: number;
   lines: Array<{ link: string; line: number; here: boolean; text: string }>;
 }
+
+/** The folders Sosia reads new material from, and the folders it never opens (so-09). */
+export type FolderKind = "any" | "recordings" | "documents" | "mail";
+export interface IntakeLists {
+  folders: Array<{ path: string; as: FolderKind }>;
+  refuse: string[];
+}
+/** What one "Read now" came to (POST /api/intake/sync). */
+export interface SyncReport {
+  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null }>;
+  unchanged: number;
+  refused: number;
+  links: number;
+  notFromOwner: number;
+  skipped: number;
+  failed: Array<{ name: string; why: string }>;
+  missing: number;
+}
