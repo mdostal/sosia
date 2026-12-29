@@ -1,0 +1,396 @@
+// Backing up and moving a twin (story ap-10). An own twin is the only copy of
+// its records, so one file has to carry all of it to another computer.
+//
+// A backup takes the whole folder but a short named list (LEFT_OUT), so a new
+// kind of file can never be forgotten. It is one SQLite file of its own kind:
+// a row per file with its bytes and their hash. Each database in the folder is
+// copied with SQLite's own backup, page by page, so a twin in use is copied as
+// it stood at one moment and every rowid stays the same.
+//
+// A backup is written beside its target and checked before it takes the
+// target's name: a full disk or a crash leaves the last good one as it was.
+// A restore unpacks into a folder of its own, checks every hash and the twin,
+// and only then swaps it in; the twin that was there is kept aside, whole.
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
+
+import { assertTwin, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { LOCK_FILE, takeLock } from "./lock.ts";
+import { KEYED, MODEL_FILE } from "./model/config.ts";
+
+export const BACKUP_APPLICATION_ID = 0x534f5342; // "SOSB"
+export const BACKUP_FORMAT = 1;
+export const BACKUPS_DIR = "backups";
+/** What a backup file is called when it is downloaded or written without a name. */
+export const BACKUP_SUFFIX = ".sosia";
+
+/** The short named list: what a backup never holds, and why. Everything else in the folder goes in. */
+export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
+  { what: "the model key", why: "a key belongs to this computer's owner and company account; model.json goes in without it, and the key is typed again after a restore" },
+  { what: LOCK_FILE, why: "it says what runs on this computer right now" },
+  { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },
+  { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
+  { what: "files being written (*.new, *.tmp, *.part-*, *.making-*, *.upgrading-*, *.restoring-*, *.stale-*)", why: "half-made files that are rebuilt or dropped" },
+  { what: "database side files (*-journal, *-wal, *-shm)", why: "each database is copied whole through SQLite, so they are already in it" },
+  { what: "links to elsewhere", why: "a symbolic link points outside the folder, at something that is not the twin's" },
+];
+
+const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json"]);
+const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
+
+/** Whether a path in the folder (with / between its parts) stays out of a backup. */
+export function isLeftOut(rel: string): boolean {
+  if (TOP_LEFT_OUT.has(rel.split("/")[0]!)) return true;
+  const base = rel.split("/").pop()!;
+  return REBUILT.some((pattern) => pattern.test(base));
+}
+
+const sha256 = (data: Uint8Array): string => createHash("sha256").update(data).digest("hex");
+const SQLITE_HEADER = Buffer.from("SQLite format 3\0", "latin1");
+const stamp = (now: Date): string => now.toISOString().replace(/\.\d+Z$/, "Z").replace(/[:]/g, "-");
+const rand = (): string => `${process.pid}-${randomBytes(4).toString("hex")}`;
+const pragma = (db: DatabaseSync, name: string): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0]);
+
+function isSqlite(file: string): boolean {
+  const fd = fs.openSync(file, "r");
+  try {
+    const head = Buffer.alloc(SQLITE_HEADER.length);
+    return fs.readSync(fd, head, 0, head.length, 0) === head.length && head.equals(SQLITE_HEADER);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function integrityOk(file: string): boolean {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const rows = db.prepare("PRAGMA integrity_check").all() as Array<Record<string, unknown>>;
+    return rows.length === 1 && Object.values(rows[0]!)[0] === "ok";
+  } catch {
+    return false;
+  } finally {
+    db.close();
+  }
+}
+
+function fsyncFile(file: string): void {
+  const fd = fs.openSync(file, "r+");
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function fsyncDir(dir: string): void {
+  try {
+    const fd = fs.openSync(dir, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    /* not every system lets a folder be synced */
+  }
+}
+
+function readKey(home: string): { provider: string; address: string | null; key: string } | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(home, MODEL_FILE), "utf8")) as Record<string, unknown>;
+    if (typeof raw.key !== "string" || !raw.key) return null;
+    return { provider: String(raw.provider), address: typeof raw.address === "string" ? raw.address : null, key: raw.key };
+  } catch {
+    return null;
+  }
+}
+
+export interface BackupReport {
+  file: string;
+  /** How many files went in. */
+  files: number;
+  /** Paths in the folder that were not taken, with why: links, or a file that held the model key. */
+  skipped: Array<{ path: string; why: string }>;
+}
+
+/**
+ * Writes everything in the twin's folder but LEFT_OUT to one file. `to`
+ * defaults to `<home>/backups/sosia-<time>.sosia`. Takes the folder's lock, so
+ * an import, restore or upgrade never runs under it.
+ */
+export async function makeBackup(input: {
+  home: string;
+  to?: string;
+  now?: Date;
+  /** Called once files are written and before the backup is checked and named. For tests: a full disk. */
+  midway?: () => void;
+}): Promise<BackupReport> {
+  const home = path.resolve(input.home);
+  const now = input.now ?? new Date();
+  if (!fs.existsSync(twinDbPath(home))) throw new Error("There is no twin here to back up");
+  const release = takeLock(home, "backup", now);
+  const target = path.resolve(input.to ?? path.join(home, BACKUPS_DIR, `sosia-${stamp(now)}${BACKUP_SUFFIX}`));
+  const part = `${target}.part-${rand()}`;
+  const work = `${part}.d`;
+  let db: DatabaseSync | null = null;
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(work, { mode: 0o700 });
+    fs.closeSync(fs.openSync(part, "wx", 0o600));
+    db = new DatabaseSync(part);
+    db.exec(`
+      PRAGMA application_id = ${BACKUP_APPLICATION_ID};
+      PRAGMA user_version = ${BACKUP_FORMAT};
+      PRAGMA journal_mode = DELETE;
+      CREATE TABLE backup_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE files (
+        path TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('file', 'dir')), mode INTEGER NOT NULL,
+        size INTEGER NOT NULL, sha256 TEXT, data BLOB
+      );
+      BEGIN;
+    `);
+    const meta = db.prepare("INSERT INTO backup_meta (key, value) VALUES (?, ?)");
+    meta.run("made_at", now.toISOString());
+    meta.run("twin_format", String(TWIN_FORMAT));
+    const insert = db.prepare("INSERT INTO files (path, kind, mode, size, sha256, data) VALUES (?, ?, ?, ?, ?, ?)");
+    const key = readKey(home)?.key ?? null;
+    const skipped: BackupReport["skipped"] = [];
+    let files = 0;
+
+    const walk = async (dir: string, prefix: string): Promise<void> => {
+      for (const name of fs.readdirSync(dir).sort()) {
+        const rel = prefix ? `${prefix}/${name}` : name;
+        const full = path.join(dir, name);
+        // The backup being written, when it goes into the folder itself.
+        if (full === part || full === work) continue;
+        if (isLeftOut(rel)) continue;
+        const stat = fs.lstatSync(full);
+        if (stat.isSymbolicLink()) {
+          skipped.push({ path: rel, why: "a link to elsewhere" });
+          continue;
+        }
+        if (stat.isDirectory()) {
+          insert.run(rel, "dir", stat.mode & 0o777, 0, null, null);
+          await walk(full, rel);
+          continue;
+        }
+        if (!stat.isFile()) {
+          skipped.push({ path: rel, why: "not a file" });
+          continue;
+        }
+        let data: Buffer;
+        if (isSqlite(full)) {
+          const copy = path.join(work, `${files}.db`);
+          const source = new DatabaseSync(full, { readOnly: true });
+          try {
+            await copyDatabase(source, copy);
+          } finally {
+            source.close();
+          }
+          data = fs.readFileSync(copy);
+          fs.rmSync(copy, { force: true });
+        } else if (rel === MODEL_FILE) {
+          try {
+            const { key: _left, ...rest } = JSON.parse(fs.readFileSync(full, "utf8")) as Record<string, unknown>;
+            data = Buffer.from(`${JSON.stringify(rest, null, 2)}\n`);
+          } catch {
+            skipped.push({ path: rel, why: "it cannot be read, and may hold the model key" });
+            continue;
+          }
+        } else data = fs.readFileSync(full);
+        if (key && data.includes(key)) {
+          skipped.push({ path: rel, why: "it holds the model key" });
+          continue;
+        }
+        insert.run(rel, "file", stat.mode & 0o777, data.length, sha256(data), data);
+        files += 1;
+      }
+    };
+    await walk(home, "");
+    input.midway?.();
+    db.exec("COMMIT");
+    db.close();
+    db = null;
+
+    // Checked before it takes the name: SQLite says the file is whole, and every file's bytes match their hash.
+    if (!integrityOk(part)) throw new Error("The backup did not read back whole; the last backup was kept");
+    const check = new DatabaseSync(part, { readOnly: true });
+    try {
+      for (const row of check.prepare("SELECT path, size, sha256, data FROM files WHERE kind = 'file'").iterate() as Iterable<{ path: string; size: number; sha256: string; data: Uint8Array }>) {
+        if (row.data.length !== row.size || sha256(row.data) !== row.sha256) throw new Error("The backup did not read back whole; the last backup was kept");
+      }
+    } finally {
+      check.close();
+    }
+    fsyncFile(part);
+    fs.renameSync(part, target);
+    fsyncDir(path.dirname(target));
+    return { file: target, files, skipped };
+  } finally {
+    if (db?.isTransaction) db.exec("ROLLBACK");
+    db?.close();
+    fs.rmSync(part, { force: true });
+    fs.rmSync(`${part}-journal`, { force: true });
+    fs.rmSync(work, { recursive: true, force: true });
+    release();
+  }
+}
+
+const damaged = (): Error => new Error("This backup is damaged; nothing was changed");
+
+/** A path from a backup as parts, or null when it could leave the folder or is not one a backup holds. */
+function safeParts(rel: string): string[] | null {
+  if (!rel || rel.includes("\\") || rel.includes("\0") || rel.startsWith("/")) return null;
+  const parts = rel.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) return null;
+  if (isLeftOut(rel)) return null;
+  return parts;
+}
+
+function openBackup(file: string): DatabaseSync {
+  let db: DatabaseSync;
+  try {
+    db = new DatabaseSync(file, { readOnly: true });
+  } catch {
+    throw new Error("This file is not a Sosia backup; nothing was changed");
+  }
+  try {
+    if (pragma(db, "application_id") !== BACKUP_APPLICATION_ID) throw new Error("This file is not a Sosia backup; nothing was changed");
+    const format = pragma(db, "user_version");
+    if (format > BACKUP_FORMAT) throw new Error(`This backup was made by a newer Sosia (format ${format}); update Sosia first. Nothing was changed`);
+  } catch (error) {
+    db.close();
+    if (error instanceof Error && /not a Sosia backup|newer Sosia/.test(error.message)) throw error;
+    throw new Error("This file is not a Sosia backup; nothing was changed");
+  }
+  return db;
+}
+
+/** The paths a backup holds, folders included. */
+export function readBackupList(file: string): string[] {
+  const db = openBackup(file);
+  try {
+    return (db.prepare("SELECT path FROM files ORDER BY path").all() as Array<{ path: string }>).map((row) => row.path);
+  } finally {
+    db.close();
+  }
+}
+
+export interface RestoreReport {
+  /** How many files were restored. */
+  files: number;
+  /** The name of the folder beside the twin's that holds what was there before, or null when it was empty. */
+  aside: string | null;
+  /** The model needs its key typed again on this computer. */
+  keyNeeded: boolean;
+}
+
+/**
+ * Puts a backup in the twin's folder. Over a twin, only with `replace`; what
+ * was there goes to a folder beside it. Takes the folder's lock first, so an
+ * import, upgrade or another restore never runs under it.
+ */
+export async function restoreBackup(input: { file: string; home: string; replace?: boolean; now?: Date }): Promise<RestoreReport> {
+  const home = path.resolve(input.home);
+  const now = input.now ?? new Date();
+  const release = takeLock(home, "restore", now);
+  const parent = path.dirname(home);
+  const base = path.basename(home);
+  const staging = path.join(parent, `.${base}.restoring-${rand()}`);
+  try {
+    const db = openBackup(path.resolve(input.file));
+    if (fs.existsSync(twinDbPath(home)) && !input.replace) {
+      db.close();
+      throw new Error("This folder already holds a twin. Restore with replace to put the backup in its place; the twin there is kept aside, whole");
+    }
+    // Yield once, so whoever started this goes on while the backup is unpacked.
+    await new Promise((resolve) => setImmediate(resolve));
+    let files = 0;
+    fs.mkdirSync(staging, { mode: 0o700 });
+    try {
+      for (const row of db.prepare("SELECT path, kind, mode, size, sha256, data FROM files ORDER BY path").iterate() as Iterable<{ path: string; kind: string; mode: number; size: number; sha256: string | null; data: Uint8Array | null }>) {
+        const parts = safeParts(row.path);
+        if (!parts) throw damaged();
+        const target = path.join(staging, ...parts);
+        // Owner-only, whatever the other computer had.
+        const mode = Number(row.mode) & 0o700;
+        if (row.kind === "dir") {
+          fs.mkdirSync(target, { recursive: true, mode: mode | 0o700 });
+          continue;
+        }
+        if (row.kind !== "file" || !row.data || row.data.length !== Number(row.size) || sha256(row.data) !== row.sha256) throw damaged();
+        fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+        fs.writeFileSync(target, row.data, { mode: mode | 0o600, flag: "wx" });
+        files += 1;
+      }
+    } finally {
+      db.close();
+    }
+
+    // The twin in it must be one this Sosia can read (an older one is upgraded when it is opened), and every database whole.
+    const staged = twinDbPath(staging);
+    if (!fs.existsSync(staged)) throw new Error("This backup holds no twin; nothing was changed");
+    for (const name of fs.readdirSync(staging)) {
+      const full = path.join(staging, name);
+      if (fs.statSync(full).isFile() && isSqlite(full) && !integrityOk(full)) throw damaged();
+    }
+    const twin = new DatabaseSync(staged, { readOnly: true });
+    try {
+      assertTwin(twin, "The twin in this backup", { olderIsFine: true });
+    } finally {
+      twin.close();
+    }
+
+    // The key stays on the computer it was typed on: kept when the restored model is the same one.
+    let keyNeeded = false;
+    const stagedModel = path.join(staging, MODEL_FILE);
+    if (fs.existsSync(stagedModel)) {
+      let model: Record<string, unknown> | null = null;
+      try {
+        model = JSON.parse(fs.readFileSync(stagedModel, "utf8")) as Record<string, unknown>;
+      } catch {
+        model = null;
+      }
+      if (model && (KEYED as readonly string[]).includes(String(model.provider))) {
+        const here = readKey(home);
+        if (here && here.provider === model.provider && here.address === (typeof model.address === "string" ? model.address : null)) {
+          fs.writeFileSync(stagedModel, `${JSON.stringify({ ...model, key: here.key }, null, 2)}\n`, { mode: 0o600 });
+          fs.chmodSync(stagedModel, 0o600);
+        } else keyNeeded = true;
+      }
+    }
+
+    // The swap: what was there goes aside, what was unpacked comes in. Undone as far as it got if a step fails.
+    const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR);
+    let aside: string | null = null;
+    const movedAside: string[] = [];
+    const movedIn: string[] = [];
+    try {
+      if (there.length) {
+        aside = `${base}.before-restore-${stamp(now)}`;
+        if (fs.existsSync(path.join(parent, aside))) aside = `${aside}-${randomBytes(3).toString("hex")}`;
+        fs.mkdirSync(path.join(parent, aside), { mode: 0o700 });
+        for (const name of there) {
+          fs.renameSync(path.join(home, name), path.join(parent, aside, name));
+          movedAside.push(name);
+        }
+      }
+      for (const name of fs.readdirSync(staging)) {
+        fs.renameSync(path.join(staging, name), path.join(home, name));
+        movedIn.push(name);
+      }
+    } catch (error) {
+      for (const name of movedIn) fs.rmSync(path.join(home, name), { recursive: true, force: true });
+      for (const name of movedAside) fs.renameSync(path.join(parent, aside!, name), path.join(home, name));
+      if (aside && !fs.readdirSync(path.join(parent, aside)).length) fs.rmdirSync(path.join(parent, aside));
+      throw error;
+    }
+    fsyncDir(home);
+    return { files, aside, keyNeeded };
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+    release();
+  }
+}
