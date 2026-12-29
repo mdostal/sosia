@@ -25,7 +25,7 @@ stories:
   complexity: medium
   wave: W6
   depends_on: [so-17-sides]
-  status: pending
+  status: done
 - id: so-04-search-by-meaning
   title: Sosia's own Mnemosyne instance
   complexity: medium
