@@ -329,48 +329,48 @@ describe("size", () => {
   }
 
   it("grows close to linearly up to 5,000 facts and 500 recordings", () => {
-    const sizes = [500, 2500, 5000] as const;
-    const twins = sizes.map((facts) => bigTwin(path.join(dir, `big-${facts}`), facts));
-    // The machine running the tests is shared, and a busy host stretches even CPU time (cache misses, frequency
-    // scaling, GC and JIT threads), so no budget in milliseconds holds. The twin is measured against itself
-    // instead, at three sizes. The runs take turns, so every size meets the same load, and the best of each is
-    // kept. What the last 2,500 facts add is set against what the 2,000 before them added, so the fixed cost of
-    // a call drops out: work that grows with the facts gives 1.25, work that grows with their square gives 3.1.
-    // Only the main thread is timed, after a full collection, so the GC and JIT threads and garbage left by an
-    // earlier run are not counted.
+    const small = bigTwin(path.join(dir, "small"), 500);
+    const big = bigTwin(path.join(dir, "big"), 5000);
+    // The machine running the tests is shared, and a busy host stretches even CPU time (cache misses, a busy
+    // sibling core, GC and JIT threads), so no budget in milliseconds holds. The twin is measured against itself
+    // instead: one call on 5,000 facts against ten calls on 500, so both batches cover as many facts and take
+    // about as long, and a busy moment is as likely to land in either. Work that grows with the facts costs the
+    // big batch no more than the small one (less, since the small one pays the fixed cost of a call ten times);
+    // work that grows with their square costs it ten times as much. Each round times both batches back to back,
+    // in turns, and the median round counts. Only the main thread is timed, after a full collection, so the GC
+    // and JIT threads and garbage left by an earlier run are not counted.
     v8.setFlagsFromString("--expose-gc");
     const collect = vm.runInNewContext("gc") as () => void;
     const growth = <T>(run: (db: DatabaseSync) => T): { value: T; growth: number; cpuMs: number; wallMs: number } => {
-      const measure = (db: DatabaseSync): { value: T; cpuMs: number; wallMs: number } => {
-        collect(); // what earlier runs left behind is not this run's work
+      let value!: T;
+      const batch = (db: DatabaseSync, times: number): { cpuMs: number; wallMs: number } => {
+        collect();
         const [cpu, start] = [process.threadCpuUsage(), performance.now()];
-        const value = run(db);
+        for (let i = 0; i < times; i += 1) value = run(db);
         const used = process.threadCpuUsage(cpu);
-        return { value, cpuMs: (used.user + used.system) / 1000, wallMs: performance.now() - start };
+        return { cpuMs: (used.user + used.system) / 1000, wallMs: performance.now() - start };
       };
-      for (const db of twins) measure(db); // warm the JIT, so no size is charged for compiling
-      const best = sizes.map(() => Infinity);
-      let last!: { value: T; cpuMs: number; wallMs: number };
-      let wallMs = Infinity;
-      for (let round = 0; round < 5; round += 1) {
-        twins.forEach((db, i) => {
-          last = measure(db);
-          best[i] = Math.min(best[i]!, last.cpuMs);
-        });
-        wallMs = Math.min(wallMs, last.wallMs);
+      batch(small, 10); // warm the JIT, so neither batch is charged for compiling
+      const rounds: Array<{ ratio: number; cpuMs: number; wallMs: number }> = [];
+      for (let round = 0; round < 9; round += 1) {
+        let s, b;
+        if (round % 2) [s, b] = [batch(small, 10), batch(big, 1)];
+        else [b, s] = [batch(big, 1), batch(small, 10)];
+        rounds.push({ ratio: b.cpuMs / Math.max(s.cpuMs, 1), cpuMs: b.cpuMs, wallMs: b.wallMs });
       }
-      const [small, middle, big] = best as [number, number, number];
-      return { value: last.value, growth: (big - middle) / Math.max(middle - small, 1), cpuMs: big, wallMs };
+      const middle = <K extends "ratio" | "cpuMs" | "wallMs">(key: K): number => rounds.map((r) => r[key]).sort((x, y) => x - y)[rounds.length >> 1]!;
+      return { value: batch(big, 1) && value, growth: middle("ratio"), cpuMs: middle("cpuMs"), wallMs: middle("wallMs") };
     };
     const t = growth((db) => themes(db));
     const c = growth((db) => connections(db));
     expect(t.value).toHaveLength(5000);
     expect(c.value.length).toBeGreaterThan(0);
-    expect(t.growth, `themes(): the last 2,500 facts cost ${t.growth.toFixed(2)} times the 2,000 before them`).toBeLessThan(1.8);
-    expect(c.growth, `connections(): the last 2,500 facts cost ${c.growth.toFixed(2)} times the 2,000 before them`).toBeLessThan(1.8);
+    expect(t.growth, `themes(): one call on 5,000 facts cost ${t.growth.toFixed(2)} times ten calls on 500`).toBeLessThan(2);
+    expect(c.growth, `connections(): one call on 5,000 facts cost ${c.growth.toFixed(2)} times ten calls on 500`).toBeLessThan(2);
     // Loose bounds in milliseconds too, for a slowdown in the fixed cost alone, with room for a busy host.
     expect(Math.max(t.cpuMs, c.cpuMs)).toBeLessThan(5000);
     expect(Math.max(t.wallMs, c.wallMs)).toBeLessThan(30_000);
-    for (const db of twins) db.close();
+    small.close();
+    big.close();
   }, 180_000);
 });
