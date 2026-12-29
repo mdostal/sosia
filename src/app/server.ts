@@ -29,7 +29,7 @@ import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, h
 import { listAdded } from "../added.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { meaningFor, search } from "../meaning.ts";
-import { find, open, prove, status } from "../twin.ts";
+import { find, open, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
@@ -833,6 +833,7 @@ function addError(error: unknown): AppError {
  * - POST /api/documents/text: pasted text, {name, text, as}.
  * - POST /api/documents/<id>/suggest: lines the owner marked, {from, to, change}, as a suggestion.
  * - POST /api/recordings/<id>/speaker|unname {speaker}, /release, /hold: the owner's choices on a recording.
+ * - GET /api/documents/<id>: the whole document, line by line, for marking. Documents open at a line through /api/open.
  * Nothing here makes a fact; a suggestion waits for the owner's yes.
  */
 async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): Promise<void> {
@@ -1108,7 +1109,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
     return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   }
   const recording = /^\/api\/recordings\/([^/]+)$/.exec(pathname);
-  const read: Read | undefined = recording
+  const document = /^\/api\/documents\/([^/]+)$/.exec(pathname);
+  const read: Read | undefined = document
+    ? (db) => {
+        if (!/^\d+$/.test(document[1]!)) throw badRequest();
+        const found = readDocument(db, Number(document[1]));
+        if (!found) throw notFound();
+        return found;
+      }
+    : recording
     ? (db, p) => {
         if (!/^\d+$/.test(recording[1]!)) throw badRequest();
         const { show } = parse(QUERIES.recording, p);

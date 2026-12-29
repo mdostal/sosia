@@ -135,6 +135,25 @@ function openDocument(db: DatabaseSync, link: string, id: number, line: number) 
   return { ...base, note: null, lineCount: all.length, lines };
 }
 
+/** The most lines one read of a whole document gives. */
+export const DOCUMENT_LINES_MAX = 20_000;
+/** A whole document, line by line, for the owner to read and mark (ap-09). Null when there is no such document. */
+export function readDocument(db: DatabaseSync, id: number) {
+  const row = db.prepare("SELECT id, name, file, text, added_at FROM documents WHERE id = ?").get(id) as { id: number; name: string; file: string | null; text: string; added_at: string } | undefined;
+  if (!row) return null;
+  const all = row.text.trim() ? row.text.split("\n") : [];
+  const shown = all.slice(0, DOCUMENT_LINES_MAX);
+  return {
+    link: `sosia:document/${id}`,
+    name: row.name,
+    date: row.added_at,
+    file: row.file !== null,
+    note: all.length === 0 ? ("no text" as const) : null,
+    lineCount: all.length,
+    lines: shown.map((text, i) => ({ link: `sosia:document/${id}#line=${i + 1}`, line: i + 1, here: false, text })),
+  };
+}
+
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** "rusty" says it faded, not how good it was, so it gives no level. */
 const LEVELS: Record<FluencyTier, Level | null> = { exposure: "entry", working: "intermediate", proficient: "advanced", architect: "expert", rusty: null };

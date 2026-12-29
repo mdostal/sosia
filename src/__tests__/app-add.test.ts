@@ -166,4 +166,17 @@ describe("a transcript and the owner's choices", () => {
     expect((await get(port, key, "/api/find?q=salt%20kiln&kind=recording")).json().filter((hit: any) => hit.link.startsWith(`sosia:recording/${added.id}#`))).toEqual([]);
     expect((await post(port, key, "/api/recordings/9999/hold")).status).toBe(404);
   });
+
+  it("reads a whole document to mark, and lists what was added newest first", async () => {
+    const { port, key } = await start();
+    const added = (await post(port, key, "/api/documents/text", { name: "notes", text: "Line one.\nLine two.\nLine three." })).json();
+    const whole = (await get(port, key, `/api/documents/${added.id}`)).json();
+    expect(whole).toMatchObject({ name: "notes", lineCount: 3, note: null });
+    expect(whole.lines.map((line: any) => line.text)).toEqual(["Line one.", "Line two.", "Line three."]);
+    expect(whole.lines[2].link).toBe(`sosia:document/${added.id}#line=3`);
+    expect((await get(port, key, "/api/documents/9999")).status).toBe(404);
+    expect((await get(port, key, "/api/documents/x")).status).toBe(400);
+    const listed = (await get(port, key, "/api/added")).json();
+    expect(listed.items[0]).toMatchObject({ kind: "document", id: added.id, name: "notes", lineCount: 3 });
+  });
 });
