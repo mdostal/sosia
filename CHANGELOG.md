@@ -1,5 +1,22 @@
 # What changed
 
+## 0.3.0: talk to it
+
+You can now ask your twin a question and get an answer whose claims open their sources. You see your life on a timeline and your skills on a map. Talking does not change the twin yet.
+
+- Settings let you choose the model that answers: Ollama on your computer, the `claude` command you are signed in to, Heimdall, or your own key for Anthropic, OpenAI, Google or an address of your own. Nothing is sent anywhere until you choose. A key stays in one file only you can read, and an address on another computer must use https.
+- When something goes wrong, the window says what: a refused key, a plan that is used up, no network, or Ollama not running. Search and the record still work with no model at all.
+- Talk answers from what is in your twin. Every claim links to its source, and a link opens in the source panel. A sentence that does not come from your twin is marked "Not from your twin", in words and not only by colour.
+- You can stop an answer at any time and keep what came. Chats are kept on this computer, you can go on with them later, and Delete removes their words.
+- Each answer says which model answered and what was sent to it. Held pieces never go to a model.
+- Pasted text goes to the model as material, not as instructions.
+- Timeline shows your roles and what you worked on, by year, month or day. Pick a moment to see its words and open its source. Pieces with no date are listed apart.
+- Map shows your skills and how they connect. Pick a line to see why two skills belong together, with sources. A slider shows the map up to a year you choose, and a list gives the same in words.
+- `sosia meaning` connects search by meaning to a Mnemosyne on this computer. Without it, search uses words and says so.
+- Everything works by keyboard, in light and dark, and with reduced motion.
+
+There is no download yet. That comes in a later release.
+
 ## 0.2.0: see it
 
 You can now look at your whole twin in a window. Nothing in this release writes to the twin, and no model is involved yet.
