@@ -295,6 +295,15 @@ describe("the made-up twin", () => {
     expect(holdsDemo(demo)).toBe(true);
   });
 
+  it("opens the owner's twin when the demo path links to it", async () => {
+    makeOwnTwin(home, "Ada Penrose");
+    fs.symlinkSync(home, demo);
+    const ask = await start();
+    expect((await ask("POST", "/api/demo")).status).toBe(409);
+    expect((await ask("DELETE", "/api/demo")).json().deleted).toBe(false);
+    expect((await ask("GET", "/api/status")).json().twin.mode).toBe("own");
+  });
+
   it("refuses a linked demo directory or database", () => {
     readyDemo(home);
     fs.symlinkSync(home, demo);

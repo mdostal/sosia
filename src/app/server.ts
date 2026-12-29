@@ -20,7 +20,7 @@ import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
-import { clearHalfMade, containsFolder, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
+import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
@@ -1022,7 +1022,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let port = 0;
   const demo = path.resolve(opts.demoHome ?? demoHome());
   const own = path.resolve(opts.home);
-  if (containsFolder(own, demo)) throw new Error("The made-up twin needs a folder of its own, outside the twin's.");
+  // Reject a nested configuration. Resolve links only on demo operations so a
+  // broken or redirected demo never prevents opening an existing owner.
+  if (demo === own || demo.startsWith(own + path.sep)) throw new Error("The made-up twin needs a folder of its own, outside the twin's.");
   // A twin stopped while it was being made leaves files beside twin.db; they go before anything is read.
   clearHalfMade(opts.home);
   const looking: Looking = { demo, on: false };

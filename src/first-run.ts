@@ -81,13 +81,15 @@ function canonical(home: string): string {
   return path.join(fs.realpathSync(dir), ...missing);
 }
 
-export function containsFolder(parent: string, child: string): boolean {
-  const relative = path.relative(canonical(parent), canonical(child));
+function containsFolder(parent: string, child: string): boolean {
+  const relative = path.relative(parent, child);
   return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
 }
 
 function separate(demo: string, own: string): boolean {
-  return !containsFolder(own, demo) && !containsFolder(demo, own);
+  const ownerPath = canonical(own);
+  const demoPath = canonical(demo);
+  return !containsFolder(ownerPath, demoPath) && !containsFolder(demoPath, ownerPath);
 }
 
 /** True when the folder holds the made-up twin and nothing that is not its own. */
