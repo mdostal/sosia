@@ -139,4 +139,4 @@ stories:
   complexity: small
   wave: W6
   depends_on: [so-13-cardea-and-suada]
-  status: pending
+  status: done
