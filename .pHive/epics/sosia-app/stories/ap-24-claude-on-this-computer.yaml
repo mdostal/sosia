@@ -1,7 +1,7 @@
 id: ap-24-claude-on-this-computer
 epic: sosia-app
 title: Use the claude command the owner is signed in to
-status: pending
+status: done
 complexity: small
 methodology: tdd
 wave: W2

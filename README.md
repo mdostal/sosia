@@ -96,7 +96,8 @@ The window shows everything on file: skills with their level, proof, last use an
 Talking to your twin needs a language model; search and your records work without one. In the window, **Settings** shows what is already on this computer first:
 
 - **Ollama.** If Ollama runs here, its models are offered with no key, and nothing leaves this computer. Without it, the settings say how to get it (ollama.com, then `ollama pull llama3.2`).
-- A signed-in `claude` command and Heimdall join this list later.
+- **Your claude command.** If you installed Claude Code and signed in to it yourself, Sosia can start that command for your questions, on your own plan. Sosia never sees the sign-in and never offers one: if it is not signed in, the settings say to run `claude` in a terminal and sign in there. The command reads your twin through Sosia and gets no other tool; if it comes with one, Sosia stops it. It answers only you in the window, never a neighbour or a caller, and keeps no transcript. What the twin finds for your question goes to Anthropic. Sosia is not made by Anthropic.
+- Heimdall joins this list later.
 
 Below that, **your own key** for Anthropic, OpenAI or Google, or any address that speaks OpenAI's format (with a key if it needs one). An address on another computer must use https. Sosia never shows a sign-in for Claude or ChatGPT and never reads another program's sign-in.
 
