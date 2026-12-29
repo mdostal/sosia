@@ -17,3 +17,12 @@ designs:
   constraint_doc_path: .pHive/design/voice-cards/accessibility-constraints.md
   animations_constraint_doc_path: .pHive/design/voice-cards/animations-constraints.md
   source: standalone
+- id: questions
+  story: so-24-career-interview
+  status: drawn
+  note: The Questions screen (12-questions) in the app-look set. Waits for the owner's acceptance before tests and code.
+  brief: .pHive/design/app-look/brief.md
+  drawing: .pHive/design/app-look/12-questions.html
+  export_paths: [.pHive/design/app-look/12-questions-light.png, .pHive/design/app-look/12-questions-dark.png, .pHive/design/app-look/12-questions-phone-light.png, .pHive/design/app-look/12-questions-phone-dark.png, .pHive/design/app-look/12-questions-full-light.png, .pHive/design/app-look/12-questions-full-dark.png]
+  motion: [answer-stream, suggestion-arrives, waiting-yes]
+  source: story
