@@ -160,7 +160,9 @@ describe("the door", () => {
     expect(tools.map((tool) => tool.name)).toEqual(["twin_find", "twin_open", "twin_prove", "twin_status"]);
     expect(tools.every((tool) => tool.annotations?.readOnlyHint)).toBe(true);
     const result = (await client.callTool({ name: "twin_find", arguments: { query: "kiln controller" } })) as { content: Array<{ text: string }> };
-    expect(JSON.parse(result.content[0]!.text)).toEqual(find(db, "kiln controller"));
+    const found = JSON.parse(result.content[0]!.text) as { hits: unknown[]; meaning: { on: boolean } };
+    expect(found.hits).toEqual(find(db, "kiln controller").map((hit) => ({ ...hit, found: "words" })));
+    expect(found.meaning.on).toBe(false);
     await client.close();
   });
   it("refuses a twin from a newer version", () => {

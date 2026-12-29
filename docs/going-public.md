@@ -50,5 +50,8 @@ Put in it what must never be public: your contacts' and employers' names, your m
 
 | commit | file | rule |
 |---|---|---|
+| 6ab3c90 | src/__tests__/meaning.test.ts | private-host |
 
 On 2026-12-29 the check found nothing in the files or the history of any branch, without a private-words list. The owner's run with the list is still to come (step 1).
+
+The row above is a made-up address in a test of the refusal of addresses that are not on this computer (so-04); the next commit replaced it with an address made for documentation.

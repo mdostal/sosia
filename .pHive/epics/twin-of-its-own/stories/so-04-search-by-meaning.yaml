@@ -1,15 +1,129 @@
 id: so-04-search-by-meaning
 epic: twin-of-its-own
 title: Sosia's own Mnemosyne instance
-status: pending
+status: done
+complexity: medium
 methodology: tdd
+wave: beside
 repo: sosia
 depends_on:
 - so-18-door-keeps-its-promises
-description: 'Four levels: quick, subject index, links, record. Local embedder only. Waits for the repairs in https://github.com/mdostal/mnemosyne/issues/101.'
+description: |-
+  Search by meaning, through a Mnemosyne instance of Sosia's own on this computer. Mnemosyne#101 made a program's own instance safe as an index (save by link, forget, one layer file, lookup, local-only install); this story plugs Sosia into it through an adapter, src/meaning.ts.
+
+  Four levels, asked in this order:
+
+  - quick: the word index in twin.db (find_index), as today. It answers with or without the instance.
+  - subject: the instance's `twin` layer, meaning plus words. Each entry is one searchable piece (a current fact, evidence that is not held, an owner's own turn in a recording that is not held), keyed by its sosia: link.
+  - links: the graph's edges in twin.db, which open() and connections.ts already read. They are not copied into the instance: the record has them, and a copy could drift.
+  - record: twin.db. Every hit, whichever level found it, is read again from the record before it is returned. A link that is gone, held or withdrawn by now is dropped; the text is the record's, never the index's.
+
+  search(db, query, { meaning }) gives { hits, meaning: { on, reason } }. A hit says whether it was found by words or by meaning. When the instance is not set, does not answer, reports an embedder that is not on this computer, or has no layer file, the answer is word search alone and meaning.reason says why. find() stays as it is.
+
+  syncMeaning(db, home, client) sends the instance what is searchable now: a piece whose text changed is saved again under its link (Mnemosyne replaces it), a piece that went away, was held or withdrawn is forgotten by link. What was sent (link and a hash of the text, never the text) is kept in <home>/meaning-sent.json, outside twin.db, so a mirror stays untouched and an import changes nothing about it.
+
+  The instance is set with `sosia meaning use <address> [--token-file <file>]` (kept in <home>/meaning.json), `sosia meaning off`, `sosia meaning sync` and `sosia meaning status`. `sosia meaning layers` prints the layer file to install the instance with (`mnemosyne install --home <folder> --local-only --layer-file <file>`).
+
+  DO NOT: send a held piece, the text of a withdrawn fact, or anything to an address that is not on this computer; use a hosted embedder; let an index hit carry text the record does not have; let text written by another program into the instance come back as the twin's; write to twin.db.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. Tests use a fake instance that speaks the Mnemosyne routes; no real embedder runs in the tests.
 acceptance_criteria:
 - Given different words for the same thing, when searched, then the passage is found.
 - Given a changed record, when searched, then only the new version comes back.
 - Given the instance is off, when searched, then word search still answers and says so.
+- Given a held recording, held evidence or a withdrawn fact, when synced, then none of its words is sent, and one that was sent before is forgotten.
+- Given an address that is not on this computer, or an instance whose embedder is hosted, when set or searched, then nothing is sent and the answer says why.
+- Given a hit written by another program, or a link that is not the twin's, when searched, then it is not returned.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md, the Mnemosyne routes (SERVICE.md, Save by link, Lookup, Layer file, Install an instance) and src/twin.ts.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, against a fake instance, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  tech_stack:
+    node: '>=24'
+    typescript: ^5.9.0
+    vitest: ^4.0.0
+    zod: ^4.4.3
+    '@modelcontextprotocol/sdk': ^1.30.0
+  key_files:
+  - path: src/twin.ts
+    purpose: find, and describe(), which reads a link from the record and drops what is held or withdrawn.
+  - path: src/held.ts
+    purpose: What is held.
+  - path: src/import-gigradar.ts
+    purpose: indexFacts and indexRecordings, which decide what goes into find_index.
+  - path: src/app/server.ts
+    purpose: The routes and their guard.
+files_to_modify:
+- file: src/meaning.ts
+  change: 'new: the adapter. meaningClient(), search(), syncMeaning(), the layer file, the settings'
+- file: src/twin.ts
+  change: describe() exported as readHit(), so search reads every hit from the record
+- file: src/app/server.ts
+  change: GET /api/search?q=&kind=&limit=
+- file: src/mcp.ts
+  change: twin_find answers through search(), so an agent gets meaning too
+- file: src/cli.ts
+  change: sosia meaning use|off|sync|status|layers; sosia find through search()
+- file: src/__tests__/meaning.test.ts
+  change: new, with a fake instance
+design_decisions:
+- Only the subject level lives in the instance. Words and links stay in twin.db, so word search answers when the instance is off, and the index cannot drift from the record on them.
+- The index says where, the record says what. Every hit is read again from twin.db, so a stale index entry can never bring back an old version or a held piece.
+- Keyed by link. Mnemosyne's save by link replaces a note, and forget removes it from both meaning and words; Sosia keeps a hash of what it sent to know what to replace and what to forget.
+- On this computer only. The address must be loopback, and the instance's embedder must be one that runs here (none, or ollama). The instance is meant to be installed with --local-only, which also refuses a hosted embedder at start.
+- Hits are trusted only when the writer is sosia and the link is a sosia: link. Mnemosyne marks writers; outsider text is data.
+- The instance is optional. No setting, no answer, a slow answer (2 seconds) or an error: word search answers and says meaning search was off, and why.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: the index row and a section on search by meaning. README: sosia meaning.'
+- concern: open-source
+  action: Nothing in code, tests, docs or pictures that points at a person, a private address or an internal machine. scripts/check-public passes.
+- concern: privacy
+  action: Held pieces and withdrawn facts are never sent; meaning-sent.json holds links and hashes only.
+risks:
+- An index that lags behind the record. Every hit is read again from the record, and sync forgets what went away.
+- A hosted embedder would send the owner's words off the machine. Refused by the adapter and by --local-only.
+- Another program writing into the same instance. Writers are checked on every hit.
+metric:
+  applies: true
+  name: meaning.held_pieces_sent
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: at the integrate step
+  source:
+    kind: manual
+    ref: src/__tests__/meaning.test.ts over the demo twin
+  envelope_id: null
+  verify_at: integrate
+  owner: reviewer
 references:
 - path: docs/ARCHITECTURE.md
+- path: .pHive/epics/sosia-app/docs/structured-outline.md
+  relevant_excerpt: Part 2 has the route table and the shapes this story shares with others.
+- url: https://github.com/mdostal/mnemosyne/issues/101
+  relevant_excerpt: Save by link, forget, one layer file, lookup, local-only install.
