@@ -1,7 +1,7 @@
 id: ap-13-answer-check
 epic: sosia-app
 title: Forty questions before a release
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W5

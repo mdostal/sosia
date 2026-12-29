@@ -14,5 +14,5 @@ npm run typecheck -w web
 npm test -w web
 (cd web && npx playwright install chromium >/dev/null)
 npm run e2e -w web -- --workers=2
-scripts/check-answers
+scripts/check-held-back
 echo "VERIFY OK $(git rev-parse HEAD)"
