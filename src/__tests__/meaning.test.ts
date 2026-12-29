@@ -17,7 +17,7 @@ import { find } from "../twin.ts";
 
 /** Words that mean the same thing, to the fake. */
 const SAME = [["database", "sqlite", "sql"], ["welding", "brazing", "soldering"], ["spreadsheet", "ledger"]];
-const words = (text: string) => text.toLowerCase().match(/[a-z]+/g) ?? [];
+const words = (text: string): string[] => text.toLowerCase().match(/[a-z]+/g) ?? [];
 const meaningOf = (word: string) => SAME.find((group) => group.includes(word)) ?? [word];
 
 interface Note { link: string; text: string; writer: string | null; scope: string }

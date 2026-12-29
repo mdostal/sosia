@@ -15,6 +15,7 @@ import { z } from "zod";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
+import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, status } from "../twin.ts";
 import { checkKey, checkPlace } from "./guard.ts";
 import type { Session } from "./launch.ts";
@@ -76,19 +77,32 @@ const json = (res: ServerResponse, status: number, value: unknown, extra: Record
 const fail = (res: ServerResponse, status: number, code: ErrorCode, message: string) => json(res, status, { error: { code, message } });
 
 /** Opens the twin for one request. Errors carry a code and never the folder's path. */
-function withTwin<T>(home: string, read: (db: DatabaseSync) => T): { value: T; importedAt: string | null } {
+function openForRequest(home: string): DatabaseSync {
   if (!fs.existsSync(twinDbPath(home))) throw new AppError(409, "no_twin", "There is no twin yet.");
-  let db: DatabaseSync;
   try {
-    db = openTwin(home);
+    return openTwin(home);
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
     if (message.includes("older Sosia")) throw new AppError(409, "no_twin", "This twin was written by an older Sosia. Import it again.");
     throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
   }
+}
+
+function withTwin<T>(home: string, read: (db: DatabaseSync) => T): { value: T; importedAt: string | null } {
+  const db = openForRequest(home);
   try {
     return { value: read(db), importedAt: getMeta(db, "imported_at") };
+  } finally {
+    db.close();
+  }
+}
+
+/** The same for a read that waits, as search does for the meaning instance. */
+async function withTwinAsync<T>(home: string, read: (db: DatabaseSync) => Promise<T>): Promise<{ value: T; importedAt: string | null }> {
+  const db = openForRequest(home);
+  try {
+    return { value: await read(db), importedAt: getMeta(db, "imported_at") };
   } finally {
     db.close();
   }
@@ -220,6 +234,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
     if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null });
     const { value, importedAt } = withTwin(opts.home, status);
     return json(res, 200, { twin: value }, importedAt ? { "Sosia-Imported-At": importedAt } : {});
+  }
+  if (pathname === "/api/search") {
+    const { q, ...which } = parse(QUERIES.find, searchParams);
+    const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home) }));
+    return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   }
   const recording = /^\/api\/recordings\/([^/]+)$/.exec(pathname);
   const read: Read | undefined = recording

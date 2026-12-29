@@ -63,6 +63,7 @@ function demoHome(mode: "own" | "mirror" = "own"): string {
 const API_GETS = [
   "/api/status",
   "/api/find?q=jig",
+  "/api/search?q=jig",
   "/api/open?link=sosia%3Afact%2F1",
   "/api/prove?skill=Soldering",
   "/api/facts",
@@ -243,6 +244,11 @@ describe("the reads", () => {
     expect((await get(server.port, key, "/api/recordings?held=1")).json().items.length).toBeGreaterThan(0);
     expect((await get(server.port, key, "/api/waiting")).json().items.length).toBeGreaterThan(0);
     expect(Array.isArray((await get(server.port, key, "/api/find?q=jig")).json())).toBe(true);
+    // No instance set: word search answers and says meaning search was off.
+    const searched = (await get(server.port, key, "/api/search?q=jig&kind=evidence&limit=3")).json();
+    expect(searched.hits.length).toBeGreaterThan(0);
+    expect(searched.hits.every((hit: { kind: string; found: string }) => hit.kind === "evidence" && hit.found === "words")).toBe(true);
+    expect(searched.meaning).toEqual({ on: false, reason: expect.stringMatching(/not set/) });
     expect((await get(server.port, key, "/api/prove?skill=Terraform")).json()).toHaveProperty("skill");
     expect((await get(server.port, key, "/api/open?link=sosia%3Afact%2F1")).status).toBe(200);
   });
@@ -263,7 +269,7 @@ describe("the reads", () => {
     expect(missing.status).toBe(404);
     expect(missing.json().error.code).toBe("not_found");
     expect((await get(server.port, key, "/api/recordings/99999")).json().error.code).toBe("not_found");
-    for (const route of ["/api/find", "/api/find?q=", "/api/prove", "/api/open", "/api/facts?after=abc", "/api/facts?limit=x", "/api/facts?kind=nonsense", "/api/recordings/abc"]) {
+    for (const route of ["/api/find", "/api/find?q=", "/api/search", "/api/search?q=&limit=1", "/api/search?q=jig&kind=nonsense", "/api/prove", "/api/open", "/api/facts?after=abc", "/api/facts?limit=x", "/api/facts?kind=nonsense", "/api/recordings/abc"]) {
       const answer = await get(server.port, key, route);
       expect(answer.status, route).toBe(400);
       expect(answer.json().error.code).toBe("bad_request");
