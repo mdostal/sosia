@@ -1,5 +1,5 @@
 // One lock for the twin's folder (story ap-10). Import, restore, upgrade, the
-// switch and a backup each take it, so two of them never change the folder at
+// switch, a backup and src/record.ts each take it, so two of them never change the folder at
 // once: the second refuses and says what runs. The lock is a file in the
 // folder, made with O_EXCL, that names the process holding it. A lock whose
 // process is gone is taken over, so a crash never shuts the owner out.
@@ -8,7 +8,7 @@ import path from "node:path";
 
 export const LOCK_FILE = "sosia.lock";
 
-export type LockWhat = "import" | "restore" | "upgrade" | "switch" | "backup";
+export type LockWhat = "import" | "restore" | "upgrade" | "switch" | "backup" | "record";
 
 export interface LockHolder {
   what: LockWhat;
@@ -22,6 +22,7 @@ const SAYS: Readonly<Record<LockWhat, string>> = {
   upgrade: "The twin is being upgraded",
   switch: "The switch runs",
   backup: "A backup runs",
+  record: "A change to the twin is being written",
 };
 
 /** Says what holds the lock. Its message is Sosia's own and never carries the folder's path. */

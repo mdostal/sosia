@@ -135,23 +135,30 @@ const answerOf = (s: { conflict: boolean; denied: boolean; proof: Proof; confirm
   s.conflict ? "disputed" : s.denied ? "denied by the owner" : s.proof >= 2 && s.confirmed ? "proven" : "not proven yet";
 
 /** How far one current fact stands: its proof, the owner's yes and the level said yes to. Shared by prove() and src/connections.ts. */
-function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null }) {
+function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null; aside: ReadonlySet<number> }) {
   const attached = loaded?.attached ?? listCareerEvidence({ nodeId: node.id }, { db });
   const all = loaded?.all ?? shown(db, attached);
+  // What the owner chose against when two sources disagreed (src/record.ts): it still opens, and backs or denies nothing.
+  const aside = loaded?.aside ?? setAside(db);
+  const setAsideHere = all.filter((item) => aside.has(item.id));
+  const standing = all.filter((item) => !aside.has(item.id));
   const confirmed = node.confirmationState === "owner_confirmed";
   const yes = confirmed ? (loaded ? loaded.yes : ownerYes(db, node.id)) : null;
   // Once the owner has said yes, only what was there at the yes, or what got a yes of its own, is proof.
   // A mirror copies the yes but not its date, so there only evidence with its own yes counts.
   const counts = (item: CareerEvidence): boolean => !confirmed || item.ownerConfirmed || (yes !== null && item.createdAt <= yes.saidAt);
-  const denied = all.filter((item) => item.stance === "denies");
-  const backing = all.filter(backsDirectly).sort((a, b) => PROOF_OF[b.sourceKind] - PROOF_OF[a.sourceKind]);
+  const denied = standing.filter((item) => item.stance === "denies");
+  const backing = standing.filter(backsDirectly).sort((a, b) => PROOF_OF[b.sourceKind] - PROOF_OF[a.sourceKind]);
   const proving = backing.filter(counts);
   const proof = proving.length ? PROOF_OF[proving[0]!.sourceKind] : 0;
   const conflict = denied.length > 0 && backing.length > 0;
   // The level the owner said yes to; a later proposal does not move it.
   const tier = (yes ? (yes.fluencyTier as FluencyTier | null) : node.fluencyTier) ?? null;
-  return { attached, all, confirmed, counts, denied, backing, proof: proof as Proof, conflict, tier };
+  return { attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, tier };
 }
+
+/** The ids of evidence set aside by the owner's yes. */
+const setAside = (db: DatabaseSync): Set<number> => new Set((db.prepare("SELECT evidence_id FROM evidence_set_aside").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));
 
 /** The four separate values of a current fact, never mixed into one number. Withdrawn facts stand for nothing. */
 export type Standing = { answer: Answer | "withdrawn"; level: Level | null; proof: Proof; confirmed: boolean };
@@ -176,6 +183,7 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
   }
   const held = new Set((db.prepare("SELECT evidence_id FROM held_evidence").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));
   const yeses = new Map((db.prepare("SELECT node_id, said_at, fluency_tier FROM owner_yes").all() as Array<{ node_id: number; said_at: string; fluency_tier: string | null }>).map((row) => [row.node_id, { saidAt: row.said_at, fluencyTier: row.fluency_tier }]));
+  const aside = setAside(db);
   const result = new Map<number, Standing>();
   for (const node of nodes) {
     if (node.invalidatedAt) {
@@ -183,7 +191,7 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
       continue;
     }
     const own = attached.get(`node:${node.id}`) ?? [];
-    result.set(node.id, standingFrom(standingOf(db, node, { attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null })));
+    result.set(node.id, standingFrom(standingOf(db, node, { attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null, aside })));
   }
   return result;
 }
@@ -200,7 +208,7 @@ export function prove(db: DatabaseSync, name: string) {
   if (!node) return { skill: name, answer: "unknown" as const, mentions };
   // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
   if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
-  const { attached, all, confirmed, counts, denied, backing, proof, conflict, tier } = standingOf(db, node);
+  const { attached, all, confirmed, counts, denied, backing, setAside: chosenAgainst, proof, conflict, tier } = standingOf(db, node);
   const detail = getCareerNodeDetail(node.id, { db })!;
   return {
     skill: node.name,
@@ -212,7 +220,10 @@ export function prove(db: DatabaseSync, name: string) {
     proofMeans: PROOF_MEANS[proof],
     fresh: detail.freshness,
     confirmed,
-    evidence: [...backing, ...denied].map((item) => ({ link: `sosia:evidence/${item.id}`, from: item.sourceKind, origin: originOf(db, item), says: clip(item.passage, 200), stance: item.stance, counts: counts(item) })),
+    evidence: [
+      ...[...backing, ...denied].map((item) => ({ item, counts: counts(item), setAside: false })),
+      ...chosenAgainst.map((item) => ({ item, counts: false, setAside: true })),
+    ].map(({ item, counts, setAside }) => ({ link: `sosia:evidence/${item.id}`, from: item.sourceKind, origin: originOf(db, item), says: clip(item.passage, 200), stance: item.stance, counts, setAside })),
     /** Pieces kept out until the owner lets them in. Only the number is given. */
     held: attached.length - all.length,
     mentions,

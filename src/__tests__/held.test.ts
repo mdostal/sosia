@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { addCareerEvidence, confirmCareerEvidenceBySource, invalidateCareerNode, upsertCareerNode } from "../graph/index.ts";
-import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
+import { createTwin, openTwin, setMeta, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
 import { gigradarDb, OWNER } from "./held-fixture.ts";
 import { find, open, prove, status } from "../twin.ts";
@@ -169,7 +169,7 @@ describe("import and the switch", () => {
     old.close();
     run();
     const before = new DatabaseSync(twinDbPath(home), { readOnly: true });
-    expect(before.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 2 });
+    expect(before.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: TWIN_FORMAT });
     before.close();
     const again = new DatabaseSync(twinDbPath(home));
     again.exec("PRAGMA user_version = 1");

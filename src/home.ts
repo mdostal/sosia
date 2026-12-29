@@ -12,8 +12,28 @@ import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). */
-export const TWIN_FORMAT = 2;
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). */
+export const TWIN_FORMAT = 3;
+
+/**
+ * What others suggest and the owner decides (story so-06), as format 3 adds
+ * them. Only src/record.ts writes to them. IF NOT EXISTS, so the upgrade from
+ * format 2 runs the same statements.
+ */
+export const SUGGESTION_TABLES = `
+  -- A change somebody or something suggests. Nothing in it counts until the owner says yes.
+  -- state: waiting, yes or no. A "no" keeps its fingerprint, so the same suggestion never comes back.
+  -- undo: what the yes changed, so it can be taken back to the row.
+  CREATE TABLE IF NOT EXISTS suggestions (
+    id INTEGER PRIMARY KEY, from_source TEXT NOT NULL, what TEXT NOT NULL, passage TEXT NOT NULL, place TEXT,
+    fingerprint TEXT NOT NULL UNIQUE, state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'yes', 'no')),
+    undo TEXT, made_at TEXT NOT NULL, decided_at TEXT
+  );
+  -- A document the owner brought, kept word for word so a passage taken from it can be checked.
+  CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, file TEXT, text TEXT NOT NULL, added_at TEXT NOT NULL);
+  -- Evidence the owner chose against when two sources disagreed. It still opens; it no longer counts.
+  CREATE TABLE IF NOT EXISTS evidence_set_aside (evidence_id INTEGER PRIMARY KEY, suggestion_id INTEGER NOT NULL, at TEXT NOT NULL);
+`;
 
 /**
  * - mirror: a copy of what another program still owns. Import replaces it; nothing may be written to it.
@@ -94,6 +114,7 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
       -- The index says where, the record says what: rebuilt from the tables above at any time.
       CREATE VIRTUAL TABLE find_index USING fts5 (text, link UNINDEXED, kind UNINDEXED, tokenize = 'porter unicode61 remove_diacritics 2');
     `);
+    db.exec(SUGGESTION_TABLES);
     for (const sql of Object.values(RECORDING_TABLES)) db.exec(sql);
     setMeta(db, "mode", mode);
     opts.midway?.(db);
