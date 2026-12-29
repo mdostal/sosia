@@ -320,7 +320,7 @@ export type ChatEvent =
  * ChatEvent per line. Returns the chat's id, for the next question.
  */
 /** Asks in a chat. `onId` hears the chat's id as soon as the answer starts, so a stopped answer keeps its chat. */
-export async function talk(body: { id?: string; text: string; side?: number; draft?: boolean }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
+export async function talk(body: { id?: string; text: string; pasted?: boolean; side?: number; draft?: boolean }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
@@ -347,6 +347,36 @@ export async function talk(body: { id?: string; text: string; side?: number; dra
   return id;
 }
 
+/** A kept chat in the list (ap-18). */
+export interface ChatSummary {
+  id: string;
+  title: string;
+  startedAt: string;
+  updatedAt: string;
+  turns: number;
+  /** The side the chat is in (so-17), or null for all of the owner's life. */
+  side: number | null;
+}
+
+/** One turn of a kept chat. A model turn carries the links first sent in it, and its claims checked again. */
+export interface KeptTurn {
+  by: "owner" | "model";
+  text: string;
+  pasted?: boolean;
+  at: string;
+  sent?: string[];
+  claims?: Claim[];
+}
+
+export interface KeptChat {
+  id: string;
+  title: string;
+  startedAt: string;
+  updatedAt: string;
+  side: number | null;
+  turns: KeptTurn[];
+}
+
 /** A side of the owner's life: a name and its own tone rules (src/choices.ts). */
 export interface Side {
   id: number;
@@ -355,6 +385,25 @@ export interface Side {
 }
 
 /** GET /api/sides (src/sides.ts): the sides, whole sources, pieces waiting for a side, and choices to look at again. */
+/** Who may see a piece, for anybody but the owner (so-03). */
+export type Seen = "private" | "described" | "public";
+
+export interface SeenAnswer {
+  link: string;
+  seen: Seen;
+  from: "piece" | "source" | "first read" | "skill";
+  again: boolean;
+  skill: boolean;
+  client?: { named: boolean };
+}
+
+export interface SeenView {
+  sources: Array<{ source: string; label: string; seen: Seen; from: "you" | "first read"; count: number }>;
+  pieces: Array<{ link: string; title: string; seen: Seen }>;
+  again: Array<{ link: string; title: string; seen: Seen }>;
+  clients: Array<{ link: string; name: string; named: boolean }>;
+}
+
 export interface SidesView {
   sides: Side[];
   sources: Array<{ source: string; label: string; side: number | null; count: number }>;

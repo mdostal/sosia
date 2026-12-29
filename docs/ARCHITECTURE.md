@@ -30,7 +30,7 @@ People keep parts of their life apart: work, a hobby, private life. Those are **
 
 **Which side a piece is in** (`src/sides.ts`): its own side first, then its source's side. A source is a kind of piece (recordings, facts, LinkedIn, documents, answers, what the owner told Sosia, websites, repositories) or, on a mirror, everything from GigRadar. A source's side holds for old and new pieces alike, so the next import lands in it. A piece with no side waits: it stays out of every side, and the app says how many wait.
 
-**A side is a limit on `forModel()`.** `forModel(call, sideLimit(...))` keeps a passage when its piece is in that side, or the owner said yes to it there. Skills (skills, methods, concepts) are always in. A chat asks from one side or from all of the owner's life, and stays in the side it started in. For the Claude command, the chat starts `sosia mcp --side ID`. Each tool call reads the choices again and refuses a missing side. Standalone `sosia mcp` without a side still covers the whole twin.
+**A side is a limit on `forModel()`.** `forModel(call, sideLimit(...))` keeps a passage when its piece is in that side, or the owner said yes to it there. Skills (skills, methods, concepts) are always in. A chat asks from one side or from all of the owner's life, and stays in the side it started in. For the Claude command, the chat starts `sosia mcp --side ID`. Each tool call reads the choices again and refuses a missing side. Standalone `sosia mcp` without a side still covers the whole twin; `sosia mcp --for-others` answers somebody else (so-03, below).
 
 **A piece that changes behind its link.** Each choice keeps a print of the piece's words. When an import changes them, the stricter choice wins: neither its own side nor any yes counts any more, so the piece stays out of every side (a source's side does not take it over), and the Sides screen shows it under "Look again" until the owner chooses again.
 
@@ -52,7 +52,7 @@ Sosia is to be a program anybody can download: install it, make your twin, talk 
 - **A chat** between the owner, a language model the owner chooses, and the twin. The model only gets what the door returns, and every claim carries a link that opens.
 - **Everything can be seen.** Facts, evidence, recordings, what is held and what waits for a yes.
 - **The store stays on the machine.** The model is whatever the owner has: a signed-in `claude` command, a local model, Heimdall, or their own key. It may be an online one. The settings say that what the twin finds is sent to it, and each answer shows what was sent. Held pieces never are. A way to lock down what may leave comes later (so-19).
-- **Chats are kept here.** An old chat is never sent to a model. The owner's own typed words join their writing, to train their own model.
+- **Chats are kept here.** Only when the owner asks another question in a kept chat are its earlier turns sent to a model. The owner's own typed words join their writing, to train their own model.
 - **A timeline and a map.** What the owner did and what came up, by year; and their skills as words, bigger when they come up more, joined when they meet. Each connection says why. It is counted from the record, and nothing becomes true by being counted.
 - **Links are optional.** GigRadar, Cardea, Suada and others connect through adapters, and one page shows what each may read.
 
@@ -93,7 +93,8 @@ What stands behind the chat screen (`src/model/for-model.ts`, `src/model/chat.ts
 - **One chat at a time.** The model gets the system words, this chat's turns and the tools. Nothing of another chat is sent. Pasted text is marked as material.
 - **Code checks every link, never the model.** When an answer ends, whether done, stopped or failed, `checkClaims` splits it into sentences. A sentence counts as from the twin only when it has a link and every link it has was sent in this chat. The rest are marked "not from your twin". The app's own words for what is not on file (`NOT_ON_FILE`) are not marked.
 - **Unknown is never "no".** When prove says unknown or withdrawn, or a look-up finds nothing, the answer ends with an offer to add it.
-- **`POST /api/chat`** takes `{ id?, text, pasted? }` (JSON, at most 64 KB) and answers with one `ChatEvent` per line (`application/x-ndjson`): `text`, `looked` (which tool, which passages), then `model` (which model answered, when the answer said so), `claims` and one of `done`, `stopped` or `error` with a model code. The chat's id comes back in `Sosia-Chat-Id`. The server keeps this run's chats in memory with the links each one sent; ap-18 keeps them on disk. A chat that is still answering is `busy`. Closing the request stops the answer, and what came stays in the chat.
+- **`POST /api/chat`** takes `{ id?, text, pasted? }` (JSON, at most 64 KB) and answers with one `ChatEvent` per line (`application/x-ndjson`): `text`, `looked` (which tool, which passages), then `model` (which model answered, when the answer said so), `claims` and one of `done`, `stopped` or `error` with a model code. The chat's id comes back in `Sosia-Chat-Id`. A chat is saved once the model was asked, with whatever came, stopped or failed included; with no model chosen, or one that cannot be set up, nothing is kept. A chat that is still answering is `busy`. Closing the request stops the answer, and what came stays in the chat.
+- **Kept chats** (ap-18, `src/app/chats.ts`) live in `chats.db` beside the twin (mode 0600, its own application id and format number; a newer format is refused with `newer_format`). It holds the turns as said, whether a turn was pasted, and the `sosia:` links each model turn was sent, never the text of a record. Deleting uses `secure_delete`, so the words do not linger in free pages. `GET /api/chats?after=` lists them 50 at a time, newest first; `GET /api/chats/:id` gives the turns with each model turn's links and its claims checked again; `DELETE /api/chats/:id` removes the chat and the owner's words from it in `writing.db` (204; 409 while it answers). **Going on** (`POST /api/chat` with the id) loads the kept turns, opens every link again through `open()`, and drops the links that are gone or held by now, with the model sentences that cited them, before anything is sent. Opening a chat sends nothing. When the owner asks another question, `engineFor()` uses the current model setting and the owner as asker. The answering model and destination are shown live only. A reopened turn leaves both unknown because the setting may have changed. A new chat starts from nothing. A chat keeps the side it started in (so-17, a `side` column; null for all of the owner's life). Going on with it reads that side again from `choices.db` and applies the same limits and tone rules as a new question in that side; another side in the request is refused (400), and a side removed since leaves the chat unable to go on (404).
 - **An engine** is anything that turns a chat into text while calling the tools: the `ai` package (`aiEngine`, no retries, a time limit) or the owner's `claude` command (`claudeEngine`). An engine hands every tool result to `record`, so the passages and the link check are the same for every engine. `engineFor()` (`engine.ts`) picks one, and knows who asks.
 
 ### The owner's `claude` command (ap-24)
@@ -117,6 +118,23 @@ The owner can put their twin on their own website. Visitors ask; it answers in t
 - **It only answers questions** about the owner and their work. No code and no other tasks. It leads towards a talk with the owner.
 - **Unknown is "let me check".** The question waits for the owner.
 - **Its model is not the owner's signed-in `claude`.** That one answers only the owner.
+
+### Who may see each piece *(built, so-03)*
+
+For anybody but the owner (a neighbour, an agent, the twin answering for the owner), each piece is **private**, **may be described** or **public**. The owner always sees everything; this is not a rule for the owner's own model (that is so-19).
+
+- **Private**: nothing of it comes back, not even that it is there, and it adds nothing to a proof.
+- **May be described**: the skill and its proof come back, with the piece's link and kind, never its words.
+- **Public**: its words come back with their link. A public recording gives only the owner's own turns.
+- **Skills** have no level of their own: a skill's name and proof may be told, and each piece behind it keeps its own level. The proof a neighbour sees is counted again from what it may see, so "proven" can turn into "not proven yet". Unknown stays unknown, never "no".
+
+**Where a level comes from** (`src/for-others.ts`, `seenOf`): the piece's own choice, then the narrowest source with a choice, then the first read. On the first read a website, a profile (LinkedIn) or a repository is public, because it is public today; everything else, and every new piece, is private. A private repository cannot be told apart, so the owner closes it by source or by piece.
+
+**Clients.** A client's name is taken out of every string of a neighbour's answer (`"a client"`, whole words, case and accents ignored) until the owner says yes to "May we name them?". The yes keeps a print of the client's fact; when it changes, the name is out again. A question that names an unnamed client gets nothing back, so the answer cannot confirm the name.
+
+**Where it lives.** `choices.db` format 2 adds `source_seen`, `piece_seen` and `client_names`, by link with a print, like sides; a format 1 file is taken forward on open. A piece whose words changed behind its link is private until the owner looks again. An import leaves every choice where it was.
+
+**Doors.** `sosia mcp --for-others` answers through `forOthers()` instead of `forModel()`, with only what others may see; it cannot be combined with `--side`. Routes: `GET /api/seen?link=`, `GET, PUT /api/seen/sources`, `PUT /api/seen/pieces`, `PUT /api/seen/clients`; they write `choices.db` only. The window has a "Who may see it" part in every source panel, the screen at `#/seen` and a link to it in Settings.
 
 ## Neighbours
 
@@ -174,6 +192,8 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
   - `ask`: later, without a date, or long and likely pasted. It may hold somebody else's words, so the owner says.
   - `held`: may be private, a letter to a partner, or hold a secret.
   - `left out`: forwarded, automatic, too short, or the same text twice. The text is not stored.
+
+  - **From the chat** (ap-18): each owner turn is added as source `sosia-chat`, kind `chat`, one piece per turn (`<chat id>/<turn>`), and is `own` when typed, whatever its date, because it was typed into Sosia by the owner. A turn with anything pasted in waits as `ask` ("pasted"), however short; a secret still holds it. The model's turns are never added. Deleting the chat deletes its pieces.
 
   Quoted mail and signatures are cut. Mail and web addresses, phone numbers and the name in a greeting are replaced; **other names stay**, so the store is as private as the mail itself. One conversation in ten is kept from training for the blind test.
 - **One kind at a time.** Everyday mail first, then poems and stories, then letters to a partner, then posts an assistant helped with, each as its own run judged on the same kept-back conversations. A kind that bends the everyday voice stays a separate add-on.

@@ -3,6 +3,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { KeptChat } from "../api.ts";
 import { Chat } from "../screens/Chat.tsx";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
@@ -18,7 +19,8 @@ type Line = Record<string, unknown>;
  * A made-up server: /api/model and /api/open answer at once; /api/chat
  * streams the lines a test pushes, one ChatEvent per line, until it ends.
  */
-function server(model: unknown = MODEL) {
+function server(model: unknown = MODEL, kept: KeptChat[] = [], sides: Array<{ id: number; name: string; tone: string }> = []) {
+  const chats = [...kept];
   const calls: Array<{ url: URL; init: RequestInit }> = [];
   let push: (line: Line) => void = () => {};
   let end: () => void = () => {};
@@ -26,7 +28,19 @@ function server(model: unknown = MODEL) {
     const url = new URL(String(input), "http://127.0.0.1:4000/");
     calls.push({ url, init });
     if (url.pathname === "/api/model") return Response.json(model);
+    if (url.pathname === "/api/sides") return Response.json({ sides, sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
     if (url.pathname === "/api/open") return Response.json({ ...OPENED, link: url.searchParams.get("link") });
+    if (url.pathname === "/api/chats") return Response.json({ items: chats.map(({ turns, ...rest }) => ({ ...rest, turns: turns.length })), next: null });
+    const one = /^\/api\/chats\/(.+)$/.exec(url.pathname);
+    if (one) {
+      const at = chats.findIndex((chat) => chat.id === decodeURIComponent(one[1]!));
+      if (at < 0) return Response.json({ error: { code: "not_found", message: "That chat is not kept any more." } }, { status: 404 });
+      if (init.method === "DELETE") {
+        chats.splice(at, 1);
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(chats[at]);
+    }
     if (url.pathname === "/api/chat") {
       const encoder = new TextEncoder();
       const body = new ReadableStream<Uint8Array>({
@@ -231,15 +245,15 @@ const SIDES = { sides: [{ id: 1, name: "Work", tone: "Plain and short.\nAvoid: s
 const FLOWERY = "Our sprint blossomed like a meadow of shimmering promise.";
 const DRAFT = `The queue fix cut wait times by 35 percent (sosia:evidence/4). ${FLOWERY}`;
 
-function draftServer(model: unknown = MODEL) {
-  const s = server(model);
+function draftServer(model: unknown = MODEL, kept: KeptChat[] = [], sides: typeof SIDES = SIDES) {
+  const s = server(model, kept);
   const inner = vi.mocked(globalThis.fetch);
   const checks: Array<Record<string, unknown>> = [];
   const outer = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(String(input), "http://127.0.0.1:4000/");
     if (url.pathname === "/api/sides") {
       s.calls.push({ url, init });
-      return Response.json(SIDES);
+      return Response.json(sides);
     }
     if (url.pathname === "/api/drafts/check") {
       s.calls.push({ url, init });
@@ -316,5 +330,112 @@ describe("drafts for a side", () => {
     expect(await screen.findByText("No model is chosen, so only the plain rules were checked.")).toBeTruthy();
     expect(s.checks[0]).toEqual({ text: "Short and plain.", side: 1 });
     expect(s.calls.some((call) => call.url.pathname === "/api/chat")).toBe(false);
+  });
+});
+
+const KEPT: KeptChat = {
+  id: "11111111-1111-4111-8111-111111111111",
+  title: "What did I braze?",
+  startedAt: "2026-05-01T10:00:00.000Z",
+  updatedAt: "2026-05-01T10:01:00.000Z",
+  side: null,
+  turns: [
+    { by: "owner", text: "What did I braze?", at: "2026-05-01T10:00:00.000Z" },
+    { by: "model", text: GOOD, at: "2026-05-01T10:00:05.000Z", sent: ["sosia:evidence/4"], claims: [{ text: GOOD, links: ["sosia:evidence/4"], good: true }] },
+  ],
+};
+
+describe("kept chats (ap-18)", () => {
+  it("lists kept chats and goes on with one: its turns come back and the next question goes into it", async () => {
+    const s = server(MODEL, [KEPT]);
+    render(<Chat onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("region", { name: "Your chats" });
+    await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
+    expect(await screen.findByRole("heading", { name: "What did I braze?" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /They brazed a tandem frame/ })).toBeTruthy();
+    // The current setting says nothing about who answered an earlier question.
+    expect(screen.queryByText(/^Answered by /)).toBeNull();
+    expect(screen.getByText("1 passage from your twin was sent to the model.")).toBeTruthy();
+    await ask("And when?");
+    const body = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
+    expect(body).toEqual({ id: KEPT.id, text: "And when?" });
+  });
+
+  it("goes on with a kept chat in its own side, whatever side was picked before", async () => {
+    const sides = [{ id: 1, name: "Work", tone: "" }, { id: 2, name: "Hobby", tone: "" }];
+    const s = server(MODEL, [{ ...KEPT, side: 2 }], sides);
+    render(<Chat onSessionEnded={() => {}} />);
+    const picker = (await screen.findByLabelText("Ask from")) as HTMLSelectElement;
+    await userEvent.selectOptions(picker, "1");
+    const list = await screen.findByRole("region", { name: "Your chats" });
+    await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
+    expect(await screen.findByRole("heading", { name: "What did I braze?" })).toBeTruthy();
+    expect(picker.value).toBe("2");
+    expect(picker.disabled).toBe(true);
+    await ask("And when?");
+    const body = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
+    expect(body).toEqual({ id: KEPT.id, text: "And when?", side: 2 });
+  });
+
+  it("deletes a chat only after a second press, and it leaves the list", async () => {
+    const s = server(MODEL, [KEPT]);
+    render(<Chat onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Delete What did I braze?" }));
+    const confirm = screen.getByRole("group", { name: "Delete What did I braze??" });
+    expect(s.calls.some((call) => call.init.method === "DELETE")).toBe(false);
+    await userEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    expect(s.calls.some((call) => call.init.method === "DELETE" && call.url.pathname === `/api/chats/${KEPT.id}`)).toBe(true);
+    await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Your chats" })).toBeNull());
+  });
+
+  it("notes a paste, and sends it marked as pasted", async () => {
+    const s = server();
+    render(<Chat onSessionEnded={() => {}} />);
+    const box = await screen.findByRole("textbox", { name: "Ask your twin" });
+    await userEvent.click(box);
+    await userEvent.paste("ok");
+    expect(screen.getByRole("note").textContent).toMatch(/pasted/);
+    await userEvent.click(screen.getByRole("button", { name: "Ask" }));
+    const body = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
+    expect(body).toEqual({ text: "ok", pasted: true });
+    expect(await screen.findByText(/You pasted this/)).toBeTruthy();
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("a typed question is not marked as pasted", async () => {
+    const s = server();
+    render(<Chat onSessionEnded={() => {}} />);
+    await ask("What did I braze?");
+    const body = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
+    expect(body).toEqual({ text: "What did I braze?" });
+  });
+});
+
+describe("a draft in a kept chat (ap-12 with ap-18)", () => {
+  it("follows that chat's side: the draft is asked and checked in it, whatever side was picked before", async () => {
+    const twoSides = { ...SIDES, sides: [SIDES.sides[0]!, { id: 2, name: "Hobby", tone: "Warm and loose." }] };
+    const s = draftServer(MODEL, [{ ...KEPT, side: 2 }], twoSides);
+    render(<Chat onSessionEnded={() => {}} />);
+    const picker = (await screen.findByLabelText("Ask from")) as HTMLSelectElement;
+    await vi.waitFor(() => expect(picker.options.length).toBeGreaterThan(2));
+    await userEvent.selectOptions(picker, "1");
+    const list = await screen.findByRole("region", { name: "Your chats" });
+    await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
+    expect(await screen.findByRole("heading", { name: "What did I braze?" })).toBeTruthy();
+    expect(picker.value).toBe("2");
+    // A reopened turn was not kept as a draft, so it has no check row.
+    expect(screen.queryByRole("button", { name: "Check it" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "A draft" }));
+    await ask("Write a note for the club.");
+    await s.push({ kind: "text", text: DRAFT });
+    await s.push({ kind: "done" });
+    await s.end();
+    const sent = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
+    expect(sent).toEqual({ id: KEPT.id, text: "Write a note for the club.", side: 2, draft: true });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Check it" }));
+    await screen.findByRole("list", { name: "What does not fit" });
+    expect(s.checks[0]).toEqual({ text: DRAFT, side: 2 });
   });
 });

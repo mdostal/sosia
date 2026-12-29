@@ -147,6 +147,15 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} ended={ended} />}
       </section>
       <YourSides />
+      <section aria-labelledby="who-may-see">
+        <h2 id="who-may-see">Who may see it</h2>
+        <small className="soft">What a neighbour, an agent or anybody but you may see. New pieces are private.</small>
+        <p>
+          <a className="mo-link" href="#/seen">
+            Choose who may see what
+          </a>
+        </p>
+      </section>
     </div>
   );
 }
