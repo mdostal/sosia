@@ -336,6 +336,8 @@ describe("size", () => {
     // instead, at three sizes. The runs take turns, so every size meets the same load, and the best of each is
     // kept. What the last 2,500 facts add is set against what the 2,000 before them added, so the fixed cost of
     // a call drops out: work that grows with the facts gives 1.25, work that grows with their square gives 3.1.
+    // Only the main thread is timed, after a full collection, so the GC and JIT threads and garbage left by an
+    // earlier run are not counted.
     v8.setFlagsFromString("--expose-gc");
     const collect = vm.runInNewContext("gc") as () => void;
     const growth = <T>(run: (db: DatabaseSync) => T): { value: T; growth: number; cpuMs: number; wallMs: number } => {
@@ -358,17 +360,15 @@ describe("size", () => {
         wallMs = Math.min(wallMs, last.wallMs);
       }
       const [small, middle, big] = best as [number, number, number];
-      process.stderr.write(`best ${best.map((b) => b.toFixed(1)).join(" ")}\n`);
       return { value: last.value, growth: (big - middle) / Math.max(middle - small, 1), cpuMs: big, wallMs };
     };
     const t = growth((db) => themes(db));
     const c = growth((db) => connections(db));
-    process.stderr.write(`size: themes ${t.growth.toFixed(2)} (${t.cpuMs.toFixed(0)} ms), connections ${c.growth.toFixed(2)} (${c.cpuMs.toFixed(0)} ms)\n`);
     expect(t.value).toHaveLength(5000);
     expect(c.value.length).toBeGreaterThan(0);
-    expect(t.growth, `themes(): the last 2,500 facts cost ${t.growth.toFixed(2)} times the 2,000 before them`).toBeLessThan(2);
-    expect(c.growth, `connections(): the last 2,500 facts cost ${c.growth.toFixed(2)} times the 2,000 before them`).toBeLessThan(2);
-    // Loose bounds in milliseconds too, for a slowdown in the fixed cost alone. They hold at load 50.
+    expect(t.growth, `themes(): the last 2,500 facts cost ${t.growth.toFixed(2)} times the 2,000 before them`).toBeLessThan(1.8);
+    expect(c.growth, `connections(): the last 2,500 facts cost ${c.growth.toFixed(2)} times the 2,000 before them`).toBeLessThan(1.8);
+    // Loose bounds in milliseconds too, for a slowdown in the fixed cost alone, with room for a busy host.
     expect(Math.max(t.cpuMs, c.cpuMs)).toBeLessThan(5000);
     expect(Math.max(t.wallMs, c.wallMs)).toBeLessThan(30_000);
     for (const db of twins) db.close();
