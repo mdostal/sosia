@@ -1,0 +1,90 @@
+// The timeline of a life, on the made-up demo twin only.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { openWindow, test } from "./fixture.ts";
+
+async function openTimeline(page: Page, url: Parameters<typeof openWindow>[1]): Promise<Locator> {
+  await openWindow(page, url);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.waitForFunction(() => sessionStorage.getItem("sosia-key") !== null);
+  await page.getByRole("link", { name: "Timeline" }).click();
+  const chart = page.getByRole("group", { name: /years: what you did/ });
+  await expect(chart).toBeVisible();
+  return chart;
+}
+
+const ribbons = (chart: Locator) => chart.locator('[role="button"][aria-label$="shown"]');
+const words = (page: Page) => page.getByRole("region", { name: "The moment" });
+
+test("shows the roles and the five most frequent themes by year", async ({ page, serve }) => {
+  const chart = await openTimeline(page, await serve("demo"));
+  await expect(chart.locator(".job").first()).toBeVisible();
+  await expect(chart.getByText("2018", { exact: true })).toBeVisible();
+  await expect(ribbons(chart)).toHaveCount(5);
+  // Empty years stay empty; nothing calls them a gap in work.
+  await expect(page.locator("main")).not.toContainText(/gap|unemploy|out of work|between jobs|no job/i);
+});
+
+test("a moment's words take at most two clicks, by mouse; the keyboard gets there too", async ({ page, serve }) => {
+  const chart = await openTimeline(page, await serve("demo"));
+  let clicks = 0;
+  await chart.locator("[data-dot]").first().click();
+  clicks += 1;
+  await expect(words(page).getByRole("heading", { level: 2 })).toBeVisible();
+  await expect(words(page).locator(".q")).not.toBeEmpty();
+  await words(page).getByRole("button", { name: "Open its source" }).click();
+  clicks += 1;
+  await expect(page.getByRole("complementary", { name: "Source" })).toBeVisible();
+  // The metric timeline.steps_to_a_source.
+  console.log(`timeline.steps_to_a_source=${clicks}`);
+  expect(clicks).toBeLessThanOrEqual(2);
+
+  await page.keyboard.press("Escape");
+  const last = chart.locator("[data-dot]").last();
+  await last.focus();
+  await page.keyboard.press("Enter");
+  await expect(last).toHaveAttribute("aria-pressed", "true");
+  await expect(words(page).getByRole("button", { name: "Open its source" })).toBeVisible();
+});
+
+test("counts the pieces without a date and lists them", async ({ page, serve }) => {
+  await openTimeline(page, await serve("demo"));
+  const undated = page.getByRole("button", { name: /have no date|has no date/ });
+  await undated.click();
+  await expect(undated).toHaveAttribute("aria-expanded", "true");
+  const n = Number((await undated.innerText()).match(/\d+/)![0]);
+  expect(n).toBeGreaterThan(0);
+  await expect(page.getByRole("list", { name: "Without a date" }).getByRole("listitem")).toHaveCount(n);
+});
+
+test("gives a screen reader the same years and themes as a table", async ({ page, serve }) => {
+  await openTimeline(page, await serve("demo"));
+  const table = page.getByRole("table");
+  await expect(table.getByRole("columnheader")).toHaveCount(7);
+  await expect(table.getByRole("rowheader", { name: "2018" })).toHaveCount(1);
+  await expect(table.getByRole("rowheader", { name: "2025" })).toHaveCount(1);
+});
+
+test("with reduced motion, zooming slides nothing", async ({ page, serve }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const chart = await openTimeline(page, await serve("demo"));
+  await chart.locator("[data-dot]").first().click();
+  await page.getByRole("button", { name: "Months" }).click();
+  await expect(page.locator(".tl-window")).toContainText("2025");
+  const stretch = page.locator(".tl-ribbons");
+  for (let i = 0; i < 5; i++) {
+    const t = await stretch.evaluate((el) => getComputedStyle(el).transform);
+    expect(["none", "matrix(1, 0, 0, 1, 0, 0)"]).toContain(t);
+    await page.waitForTimeout(40);
+  }
+});
+
+test("passes axe with nothing serious", async ({ page, serve }) => {
+  const chart = await openTimeline(page, await serve("demo"));
+  await chart.locator("[data-dot]").first().click();
+  await expect(words(page).getByRole("heading", { level: 2 })).toBeVisible();
+  const { violations } = await new AxeBuilder({ page }).analyze();
+  const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+});
