@@ -15,8 +15,17 @@ import { makeDemo } from "../../src/demo.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
 import { createTwin, twinDbPath } from "../../src/home.ts";
 
-export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html", "models"] as const;
+export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html", "models", "forty"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
+/** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
+export const FORTY = [
+  "Wheel truing", "Frame geometry", "Fillet brazing", "TIG welding", "Tube mitring", "Dropout alignment", "Jig building", "Paint prep",
+  "Powder coating", "Thread chasing", "Headset facing", "Bottom bracket reaming", "Spoke tension", "Rim taping", "Hub servicing", "Cable routing",
+  "Hydraulic bleeding", "Saddle fitting", "Customer fitting sessions", "Workshop bookkeeping", "Parts ordering", "Supplier calls", "Pricing quotes", "Teaching evening classes",
+  "Photography", "Writing build notes", "Lathe work", "Milling", "CAD drawings", "Steel", "Titanium", "Carbon repair",
+  "Shop safety", "Shipping crates", "Rust", "TypeScript", "SQL", "Mentoring apprentices", "Wheel building for tandem bicycles", "Go",
+  "Bash", "Kanban boards", "Event stalls", "Brake tuning",
+];
 export const HTML_NAME = '<img src=x onerror="window.__pwned=1">Brazing';
 
 const scenario = (process.argv[2] ?? "demo") as Scenario;
@@ -36,6 +45,18 @@ if (scenario === "html") {
   const db = new DatabaseSync(twinDbPath(home));
   const node = upsertCareerNode({ kind: "skill", name: HTML_NAME, summary: "<script>window.__pwned=2</script>" }, { db });
   addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: "notes.txt", passage: "<b onclick=\"window.__pwned=3\">said</b> in a note" }, { db });
+  db.close();
+}
+
+if (scenario === "forty") {
+  // More made-up skills than the map shows at once, some with long names, each in a few made-up notes.
+  createTwin(twinDbPath(home), "own").close();
+  const db = new DatabaseSync(twinDbPath(home));
+  FORTY.forEach((name, i) => {
+    const node = upsertCareerNode({ kind: "skill", name, summary: null }, { db });
+    const times = Math.max(1, Math.ceil((FORTY.length - i) / 5));
+    for (let j = 0; j < times; j += 1) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `notes-${(i + j) % 9}.txt`, passage: `${name} came up in note ${j}.` }, { db });
+  });
   db.close();
 }
 
