@@ -48,14 +48,14 @@ export const STATES: Record<StateKind, StateWords> = {
     title: "No twin yet",
     tone: "plain",
     says: () => "There is no twin in this folder.",
-    todo: "To look around first, run sosia demo in the terminal and open the folder it makes.",
+    todo: "Make yours from Home: your name is all it needs. Or look at a made-up one first.",
     action: "Make one",
   },
   empty: {
     title: "Empty",
     tone: "plain",
     says: () => "Your twin knows nothing yet. One document is enough to begin.",
-    todo: "Add a document, or bring your record in from GigRadar.",
+    todo: "Choose who thinks with it, give it your own writing, or bring your record in from GigRadar.",
     action: "Add something",
   },
   nothing_found: {

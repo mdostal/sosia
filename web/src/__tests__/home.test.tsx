@@ -42,11 +42,11 @@ describe("home", () => {
     expect(missing.textContent).toMatch(/Nothing waits for you/);
   });
 
-  it("says there is no twin yet, and what to do", async () => {
+  it("with no twin yet, starts first run: a name, or a look at a made-up one", async () => {
     fakeServer({ "/api/status": { body: { twin: null } } });
     render(<Home onSessionEnded={() => {}} />);
-    expect(await screen.findByRole("region", { name: "No twin yet" })).toBeTruthy();
-    expect(screen.getByText(/sosia demo/)).toBeTruthy();
+    expect(await screen.findByLabelText("What are you called?")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Look at a made-up one first" })).toBeTruthy();
   });
 
   it("says an empty twin knows nothing yet", async () => {

@@ -7,8 +7,9 @@
 // does not read or keep another program's sign-in. When the owner has signed
 // in to the claude command themselves, Sosia can start that command (ap-24);
 // it only asks whether it is signed in, and never sees how.
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { lessMotion, Opening } from "../parts/Opening.tsx";
 import { ApiError, backUp, get, restore, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer } from "../api.ts";
 import { ToneRules } from "../parts/ToneRules.tsx";
 
@@ -167,7 +168,43 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         </p>
       </section>
       <BackUp onSessionEnded={onSessionEnded} />
+      <OpeningAgain />
     </div>
+  );
+}
+
+/** The opening film, played again when asked (`opening` in motion.yaml). Never with less motion. */
+export function OpeningAgain() {
+  const [playing, setPlaying] = useState(false);
+  const [still, setStill] = useState(false);
+  const again = useRef<HTMLButtonElement>(null);
+  return (
+    <section aria-labelledby="opening-again">
+      <h2 id="opening-again">The opening film</h2>
+      <small className="soft">The short film Sosia opened with the first time. It plays only when you ask.</small>
+      <p>
+        <button
+          ref={again}
+          type="button"
+          className="btn mo-press"
+          onClick={() => {
+            if (lessMotion()) return setStill(true);
+            setPlaying(true);
+          }}
+        >
+          Play the opening again
+        </button>
+      </p>
+      {still && <p role="status">Less motion is asked for on this computer, so the film is not played.</p>}
+      {playing && (
+        <Opening
+          onDone={() => {
+            setPlaying(false);
+            setTimeout(() => again.current?.focus(), 0);
+          }}
+        />
+      )}
+    </section>
   );
 }
 

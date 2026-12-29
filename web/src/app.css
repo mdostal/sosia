@@ -1501,3 +1501,180 @@ textarea {
 .draft-paste textarea {
   width: 100%;
 }
+
+/* First run (ap-02, design 10-first-run): the owner's half on the left, the one question on the right. */
+.first-run {
+  display: grid;
+  grid-template-columns: 43fr 57fr;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+  overflow: hidden;
+}
+
+.first-run-you {
+  display: grid;
+  grid-template-rows: 1fr auto;
+}
+
+.first-run-lead {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  padding: var(--space-10);
+}
+
+.first-run-logo {
+  width: min(350px, 100%);
+  height: auto;
+}
+
+.first-run-word {
+  font: var(--weight-extrabold) var(--text-2xl) / 0.95 var(--font-heading);
+  margin-top: var(--space-6);
+}
+
+.first-run-say {
+  background: var(--you-field);
+  color: var(--on-you-field);
+  padding: var(--space-10);
+}
+
+.first-run-say h1 {
+  font: var(--weight-extrabold) var(--text-xl) / 1.05 var(--font-heading);
+  margin: 0;
+}
+
+.first-run-say p {
+  font-size: var(--text-base);
+  max-width: 20em;
+  margin: var(--space-3) 0 0;
+}
+
+.first-run-form {
+  background: var(--lift);
+  border-left: 1px solid var(--line);
+  padding: 0 var(--space-16);
+  display: grid;
+  align-content: center;
+}
+
+.first-run-step {
+  padding: var(--space-4) 0 var(--space-6);
+}
+
+.first-run-step + .first-run-step {
+  border-top: 1px solid var(--line);
+}
+
+.first-run-step h2 {
+  margin: 0 0 var(--space-1);
+}
+
+.first-run-step input {
+  width: 100%;
+  min-height: 46px;
+  margin-top: var(--space-2);
+  padding: 0 var(--space-4);
+  border: 1.5px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--paper);
+  font: var(--weight-regular) var(--text-base) var(--font-heading);
+  color: var(--ink);
+}
+
+.first-run-step small {
+  display: block;
+  margin-top: var(--space-3);
+}
+
+.first-run-problem {
+  margin: var(--space-3) 0 0;
+  color: var(--stopped);
+  font-weight: var(--weight-bold);
+}
+
+@media (max-width: 760px) {
+  .first-run {
+    display: block;
+  }
+  .first-run-lead {
+    padding: var(--space-10) var(--space-4);
+  }
+  .first-run-logo {
+    width: min(270px, 100%);
+  }
+  .first-run-say {
+    padding: var(--space-6) var(--space-4);
+  }
+  .first-run-form {
+    border: 0;
+    padding: var(--space-2) var(--space-4) var(--space-6);
+  }
+}
+
+/* The twin, just made: a small 1 beside the words, once. */
+.just-made-says {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-weight: var(--weight-bold);
+}
+
+.just-made-says .count {
+  display: inline-block;
+  min-width: 24px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--you);
+  color: var(--on-you);
+  font: var(--weight-bold) var(--text-xs) / 24px var(--font-body);
+  text-align: center;
+}
+
+.next-steps {
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-6);
+}
+
+.next-steps li {
+  min-height: var(--min-target);
+  display: list-item;
+}
+
+/* The made-up twin, looked at: said on every screen until it is left. */
+.demo-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border: 1.5px dashed var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+}
+
+.demo-bar p {
+  margin: 0;
+}
+
+/* The opening film: the whole window, Skip in reach from the first frame. */
+.opening {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: var(--paper);
+}
+
+.opening-film {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.opening-skip {
+  position: absolute;
+  right: var(--space-6);
+  bottom: var(--space-6);
+  background: var(--lift);
+}
