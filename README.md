@@ -99,13 +99,37 @@ The window shows everything on file: skills with their level, proof, last use an
 
 ### Adding documents and recordings
 
-**Add** in the window takes files you drop or choose: PDF, Word (`.docx`) or text, and transcripts. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. A PDF with no text in it, such as a scan, is kept and the window says so. **Paste text** takes a document or a transcript you paste.
+**Add** in the window takes files you drop or choose: PDF, Word (`.docx`) or text, transcripts, and a LinkedIn export. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. A PDF with no text in it, such as a scan, is kept and the window says so. **Paste text** takes a document or a transcript you paste.
 
 Nothing in a document becomes true on its own. Open it with **Read and mark**, mark a line or a first and last line, and say which skill they show: that is a suggestion, and it waits for your yes in **Waiting** like any other. Once you say yes, its evidence opens the document at that line.
 
 **Read it for me** has your model read the document and suggest skills, levels and evidence, each with the words it came from. Sosia keeps a suggestion only when those words are in the document as written, spaces and line breaks aside, and says how many it dropped. Every one waits in **Waiting** for your yes, and one you said no to is not suggested again, however the model words it next time. Without a model, marking by hand still works.
 
 A transcript becomes a recording, with the same holds as an import: it is held when it may be private or when no speaker carries your name. When it says "Speaker 1", press **that is me** beside the one who is you, and your words become searchable. **It is not private** releases a recording held for that reason; **Hold it** holds it again, whatever else is true. A mirror refuses all of this: GigRadar owns the twin.
+
+**A LinkedIn export.** LinkedIn lets you download a zip of your data (Settings, Data privacy, Get a copy of your data). Drop that zip on **Add**. Sosia reads only your positions, skills, education and publications from it, and each one waits for your yes in **Waiting**, opening at its line. Messages and contacts are never read: those are other people's. The zip is not kept, only those four parts' lines. A newer export later suggests only what is new.
+
+**Folders** on the Add screen reads new material from folders you name, so you do not add each file by hand. Name a folder by its whole path and say what it holds (anything, recordings, documents or mail), and name the folders Sosia must never open. **Read now** takes what is new: transcripts become recordings with the same holds, documents are added as above, and mail you sent becomes your own writing. A refused folder is never opened, even inside one you named, and links are not followed. The same from the command line:
+
+```sh
+sosia intake add /path/to/Recordings --kind recordings
+sosia intake refuse /path/to/Recordings/Private
+sosia intake sync
+sosia intake list
+```
+
+**Repositories** work the same way, from the command line for now. Name a repository on this computer and say which commit author is you, by email. A sync reads your commits (never anybody else's) and the names of the files they touched, never their contents, and suggests the skills they show: `src/x.ts` shows TypeScript. Each suggestion is linked to its commit (`sosia:commit/<hash>`) and waits for your yes. A refused folder wins here too, and the twin calls a repository only by the label you give it.
+
+```sh
+sosia repo add /path/to/project --label "my project"
+sosia repo me you@example.org
+sosia repo sync
+sosia repo list
+```
+
+### Forgetting a source
+
+**Forget this source** in a source panel, or `sosia forget <link>`, takes a document, a recording or a piece of your writing (`sosia:document/<n>`, `sosia:recording/<n>`, `sosia:writing/<n>`) out of the twin. First it says what goes with it: the facts that lose their only proof, the facts that only get weaker, the suggestions, kept files, chats, writing, older snapshots and backups in the twin's folder. Nothing goes until you say so (`--yes` on the command line). Then it is taken out of the record, the index, the kept files, the chats that were sent it and your writing, and a print of it (a hash, never its words) keeps it out when it is added or imported again. In a mirror it is hidden here and is still in GigRadar. Backups outside the twin's folder are not changed. `sosia writing list` lists your writing with its links.
 
 ### What waits for you
 
@@ -147,6 +171,19 @@ Nothing in an answer is loaded by itself. A picture shows as words ("A picture, 
 What you type in a chat joins your writing (`writing.db`, kind `chat`) to teach your own voice model. The model's words never do. When you paste something in, Talk says so, sends it to the model as material rather than as your words, and the message waits for your yes before it can teach anything, however short it is.
 
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
+
+### The switch
+
+Until the switch, GigRadar owns your records and Sosia keeps a copy. When you call Sosia solid, it can own them:
+
+```sh
+node src/cli.ts switch check --db <gigs.db>          # every count and link compared, and GigRadar's two quiet weeks; changes nothing
+node src/cli.ts switch go --db <gigs.db> --solid     # only when that check passes; the copy from before is kept
+node src/cli.ts switch back                          # within two weeks: names everything written since
+node src/cli.ts switch back --yes                    # keeps that aside and puts the copy back; GigRadar owns again
+```
+
+The switch happens only when every count and link matches, GigRadar asked Sosia for facts for at least two weeks, and no difference that matters turned up in the last two. For now it also waits while GigRadar holds career interviews: they move once the interview runs in Sosia. After two weeks there is no way back.
 
 ### Backing up and moving
 

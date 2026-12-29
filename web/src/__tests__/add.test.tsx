@@ -37,6 +37,7 @@ const rec = (id: number, name: string, extra: Record<string, unknown> = {}) => (
   onTheMap: [],
   ...extra,
 });
+const NO_FOLDERS = { body: { folders: [], refuse: [] } };
 const body = (init: RequestInit) => JSON.parse(String(init.body)) as Record<string, unknown>;
 
 describe("the Add screen", () => {
@@ -47,6 +48,7 @@ describe("the Add screen", () => {
 
   it("sends each file on its own: nine are added and the one that fails says why", async () => {
     const { calls } = fakeServer({
+      "/api/intake": NO_FOLDERS,
       "/api/added": { body: { items: [] } },
       "/api/documents": (url): Reply => {
         const name = url.searchParams.get("name")!;
@@ -69,6 +71,7 @@ describe("the Add screen", () => {
 
   it("says a PDF without text is kept, and a file sent twice was already here", async () => {
     fakeServer({
+      "/api/intake": NO_FOLDERS,
       "/api/added": { body: { items: [doc(2, "scan.pdf", { note: "no text", lineCount: 0 })] } },
       "/api/documents": (url): Reply =>
         url.searchParams.get("name") === "scan.pdf"
@@ -84,8 +87,24 @@ describe("the Add screen", () => {
     expect(within(added).queryByRole("button", { name: "Read and mark" })).toBeNull();
   });
 
+  it("takes a LinkedIn export and says what waits for a yes (ap-22)", async () => {
+    fakeServer({
+      "/api/added": { body: { items: [] } },
+      "/api/documents": (url): Reply =>
+        url.searchParams.get("name") === "newer.zip"
+          ? { body: { as: "linkedin", link: "sosia:document/5", id: 5, name: "newer.zip", added: true, lines: 12, suggested: 0, seen: 6 } }
+          : { body: { as: "linkedin", link: "sosia:document/4", id: 4, name: "export.zip", added: true, lines: 12, suggested: 6, seen: 0 } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    await userEvent.upload(screen.getByLabelText("Files to add"), [new File(["PK"], "export.zip", { type: "application/zip" }), new File(["PK"], "newer.zip", { type: "application/zip" })]);
+    expect(await screen.findByText(/LinkedIn export: 6 suggestions wait for your yes\. Messages and contacts were not read\./)).toBeTruthy();
+    expect(await screen.findByText(/LinkedIn export: nothing new\. 6 things were suggested before\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "See what waits" }).getAttribute("href")).toBe("#/waiting");
+  });
+
   it("adds pasted text as a transcript", async () => {
     const { calls } = fakeServer({
+      "/api/intake": NO_FOLDERS,
       "/api/added": { body: { items: [] } },
       "/api/documents/text": { body: { as: "recording", link: "sosia:recording/7", id: 7, name: "call", added: true, turns: 3, held: "owner's voice not named", searchable: 0 } },
     });
@@ -102,6 +121,7 @@ describe("the Add screen", () => {
 
   it("marks lines of a document and suggests them: the suggestion waits for a yes", async () => {
     const { calls } = fakeServer({
+      "/api/intake": NO_FOLDERS,
       "/api/added": { body: { items: [doc(3, "notes.txt")] } },
       "/api/documents/3": {
         body: {
@@ -159,6 +179,7 @@ describe("the Add screen", () => {
   it("holds a recording with Speaker 1 until the owner says that is them", async () => {
     let named = false;
     const { calls } = fakeServer({
+      "/api/intake": NO_FOLDERS,
       "/api/added": () => ({ body: { items: [rec(4, "studio call", named ? { speakers: [{ name: "Speaker 1", owner: true }, { name: "Speaker 2", owner: false }] } : { held: "owner's voice not named", speakers: [{ name: "Speaker 1", owner: false }, { name: "Speaker 2", owner: false }] })] } }),
       "/api/recordings/4/speaker": () => {
         named = true;
@@ -176,6 +197,7 @@ describe("the Add screen", () => {
   it("releases a recording that may be private, and holds it again", async () => {
     let state: "held" | "released" | "owner" = "held";
     fakeServer({
+      "/api/intake": NO_FOLDERS,
       "/api/added": () => ({
         body: {
           items: [
@@ -199,6 +221,7 @@ describe("the Add screen", () => {
 
   it("says a mirror refuses, and a closed window ends the session", async () => {
     fakeServer({
+      "/api/intake": NO_FOLDERS,
       "/api/added": { body: { items: [] } },
       "/api/documents": { status: 409, body: { error: { code: "mirror", message: "This twin is a mirror: it changes only by import." } } },
     });

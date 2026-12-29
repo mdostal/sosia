@@ -1860,6 +1860,24 @@ textarea {
   font-weight: var(--weight-regular);
 }
 
+/* Folders read and never read (so-09): a path is long, so it may break. */
+.folders {
+  margin-bottom: var(--space-6);
+}
+
+.folders .f > b {
+  overflow-wrap: anywhere;
+}
+
+.folders select {
+  font: inherit;
+  min-height: var(--min-target);
+}
+
+.read-report {
+  margin-top: var(--space-4);
+}
+
 .doc-lines {
   grid-column: 1 / -1;
   padding: var(--space-4) 0;

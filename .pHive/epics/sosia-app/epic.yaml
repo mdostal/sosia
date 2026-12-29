@@ -123,7 +123,7 @@ stories:
   complexity: small
   wave: W3
   depends_on: [ap-09-add-documents]
-  status: pending
+  status: done
 - id: ap-23-say-yes
   title: Say yes or no in the window
   complexity: small

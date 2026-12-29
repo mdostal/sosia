@@ -288,6 +288,24 @@ export interface Opened {
   lines?: Array<{ link: string; line: number; here: boolean; text: string }>;
 }
 
+/** What forgetting a source takes with it (so-16), shown before anything goes. */
+export interface WhatGoes {
+  link: string;
+  kind: "document" | "recording" | "writing";
+  name: string;
+  /** In a mirror: forgetting hides it here, and it is still in that program. */
+  stillIn: "GigRadar" | null;
+  evidence: number;
+  facts: { gone: string[]; weaker: string[] };
+  suggestions: number;
+  files: number;
+  chats: number;
+  writing: number;
+  snapshots: number;
+  backups: number;
+  outOfReach: string;
+}
+
 export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
 
 /** Heimdall on this computer (ap-25). Offered only when it has an OpenAI-format chat address. */
@@ -598,7 +616,9 @@ export type AddedItem = AddedDocument | AddedRecording;
 /** What adding one file or one paste gave back. */
 export type Added =
   | { as: "document"; link: string; id: number; name: string; added: boolean; lines: number; pages: number | null; note: string | null }
-  | { as: "recording"; link: string; id: number; name: string; added: boolean; turns: number; held: string | null; searchable: number };
+  | { as: "recording"; link: string; id: number; name: string; added: boolean; turns: number; held: string | null; searchable: number }
+  /** A LinkedIn export (ap-22): its roles, skills, education and publications, suggested; what an earlier export suggested is `seen`. */
+  | { as: "linkedin"; link: string; id: number; name: string; added: boolean; lines: number; suggested: number; seen: number };
 
 export type AddAs = "document" | "transcript";
 
@@ -626,4 +646,79 @@ export interface OpenedDocument {
   note: string | null;
   lineCount: number;
   lines: Array<{ link: string; line: number; here: boolean; text: string }>;
+}
+
+/** The folders Sosia reads new material from, and the folders it never opens (so-09). */
+export type FolderKind = "any" | "recordings" | "documents" | "mail";
+export interface IntakeLists {
+  folders: Array<{ path: string; as: FolderKind }>;
+  refuse: string[];
+}
+/** What one "Read now" came to (POST /api/intake/sync). */
+export interface SyncReport {
+  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null }>;
+  unchanged: number;
+  refused: number;
+  links: number;
+  notFromOwner: number;
+  skipped: number;
+  failed: Array<{ name: string; why: string }>;
+  missing: number;
+}
+
+/** GET /api/public (src/public-copy.ts): what a public copy would hold, what stays out, and the copies already made (ap-30). */
+export interface PublicAbout {
+  name: string;
+  offers: string;
+  reach: string;
+}
+
+export interface PublicPiece {
+  link: string;
+  kind: "evidence" | "recording" | "fact";
+  title: string;
+  words: string;
+  date: string | null;
+  from: string;
+  where: string | null;
+  skills: string[];
+  people: string[];
+}
+
+export interface PublicSkill {
+  name: string;
+  link: string;
+  kind: string;
+  answer: "proven" | "not proven yet";
+  level: string | null;
+  proof: string;
+  proofMeans: string;
+  confirmed: boolean;
+  pieces: string[];
+}
+
+export interface PublicCopyState {
+  file: string;
+  madeAt: string;
+  state: "current" | "behind" | "replace";
+  goes: number;
+  new: number;
+  missing: boolean;
+}
+
+export interface PublicPlan {
+  print: string;
+  about: PublicAbout;
+  skills: PublicSkill[];
+  pieces: PublicPiece[];
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number };
+  changes: {
+    added: Array<{ link: string; title: string | null }>;
+    removed: Array<{ link: string; title: string | null }>;
+    changed: Array<{ link: string; title: string | null }>;
+    skillsAdded: string[];
+    skillsRemoved: string[];
+    about: boolean;
+  } | null;
+  copies: PublicCopyState[];
 }

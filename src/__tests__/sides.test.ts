@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { addSide, changeSide, CHOICES_APPLICATION_ID, ChoiceError, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
+import { addSide, changeSide, CHOICES_APPLICATION_ID, CHOICES_FORMAT, ChoiceError, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { openTwin } from "../home.ts";
@@ -43,7 +43,7 @@ describe("choices.db", () => {
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     const raw = new DatabaseSync(file, { readOnly: true });
     expect(Number((raw.prepare("PRAGMA application_id").get() as { application_id: number }).application_id)).toBe(CHOICES_APPLICATION_ID);
-    expect(Number((raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(2);
+    expect(Number((raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(CHOICES_FORMAT);
     raw.close();
   });
 

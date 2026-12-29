@@ -1,0 +1,79 @@
+id: vt-06-three-ways
+epic: voice-training
+title: Three ways to answer, Mix it up, and what the twin learned
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- vt-04-hand-of-cards
+description: |-
+  Settings gets "How cards are shown": Hand of cards (default), Both on one card, One card yes or no, Mix it up (a different way each round). Build .pHive/design/voice-cards/v2.html and v1.html on the deck part of vt-04. The way changes only between rounds.
+
+  Home gets a small card, "Five cards about how you sound", only when there are cards. The end of a round shows one true thing counted from the owner's own answers ("You turned down every message with an exclamation mark: 3 of 3"), or nothing when there is nothing true to say.
+
+  In the one-card way, both versions of a message come in the same round where they fit. A single yes or no is saved as such and never becomes a pair.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME; tests make their own. No agent runs the trainer on real writing.
+acceptance_criteria:
+- Given each way, when the same preferences are given, then the same pairs are stored.
+- Given Mix it up, when a round ends, then the next may differ, and never in the middle of a round.
+- Given a lesson at the end, when checked by hand against the answers, then its numbers are right.
+- Given no cards, when Home opens, then nothing about cards is shown.
+- Given keyboard, touch and reduced motion, when used, then every way works.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion, the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/voice-cards/v1.html
+    purpose: One card, yes or no.
+  - path: .pHive/design/voice-cards/v2.html
+    purpose: Both versions on one card.
+  - path: web/src/screens/Settings.tsx
+    purpose: Where the choice goes.
+files_to_modify:
+- file: web/src/parts/Deck.tsx
+  change: two more ways
+- file: web/src/screens/Settings.tsx
+  change: the choice
+- file: web/src/screens/Home.tsx
+  change: the card
+- file: src/voice/cards.ts
+  change: the lesson and the choice
+cross_cutting:
+- concern: documentation
+  action: README.md and docs/ARCHITECTURE.md where behaviour changes.
+- concern: open-source
+  action: Nothing that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by browser and restart tests; whether owners use the cards is measured only on their own machine.
+references:
+- path: .pHive/epics/voice-training/docs/design-discussion.md
+  relevant_excerpt: Slices 1a and 1b, and the words.
+- path: .pHive/epics/voice-training/docs/requirement.md
+  relevant_excerpt: What the owner decided. Closed.

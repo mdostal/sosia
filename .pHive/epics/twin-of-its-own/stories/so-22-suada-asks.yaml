@@ -1,7 +1,7 @@
 id: so-22-suada-asks
 epic: twin-of-its-own
 title: Suada asks Sosia, and suggests results
-status: pending
+status: done
 complexity: small
 methodology: tdd
 wave: W6

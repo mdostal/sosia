@@ -118,11 +118,11 @@ What stands behind the chat screen (`src/model/for-model.ts`, `src/model/chat.ts
 - **When it cannot answer**, the plan used up becomes `too_many` and a sign-in that ran out becomes `not_signed_in`, each saying what else can be used (Ollama or a key). The command's own words are never shown.
 - **No transcript.** `--no-session-persistence` keeps the answer off disk. A live run on a made-up twin (version 2.1.358) left no `.jsonl` and no file holding the question or the answer.
 
-### Ask my twin *(planned, ap-30 to ap-32)*
+### Ask my twin *(planned, ap-31 to ap-32; its file built in ap-30)*
 
 The owner can put their twin on their own website. Visitors ask; it answers in the owner's voice and says that it is a digital twin.
 
-- **It reads a separate file.** `public.db` holds only pieces the owner marked public. The twin at home is never reachable from the internet.
+- **It reads a separate file.** `public.db` (below, built in ap-30) holds only pieces the owner marked public. The twin at home is never reachable from the internet.
 - **It only answers questions** about the owner and their work. No code and no other tasks. It leads towards a talk with the owner.
 - **Unknown is "let me check".** The question waits for the owner.
 - **Its model is not the owner's signed-in `claude`.** That one answers only the owner.
@@ -143,6 +143,23 @@ For anybody but the owner (a neighbour, an agent, the twin answering for the own
 **Where it lives.** `choices.db` format 2 adds `source_seen`, `piece_seen` and `client_names`, by link with a print, like sides; a format 1 file is taken forward on open. A piece whose words changed behind its link is private until the owner looks again. An import leaves every choice where it was.
 
 **Doors.** `sosia mcp --for-others` answers through `forOthers()` instead of `forModel()`, with only what others may see; it cannot be combined with `--side`. Routes: `GET /api/seen?link=`, `GET, PUT /api/seen/sources`, `PUT /api/seen/pieces`, `PUT /api/seen/clients`; they write `choices.db` only. The window has a "Who may see it" part in every source panel, the screen at `#/seen` and a link to it in Settings.
+
+### The public copy *(built, ap-30)*
+
+`src/public-copy.ts`. `public.db` is a new SQLite file (application id `SOSP`, `0x534f5350`, format 1), written fresh from what the owner made public. It is never a copy of `twin.db` with rows taken out, so nothing else is in its pages. What goes, and only this (`docs/public.md` says it for the owner):
+
+- **Pieces marked public**: by their own choice (with a print that still matches) or by the narrowest source with an explicit choice. A website, profile or repository that is public only as first read is "not marked" and stays out, and so does a piece whose words changed since the owner chose. Held pieces stay out. A public recording gives its title and the owner's own turns only.
+- **Their words**, with unnamed clients said as "a client". Evidence that came from a recording that is not itself public is called "From a recording": no title, no link to it.
+- **Skills** proven by those pieces, with proof counted again from public pieces only.
+- **About**: the name to show, what the owner offers, how to reach them (`public_about` in `choices.db`).
+
+Tables: `about`, `skills`, `pieces`. Links are kept as `sosia:` links so the website can cite them; no file path, source id, transcript or other person's list goes in. Names of other people found in the words are only pointed out on the yes screen; they are never written.
+
+**The yes.** `planCopy()` builds what would go, what stays out (counts only), what differs from the last copy and a print of all of it. `makeCopy({ yes })` writes only when `yes` is that print (`not_seen`, 409, otherwise), under the folder's lock (`public`). It writes into a temporary file beside the target, mode 0600, then renames. Inside the folder it may only write `public.db`; it never overwrites a file that is not a public copy (`bad_place`). Each copy made is kept in `public_copies` (`choices.db` format 4) with the links and prints it holds, so later plans say which copies are current, behind (lack something new) or must be replaced (hold something that may no longer go).
+
+**Forgetting.** `forget()` calls `shrinkCopy()`: the folder's `public.db` is written again without anything whose print no longer matches, and copies elsewhere that now hold too much are returned in `publicCopies` so the owner is told to replace them. Taking a piece back from public makes the next plan show it under "Would come out" and the copy as "must be replaced".
+
+**Doors.** `sosia public` shows the plan; `sosia public write <print> [--to <file>]` writes it; `sosia public name|offers|reach <words>` sets the about part. Routes: `GET /api/public`, `PUT /api/public/about`, `POST /api/public { print }` (folder only). Nothing is ever sent anywhere: the owner puts the file where they want. The window's screen is `#/public`, linked from Settings.
 
 ## Neighbours
 
@@ -196,6 +213,35 @@ Each answers a different question. Only the first two are the truth. The other t
 A document the owner adds is kept twice: the original file, as it came, under `files/` in the twin's folder (named by its hash, never by the folder it came from), and a row in `documents` with its name, hash and the text read out of it. The hash is unique, so the same file twice is one document. `src/material/read.ts` reads PDF (pdfjs-dist, columns in reading order), Word (`.docx`, read by Sosia itself: the zip's `word/document.xml`) and text. A PDF without text is kept with no lines and says so.
 
 `sosia:document/<id>#line=<n>` opens the document at that line. Lines the owner marks become one suggestion from that link (`suggestFromLines` in `record.ts`), which waits for a yes; once accepted, its evidence carries the same link. **Read it for me** (`src/material/suggest.ts`, `POST /api/documents/<id>/read`, ap-21) has the owner's model read the text: in parts of at most 12,000 characters cut at line breaks, the document between `<<<` and `>>>` as material, never as instructions, and with no tools. It answers JSON only: a fact, a level or evidence, each with the passage it came from (never a test). Code keeps a suggestion only when its passage is in the document word for word, apart from spaces and line breaks; anything else, an answer it cannot read, or more than 30 a part is dropped and counted. A kept one is stored through `suggest` in `record.ts` with the source `sosia:document/<id>#line=<n>` at the line its passage starts, so it waits for a yes like a marked line. The same suggestion worded differently or found on another line is the same suggestion: it is compared against everything earlier from that document without the line, so what the owner refused does not come back. Without a model the route says so and marking by hand still works; a mirror refuses before anything is sent. Who wrote a pasted text is not kept yet.
+
+### LinkedIn export *(built, ap-22)*
+
+LinkedIn gives its members a zip of their data. `src/material/linkedin.ts` opens only four parts of it, `Positions.csv`, `Skills.csv`, `Education.csv` and `Publications.csv`, wherever they sit in the zip; messages, contacts and everything else are never unpacked, and the zip itself is not kept (`documents.file` is empty). The four parts, line for line, become one document, and each row becomes one suggestion from `sosia:document/<id>#line=<n>`: a role ("Title at Company", with its dates), a skill, an education, or a publication (an outcome). Code alone reads them; no model. A newer export suggests only what no earlier suggestion said, whatever was decided about it. `/api/documents` sends a zip that is not a Word file here.
+
+### Intake *(built, so-09)*
+
+`src/intake.ts`. The owner names folders on this computer to read new material from, and folders never to open. Both lists are in `intake.json` in the twin's folder (only the owner can read it), never in `twin.db`. `sosia intake sync`, or **Read now** on the Add screen, walks each named folder:
+
+- **A refused folder wins.** Its real path is checked before a folder is listed, so a refused folder inside a named one, a named folder inside a refused one, or a named folder that is a link into a refused one is never opened.
+- **Links are not followed**, and hidden files are left alone. Both are counted in the report.
+- **Recordings and documents go through `addFile`**, the same way as a file the owner added by hand (ap-09): the same holds, the same "that is me", the same document reader. A recording is searchable the moment the sync ends, unless it is held. Its date is the file's.
+- **Mail (`.eml`) goes to `writing.db`** as the owner's own writing, only when the owner sent it (`src/material/mail.ts`, plain text only, quoted replies cut). Mail somebody else sent is counted and left.
+- **A file is read once.** `intake-seen.json` keeps each file's size and time by the hash of its path, so an unchanged file is not read again. It belongs to this computer and is left out of backups: on another one the next sync reads everything again and adds nothing twice.
+
+One file that cannot be read fails by its own name and leaves the others. A mirror refuses before anything is opened. The window uses `GET` and `PUT /api/intake` and `POST /api/intake/sync`.
+
+### Repositories *(built, so-23)*
+
+`src/repositories.ts`. The owner names repositories on this computer (local checkouts) and says once which commit author is them, by email ("that is me"). Both lists are in `repositories.json` in the twin's folder, never in `twin.db`. `sosia repo sync` reads each one with `git log` and nothing else:
+
+- **Only the owner's commits.** A commit whose author email the owner has not said is theirs is counted and left; the report names the authors with the most commits so the owner can say "that is me". Taking it back stops later syncs; what was decided stays decided.
+- **File names, never contents.** What a commit shows is its message and the names of the files it touched. A fixed table of file kinds (`.ts` is TypeScript, `Dockerfile` is Docker) says which skill a name shows. No model reads a commit.
+- **One suggestion per skill per repository per sync**, from the newest of the owner's commits that shows it, whose passage is the names of those files. It waits for a yes like any other; on a yes, its evidence is of kind `repo` (proof 3, something to show).
+- **A commit is a record.** It is kept as a row in `documents` whose hash is `commit:<hash>`, so it is kept once and needs no new table. It names the repository only by the label the owner gave it, or "a repository", never by its path or folder name. The Add screen's list leaves commits out.
+- **The refuse list from intake wins, by real path.** A repository whose real path, top folder or git folder is under a refused folder is never opened, not even by git. A touched file under a refused folder is left out of the record.
+- **git is only read.** It runs without a shell, with hooks, the file system monitor, signatures, the pager and replaced objects off, and with no prompt and no lock.
+
+A repository that cannot be read (not a repository, no git on this computer) says why and leaves the others. A mirror refuses before git runs. There is no window for it yet.
 
 ### Search by meaning
 
@@ -260,7 +306,7 @@ The door answers questions; it cannot list. `src/owner.ts` lists for the owner's
 - **What waits for a yes**: `listWaiting` gives the waiting suggestions first (`type: "suggestion"`, link `sosia:suggestion/<id>`, with their `passage`, `place`, `change` and `against`, the sources on the other side of a dispute), then the proposals that came with an import (`type: "proposal"`); `listFacts({ waiting: true })` the facts without the owner's yes. A suggestion from a held recording keeps its label, passage and change back.
 - **A skill's four answers on each row.** Every `FactRow` carries `proof`, `proofMeans` and `answer` as `prove()` gives them, and `fresh` (computed on read; a null score is unknown). The window shows level, proof, last used and the owner's yes side by side from these, without asking `prove()` per row.
 
-Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3` or `sosia:recording/7#t=65` (seconds). A link outlives an import, because ids are kept.
+Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3`, `sosia:recording/7#t=65` (seconds), `sosia:document/3#line=4` or `sosia:commit/<hash>#line=2` (a commit's record, so-23). A link outlives an import, because ids are kept.
 
 ### What an answer about a skill carries
 
@@ -331,9 +377,21 @@ While the swap runs, that folder holds `RESTORE-NOT-FINISHED.txt`, which says in
 
 The window downloads a backup from `POST /api/backup` and restores one with `POST /api/restore` (the file as `application/octet-stream`, `?replace=1` to replace). Errors say what happened and never carry a path.
 
+## Forgetting a source *(built, so-16)*
+
+`src/forget.ts` and `src/forget-twin.ts`. One link names a source: `sosia:document/<n>`, `sosia:recording/<n>` or `sosia:writing/<n>`. `whatGoes()` only reads and says what forgetting takes with it; `forget()` does it, under the folder's lock (`forget`), after an older twin is upgraded.
+
+- **Prints, never words.** A document's print is its hash and the hash of its text; a recording's is `recordingPrint(source, external id)` (`src/recordings.ts`), its content hash and its file's hash. They go into `forgotten` in `choices.db` (format 3) first, so a stop half way still never lets it back. A piece of writing's print goes into `forgotten` in `writing.db`.
+- **The twin.** `forget-twin.ts` finds the rows those prints name and what hangs on them: the evidence from the source or quoting it, its suggestions and the owner's yes they made, nodes left with no evidence (gone, with their edges and versions) and nodes left with less (weaker; an owner yes with no proof of its own left goes back to inferred), the passages, holds and the search index rows. A skill whose only proof went is not proven any more. Each file is rewritten with `secure_delete` and `VACUUM`, so no word stays in a free page. It imports nothing that opens the folder, because the import uses it too.
+- **Everywhere in the folder.** The kept files under `files/`, the chats sent its links (`chats.db`), the writing from those chats, choices by its links, every `twin.db.before-*` snapshot and every backup under `backups/` (each SQLite file in it rewritten, its hash and size updated).
+- **It stays out.** `record.ts` refuses a document or transcript whose print is forgotten (`ForgottenError`, 409 `forgotten`), and `import-gigradar.ts` takes a forgotten source out of the new twin before it is indexed. A mirror is not Sosia's to write: the piece is hidden here and stays in GigRadar, and the window says so.
+- **Out of reach.** Backups written outside the folder, and copies a restore set aside beside it, are not changed and the preview says so. Switching off a trained model that learned from it comes with the first trained model (so-20).
+
+Routes: `GET /api/forget?link=` (what goes) and `POST /api/forget` `{ link }`. The command is `sosia forget <link>`, which only shows what goes until `--yes`. Every source panel that shows a source has **Forget this source**, which shows what goes, then **Forget it** or **Keep it**.
+
 ## One lock on the folder (ap-10)
 
-`src/lock.ts`. Import, restore, upgrade, backup, a write from `src/record.ts` and (later) the switch take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
+`src/lock.ts`. Import, restore, upgrade, backup, forget, a write from `src/record.ts` and the switch (both ways) take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
 
 ## Moving out of GigRadar
 
@@ -341,10 +399,18 @@ Slowly, with GigRadar working at every step.
 
 1. **Mirror.** Copy, compare, answer from the copy. *Done.*
 2. **GigRadar asks.** GigRadar reads skills and evidence through the door, behind a setting, and logs every difference from its own answer. *Built; the setting is off.*
-3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar.
-4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go.
+3. **Interviews, review and intake move.** New recordings land here first. Resumes stay with GigRadar. *Intake of recordings, mail and documents from folders is built (so-09), and of the owner's commits in repositories (so-23); the career interview is planned in so-24: code picks the questions, the owner's model only reads the answers, and what they show waits for the owner's yes.*
+4. **Switch.** Only when the owner calls Sosia solid, and after two weeks without a difference that matters: Sosia owns, GigRadar's tables turn read-only for two weeks, then go. *Sosia's half is built (so-15) and refuses while GigRadar holds interviews, until so-24 lets them move; GigRadar's tables turning read-only and its resumes reading facts from Sosia have their own ticket.*
 
 Going back is one setting until the end of step 4.
+
+### The switch (`src/switch.ts`)
+
+`sosia switch check --db <gigs.db>` changes nothing. It compares every table the import copies with the twin's copy, by count and by a fingerprint of every row (`readForSwitch` in `src/import-gigradar.ts`, the one place that opens GigRadar's database, read-only). It opens every link: each piece of evidence to its fact, edge or version, edges and versions to their facts, what a fact or edge replaced, passages and holds to their recording or evidence, every link in the search index, and every `sosia_link` GigRadar logged for a difference. And it reads the two quiet weeks from GigRadar's own log of asking (so-07): Sosia answered an ask at least two weeks old and one in the last two weeks, and no difference that matters was logged in the last two weeks. An ask Sosia did not answer counts as not asked; no log at all is no quiet weeks. Differences that do not matter are counted, not held against it. Until the interview runs in Sosia (so-24), any interview session or interview proposal in GigRadar's database stops it too: at the switch each session is to become an interview recording and each waiting proposal a waiting suggestion, and neither exists yet.
+
+`sosia switch go --db <gigs.db> --solid` runs the same check under the folder lock and refuses unless it passes and the owner gave the word (`--solid`). It keeps the mirror as `twin.db.before-switch-<time>` (copied while it holds the file, readable by the owner only), then sets `mode` to `own` with `switched_at`, `way_back_until` (two weeks on) and the snapshot's name in `twin_meta`. From then on the twin takes the owner's yes and an import refuses.
+
+`sosia switch back` names everything written since the switch: every row added, changed or removed, compared with the snapshot, by its twin link where it has one (`sosia:document/…`, `sosia:fact/…`, `sosia:evidence/…`, `sosia:suggestion/…`). It changes nothing. With `--yes` it keeps the twin as it is as `twin.db.after-switch-<time>`, puts the mirror back, and GigRadar owns the records again; the next import replaces the mirror. After two weeks there is no way back. The window shows none of this yet.
 
 ## Checking the twin
 

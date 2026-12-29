@@ -1,0 +1,395 @@
+// Forget by link (story so-16). One link names a source: a document, a
+// recording or a piece of writing. Forgetting it takes it out of the record,
+// the index, the kept files, the chats that were sent it and the training
+// set, in this folder's older snapshots and backups too, and keeps a print of
+// it (a hash, never a word) so it does not come back.
+//
+// A mirror is not Sosia's to write, but what it shows is: the piece is taken
+// out here and left where it came from. The next import leaves it out.
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup.ts";
+import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
+import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
+import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
+import { takeLock } from "./lock.ts";
+import { type CopyState, shrinkCopy } from "./public-copy.ts";
+import { recordingPrint } from "./recordings.ts";
+import { SOSIA_CHAT, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
+
+export { ForgottenError, forgottenIn, keepForgottenOut, recordingPrint };
+
+export type SourceKind = "document" | "recording" | "writing";
+const LINK = /^sosia:(document|recording|writing)\/(\d+)$/;
+
+/** A link that does not name a source, or a source that is not here. */
+export class ForgetError extends Error {
+  readonly code: "not_a_source" | "not_found";
+  constructor(code: "not_a_source" | "not_found", message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** What forgetting takes away, said before it does. */
+export interface WhatGoes {
+  link: string;
+  kind: SourceKind;
+  name: string;
+  /** Where the piece still is when this twin is a mirror: forgetting hides it here and leaves it there. */
+  stillIn: "GigRadar" | null;
+  evidence: number;
+  facts: { gone: string[]; weaker: string[] };
+  suggestions: number;
+  files: number;
+  chats: number;
+  writing: number;
+  /** Older snapshots and backups in the folder that hold it. */
+  snapshots: number;
+  backups: number;
+  /** What is out of reach and stays as it is. */
+  outOfReach: string;
+  /** Public copies outside the folder that held it: they must be replaced. The copy in the folder is made again without it. */
+  publicCopies?: CopyState[];
+}
+
+const OUT_OF_REACH =
+  "Backups written outside this folder, and copies a restore set aside beside it, are not changed. A model already trained on it keeps what it learned until it is trained again.";
+
+
+function parse(link: string): { kind: SourceKind; id: number } {
+  const match = LINK.exec(link.trim());
+  if (!match) throw new ForgetError("not_a_source", "Forget takes a document, a recording or a piece of writing: sosia:document/<n>, sosia:recording/<n> or sosia:writing/<n>");
+  return { kind: match[1] as SourceKind, id: Number(match[2]) };
+}
+
+// ---------------------------------------------------------------- the twin
+
+interface Source {
+  /** Prints kept in choices.db, so the source stays out. */
+  prints: string[];
+  name: string;
+}
+
+/** The source as the live twin has it, and the prints it is known by. */
+function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number): Source {
+  if (kind === "document") {
+    const row = hasTable(db, "documents") ? (db.prepare("SELECT name, hash, file, text FROM documents WHERE id = ?").get(id) as { name: string; hash: string; file: string | null; text: string } | undefined) : undefined;
+    if (!row) throw new ForgetError("not_found", `No document ${id}`);
+    return { name: row.name, prints: [row.hash, sha256(row.text), fileHash(row.file)].filter((p): p is string => Boolean(p)) };
+  }
+  const row = db.prepare("SELECT * FROM episodes WHERE id = ?").get(id) as { title: string; source: string; external_id: string; content_hash?: string | null; file_path?: string | null } | undefined;
+  if (!row) throw new ForgetError("not_found", `No recording ${id}`);
+  return { name: row.title, prints: [recordingPrint(row.source, row.external_id), row.content_hash ?? null, fileHash(row.file_path)].filter((p): p is string => Boolean(p)) };
+}
+
+/** What a scrub of one twin-shaped file takes out. */
+
+/** Scrubs one twin-shaped file on disk. The links it took out, or null when it held nothing of the source. */
+function scrubTwinFile(file: string, prints: ReadonlySet<string>): { links: string[]; plan: Plan } | null {
+  const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+  try {
+    db.exec("PRAGMA secure_delete = ON");
+    const p = plan(db, prints);
+    if (!p.links.length) return null;
+    db.exec("BEGIN IMMEDIATE");
+    apply(db, p);
+    db.exec("COMMIT");
+    db.exec("VACUUM");
+    return { links: goneLinks(p), plan: p };
+  } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    db.close();
+  }
+}
+
+// ------------------------------------------------------- chats and writing
+
+/** The chats that were sent one of these links. */
+function chatsSent(db: DatabaseSync, links: readonly string[]): string[] {
+  if (!hasTable(db, "sent")) return [];
+  const ids = new Set<string>();
+  const sources = links.filter((link) => LINK.test(link));
+  for (const row of db.prepare("SELECT DISTINCT chat_id, link FROM sent").all() as Array<{ chat_id: string; link: string }>) {
+    if (links.includes(row.link) || sources.some((link) => startsWith(row.link, link))) ids.add(row.chat_id);
+  }
+  return [...ids];
+}
+
+function dropChats(file: string, links: readonly string[]): string[] {
+  if (!fs.existsSync(file)) return [];
+  const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+  try {
+    const ids = chatsSent(db, links);
+    if (!ids.length) return [];
+    db.exec("PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON; BEGIN IMMEDIATE");
+    for (const id of ids) for (const table of ["sent", "said"]) if (hasTable(db, table)) db.prepare(`DELETE FROM ${table} WHERE chat_id = ?`).run(id);
+    for (const id of ids) db.prepare("DELETE FROM chats WHERE id = ?").run(id);
+    db.exec("COMMIT");
+    db.exec("VACUUM");
+    return ids;
+  } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    db.close();
+  }
+}
+
+/** Takes pieces out of the training set: by print, or the turns of a deleted chat. Prints are kept, so they are never taken back. */
+function dropWritingIn(file: string, prints: readonly string[], chatIds: readonly string[], remember: boolean, at: string): number {
+  if (!fs.existsSync(file)) return 0;
+  const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+  try {
+    if (pragma(db, "application_id") !== WRITING_APPLICATION_ID || !hasTable(db, "pieces")) return 0;
+    db.exec("PRAGMA secure_delete = ON; BEGIN IMMEDIATE");
+    let dropped = 0;
+    for (const print of prints) dropped += Number(db.prepare("DELETE FROM pieces WHERE fingerprint = ?").run(print).changes);
+    for (const id of chatIds) dropped += Number(db.prepare("DELETE FROM pieces WHERE source = ? AND substr(external_id, 1, ?) = ?").run(SOSIA_CHAT, id.length + 1, `${id}/`).changes);
+    if (remember) {
+      db.exec("CREATE TABLE IF NOT EXISTS forgotten (fingerprint TEXT PRIMARY KEY, forgotten_at TEXT NOT NULL)");
+      for (const print of prints) db.prepare("INSERT OR IGNORE INTO forgotten (fingerprint, forgotten_at) VALUES (?, ?)").run(print, at);
+    }
+    db.exec("COMMIT");
+    db.exec("VACUUM");
+    return dropped;
+  } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    db.close();
+  }
+}
+
+/** The print the training set knows a document by (writing.ts masks it the same way). */
+const documentPrint = (text: string): string => writingPrint({ kind: "document", text });
+
+// ------------------------------------------------------------- the folder
+
+/** Every other twin-shaped file in the folder: the snapshots an upgrade or a restore leaves. */
+function snapshotsIn(home: string): string[] {
+  const live = path.resolve(twinDbPath(home));
+  return fs
+    .readdirSync(home, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.startsWith("twin.db.before-"))
+    .map((entry) => path.join(home, entry.name))
+    .filter((file) => path.resolve(file) !== live && isSqlite(file));
+}
+
+const SQLITE_HEADER = Buffer.from("SQLite format 3\0", "latin1");
+function isSqlite(file: string): boolean {
+  const fd = fs.openSync(file, "r");
+  try {
+    const head = Buffer.alloc(16);
+    return fs.readSync(fd, head, 0, 16, 0) === 16 && head.equals(SQLITE_HEADER);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function backupsIn(home: string): string[] {
+  const dir = path.join(home, BACKUPS_DIR);
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".sosia"))
+    .map((entry) => path.join(dir, entry.name))
+    .filter(isSqlite);
+}
+
+interface Work {
+  prints: Set<string>;
+  /** Kept files to delete, by their path in the folder (`files/<name>`). */
+  files: string[];
+  links: string[];
+  chats: string[];
+  writingPrints: string[];
+}
+
+/** Applies the same work to every file inside one backup. True when the backup held any of it. */
+function scrubBackup(home: string, file: string, work: Work, at: string): boolean {
+  const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+  let changed = false;
+  try {
+    if (pragma(db, "application_id") !== BACKUP_APPLICATION_ID) return false;
+    db.exec("PRAGMA secure_delete = ON");
+    const rows = db.prepare("SELECT path, data FROM files WHERE kind = 'file'").all() as Array<{ path: string; data: Uint8Array }>;
+    db.exec("BEGIN IMMEDIATE");
+    for (const row of rows) {
+      if (work.files.includes(row.path)) {
+        db.prepare("DELETE FROM files WHERE path = ?").run(row.path);
+        changed = true;
+        continue;
+      }
+      const data = Buffer.from(row.data);
+      if (data.length < 16 || !data.subarray(0, 16).equals(SQLITE_HEADER)) continue;
+      const tmp = path.join(home, `.forget-${process.pid}-${randomBytes(4).toString("hex")}.tmp`);
+      try {
+        fs.writeFileSync(tmp, data, { mode: 0o600 });
+        if (!scrubCopy(tmp, path.basename(row.path), work, at)) continue;
+        const clean = fs.readFileSync(tmp);
+        db.prepare("UPDATE files SET data = ?, size = ?, sha256 = ? WHERE path = ?").run(clean, clean.length, sha256(clean), row.path);
+        changed = true;
+      } finally {
+        fs.rmSync(tmp, { force: true });
+        fs.rmSync(`${tmp}-journal`, { force: true });
+      }
+    }
+    db.exec("COMMIT");
+    if (changed) db.exec("VACUUM");
+    return changed;
+  } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    db.close();
+  }
+}
+
+/** One store copied out of a backup: scrubbed the way its live file is. */
+function scrubCopy(file: string, name: string, work: Work, at: string): boolean {
+  const id = (() => {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      return pragma(db, "application_id");
+    } finally {
+      db.close();
+    }
+  })();
+  if (id === TWIN_APPLICATION_ID) return scrubTwinFile(file, work.prints) !== null;
+  if (id === WRITING_APPLICATION_ID) return dropWritingIn(file, work.writingPrints, work.chats, true, at) > 0;
+  if (name === "chats.db") return dropChats(file, work.links).length > 0;
+  if (name === "choices.db") {
+    const db = new DatabaseSync(file);
+    try {
+      return dropChoicesFor(db, work.links) > 0;
+    } finally {
+      db.close();
+    }
+  }
+  return false;
+}
+
+/** The piece of writing a link names, from the live training set. */
+function pieceIn(home: string, id: number): { name: string; fingerprint: string } {
+  const file = path.join(home, "writing.db");
+  const db = fs.existsSync(file) ? new DatabaseSync(file, { readOnly: true }) : null;
+  try {
+    const row = db && hasTable(db, "pieces") ? (db.prepare("SELECT source, kind, title, fingerprint FROM pieces WHERE id = ?").get(id) as { source: string; kind: string; title: string | null; fingerprint: string } | undefined) : undefined;
+    if (!row) throw new ForgetError("not_found", `No piece of writing ${id}`);
+    return { name: row.title || `${row.kind} from ${row.source}`, fingerprint: row.fingerprint };
+  } finally {
+    db?.close();
+  }
+}
+
+/** Reads what forgetting a link would take, and from where. Writes nothing. */
+function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind: SourceKind } {
+  const { kind, id } = parse(link);
+  const canonical = `sosia:${kind}/${id}`;
+  const base = { link: canonical, kind, evidence: 0, facts: { gone: [] as string[], weaker: [] as string[] }, suggestions: 0, files: 0, chats: 0, writing: 0, snapshots: 0, backups: 0, outOfReach: OUT_OF_REACH };
+  if (kind === "writing") {
+    const piece = pieceIn(home, id);
+    const work: Work = { prints: new Set(), files: [], links: [canonical], chats: [], writingPrints: [piece.fingerprint] };
+    return { kind, work, goes: { ...base, name: piece.name, stillIn: null, writing: 1, backups: backupsIn(home).length } };
+  }
+  const db = openTwin(home);
+  try {
+    const source = sourceIn(db, kind, id);
+    const prints = new Set(source.prints);
+    const p = plan(db, prints);
+    const links = goneLinks(p);
+    const files = [...p.documents.map((row) => row.file), ...p.episodes.map((row) => row.file)].filter((f): f is string => Boolean(f && fileHash(f) && fs.existsSync(path.join(home, "files", path.basename(f)))));
+    const chatsFile = path.join(home, "chats.db");
+    let chats: string[] = [];
+    if (fs.existsSync(chatsFile)) {
+      const c = new DatabaseSync(chatsFile, { readOnly: true });
+      try {
+        chats = chatsSent(c, links);
+      } finally {
+        c.close();
+      }
+    }
+    const writingPrints = p.documents.map((row) => documentPrint(row.text)).filter(Boolean);
+    const work: Work = { prints, files: files.map((f) => `files/${path.basename(f)}`), links, chats, writingPrints };
+    const mirror = getMeta(db, "mode") === "mirror";
+    return {
+      kind,
+      work,
+      goes: {
+        ...base,
+        name: source.name,
+        stillIn: mirror ? "GigRadar" : null,
+        evidence: p.evidence.size,
+        facts: { gone: p.nodesGone.map((n) => n.name), weaker: p.weaker.map((n) => n.name) },
+        suggestions: p.suggestions.length,
+        files: files.length,
+        chats: chats.length,
+        writing: chats.length + writingPrints.length,
+        snapshots: snapshotsIn(home).length,
+        backups: backupsIn(home).length,
+      },
+    };
+  } finally {
+    db.close();
+  }
+}
+
+/** What forgetting this link takes away. Says it before anything is removed (the button asks with this). */
+export function whatGoes(home: string, link: string): WhatGoes {
+  return survey(home, link).goes;
+}
+
+/**
+ * Forgets one source everywhere in the folder and keeps it from coming back.
+ * Returns what went. Works on a mirror: the piece is taken out here and stays
+ * in the program that owns it.
+ */
+export function forget(home: string, link: string, opts: { now?: string } = {}): WhatGoes {
+  parse(link);
+  const left = unfinishedRestores(home);
+  if (left.length) throw new Error(`A restore was stopped before it finished; nothing was forgotten. ${left[0]!.say}`);
+  // An older twin is upgraded first, under its own lock, so its snapshot is there to be cleaned too.
+  openTwin(home).close();
+  const at = opts.now ?? new Date().toISOString();
+  const release = takeLock(home, "forget");
+  try {
+    return busyAsBusyError(home, () => {
+      const { goes, work, kind } = survey(home, link);
+      // The prints first: if anything below stops half way, the source still never comes back.
+      if (kind !== "writing") {
+        const choices = openChoices(home);
+        try {
+          addForgotten(choices, kind, work.prints, at);
+        } finally {
+          choices.close();
+        }
+        const twinFile = twinDbPath(home);
+        const check = new DatabaseSync(twinFile, { readOnly: true });
+        try {
+          assertTwin(check, twinFile);
+        } finally {
+          check.close();
+        }
+        scrubTwinFile(twinFile, work.prints);
+        for (const file of work.files) fs.rmSync(path.join(home, file), { force: true });
+      }
+      const chats = dropChats(path.join(home, "chats.db"), work.links);
+      work.chats = [...new Set([...work.chats, ...chats])];
+      dropWritingIn(path.join(home, "writing.db"), work.writingPrints, work.chats, true, at);
+      if (fs.existsSync(choicesPath(home))) {
+        const choices = openChoices(home);
+        try {
+          dropChoicesFor(choices, work.links);
+          choices.exec("PRAGMA secure_delete = ON; VACUUM");
+        } finally {
+          choices.close();
+        }
+      }
+      for (const file of snapshotsIn(home)) scrubTwinFile(file, work.prints);
+      for (const file of backupsIn(home)) scrubBackup(home, file, work, at);
+      const copies = shrinkCopy(home, { now: at });
+      if (copies.length) goes.publicCopies = copies;
+      return goes;
+    });
+  } finally {
+    release();
+  }
+}
