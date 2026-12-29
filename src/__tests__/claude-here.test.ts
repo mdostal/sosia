@@ -193,7 +193,10 @@ describe("starting the command", () => {
       expect(keys).not.toContain("ANTHROPIC_BASE_URL");
       expect(keys).toContain("HOME");
       expect(keys).toContain("PATH");
-      for (const key of keys) expect(Object.keys(smallEnv(process.env))).toContain(key);
+      const allowed = Object.keys(smallEnv(process.env));
+      // macOS adds this key even when Node starts with an empty environment.
+      if (process.platform === "darwin") allowed.push("__CF_USER_TEXT_ENCODING");
+      for (const key of keys) expect(allowed).toContain(key);
     } finally {
       delete process.env.ANTHROPIC_API_KEY;
       delete process.env.ANTHROPIC_BASE_URL;
