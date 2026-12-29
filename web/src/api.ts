@@ -288,6 +288,24 @@ export interface Opened {
   lines?: Array<{ link: string; line: number; here: boolean; text: string }>;
 }
 
+/** What forgetting a source takes with it (so-16), shown before anything goes. */
+export interface WhatGoes {
+  link: string;
+  kind: "document" | "recording" | "writing";
+  name: string;
+  /** In a mirror: forgetting hides it here, and it is still in that program. */
+  stillIn: "GigRadar" | null;
+  evidence: number;
+  facts: { gone: string[]; weaker: string[] };
+  suggestions: number;
+  files: number;
+  chats: number;
+  writing: number;
+  snapshots: number;
+  backups: number;
+  outOfReach: string;
+}
+
 export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
 
 /** Heimdall on this computer (ap-25). Offered only when it has an OpenAI-format chat address. */
