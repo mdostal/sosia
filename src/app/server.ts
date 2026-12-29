@@ -19,6 +19,8 @@ import { z } from "zod";
 import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
+import { demoHome } from "../demo.ts";
+import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
@@ -853,7 +855,68 @@ async function draftRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   }
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, port: number): Promise<void> {
+/** What one server keeps between requests: whether the owner is looking at the made-up twin. Never kept on disk, so a new start is the owner's own again. */
+interface Looking {
+  demo: string;
+  on: boolean;
+}
+
+const NameInput = z.object({ name: z.string().max(400) });
+
+/**
+ * First run (story ap-02). POST /api/twin makes the owner's twin from a name;
+ * POST /api/demo looks at the made-up twin, DELETE /api/demo leaves it and
+ * deletes its folder; POST /api/opening says the opening film was seen.
+ * Undefined when the route is none of these.
+ */
+async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, looking: Looking, pathname: string): Promise<void | undefined> {
+  const own = opts.home;
+  if (pathname === "/api/twin" && req.method === "POST") {
+    const parsed = NameInput.safeParse(await readJson(req, 4 * 1024, "a name"));
+    if (!parsed.success) throw badRequest("Give the name your documents and transcripts use.");
+    const holder = lockHolder(own);
+    if (holder) throw new AppError(409, "busy", new BusyError(holder).message);
+    try {
+      makeOwnTwin(own, parsed.data.name);
+    } catch (error) {
+      if (!(error instanceof FirstRunError)) throw error;
+      throw new AppError(fs.existsSync(twinDbPath(own)) ? 409 : 400, "bad_request", error.message);
+    }
+    // The owner's own twin is here now: the made-up one goes.
+    if (looking.on) {
+      looking.on = false;
+      dropDemo(looking.demo);
+    }
+    const { value } = withTwin(own, status);
+    return json(res, 201, { twin: value });
+  }
+  if (pathname === "/api/demo" && req.method === "POST") {
+    if (fs.existsSync(twinDbPath(own))) throw new AppError(409, "bad_request", "You have a twin of your own. The made-up one is for before it exists.");
+    try {
+      readyDemo(looking.demo);
+    } catch (error) {
+      if (error instanceof FirstRunError) throw new AppError(409, "bad_request", error.message);
+      throw error;
+    }
+    looking.on = true;
+    return json(res, 200, { demo: true });
+  }
+  if (pathname === "/api/demo" && req.method === "DELETE") {
+    looking.on = false;
+    return json(res, 200, { demo: false, deleted: dropDemo(looking.demo) });
+  }
+  if (pathname === "/api/opening" && req.method === "POST") {
+    markOpeningSeen(own);
+    return json(res, 200, { opening: "seen" });
+  }
+  return undefined;
+}
+
+const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening"]);
+
+async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking): Promise<void> {
+  // While the owner looks at the made-up twin, every read and write goes to its folder.
+  const opts = looking.on ? { ...ownOpts, home: looking.demo } : ownOpts;
   const refused = checkPlace(req, port);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
   let url: URL;
@@ -869,18 +932,24 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   const noKey = checkKey(req, opts.session.key);
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
   const holder = lockHolder(opts.home);
+  if (FIRST_RUN.has(pathname)) {
+    if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
+    if ((await firstRunRoute(req, res, ownOpts, looking, pathname)) === undefined && !res.headersSent) return fail(res, 404, "not_found", "Nothing is here.");
+    return;
+  }
   if (pathname === "/api/status" && req.method === "GET") {
     const busy = holder ? { what: holder.what, since: holder.since } : null;
     // A restore stopped in its swap: the names of the folders beside this one that hold the old twin. Read only; nothing is deleted.
     const stopped = unfinishedRestores(opts.home).map((found) => path.basename(found.folder));
-    const extra = stopped.length ? { restoreStopped: stopped } : {};
+    // First run: whether the made-up twin is shown, and whether the opening film was ever played on this computer.
+    const extra = { ...(stopped.length ? { restoreStopped: stopped } : {}), ...(looking.on ? { demo: true } : {}), ...(openingSeen(ownOpts.home) ? {} : { opening: "new" }) };
     if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
     let read: ReturnType<typeof withTwin<ReturnType<typeof status>>>;
     try {
       read = withTwin(opts.home, status);
     } catch (error) {
       // Mid-restore or mid-upgrade the twin may not open; the window still hears what runs.
-      if (busy) return json(res, 200, { twin: null, busy });
+      if (busy) return json(res, 200, { twin: null, busy, ...extra });
       if (stopped.length) return json(res, 200, { twin: null, busy, ...extra });
       throw error;
     }
@@ -937,6 +1006,8 @@ export interface ServerOptions {
   chatEngine?: (setting: ModelSetting) => Engine;
   /** How the owner's claude command is started; `claude` on the PATH by default. Tests give a stand-in. */
   claude?: ClaudeCommand;
+  /** Where the made-up twin is put while the owner looks at it; demoHome() by default, never inside `home`. */
+  demoHome?: string;
 }
 
 export interface AppServer {
@@ -948,8 +1019,14 @@ export interface AppServer {
 
 export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let port = 0;
+  const demo = path.resolve(opts.demoHome ?? demoHome());
+  const own = path.resolve(opts.home);
+  if (demo === own || demo.startsWith(own + path.sep)) throw new Error("The made-up twin needs a folder of its own, outside the twin's.");
+  // A twin stopped while it was being made leaves files beside twin.db; they go before anything is read.
+  clearHalfMade(opts.home);
+  const looking: Looking = { demo, on: false };
   const server = http.createServer((req, res) => {
-    handle(req, res, opts, port).catch((error: unknown) => {
+    handle(req, res, opts, port, looking).catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
       // Never the error's own text: it may hold a path or a record.
