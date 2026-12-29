@@ -1,6 +1,7 @@
 // New material lands here (story so-09): folders the owner names are read,
 // folders the owner refuses never are. Made-up twins, folders and people only;
 // every test makes its own in a temporary folder.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -357,4 +358,21 @@ describe("a mirror", () => {
     expect(read(home, (db) => find(db, "damper pin cooling curve"))).toEqual([]);
     expect(fs.existsSync(path.join(home, "intake-seen.json"))).toBe(false);
   });
+});
+
+describe("sosia intake", () => {
+  it("names, refuses and syncs folders from the command line", () => {
+    const home = twin();
+    const calls = path.join(root, "calls");
+    put(path.join(calls, "call.md"), WORK_CALL);
+    put(path.join(calls, "private", "visit.md"), WORK_CALL.replace("damper", "zqxjv"));
+    const cli = (...args: string[]) =>
+      JSON.parse(execFileSync(process.execPath, [path.resolve(import.meta.dirname, "..", "cli.ts"), ...args, "--home", home], { encoding: "utf8", env: { ...process.env, SOSIA_HOME: path.join(root, "not-this-one") } })) as Record<string, unknown>;
+    cli("intake", "add", calls, "--kind", "recordings");
+    expect(cli("intake", "refuse", path.join(calls, "private"))).toEqual({ folders: [{ path: calls, as: "recordings" }], refuse: [path.join(calls, "private")] });
+    const synced = cli("intake", "sync");
+    expect(synced).toMatchObject({ refused: 1, added: [expect.objectContaining({ name: "call.md", as: "recording" })] });
+    expect(read(home, (db) => find(db, "zqxjv"))).toEqual([]);
+    expect(cli("intake", "list")).toMatchObject({ refuse: [path.join(calls, "private")] });
+  }, 60_000);
 });
