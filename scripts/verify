@@ -7,4 +7,5 @@ scripts/check-public --history
 scripts/check-licences
 npm run typecheck
 npm test
+scripts/check-answers
 echo "VERIFY OK $(git rev-parse HEAD)"

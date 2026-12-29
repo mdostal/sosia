@@ -1,7 +1,7 @@
 id: so-10-answers-like-the-owner
 epic: twin-of-its-own
 title: 'Held-back answers check'
-status: in_progress
+status: done
 complexity: medium
 methodology: tdd
 wave: beside

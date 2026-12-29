@@ -49,6 +49,22 @@ node src/cli.ts meaning off      # words alone again
 
 Without it, or when it does not answer, `find` answers by words and says so.
 
+### Checking the twin
+
+Write questions you already answered into `held-back.json` in the twin's folder. The twin never sees your answers: each question is answered from a copy without the pieces you name in `withhold`.
+
+```json
+[
+  { "id": "orders", "question": "What do you keep the orders in?", "ownerAnswer": "In SQLite, and I write the reports by hand.", "known": true, "says": ["SQLite"], "withhold": ["sosia:evidence/40"] },
+  { "id": "rust", "question": "Have you worked with Rust?", "ownerAnswer": "Let me check.", "known": false }
+]
+```
+
+```sh
+node src/cli.ts check            # each answer scored on right, link, voice and "let me check"
+node src/cli.ts check --save     # keeps these scores; later runs exit 1 when one went down
+```
+
 ### Try it with the demo twin
 
 `sosia demo` makes a twin of a made-up person in a folder of its own: skills at every level and proof, one disputed, one denied, one withdrawn, recordings (two of them held) and a suggestion that waits for a yes. It is the same every time, and it never goes into `SOSIA_HOME`.

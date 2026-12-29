@@ -67,7 +67,7 @@ stories:
   complexity: medium
   wave: beside
   depends_on: [so-04-search-by-meaning]
-  status: pending
+  status: done
 - id: so-11-personal-model-trial
   title: A small model trained on the owner's own words
   complexity: medium
