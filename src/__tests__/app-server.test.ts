@@ -495,3 +495,140 @@ describe("the chat route (ap-05)", () => {
     ]);
   });
 });
+
+describe("kept chats (ap-18)", () => {
+  // One server per test; a restart is a new server on the same home.
+  const boot = async (home: string, engines: Step[][]) => {
+    await server?.close();
+    const session = new Session();
+    const made: ReturnType<typeof scriptedEngine>[] = [];
+    server = await startServer({ home, session, chatEngine: () => {
+      const engine = scriptedEngine(engines[made.length] ?? ["Nothing more."]);
+      made.push(engine);
+      return engine;
+    } });
+    const port = server.port;
+    const traded = await call(port, { method: "POST", path: "/api/start", headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" }, body: JSON.stringify({ code: session.pageCode }) });
+    const key = traded.json().key as string;
+    const headers = { origin: `http://127.0.0.1:${port}`, authorization: `Bearer ${key}` };
+    const chat = (body: unknown) => call(port, { method: "POST", path: "/api/chat", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+    const get = (where: string) => call(port, { path: where, headers });
+    const drop = (where: string) => call(port, { method: "DELETE", path: where, headers });
+    return { made, chat, get, drop };
+  };
+  const pieces = (home: string) => {
+    const db = new DatabaseSync(path.join(home, "writing.db"), { readOnly: true });
+    try {
+      return db.prepare("SELECT external_id, text, state, reason FROM pieces ORDER BY id").all() as Array<{ external_id: string; text: string; state: string; reason: string | null }>;
+    } finally {
+      db.close();
+    }
+  };
+  const bytesOf = (home: string, name: string) => ["", "-journal", "-wal"].map((end) => path.join(home, `${name}${end}`)).filter((file) => fs.existsSync(file)).map((file) => fs.readFileSync(file).toString("latin1")).join("");
+
+  it("keeps a finished chat through a restart, and its links still open", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    let app = await boot(home, [[{ call: "open", input: { link: "sosia:fact/1" } }, "It is a jig (sosia:fact/1)."]]);
+    const first = await app.chat({ text: "What is the jig planner for?" });
+    const id = first.headers["sosia-chat-id"] as string;
+    expect(fs.statSync(path.join(home, "chats.db")).mode & 0o777).toBe(0o600);
+
+    app = await boot(home, []);
+    const list = (await app.get("/api/chats")).json();
+    expect(list).toEqual({ items: [expect.objectContaining({ id, title: "What is the jig planner for?" })], next: null });
+    const kept = await app.get(`/api/chats/${id}`);
+    expect(kept.status).toBe(200);
+    expect(kept.json()).toMatchObject({
+      id,
+      turns: [
+        { by: "owner", text: "What is the jig planner for?" },
+        { by: "model", text: "It is a jig (sosia:fact/1).", sent: ["sosia:fact/1"], claims: [{ links: ["sosia:fact/1"], good: true }] },
+      ],
+    });
+    // Links, not copies: the record's own words are not in chats.db.
+    const fact = (await app.get(`/api/open?link=${encodeURIComponent("sosia:fact/1")}`));
+    expect(fact.status).toBe(200);
+    const name = fact.json().fact.node.name as string;
+    expect(bytesOf(home, "chats.db")).not.toContain(name);
+    expect((await app.get("/api/chats/00000000-0000-4000-8000-000000000000")).status).toBe(404);
+  });
+
+  it("sends no word of an older chat with a new chat's first request", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    let app = await boot(home, [["Noted about the marmalade kettle."]]);
+    await app.chat({ text: "Remember the marmalade kettle story" });
+    app = await boot(home, [["Fresh."]]);
+    await app.chat({ text: "What do I build?" });
+    const seen = JSON.stringify(app.made[0]!.seen[0]!.input.said) + app.made[0]!.seen[0]!.input.system;
+    expect(seen).not.toMatch(/marmalade|kettle/i);
+    expect(app.made[0]!.seen[0]!.input.said).toEqual([{ by: "owner", text: "What do I build?" }]);
+  });
+
+  it("puts only the owner's typed words in writing.db; a paste waits as ask, however short", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    const app = await boot(home, [["The model says something long enough to count as words."], ["Another answer from the model."]]);
+    const first = await app.chat({ text: "I want to plan the next frame build this spring" });
+    const id = first.headers["sosia-chat-id"] as string;
+    await app.chat({ id, text: "ok here", pasted: true });
+    const kept = pieces(home);
+    expect(kept.map((piece) => piece.external_id)).toEqual([`${id}/0`, `${id}/2`]);
+    expect(kept[0]).toMatchObject({ text: "I want to plan the next frame build this spring", state: "own" });
+    expect(kept[1]).toMatchObject({ state: "ask", reason: "pasted" });
+    expect(JSON.stringify(kept)).not.toMatch(/model says|Another answer/);
+  });
+
+  it("reads an old chat's passages again when it goes on; one held by now stays out", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    let app = await boot(home, [[
+      { call: "open", input: { link: "sosia:recording/1#turn=1" } },
+      { call: "open", input: { link: "sosia:fact/1" } },
+      "They said so on the call (sosia:recording/1#turn=1). It is a jig (sosia:fact/1).",
+    ]]);
+    const id = (await app.chat({ text: "What did I say about the jig?" })).headers["sosia-chat-id"] as string;
+    // The owner holds the recording after the chat.
+    const twin = new DatabaseSync(twinDbPath(home));
+    twin.prepare("INSERT INTO held_recordings (recording_id, reason) VALUES (1, 'may be private')").run();
+    twin.close();
+
+    app = await boot(home, [["Again (sosia:recording/1#turn=1). Still a jig (sosia:fact/1)."]]);
+    const next = await app.chat({ id, text: "Say it again" });
+    expect(next.status).toBe(200);
+    const said = app.made[0]!.seen[0]!.input.said;
+    expect(said.map((turn) => turn.by)).toEqual(["owner", "model", "owner"]);
+    expect(JSON.stringify(said)).not.toContain("sosia:recording/1");
+    expect(said[1]!.text).toContain("sosia:fact/1");
+    const claims = next.body.trim().split("\n").map((line) => JSON.parse(line)).find((event) => event.kind === "claims").claims;
+    expect(claims.map((claim: { good: boolean }) => claim.good)).toEqual([false, true]);
+    // The kept chat is not rewritten.
+    expect((await app.get(`/api/chats/${id}`)).json().turns[1].text).toContain("sosia:recording/1#turn=1");
+  });
+
+  it("deletes a chat from chats.db and writing.db, word for word", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    const app = await boot(home, [["Answer about zephyrquill."], ["Fine."]]);
+    const id = (await app.chat({ text: "Tell me about the zephyrquill jig please" })).headers["sosia-chat-id"] as string;
+    await app.chat({ text: "Another chat about the kiln door hinge" });
+    expect(bytesOf(home, "chats.db")).toContain("zephyrquill");
+    expect(bytesOf(home, "writing.db")).toContain("zephyrquill");
+    expect((await app.drop(`/api/chats/${id}`)).status).toBe(204);
+    expect(bytesOf(home, "chats.db")).not.toContain("zephyrquill");
+    expect(bytesOf(home, "writing.db")).not.toContain("zephyrquill");
+    expect((await app.get(`/api/chats/${id}`)).status).toBe(404);
+    expect((await app.drop(`/api/chats/${id}`)).status).toBe(404);
+    expect((await app.get("/api/chats")).json().items).toHaveLength(1);
+    expect((await app.chat({ id, text: "Go on" })).status).toBe(404);
+  });
+
+  it("keeps nothing when no model is chosen", async () => {
+    const home = demoHome();
+    const app = await boot(home, []);
+    await app.chat({ text: "Is anything kept when no model answers?" });
+    expect((await app.get("/api/chats")).json()).toEqual({ items: [], next: null });
+    expect(fs.existsSync(path.join(home, "writing.db")) ? pieces(home) : []).toEqual([]);
+  });
+});

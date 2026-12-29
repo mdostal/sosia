@@ -320,7 +320,7 @@ export type ChatEvent =
  * ChatEvent per line. Returns the chat's id, for the next question.
  */
 /** Asks in a chat. `onId` hears the chat's id as soon as the answer starts, so a stopped answer keeps its chat. */
-export async function talk(body: { id?: string; text: string; side?: number }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
+export async function talk(body: { id?: string; text: string; pasted?: boolean; side?: number }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
@@ -345,6 +345,36 @@ export async function talk(body: { id?: string; text: string; side?: number }, s
     if (done) break;
   }
   return id;
+}
+
+/** A kept chat in the list (ap-18). */
+export interface ChatSummary {
+  id: string;
+  title: string;
+  startedAt: string;
+  updatedAt: string;
+  turns: number;
+  /** The side the chat is in (so-17), or null for all of the owner's life. */
+  side: number | null;
+}
+
+/** One turn of a kept chat. A model turn carries the links first sent in it, and its claims checked again. */
+export interface KeptTurn {
+  by: "owner" | "model";
+  text: string;
+  pasted?: boolean;
+  at: string;
+  sent?: string[];
+  claims?: Claim[];
+}
+
+export interface KeptChat {
+  id: string;
+  title: string;
+  startedAt: string;
+  updatedAt: string;
+  side: number | null;
+  turns: KeptTurn[];
 }
 
 /** A side of the owner's life: a name and its own tone rules (src/choices.ts). */

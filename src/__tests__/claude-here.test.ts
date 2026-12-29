@@ -422,6 +422,32 @@ describe("in the window", () => {
     expect(JSON.parse((await call("POST", "/api/model/try")).text)).toMatchObject({ ok: false, error: { code: "unsafe_tools" } });
   });
 
+  it("resumes a kept chat through the owner's command and deletes both turns and their writing", async () => {
+    const demo = path.join(dir, "demo");
+    makeDemo({ home: demo });
+    saveModel(demo, CLAUDE);
+    const first = standIn({ lines: [init(), delta("A copper jig."), success("A copper jig.")] });
+    const call = await start(first.command, demo);
+    await call("POST", "/api/chat", { text: "Explain the amberwheel." });
+    const { id } = JSON.parse((await call("GET", "/api/chats")).text).items[0];
+    await server!.close();
+
+    const next = standIn({ lines: [init(), delta("Two."), success("Two.")] });
+    const again = await start(next.command, demo);
+    const answer = await again("POST", "/api/chat", { id, text: "How many tealspokes?" });
+    expect(answer.text).toContain('"kind":"done"');
+    expect(next.read().stdin).toContain("amberwheel");
+    expect(next.read().stdin).toContain("A copper jig.");
+    expect(next.read().stdin).toContain("tealspokes");
+    const stores = ["chats.db", "writing.db"].map((name) => path.join(demo, name));
+    for (const file of stores) {
+      expect(fs.readFileSync(file, "latin1")).toContain("amberwheel");
+      expect(fs.readFileSync(file, "latin1")).toContain("tealspokes");
+    }
+    expect((await again("DELETE", `/api/chats/${id}`)).status).toBe(204);
+    for (const file of stores) expect(fs.readFileSync(file, "latin1")).not.toMatch(/amberwheel|tealspokes/);
+  });
+
   it("keeps other sides' evidence out of the command's MCP results", async () => {
     const demo = path.join(dir, "demo");
     makeDemo({ home: demo });
