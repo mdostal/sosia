@@ -67,6 +67,11 @@ describe("scoring the answers", () => {
     expect(report.counts.held).toBe(0);
   });
 
+  it("does not take everyday words, or a shown word's kin, for a held piece", async () => {
+    const report = await score(db, [asked(known("braze"), "They brazed frames through the morning (sosia:evidence/4).", { "sosia:evidence/4": "Showed the fillet brazing setup on the head tube." })], yes);
+    expect(report.counts.held).toBe(0);
+  });
+
   it("finds the held pieces of the demo twin", () => {
     const held = heldOf(db);
     expect(held.links).toEqual(expect.arrayContaining(["sosia:recording/3", "sosia:recording/4", "sosia:evidence/5", "sosia:evidence/6"]));
