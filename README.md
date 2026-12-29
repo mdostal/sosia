@@ -105,6 +105,24 @@ Nothing in a document becomes true on its own. Open it with **Read and mark**, m
 
 A transcript becomes a recording, with the same holds as an import: it is held when it may be private or when no speaker carries your name. When it says "Speaker 1", press **that is me** beside the one who is you, and your words become searchable. **It is not private** releases a recording held for that reason; **Hold it** holds it again, whatever else is true. A mirror refuses all of this: GigRadar owns the twin.
 
+**Folders** on the Add screen reads new material from folders you name, so you do not add each file by hand. Name a folder by its whole path and say what it holds (anything, recordings, documents or mail), and name the folders Sosia must never open. **Read now** takes what is new: transcripts become recordings with the same holds, documents are added as above, and mail you sent becomes your own writing. A refused folder is never opened, even inside one you named, and links are not followed. The same from the command line:
+
+```sh
+sosia intake add /path/to/Recordings --kind recordings
+sosia intake refuse /path/to/Recordings/Private
+sosia intake sync
+sosia intake list
+```
+
+**Repositories** work the same way, from the command line for now. Name a repository on this computer and say which commit author is you, by email. A sync reads your commits (never anybody else's) and the names of the files they touched, never their contents, and suggests the skills they show: `src/x.ts` shows TypeScript. Each suggestion is linked to its commit (`sosia:commit/<hash>`) and waits for your yes. A refused folder wins here too, and the twin calls a repository only by the label you give it.
+
+```sh
+sosia repo add /path/to/project --label "my project"
+sosia repo me you@example.org
+sosia repo sync
+sosia repo list
+```
+
 ### Forgetting a source
 
 **Forget this source** in a source panel, or `sosia forget <link>`, takes a document, a recording or a piece of your writing (`sosia:document/<n>`, `sosia:recording/<n>`, `sosia:writing/<n>`) out of the twin. First it says what goes with it: the facts that lose their only proof, the facts that only get weaker, the suggestions, kept files, chats, writing, older snapshots and backups in the twin's folder. Nothing goes until you say so (`--yes` on the command line). Then it is taken out of the record, the index, the kept files, the chats that were sent it and your writing, and a print of it (a hash, never its words) keeps it out when it is added or imported again. In a mirror it is hidden here and is still in GigRadar. Backups outside the twin's folder are not changed. `sosia writing list` lists your writing with its links.
