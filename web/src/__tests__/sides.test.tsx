@@ -161,7 +161,7 @@ describe("sides", () => {
     await userEvent.click(open);
     const list = await screen.findByRole("region", { name: "Pieces from Repositories" });
     expect(await within(list).findByText("In Work, as its source.")).toBeTruthy();
-    expect((within(list).getByLabelText("Side for made-up/wheel-jig") as HTMLSelectElement).value).toBe("");
+    expect((within(list).getByLabelText("In Repositories, side for made-up/wheel-jig") as HTMLSelectElement).value).toBe("");
     expect(within(list).getByRole("option", { name: "As its source: Work" })).toBeTruthy();
 
     // The yes the owner could not give before.
@@ -175,9 +175,25 @@ describe("sides", () => {
     expect(within(cross).getByText(/In Work, as its source/)).toBeTruthy();
 
     // Its own side.
-    await userEvent.selectOptions(within(list).getByLabelText("Side for made-up/wheel-jig"), "2");
+    await userEvent.selectOptions(within(list).getByLabelText("In Repositories, side for made-up/wheel-jig"), "2");
     expect(body(calls.find((c) => c.url.pathname === "/api/sides/pieces")!.init)).toEqual({ link: "sosia:evidence/3", side: 2 });
     expect(await within(list).findByText("In Pottery, its own side.")).toBeTruthy();
+  });
+
+  it("distinguishes repeated titles in an expanded source from the waiting picker", async () => {
+    const piece = { ...REPO_PIECE, title: "A made-up talk" };
+    fakeServer({
+      "/api/sides": { body: VIEW },
+      "/api/sides/sources/repo": {
+        body: { ...repoPage(), pieces: [piece, { ...piece, link: "sosia:evidence/4" }] },
+      },
+    });
+    render(<Sides onSessionEnded={() => {}} />);
+    await userEvent.click(within((await screen.findByText("Repositories")).closest("li")!).getByRole("button", { name: "Its pieces" }));
+    const list = await screen.findByRole("region", { name: "Pieces from Repositories" });
+    expect(await within(list).findAllByRole("combobox")).toHaveLength(2);
+    const names = screen.getAllByRole("combobox").map((pick) => pick.getAttribute("aria-label"));
+    expect(new Set(names).size).toBe(names.length);
   });
 
   it("pages through a source with many pieces", async () => {

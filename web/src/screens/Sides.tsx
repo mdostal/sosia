@@ -283,6 +283,8 @@ function SourceRow({ source, sides, change }: { source: SourceLine; sides: Side[
     setFrom(to);
   };
 
+  const prefix = `In ${source.label}, side for`;
+  const names = shown.state === "open" ? pickNames(shown.page.pieces.filter((piece) => !piece.skill), prefix) : null;
   return (
     <li className="rw rw-source">
       <span>
@@ -311,6 +313,7 @@ function SourceRow({ source, sides, change }: { source: SourceLine; sides: Side[
                     </span>
                     <PieceSideChoice
                       piece={piece}
+                      label={names?.get(piece.link) ?? `${prefix} ${piece.title}`}
                       sides={sides}
                       onSide={(side) => void choose(() => send("PUT", "/api/sides/pieces", { link: piece.link, side }), side === null ? `${piece.title} follows its source again.` : `${piece.title}: ${nameOf(sides, side)}.`)}
                       onCross={(side, yes) => void choose(() => send("POST", "/api/sides/cross", { link: piece.link, side: side.id, yes }), yes ? `${side.name} may see ${piece.title}.` : `${piece.title} stays out of ${side.name}.`)}
