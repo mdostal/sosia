@@ -30,6 +30,7 @@ import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, h
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
+import { hardlyShown, HardlyShownError, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, readDocument, status } from "../twin.ts";
@@ -986,6 +987,43 @@ async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   return fail(res, 404, "not_found", "Nothing is here.");
 }
 
+const HardlyShownWord = z.object({ word: z.string().trim().min(1).max(100) }).strict();
+const HardlyShownFact = z.object({ link: z.string().trim().regex(/^sosia:fact\/\d+$/) }).strict();
+const HardlyShownPublic = z.object({ document: z.string().trim().regex(/^sosia:document\/\d+$/), as: z.enum(["site", "resume"]).nullable() }).strict();
+
+/**
+ * Story ap-29, strong but hardly shown. The owner's choices sit beside the twin, never in twin.db:
+ * - GET /api/hardly-shown: strong skills public sources leave out, and words the owner says often.
+ * - POST /api/hardly-shown/suggest {word}: the word becomes a waiting suggestion, true only after the yes.
+ * - POST /api/hardly-shown/refuse {word}: the word is never offered again.
+ * - POST /api/hardly-shown/shown {link}: the profile names this skill in other words; it leaves the list.
+ * - PUT /api/hardly-shown/public {document, as}: a document is (or, with null, is no longer) a website or resume.
+ */
+async function hardlyShownRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const list = () => withTwin(opts.home, (db) => hardlyShown(db, readHardlyShown(opts.home)));
+  if (pathname === "/api/hardly-shown" && req.method === "GET") {
+    const { value, importedAt } = list();
+    return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
+  }
+  const write = async <T extends z.ZodType>(schema: T, what: string, change: (input: z.infer<T>) => unknown): Promise<void> => {
+    const input = schema.safeParse(await readJson(req, 4096, what));
+    if (!input.success) return fail(res, 400, "bad_request", `That is not ${what}.`);
+    try {
+      const said = change(input.data);
+      return json(res, 200, { ...(typeof said === "string" && { suggestion: said }), ...list().value });
+    } catch (error) {
+      if (error instanceof HardlyShownError) return fail(res, 400, "bad_request", error.message);
+      throw error instanceof AppError ? error : decisionError(error);
+    }
+  };
+  if (pathname === "/api/hardly-shown/suggest" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => withTwin(opts.home, (db) => suggestWord(opts.home, db, word)).value);
+  if (pathname === "/api/hardly-shown/refuse" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => refuseWord(opts.home, word));
+  if (pathname === "/api/hardly-shown/shown" && req.method === "POST") return write(HardlyShownFact, "a fact's link", ({ link }) => withTwin(opts.home, (db) => sayNamedOtherwise(opts.home, db, link)));
+  if (pathname === "/api/hardly-shown/public" && req.method === "PUT") return write(HardlyShownPublic, "a document and what it is", ({ document, as }) => withTwin(opts.home, (db) => markPublic(opts.home, db, document, as)));
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
 /** While these run, the folder is being replaced: nothing but the status is answered. An import or a backup leaves the twin readable. */
 const HOLDS_THE_FOLDER: ReadonlySet<LockWhat> = new Set(["restore", "upgrade", "switch"]);
 /** The largest backup the window takes in. */
@@ -1212,6 +1250,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync") return intakeRoute(req, res, opts, pathname);
+  if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
