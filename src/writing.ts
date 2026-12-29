@@ -15,6 +15,9 @@ import { looksPrivate } from "./recordings.ts";
 export const ASSISTANTS_SINCE = "2022-11-30";
 export const WRITING_APPLICATION_ID = 0x534f5357; // "SOSW"
 
+/** Words the owner typed into Sosia's own chat (ap-18). They are the owner's, whatever the date. */
+export const SOSIA_CHAT = "sosia-chat";
+
 export const KINDS = ["email", "poem", "post", "chat", "document"] as const;
 export type WritingKind = (typeof KINDS)[number];
 
@@ -28,6 +31,8 @@ export interface WritingInput {
   text: string;
   /** Pieces of one conversation share it, so a check never sees half of what was trained on. */
   thread?: string | null;
+  /** Something was pasted into it. Then it is not surely the owner's own words, however short, and the owner says. */
+  pasted?: boolean;
 }
 
 /**
@@ -95,13 +100,16 @@ const lastDay = (date: string): string => date.length === 4 ? `${date}-12-31` : 
 export function judge(input: WritingInput, typed: string): { state: WritingState; reason: string | null } {
   if (input.kind === "email" && FORWARD_TITLE.test(input.title ?? "")) return { state: "left out", reason: "forwarded" };
   if (input.kind === "email" && AUTOMATIC_TITLE.test(input.title ?? "")) return { state: "left out", reason: "automatic" };
-  if (countWords(typed) < MIN_WORDS[input.kind]) return { state: "left out", reason: "too short" };
+  if (countWords(typed) < (input.pasted ? 1 : MIN_WORDS[input.kind])) return { state: "left out", reason: "too short" };
   if (SECRET.test(typed)) return { state: "held", reason: "may hold a secret" };
   if (looksPrivate(input.title ?? "") || looksPrivate(typed)) return { state: "held", reason: "may be private" };
   if (input.kind === "email" || input.kind === "chat") {
     if (INTIMATE.test(typed)) return { state: "held", reason: "may be a personal letter" };
+    if (input.pasted) return { state: "ask", reason: "pasted" };
     if (looksPasted(typed)) return { state: "ask", reason: "may be pasted" };
   }
+  // Typed into Sosia, by the owner, now: not a draft some assistant wrote.
+  if (input.source === SOSIA_CHAT && input.kind === "chat") return { state: "own", reason: null };
   const date = DATE.exec(input.writtenAt ?? "")?.[0];
   if (!date) return { state: "ask", reason: "no date" };
   if (lastDay(date) >= ASSISTANTS_SINCE) return { state: "ask", reason: "written since assistants" };
@@ -155,6 +163,17 @@ export function addWriting(db: DatabaseSync, input: WritingInput): WritingState 
        state = CASE WHEN owner_said = 1 THEN state ELSE excluded.state END, reason = CASE WHEN owner_said = 1 THEN reason ELSE excluded.reason END`,
   ).run(input.source, input.id, input.kind, input.writtenAt, keep && input.kind !== "email" ? (input.title ?? null) : null, keep ? text : "", keep ? countWords(text) : 0, state, reason, isHeldBack(input.thread ?? `${input.source}/${input.id}`) ? 1 : 0, fingerprint);
   return state;
+}
+
+/**
+ * Forgets every piece of one thread of a source ("<thread>/<n>" ids), as
+ * when the owner deletes a chat. Its words are overwritten on disk, not
+ * only unlinked.
+ */
+export function dropWriting(db: DatabaseSync, source: string, thread: string): number {
+  db.exec("PRAGMA secure_delete = ON");
+  const prefix = `${thread}/`;
+  return Number(db.prepare("DELETE FROM pieces WHERE source = ? AND substr(external_id, 1, ?) = ?").run(source, prefix.length, prefix).changes);
 }
 
 /**
