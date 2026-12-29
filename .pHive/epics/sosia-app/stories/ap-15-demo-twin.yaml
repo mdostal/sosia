@@ -20,6 +20,7 @@ acceptance_criteria:
 - Given a GigRadar database whose episodes table has a column Sosia does not know, when imported, then the import still works.
 - Given sosia demo --mode own or --mode mirror, when made, then the twin has that mode; own is the default.
 - Given an empty folder, when sosia demo --home <folder> runs, then status shows skills, evidence, recordings and at least one held item.
+- Given createTwin, when it is stopped half way, then no half-made twin is left; it makes its tables in one transaction, which also saves dozens of waits for the disk.
 - Given a folder with a twin, when sosia demo runs, then it refuses and changes nothing.
 - Given the demo twin, when each answer of prove is looked for, then proven, not proven yet, disputed, denied and unknown all occur.
 - Given two runs, when compared, then the records are the same.
