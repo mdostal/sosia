@@ -6,7 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { addWriting, dropBoilerplate, isHeldBack, mask, openWriting, ownerSays, recheck, typedPart, writingStatus, type WritingInput } from "../writing.ts";
+import { addWriting, dropBoilerplate, dropWriting, SOSIA_CHAT, isHeldBack, mask, openWriting, ownerSays, recheck, typedPart, writingStatus, type WritingInput } from "../writing.ts";
 
 let home: string;
 let db: DatabaseSync;
@@ -51,6 +51,23 @@ describe("what may be learned from", () => {
     addWriting(db, piece(over));
     expect(row()).toMatchObject({ state, reason });
     if (state === "left out") expect(row().text).toBe("");
+  });
+  it("takes words typed in Sosia as the owner's own, whatever the date; a paste waits, however short", () => {
+    const chat = (over: Partial<WritingInput>) => piece({ source: SOSIA_CHAT, kind: "chat", writtenAt: "2026-12-29", title: null, ...over });
+    addWriting(db, chat({ id: "c1/0", text: "I want to plan the next frame build" }));
+    addWriting(db, chat({ id: "c1/2", text: "ok", pasted: true }));
+    addWriting(db, chat({ id: "c1/4", text: "Here is the password for the kiln shed", pasted: true }));
+    addWriting(db, chat({ id: "c2/0", text: "The same kind of words but from somewhere else entirely", source: "elsewhere" }));
+    expect(["c1/0", "c1/2", "c1/4", "c2/0"].map((id) => [row(id).state, row(id).reason])).toEqual([["own", null], ["ask", "pasted"], ["held", "may hold a secret"], ["ask", "written since assistants"]]);
+    // A later recheck keeps them where they are.
+    recheck(db);
+    expect(row("c1/0").state).toBe("own");
+  });
+  it("forgets one chat's words and only that chat's", () => {
+    addWriting(db, piece({ source: SOSIA_CHAT, kind: "chat", id: "c1/0", writtenAt: "2026-12-29", text: "I want to plan the next frame build" }));
+    addWriting(db, piece({ source: SOSIA_CHAT, kind: "chat", id: "c10/0", writtenAt: "2026-12-29", text: "Tell me about the kiln door hinge now" }));
+    expect(dropWriting(db, SOSIA_CHAT, "c1")).toBe(1);
+    expect(db.prepare("SELECT external_id FROM pieces").all().map((r) => (r as { external_id: string }).external_id)).toEqual(["c10/0"]);
   });
   it("takes the same text once, and running it again changes nothing", () => {
     addWriting(db, piece());
