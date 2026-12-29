@@ -138,7 +138,7 @@ function Ready({ view, change }: { view: SidesView; change: Change }) {
           {view.again.length > 0 && (
             <section aria-labelledby="sides-again">
               <h2 id="sides-again">Look again</h2>
-              <small className="soft">These pieces changed since you chose. Until you look, the stricter choice holds: they stay in their side.</small>
+              <small className="soft">These pieces changed since you chose. Until you look, the stricter choice holds: no side sees them.</small>
               <ul className="rws">
                 {view.again.map((piece) => (
                   <li key={`${piece.link} ${piece.what}`} className="rw">
