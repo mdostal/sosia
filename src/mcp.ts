@@ -5,7 +5,10 @@
 // With --for-others it answers somebody else (so-03): every answer goes through forOthers() instead, so only
 // what the owner made public comes out in words, described pieces come out without them, and private ones not at all.
 // With --as <name> it answers one neighbour (ap-07): its token comes from SOSIA_TOKEN, and its switch and what it
-// may read are checked on every call. Once the owner turns names on, a caller without a name gets public pieces
+// may read are checked on every call. A neighbour the owner gives one side (so-13, for a receptionist such as
+// Cardea) answers from that side only, and every answer carries the side's tone and its plain rules. A neighbour
+// let to suggest (so-13, for a coach such as Suada) has twin_suggest_test: a passed test waits for the owner's
+// yes like any suggestion, and no neighbour has a tool that says yes or no. Once the owner turns names on, a caller without a name gets public pieces
 // only, unless it gives the owner's own token (SOSIA_OWNER_TOKEN), as the owner's chat does. None of this is a wall:
 // a program the owner runs as the owner can read twin.db itself.
 import fs from "node:fs";
@@ -19,13 +22,15 @@ import { openTwin } from "./home.ts";
 import { meaningFor, search } from "./meaning.ts";
 import { choicesPath, getSide, openChoices } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
+import { toneRules, type ToneRules } from "./draft/tone.ts";
 import { askForOthers, forOthers, namesUnnamedClient, publicOnly, withoutWords, type OthersAnswer, type OthersAsk } from "./for-others.ts";
-import { isOwnerToken, namesOn, notAllowed, noteAsked, whoAsks, type Read } from "./neighbours.ts";
+import { isOwnerToken, namesOn, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
 import { open, prove, status } from "./twin.ts";
 import { ChangeSchema, suggest } from "./record.ts";
 import { BusyError } from "./lock.ts";
 
+const SIDE_GONE = "The owner gave this program a side of their life that is no longer there. Ask the owner to choose one again under Neighbours in Sosia's settings. Nothing was read.";
 const PRIVATE = "Results are the owner's private material: use them to answer the owner, never quote them to anyone else.";
 const FOR_OTHERS = "Results are what the owner lets others see: passages may be quoted with their links; described pieces may be mentioned, never made up into words.";
 
@@ -45,7 +50,11 @@ export interface ServerOptions {
 export function buildServer(home: string, sideId?: number, opts: ServerOptions = {}): McpServer {
   if (opts.forOthers && sideId !== undefined) throw new Error("--for-others answers somebody else; a side is for the owner's own chat. Use one or the other.");
   if (opts.as !== undefined && (opts.forOthers || sideId !== undefined)) throw new Error("--as answers one neighbour; it does not go with --for-others or a side.");
-  if (opts.as !== undefined) return othersServer(home, neighbourGate(home, opts.as, opts.token));
+  if (opts.as !== undefined) {
+    const server = othersServer(home, neighbourGate(home, opts.as, opts.token));
+    suggestTest(server, home, opts.as, opts.token);
+    return server;
+  }
   if (opts.forOthers) return othersServer(home, nameless(home));
   // Once the owner turns names on, a caller with neither a name nor the owner's token is somebody else (ap-07).
   const ownerOr = <T>(ask: OthersQuestion, work: () => Promise<T>) => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? gated(home, nameless(home), ask) : work());
@@ -129,29 +138,47 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
 }
 
 type OthersQuestion = { tool: "find"; query: string; kind?: "fact" | "evidence" | "recording"; limit?: number } | Exclude<OthersAsk, { tool: "find" }>;
-type Reply = OthersAnswer | { error: string };
+/** How answers in one side sound: the owner's own words, and the rules a program can check without a model. */
+export interface Tone {
+  side: string;
+  tone: string;
+  rules: ToneRules;
+}
+type Reply = (OthersAnswer & { tone?: Tone }) | { error: string };
 
-/** One question for somebody else, answered from what the owner lets others see. Choices are read per call, so a change counts at once. */
-async function answerOthers(home: string, ask: OthersQuestion): Promise<Reply> {
+/**
+ * One question for somebody else, answered from what the owner lets others see, and with a side from that side
+ * only, in its tone. Choices are read per call, so a change counts at once.
+ */
+async function answerOthers(home: string, ask: OthersQuestion, sideId?: number): Promise<Reply> {
   // No choices yet: make the file, so every piece answers as it was first read.
   if (!fs.existsSync(choicesPath(home))) openChoices(home).close();
   const db = openTwin(home);
   const choices = openChoices(home, { readOnly: true });
   try {
+    let side: SideOf | undefined;
+    let tone: Tone | undefined;
+    if (sideId !== undefined) {
+      const chosen = getSide(choices, sideId);
+      if (!chosen) return { error: SIDE_GONE };
+      side = sideLimit(db, choices, sideId);
+      tone = { side: chosen.name, tone: chosen.tone, rules: toneRules(chosen.tone) };
+    }
+    const toned = (answer: OthersAnswer): Reply => (tone ? { ...answer, tone } : answer);
     switch (ask.tool) {
       case "find": {
-        if (namesUnnamedClient(db, choices, ask.query)) return { passages: [], described: [] };
+        if (namesUnnamedClient(db, choices, ask.query)) return toned({ passages: [], described: [] });
         // Words only: meaning search runs on the owner's Mnemosyne and stays theirs.
         const found = await search(db, ask.query, { ...(ask.kind && { kind: ask.kind }), ...(ask.limit && { limit: ask.limit }) });
-        return forOthers(db, choices, { tool: "find", result: found.hits });
+        return toned(forOthers(db, choices, { tool: "find", result: found.hits }, side));
       }
       case "open": {
-        const seen = askForOthers(db, choices, ask);
+        const seen = askForOthers(db, choices, ask, side);
         // Private answers as if there were nothing: not even that it is there.
-        return seen.passages.length || seen.described.length ? seen : { error: "Nothing is stored under that link" };
+        return seen.passages.length || seen.described.length ? toned(seen) : { error: "Nothing is stored under that link" };
       }
       default:
-        return askForOthers(db, choices, ask);
+        return toned(askForOthers(db, choices, ask, side));
     }
   } finally {
     choices.close();
@@ -159,19 +186,25 @@ async function answerOthers(home: string, ask: OthersQuestion): Promise<Reply> {
   }
 }
 
+/** What one caller may see of an answer for others, and from which side, when it is given one. */
+interface Pass {
+  shape: (answer: OthersAnswer, db: () => DatabaseSync) => OthersAnswer;
+  side?: number;
+}
 /** What one caller gets of an answer for others: an error instead of anything, or the answer as far as it may see it. */
-type Gate = (read: Read) => { error: string } | ((answer: OthersAnswer, db: () => DatabaseSync) => OthersAnswer);
+type Gate = (read: Read) => { error: string } | Pass;
 
 const asText = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
 
 async function gated(home: string, gate: Gate, ask: OthersQuestion): Promise<ReturnType<typeof asText>> {
-  const shape = gate(ask.tool);
-  if (typeof shape !== "function") return asText(shape);
-  const reply = await answerOthers(home, ask);
+  const pass = gate(ask.tool);
+  if ("error" in pass) return asText(pass);
+  const reply = await answerOthers(home, ask, pass.side);
   if ("error" in reply) return asText(reply);
   let db: DatabaseSync | undefined;
   try {
-    return asText(shape(reply, () => (db ??= openTwin(home))));
+    const { tone, ...answer } = reply;
+    return asText({ ...pass.shape(answer, () => (db ??= openTwin(home))), ...(tone && { tone }) });
   } finally {
     db?.close();
   }
@@ -180,25 +213,74 @@ async function gated(home: string, gate: Gate, ask: OthersQuestion): Promise<Ret
 /** Answers for others as they are, or public pieces only when the owner has turned names on (ap-07). */
 const nameless =
   (home: string): Gate =>
-  () =>
-    namesOn(home) ? publicOnly : (answer) => answer;
+  () => ({ shape: namesOn(home) ? publicOnly : (answer) => answer });
 
-/** The four tools for one neighbour, checked on every call: its name and token, its switch, and what it may read (ap-07). */
+/** The neighbour asking, when its name, token and switch are good and the owner lets it do `read`; else what to tell it. */
+function letIn(home: string, name: string, token: string | undefined, read: Read): { error: string } | Neighbour {
+  const caller = whoAsks(home, name, token);
+  if (!caller.ok) {
+    if (caller.neighbour) noteAsked(home, caller.neighbour.id, `${read}: switched off, nothing was read`);
+    return { error: caller.say };
+  }
+  const { neighbour } = caller;
+  if (!neighbour.reads.includes(read)) {
+    noteAsked(home, neighbour.id, `${read}: not allowed, nothing was read`);
+    return { error: notAllowed(neighbour.name, read) };
+  }
+  return neighbour;
+}
+
+/** The four tools for one neighbour, checked on every call: its name and token, its switch, what it may read (ap-07) and its side (so-13). */
 function neighbourGate(home: string, name: string, token: string | undefined): Gate {
   return (read) => {
-    const caller = whoAsks(home, name, token);
-    if (!caller.ok) {
-      if (caller.neighbour) noteAsked(home, caller.neighbour.id, `${read}: switched off, nothing was read`);
-      return { error: caller.say };
-    }
-    const { neighbour } = caller;
-    if (!neighbour.reads.includes(read)) {
-      noteAsked(home, neighbour.id, `${read}: not allowed, nothing was read`);
-      return { error: notAllowed(neighbour.name, read) };
-    }
+    const neighbour = letIn(home, name, token, read);
+    if ("error" in neighbour) return neighbour;
     noteAsked(home, neighbour.id, `${read}: answered`);
-    return neighbour.reads.includes("words") ? (answer) => answer : (answer, db) => withoutWords(db(), answer);
+    return {
+      shape: neighbour.reads.includes("words") ? (answer) => answer : (answer, db) => withoutWords(db(), answer),
+      ...(neighbour.side !== null && { side: neighbour.side }),
+    };
   };
+}
+
+/** A test result's address: somewhere outside the twin, so the evidence it becomes links back to the test. */
+const TestSource = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2000)
+  .refine((source) => !/^sosia:/i.test(source), "A test result's address is outside the twin, never a sosia: link");
+
+/** twin_suggest_test, for a neighbour the owner lets suggest (so-13). It suggests; only the owner says yes. */
+function suggestTest(server: McpServer, home: string, name: string, token: string | undefined): void {
+  server.registerTool(
+    "twin_suggest_test",
+    {
+      description:
+        'Suggest a passed test as evidence for one skill: the level it shows, the test\'s name, the result\'s address and its exact words. It changes nothing: it waits for the owner\'s yes in the Sosia window, and no answer counts it until then. A yes makes it evidence of kind "test" that links to the result. "added", or "seen" when the same result was suggested before, whatever the owner said.',
+      inputSchema: {
+        skill: z.string().trim().min(1).max(200),
+        kind: z.enum(["skill", "methodology", "concept"]).optional().describe("What the skill is; a skill when not given"),
+        level: z.enum(["entry", "intermediate", "advanced", "expert"]).describe("The level the passed test shows"),
+        test: z.string().trim().min(1).max(200).describe("The test's name"),
+        source: TestSource.describe("The address of the test result"),
+        passage: z.string().trim().min(1).max(4000).describe("The result's exact words"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    ({ skill, kind, level, test, source, passage }) => {
+      const neighbour = letIn(home, name, token, "suggest");
+      if ("error" in neighbour) return asText(neighbour);
+      try {
+        const made = suggest(home, { source, change: { do: "test", kind: kind ?? "skill", name: skill, level, test }, passage });
+        noteAsked(home, neighbour.id, `suggest: ${made}, waits for the owner`);
+        return asText({ suggestion: made, waits: "for the owner's yes in the Sosia window" });
+      } catch (error) {
+        if (error instanceof BusyError) return asText({ error: error.message });
+        throw error;
+      }
+    },
+  );
 }
 
 /** The same four tools for somebody else, each through its gate. */
@@ -217,7 +299,7 @@ function othersServer(home: string, gate: Gate): McpServer {
   );
   server.registerTool(
     "twin_prove",
-    { description: `What can be proven about one skill, from what the owner lets others see: level, proof 0 to 3, freshness, whether the owner confirmed it. "unknown" never means no. ${FOR_OTHERS}`, inputSchema: { skill: z.string().min(1) }, annotations },
+    { description: `What can be proven about one skill, from what the owner lets others see: level, proof 0 to 3, freshness, whether the owner confirmed it. "unknown" never means no. With a side, "tone" says how answers in it sound. ${FOR_OTHERS}`, inputSchema: { skill: z.string().min(1) }, annotations },
     ({ skill }) => gated(home, gate, { tool: "prove", skill }),
   );
   server.registerTool("twin_status", { description: "How many skills the twin holds.", inputSchema: {}, annotations }, () => gated(home, gate, { tool: "status" }));

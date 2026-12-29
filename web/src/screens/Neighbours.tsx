@@ -2,9 +2,10 @@
 // a name, a token, what it may read and a switch; it asks through `sosia mcp --as NAME` with its token in
 // SOSIA_TOKEN. None is needed. This is not a wall: a program the owner runs can read twin.db itself, and the
 // page says so. The token is shown once, when it is made, and never again. Everything is kept in neighbours.db.
+// A neighbour may be given one side of the owner's life (so-13): it then answers from that side, in its tone.
 import { useCallback, useEffect, useId, useState } from "react";
 
-import { ApiError, get, send, type Neighbour, type NeighbourRead, type NeighboursView } from "../api.ts";
+import { ApiError, get, send, type Neighbour, type NeighbourRead, type NeighboursView, type Side, type SidesView } from "../api.ts";
 import { State } from "../parts/State.tsx";
 
 type Loaded = { state: "loading" } | { state: "error"; message: string } | { state: "newer" } | { state: "ready"; view: NeighboursView };
@@ -16,6 +17,7 @@ export const READS: Array<{ read: NeighbourRead; label: string; says: string }> 
   { read: "prove", label: "What can be proven", says: "Ask whether the twin can prove something." },
   { read: "status", label: "How much is in it", says: "Ask how many skills and pieces there are." },
   { read: "words", label: "Quote words", says: "Quote the words of public pieces. Without this it gets only what a piece is about." },
+  { read: "suggest", label: "Suggest test results", says: "Suggest a passed test as proof of a skill. It waits for your yes under Waiting." },
 ];
 
 type Change = (doing: () => Promise<unknown>, done: string) => Promise<boolean>;
@@ -49,6 +51,14 @@ export function Neighbours({ onSessionEnded }: { onSessionEnded: () => void }) {
   }, [ended]);
 
   useEffect(load, [load]);
+
+  // The sides a neighbour may be given. Without any, there is nothing to choose and nothing is missing.
+  const [sides, setSides] = useState<Side[]>([]);
+  useEffect(() => {
+    get<SidesView>("/api/sides")
+      .then((view) => setSides(view.sides))
+      .catch(() => setSides([]));
+  }, []);
 
   const change: Change = async (doing, done) => {
     setError(null);
@@ -86,7 +96,7 @@ export function Neighbours({ onSessionEnded }: { onSessionEnded: () => void }) {
       {loaded.state === "loading" && <p role="status">Opening…</p>}
       {loaded.state === "newer" && <State kind="newer_format" />}
       {loaded.state === "error" && <p role="alert">{loaded.message}</p>}
-      {loaded.state === "ready" && <Ready view={loaded.view} change={change} shown={shown} />}
+      {loaded.state === "ready" && <Ready view={loaded.view} change={change} shown={shown} sides={sides} />}
       {error && <p role="alert">{error}</p>}
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {said}
@@ -95,7 +105,7 @@ export function Neighbours({ onSessionEnded }: { onSessionEnded: () => void }) {
   );
 }
 
-function Ready({ view, change, shown }: { view: NeighboursView; change: Change; shown: Shown | null }) {
+function Ready({ view, change, shown, sides }: { view: NeighboursView; change: Change; shown: Shown | null; sides: Side[] }) {
   return (
     <>
       <section aria-labelledby="neighbours-names" className="mo-appear">
@@ -121,7 +131,7 @@ function Ready({ view, change, shown }: { view: NeighboursView; change: Change; 
         {view.neighbours.length === 0 && <p className="soft">No program asks your twin yet. Nothing is missing without one.</p>}
         <ul className="rws">
           {view.neighbours.map((neighbour) => (
-            <NeighbourRow key={neighbour.id} neighbour={neighbour} change={change} />
+            <NeighbourRow key={neighbour.id} neighbour={neighbour} change={change} sides={sides} />
           ))}
         </ul>
         <AddNeighbour change={change} />
@@ -209,7 +219,27 @@ function AddNeighbour({ change }: { change: Change }) {
   );
 }
 
-function NeighbourRow({ neighbour, change }: { neighbour: Neighbour; change: Change }) {
+function SidePick({ neighbour, sides, onPick }: { neighbour: Neighbour; sides: Side[]; onPick: (side: number | null) => void }) {
+  const id = useId();
+  if (sides.length === 0 && neighbour.side === null) return null;
+  const gone = neighbour.side !== null && !sides.some((side) => side.id === neighbour.side);
+  return (
+    <span className="seen-it">
+      <label htmlFor={id}>Answers from</label>{" "}
+      <select id={id} aria-label={`Side for ${neighbour.name}`} value={neighbour.side === null ? "" : String(neighbour.side)} onChange={(event) => onPick(event.target.value === "" ? null : Number(event.target.value))}>
+        <option value="">Everything others may see</option>
+        {sides.map((side) => (
+          <option key={side.id} value={side.id}>
+            {side.name}, in its tone
+          </option>
+        ))}
+        {gone && <option value={String(neighbour.side)}>A side that is gone: it gets nothing</option>}
+      </select>
+    </span>
+  );
+}
+
+function NeighbourRow({ neighbour, change, sides }: { neighbour: Neighbour; change: Change; sides: Side[] }) {
   const [removing, setRemoving] = useState(false);
   const route = `/api/neighbours/${neighbour.id}`;
   return (
@@ -247,6 +277,11 @@ function NeighbourRow({ neighbour, change }: { neighbour: Neighbour; change: Cha
           </>
         )}
       </span>
+      <SidePick
+        neighbour={neighbour}
+        sides={sides}
+        onPick={(side) => void change(() => send("PUT", route, { side }), side === null ? `${neighbour.name} answers from everything others may see.` : `${neighbour.name} answers from ${sides.find((s) => s.id === side)?.name ?? "that side"} only, in its tone.`)}
+      />
       <ReadPicks name={neighbour.name} reads={neighbour.reads} onPick={(reads) => void change(() => send("PUT", route, { reads }), `${neighbour.name} may read ${reads.length === 0 ? "nothing" : READS.filter((r) => reads.includes(r.read)).map((r) => r.label.toLowerCase()).join(", ")}.`)} />
     </li>
   );

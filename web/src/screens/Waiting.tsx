@@ -342,7 +342,7 @@ function Dispute({ row, onOpen, onPick, busy }: { row: WaitingRow; onOpen: Opene
 /** The owner's own wording, then the yes. */
 function ChangeForm({ change, busy, onSave, onCancel }: { change: Change; busy: boolean; onSave: (change: Change) => void; onCancel: () => void }) {
   const [name, setName] = useState(change.name);
-  const [level, setLevel] = useState<Level>(change.do === "level" ? change.level : "intermediate");
+  const [level, setLevel] = useState<Level>(change.do === "level" || change.do === "test" ? change.level : "intermediate");
   const [summary, setSummary] = useState(change.do === "fact" ? (change.summary ?? "") : "");
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
@@ -351,7 +351,7 @@ function ChangeForm({ change, busy, onSave, onCancel }: { change: Change; busy: 
     event.preventDefault();
     const named = name.trim();
     if (!named) return;
-    if (change.do === "level") return onSave({ ...change, name: named, level });
+    if (change.do === "level" || change.do === "test") return onSave({ ...change, name: named, level });
     if (change.do === "fact") {
       const { summary: _old, ...rest } = change;
       return onSave({ ...rest, name: named, ...(summary.trim() ? { summary: summary.trim() } : {}) });
@@ -364,7 +364,7 @@ function ChangeForm({ change, busy, onSave, onCancel }: { change: Change; busy: 
         Name
         <input ref={first} value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} />
       </label>
-      {change.do === "level" && (
+      {(change.do === "level" || change.do === "test") && (
         <label>
           Level
           <select value={level} onChange={(e) => setLevel(e.target.value as Level)}>

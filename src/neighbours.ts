@@ -14,8 +14,11 @@ import { DatabaseSync } from "node:sqlite";
 export const NEIGHBOURS_APPLICATION_ID = 0x534f534e; // "SOSN"
 export const NEIGHBOURS_FORMAT = 1;
 
-/** What a neighbour may read: the four doors, and whether public words may be quoted or only described. */
-export const READS = ["find", "open", "prove", "status", "words"] as const;
+/**
+ * What a neighbour may do: the four doors, whether public words may be quoted or only described, and
+ * whether it may suggest test results (so-13). A suggestion waits for the owner; no neighbour can say yes.
+ */
+export const READS = ["find", "open", "prove", "status", "words", "suggest"] as const;
 export type Read = (typeof READS)[number];
 
 /** A choice the owner cannot make as asked, or a file Sosia cannot use. Its message is for the owner. */
@@ -30,6 +33,11 @@ export interface Neighbour {
   /** When it last asked through sosia mcp, and what it got. Null until it asks. */
   lastAskedAt: string | null;
   lastAnswer: string | null;
+  /**
+   * The one side of the owner's life it answers from, with that side's tone (so-13), or null for none.
+   * Kept in settings as `side:<id>`, so the file's format stays as it was.
+   */
+  side: number | null;
 }
 
 export const neighboursPath = (home: string): string => path.join(home, "neighbours.db");
@@ -114,7 +122,12 @@ function readsOf(raw: string): Read[] {
     return [];
   }
 }
-const neighbourOf = (row: Row): Neighbour => ({ id: Number(row.id), name: row.name, reads: readsOf(row.reads), on: row.on_ === 1, madeAt: row.made_at, lastAskedAt: row.last_asked_at, lastAnswer: row.last_answer });
+const sideKey = (id: number): string => `side:${id}`;
+function sideOfNeighbour(db: DatabaseSync, id: number): number | null {
+  const value = Number(setting(db, sideKey(id)) ?? NaN);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+const neighbourOf = (db: DatabaseSync, row: Row): Neighbour => ({ id: Number(row.id), name: row.name, reads: readsOf(row.reads), on: row.on_ === 1, madeAt: row.made_at, lastAskedAt: row.last_asked_at, lastAnswer: row.last_answer, side: sideOfNeighbour(db, Number(row.id)) });
 
 function cleanName(name: string): string {
   const clean = name.normalize("NFC").replace(/\s+/g, " ").trim();
@@ -127,12 +140,12 @@ function cleanName(name: string): string {
 const cleanReads = (reads: readonly string[]): Read[] => READS.filter((read) => reads.includes(read));
 
 export function listNeighbours(db: DatabaseSync): Neighbour[] {
-  return (db.prepare(`SELECT ${COLUMNS} FROM neighbours ORDER BY name COLLATE NOCASE`).all() as unknown as Row[]).map(neighbourOf);
+  return (db.prepare(`SELECT ${COLUMNS} FROM neighbours ORDER BY name COLLATE NOCASE`).all() as unknown as Row[]).map((row) => neighbourOf(db, row));
 }
 
 export function getNeighbour(db: DatabaseSync, id: number): Neighbour | null {
   const row = db.prepare(`SELECT ${COLUMNS} FROM neighbours WHERE id = ?`).get(id) as Row | undefined;
-  return row ? neighbourOf(row) : null;
+  return row ? neighbourOf(db, row) : null;
 }
 
 /** Adds a neighbour, switched on. The token is given back once and kept only as a print. */
@@ -144,8 +157,11 @@ export function addNeighbour(db: DatabaseSync, input: { name: string; reads: rea
   return { neighbour: getNeighbour(db, Number(row.id))!, token };
 }
 
-/** Changes a neighbour's name, reads or switch. A new token, when asked, ends the old one at once. Null when it is not there. */
-export function changeNeighbour(db: DatabaseSync, id: number, change: { name?: string; reads?: readonly string[]; on?: boolean; newToken?: boolean }): { neighbour: Neighbour; token?: string } | null {
+/**
+ * Changes a neighbour's name, reads, switch or side. A new token, when asked, ends the old one at once. Null when
+ * it is not there. Whether the side is there is for the caller to check: this file never opens the owner's choices.
+ */
+export function changeNeighbour(db: DatabaseSync, id: number, change: { name?: string; reads?: readonly string[]; on?: boolean; side?: number | null; newToken?: boolean }): { neighbour: Neighbour; token?: string } | null {
   if (!getNeighbour(db, id)) return null;
   if (change.name !== undefined) {
     const name = cleanName(change.name);
@@ -154,6 +170,11 @@ export function changeNeighbour(db: DatabaseSync, id: number, change: { name?: s
   }
   if (change.reads !== undefined) db.prepare("UPDATE neighbours SET reads = ? WHERE id = ?").run(JSON.stringify(cleanReads(change.reads)), id);
   if (change.on !== undefined) db.prepare("UPDATE neighbours SET on_ = ? WHERE id = ?").run(change.on ? 1 : 0, id);
+  if (change.side === null) db.prepare("DELETE FROM settings WHERE key = ?").run(sideKey(id));
+  else if (change.side !== undefined) {
+    if (!Number.isSafeInteger(change.side) || change.side <= 0) throw new NeighbourError("That is not a side.");
+    db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(sideKey(id), String(change.side));
+  }
   let token: string | undefined;
   if (change.newToken) {
     token = newToken();
@@ -163,6 +184,7 @@ export function changeNeighbour(db: DatabaseSync, id: number, change: { name?: s
 }
 
 export function removeNeighbour(db: DatabaseSync, id: number): boolean {
+  db.prepare("DELETE FROM settings WHERE key = ?").run(sideKey(id));
   return Number(db.prepare("DELETE FROM neighbours WHERE id = ?").run(id).changes) > 0;
 }
 
@@ -261,6 +283,7 @@ const READ_WORDS: Record<Read, string> = {
   prove: "ask what can be proven",
   status: "ask how much is in the twin",
   words: "quote words",
+  suggest: "suggest test results",
 };
 
 /** Checks a name and its token. A wrong token answers as an unknown name: it does not tell that the name is there. */
@@ -270,7 +293,7 @@ export function whoAsks(home: string, name: string, token: string | undefined): 
   return whenThere<Caller>(home, unknown, (db) => {
     const row = db.prepare(`SELECT ${COLUMNS}, token_hash FROM neighbours WHERE name = ?`).get(name.normalize("NFC").trim()) as (Row & { token_hash: string }) | undefined;
     if (!row || !same(row.token_hash, print(token))) return unknown;
-    const neighbour = neighbourOf(row);
+    const neighbour = neighbourOf(db, row);
     if (!neighbour.on) return { ok: false, why: "off", neighbour, say: switchedOff(neighbour.name) };
     return { ok: true, neighbour };
   });

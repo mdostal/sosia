@@ -13,8 +13,8 @@ import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). */
-export const TWIN_FORMAT = 3;
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). */
+export const TWIN_FORMAT = 4;
 
 /**
  * What others suggest and the owner decides (story so-06), as format 3 adds
