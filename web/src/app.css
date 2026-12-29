@@ -1443,6 +1443,21 @@ textarea {
   font-size: var(--text-sm);
 }
 
+/* What holds the twin's folder (ap-10): the same quiet band as a waiting count. */
+.busy-note {
+  padding: var(--space-2) var(--space-3);
+  border-left: 4px solid var(--you-line);
+  background: var(--you-pale);
+  font-weight: var(--weight-bold);
+}
+
+.backup-ask {
+  padding: var(--space-3);
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+}
+
 /* ---------- drafts for a side (ap-12, 2-work.html "Work together") ---------- */
 /* The check says what does not fit and why, in words; the draft itself is never changed. Nothing moves by itself. */
 .talk-draft {

@@ -13,11 +13,11 @@ export function pieceWhere(sides: Side[], piece: PieceSide): string {
   return piece.from === "piece" ? `In ${sideName(sides, piece.side)}, its own side.` : `In ${sideName(sides, piece.side)}, as its source.`;
 }
 
-export function PieceSideChoice({ piece, sides, onSide, onCross }: { piece: PieceSide; sides: Side[]; onSide: (side: number | null) => void; onCross: (side: Side, yes: boolean) => void }) {
+export function PieceSideChoice({ piece, label, sides, onSide, onCross }: { piece: PieceSide; label?: string; sides: Side[]; onSide: (side: number | null) => void; onCross: (side: Side, yes: boolean) => void }) {
   if (piece.skill) return null;
   return (
     <span className="rw-do">
-      <select aria-label={`Side for ${piece.title}`} value={piece.from === "piece" && piece.side !== null ? String(piece.side) : ""} onChange={(event) => onSide(event.target.value === "" ? null : Number(event.target.value))}>
+      <select aria-label={label ?? `Side for ${piece.title}`} value={piece.from === "piece" && piece.side !== null ? String(piece.side) : ""} onChange={(event) => onSide(event.target.value === "" ? null : Number(event.target.value))}>
         <option value="">{piece.sourceSide === null ? "No side" : `As its source: ${sideName(sides, piece.sourceSide)}`}</option>
         {sides.map((s) => (
           <option key={s.id} value={s.id}>

@@ -162,12 +162,21 @@ describe("import and the switch", () => {
     twin.close();
   });
 
-  it("replaces a mirror from an older Sosia, which the door no longer reads", () => {
+  it("replaces a mirror from an older Sosia, which the door now upgrades first (ap-10)", () => {
     run();
     const old = new DatabaseSync(twinDbPath(home));
     old.exec("PRAGMA user_version = 1");
     old.close();
-    expect(() => openTwin(home)).toThrow(/older Sosia/);
+    run();
+    const before = new DatabaseSync(twinDbPath(home), { readOnly: true });
+    expect(before.prepare("PRAGMA user_version").get()).toMatchObject({ user_version: 2 });
+    before.close();
+    const again = new DatabaseSync(twinDbPath(home));
+    again.exec("PRAGMA user_version = 1");
+    again.close();
+    const upgraded = openTwin(home);
+    expect(status(upgraded).heldEvidence).toBe(5);
+    upgraded.close();
     run();
     const twin = openTwin(home);
     expect(status(twin).heldEvidence).toBe(5);
