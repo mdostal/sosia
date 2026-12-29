@@ -1,10 +1,10 @@
-// The twin's door: find, open, prove. All three only read. Everything they
+// The twin's door: find, open, prove (and named, bears). All only read. Everything they
 // return is private to the owner until evidence carries its own "who may
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
 import { COMMIT, commitKey } from "./commit-link.ts";
-import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listAllCareerEvidence, listCareerEvidence, listCareerNodes, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
+import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listAllCareerEvidence, listCareerEdges, listCareerEvidence, listCareerNodes, RATIONALE_RELATIONS, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
@@ -318,4 +318,47 @@ export function status(db: DatabaseSync) {
     mode: (db.prepare("SELECT value FROM twin_meta WHERE key = 'mode'").get() as { value: string }).value,
     importedAt: (db.prepare("SELECT value FROM twin_meta WHERE key = 'imported_at'").get() as { value: string } | undefined)?.value ?? null,
   };
+}
+
+/** The most transfers one bears() answer gives, the strongest first: an answer, not a list. */
+export const BEARS_AT_MOST = 5;
+/** What a listing asks for by name: a skill, a domain or a way of deploying. Projects, employers and roles are what the owner did. */
+const BEARS_ON_KINDS = [...SKILL_KINDS, "domain", "deployment"] as const;
+
+/**
+ * What in the twin bears on one skill or domain the owner has no direct fact
+ * for: the transferable experience (`cross_knowledge` and `transfers_to`
+ * edges) that leads into it, each with the owner's reason it transfers and a
+ * link to the fact it comes from. It answers about the one name it is given,
+ * by its whole key as prove() does, and gives at most BEARS_AT_MOST, those
+ * with the owner's yes first. A transfer is never direct experience: the
+ * caller frames it as related work. An edge whose every piece of evidence is
+ * held is left out and only counted. Nothing bears is "unknown", never "no".
+ * GigRadar asks it for a draft's requirements (PANT-4259).
+ */
+export function bears(db: DatabaseSync, name: string) {
+  const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
+  let held = 0;
+  const transfers = [];
+  for (const target of targets) {
+    for (const edge of listCareerEdges({ nodeId: target.id, current: true }, { db })) {
+      if (edge.toId !== target.id || !RATIONALE_RELATIONS.includes(edge.relation) || !edge.rationale) continue;
+      const from = getCareerNode(edge.fromId, { db });
+      if (!from || from.invalidatedAt) continue;
+      const attached = listCareerEvidence({ edgeId: edge.id }, { db });
+      const evidence = shown(db, attached);
+      if (attached.length && !evidence.length) {
+        held += 1;
+        continue;
+      }
+      const confirmed = edge.confirmationState === "owner_confirmed" || evidence.some((item) => item.ownerConfirmed);
+      const { answer } = standing(db, from);
+      transfers.push({ from: from.name, fromKind: from.kind, link: `sosia:fact/${from.id}`, fromAnswer: answer, to: target.name, edge: edge.id, relation: edge.relation, rationale: clip(edge.rationale, 400), confirmed });
+    }
+  }
+  const strength = (item: (typeof transfers)[number]) => (item.confirmed ? 2 : 0) + (item.fromAnswer === "proven" ? 1 : 0);
+  transfers.sort((a, b) => strength(b) - strength(a) || a.from.localeCompare(b.from) || a.edge - b.edge);
+  const skill = targets[0]?.name ?? name;
+  if (!transfers.length) return { skill, answer: "unknown" as const, transfers: [], held };
+  return { skill, answer: "transfers" as const, transfers: transfers.slice(0, BEARS_AT_MOST), held };
 }
