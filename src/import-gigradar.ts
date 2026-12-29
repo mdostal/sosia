@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { assertTwin, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts";
+import { forgottenIn, keepForgottenOut } from "./forget.ts";
 import { holdEvidence } from "./held.ts";
 import { withLock } from "./lock.ts";
 import { indexRecordings } from "./index-recordings.ts";
@@ -140,12 +141,15 @@ function build(input: Parameters<typeof importGigradar>[0]): ImportReport {
       twin.exec(sql);
       tables[table] = copyTable(source, twin, table);
     }
+    // What the owner forgot stays out (so-16): hidden here, still in GigRadar.
+    const forgotten = keepForgottenOut(twin, forgottenIn(input.home));
     const spoken = indexRecordings(twin, input.ownerNames);
     const heldEvidence = holdEvidence(twin);
     indexFacts(twin);
     setMeta(twin, "imported_at", input.now ?? new Date().toISOString());
     setMeta(twin, "owner_names", JSON.stringify(input.ownerNames));
     twin.exec("COMMIT");
+    if (forgotten) twin.exec("VACUUM");
     twin.close();
     twin = null;
     input.beforeReplace?.();

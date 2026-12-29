@@ -156,7 +156,7 @@ describe("the training set", () => {
   it("no longer lists a piece once it is forgotten, and does not take it back", () => {
     const home = twin();
     const db = openWriting(home);
-    const piece = { source: "mail", id: "m-1", kind: "email" as const, writtenAt: "2025-03-02", text: `Dear Ada,\n\nThe ${MARKER} kiln is free on Thursday if you want to bring your bisque ware over.\n\nMarlo` };
+    const piece = { source: "mail", id: "m-1", kind: "email" as const, writtenAt: "2019-03-02", text: `Dear Ada,\n\nThe ${MARKER} kiln is free on Thursday if you want to bring your bisque ware over.\n\nMarlo` };
     expect(addWriting(db, piece)).toBe("own");
     const listed = listWriting(db).find((p) => p.source === "mail")!;
     db.close();

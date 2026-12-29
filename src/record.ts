@@ -16,13 +16,14 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
 import { unfinishedRestores } from "./backup.ts";
+import { forgottenIn, ForgottenError } from "./choices.ts";
 import { addCareerEvidence, careerNodeKey, upsertCareerNode, type CareerEvidence, type FluencyTier } from "./graph/index.ts";
 import { CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
 import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } from "./index-recordings.ts";
 import { takeLock } from "./lock.ts";
 import { readFile, ReadError, type Read } from "./material/read.ts";
-import { readTranscript, writeTranscript } from "./recordings.ts";
+import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import type { Level } from "./twin.ts";
 
 const kind = z.enum(CAREER_NODE_KINDS);
@@ -138,6 +139,7 @@ export function addDocument(home: string, input: { name: string; text: string; f
   const text = input.text;
   if (!squeeze(text)) throw new Error("The document is empty");
   const hash = createHash("sha256").update(text).digest("hex");
+  keptOut(home, "document", [hash]);
   return write(home, (db) => {
     const added = db
       .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
@@ -437,6 +439,7 @@ export async function addFile(home: string, input: { name: string; bytes: Uint8A
   const hash = createHash("sha256").update(input.bytes).digest("hex");
   const kept = keptName(hash, name, read);
   if (input.as === "transcript") return addTranscript(home, { name, text: read.text, file: kept, bytes: input.bytes }, opts);
+  keptOut(home, "document", [hash, createHash("sha256").update(read.text).digest("hex")]);
   return write(home, (db) => {
     const now = opts.now ?? new Date().toISOString();
     writeKept(home, kept, input.bytes);
@@ -466,6 +469,7 @@ export function addTranscript(home: string, input: { name: string; text: string;
   const body = writeTranscript(turns);
   const hash = createHash("sha256").update(body).digest("hex");
   const title = input.name.trim().replace(/\.(txt|md|vtt|srt|text|pdf|docx)$/i, "") || "Transcript";
+  keptOut(home, "recording", [hash, recordingPrint("transcript", hash), ...(input.bytes ? [createHash("sha256").update(input.bytes).digest("hex")] : [])]);
   return write(home, (db) => {
     const now = opts.now ?? new Date().toISOString();
     if (input.file && input.bytes) writeKept(home, input.file, input.bytes);
@@ -480,6 +484,12 @@ export function addTranscript(home: string, input: { name: string; text: string;
     const result = reindexRecording(db, id, namesOf(db));
     return { as: "recording", link: `sosia:recording/${id}`, id, name: row.title, added: Number(added.changes) > 0, turns: turns.length, ...result };
   });
+}
+
+/** A source the owner forgot (so-16) is not taken back, by any of its prints. */
+function keptOut(home: string, what: "document" | "recording", prints: readonly string[]): void {
+  const forgotten = forgottenIn(home);
+  if (prints.some((print) => forgotten.has(print))) throw new ForgottenError(what);
 }
 
 /** Pasted text, kept as a document word for word. */

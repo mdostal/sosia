@@ -275,3 +275,21 @@ export function dropChoicesFor(db: DatabaseSync, links: Iterable<string>): numbe
   }
   return dropped;
 }
+
+/** The source was forgotten (so-16): it is not taken back, as a file, as text or by an import. */
+export class ForgottenError extends Error {
+  constructor(what: string) {
+    super(`This ${what} was forgotten, so it is not taken back`);
+  }
+}
+
+/** The prints of every forgotten source in this folder; none when nothing was ever forgotten. */
+export function forgottenIn(home: string): Set<string> {
+  if (!fs.existsSync(choicesPath(home))) return new Set();
+  const db = openChoices(home, { readOnly: true });
+  try {
+    return forgottenPrints(db);
+  } finally {
+    db.close();
+  }
+}
