@@ -23,6 +23,8 @@ export interface ChatSummary {
   startedAt: string;
   updatedAt: string;
   turns: number;
+  /** The side of the owner's life the chat is in (so-17), or null for all of it. */
+  side: number | null;
 }
 
 export interface KeptTurn {
@@ -49,7 +51,8 @@ export function openChats(home: string): DatabaseSync {
     created.exec(`
       PRAGMA application_id = ${CHATS_APPLICATION_ID}; PRAGMA user_version = ${CHATS_FORMAT}; PRAGMA secure_delete = ON;
       CREATE TABLE chats (
-        id TEXT PRIMARY KEY, title TEXT NOT NULL, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, touched INTEGER NOT NULL UNIQUE
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, touched INTEGER NOT NULL UNIQUE,
+        side INTEGER
       );
       CREATE TABLE said (
         chat_id TEXT NOT NULL REFERENCES chats (id) ON DELETE CASCADE, n INTEGER NOT NULL,
@@ -96,10 +99,11 @@ export function saveChat(db: DatabaseSync, conversation: Conversation, from: num
   db.exec("BEGIN IMMEDIATE");
   try {
     const touched = Number((db.prepare("SELECT coalesce(max(touched), 0) + 1 AS next FROM chats").get() as { next: number }).next);
+    // The side is chosen when the chat starts and never changed by a later save.
     db.prepare(
-      `INSERT INTO chats (id, title, started_at, updated_at, touched) VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO chats (id, title, started_at, updated_at, touched, side) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET updated_at = excluded.updated_at, touched = excluded.touched`,
-    ).run(conversation.id, titleOf(conversation.said), at, at, touched);
+    ).run(conversation.id, titleOf(conversation.said), at, at, touched, conversation.side ?? null);
     const turn = db.prepare("INSERT OR IGNORE INTO said (chat_id, n, by, text, pasted, at) VALUES (?, ?, ?, ?, ?, ?)");
     conversation.said.forEach((said, n) => {
       if (n >= from) turn.run(conversation.id, n, said.by, said.text, said.pasted ? 1 : 0, at);
@@ -123,8 +127,9 @@ interface ChatRow {
   updated_at: string;
   touched: number;
   turns: number;
+  side: number | null;
 }
-const summary = (row: ChatRow): ChatSummary => ({ id: row.id, title: row.title, startedAt: row.started_at, updatedAt: row.updated_at, turns: Number(row.turns) });
+const summary = (row: ChatRow): ChatSummary => ({ id: row.id, title: row.title, startedAt: row.started_at, updatedAt: row.updated_at, turns: Number(row.turns), side: row.side === null ? null : Number(row.side) });
 
 /** The chats, the one touched last first, a page at a time. Pass `next` back as `after`. */
 export function listChats(db: DatabaseSync, opts: { after?: string; limit?: number } = {}): { items: ChatSummary[]; next: string | null } {
@@ -161,9 +166,11 @@ export function readChat(db: DatabaseSync, id: string): KeptChat | null {
 
 /** The chat as the server holds it, to go on with. Null when there is none. */
 export function loadConversation(db: DatabaseSync, id: string): Conversation | null {
-  if (!chatRow(db, id)) return null;
+  const row = chatRow(db, id);
+  if (!row) return null;
   return {
     id,
+    ...(row.side === null ? {} : { side: Number(row.side) }),
     said: saidRows(db, id).map((turn): Said => ({ by: turn.by, text: turn.text, ...(turn.pasted ? { pasted: true } : {}) })),
     sent: sentRows(db, id).map((link) => link.link),
   };
@@ -194,12 +201,13 @@ export function stillReads(twin: DatabaseSync, link: string): boolean {
  */
 export function goOn(twin: DatabaseSync, kept: Conversation): Conversation {
   const gone = new Set(kept.sent.filter((link) => !stillReads(twin, link)));
-  if (!gone.size) return { id: kept.id, said: [...kept.said], sent: [...kept.sent] };
+  const side = kept.side === undefined ? {} : { side: kept.side };
+  if (!gone.size) return { id: kept.id, said: [...kept.said], sent: [...kept.sent], ...side };
   const cites = (piece: string) => [...gone].some((link) => piece.includes(link));
   const said = kept.said.map((turn): Said => {
     if (turn.by !== "model" || !cites(turn.text)) return turn;
     const kept = turn.text.split(/(?<=[.!?])\s+/).filter((piece) => !cites(piece)).join(" ");
     return { ...turn, text: [...gone].reduce((text, link) => text.split(link).join(""), kept) };
   });
-  return { id: kept.id, said, sent: kept.sent.filter((link) => !gone.has(link)) };
+  return { id: kept.id, said, sent: kept.sent.filter((link) => !gone.has(link)), ...side };
 }

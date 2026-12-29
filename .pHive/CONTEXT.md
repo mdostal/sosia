@@ -6,7 +6,7 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 
 - **Owner** — the one person a twin is about. Only the owner's yes makes something true.
 - **Twin** — everything kept about one owner, in `SOSIA_HOME`, outside this repo.
-- **Side** — a part of the owner's life, such as work or a hobby, with its own tone and its own limit on what may come out. Planned. Never a second twin.
+- **Side** — a part of the owner's life, such as work or a hobby, with its own tone rules and its own limit on what may come out. Skills cross; a piece crosses only with the owner's yes. Kept in `choices.db`, by link. Never a second twin.
 - **Record** — the database tables that hold the truth. Anything sent, printed or decided is read from here.
 - **Index** — says where something is, never what is true. It can be deleted and rebuilt.
 - **Mirror / own** — the two modes of a twin. A mirror is a copy that import replaces; a twin that owns its records refuses import.

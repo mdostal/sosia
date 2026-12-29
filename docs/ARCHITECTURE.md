@@ -17,14 +17,24 @@ An install holds one twin, and a twin has one owner. There is never a second one
 
 If Sosia is ever hosted, that is **another product** that wraps this one: it signs a person in and runs a separate Sosia for them, with its own folder, files and keys. Sosia does not change for it.
 
-### Sides *(planned, so-17)*
+### Sides *(built, so-17)*
 
 People keep parts of their life apart: work, a hobby, private life. Those are **sides** of the same twin, not twins.
 
-- **Skills cross.** What the owner can do is one record. Work can use what a hobby taught them.
+- **Skills cross.** What the owner can do is one record. Work can use what a hobby taught them. When the proof of a skill sits in another side, the answer says "Its proof is in another side of your life." and names no piece.
 - **Material does not cross by itself.** A piece belongs to the side it came from. Using it in another needs the owner's yes, and the link shows where it came from.
-- **Each side has a tone.** A check says when a draft does not fit the side: too long, too flowery, too playful.
+- **Each side has a tone.** The owner writes its rules; the chat gives them to the model below Sosia's own rules, which they never override. A check that says when a draft does not fit the side (too long, too flowery, too playful) is planned.
 - **The owner may do it on purpose.** A bug report told as a goblin hunt is right when the owner says so. The check speaks up; it never decides.
+
+**Where sides live.** In `choices.db` beside `twin.db` (`src/choices.ts`; app id `SOSC`, file `0600`). It holds the sides, a side per whole source, a side per piece and the owner's yes per piece and side, all **by link** (`sosia:fact/N`, `sosia:evidence/N`, `sosia:recording/N#turn=k`). Nothing is written into `twin.db`, so sides work on a mirror and outlive an import. There is never a second `twin.db`.
+
+**Which side a piece is in** (`src/sides.ts`): its own side first, then its source's side. A source is a kind of piece (recordings, facts, LinkedIn, documents, answers, what the owner told Sosia, websites, repositories) or, on a mirror, everything from GigRadar. A source's side holds for old and new pieces alike, so the next import lands in it. A piece with no side waits: it stays out of every side, and the app says how many wait.
+
+**A side is a limit on `forModel()`.** `forModel(call, sideLimit(...))` keeps a passage when its piece is in that side, or the owner said yes to it there. Skills (skills, methods, concepts) are always in. A chat asks from one side or from all of the owner's life, and stays in the side it started in. For the Claude command, the chat starts `sosia mcp --side ID`. Each tool call reads the choices again and refuses a missing side. Standalone `sosia mcp` without a side still covers the whole twin.
+
+**A piece that changes behind its link.** Each choice keeps a print of the piece's words. When an import changes them, the stricter choice wins: neither its own side nor any yes counts any more, so the piece stays out of every side (a source's side does not take it over), and the Sides screen shows it under "Look again" until the owner chooses again.
+
+**Routes.** `GET, POST /api/sides`; `PUT, DELETE /api/sides/:id`; `PUT /api/sides/sources`; `PUT /api/sides/pieces`; `POST /api/sides/cross`. The twin is only read; `choices.db` is the only thing they write. The window has the Sides screen at `#/sides`, a "Your sides" part in Settings and a side picker in Talk.
 
 ## The app *(planned)*
 

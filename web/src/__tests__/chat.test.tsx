@@ -244,6 +244,7 @@ const KEPT: KeptChat = {
   title: "What did I braze?",
   startedAt: "2026-05-01T10:00:00.000Z",
   updatedAt: "2026-05-01T10:01:00.000Z",
+  side: null,
   turns: [
     { by: "owner", text: "What did I braze?", at: "2026-05-01T10:00:00.000Z" },
     { by: "model", text: GOOD, at: "2026-05-01T10:00:05.000Z", sent: ["sosia:evidence/4"], claims: [{ text: GOOD, links: ["sosia:evidence/4"], good: true }] },

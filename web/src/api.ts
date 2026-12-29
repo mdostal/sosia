@@ -41,7 +41,7 @@ export async function get<T>(route: string, params: Record<string, string | numb
   return answer<T>(res);
 }
 
-/** A change: PUT, POST or DELETE, with a JSON body if any. Like get, a key the server no longer takes is dropped. */
+/** A change: PUT, POST or DELETE, with a JSON body or none. Like get, a key the server no longer takes is dropped. */
 export async function send<T>(method: "PUT" | "POST" | "DELETE", route: string, body?: unknown): Promise<T> {
   const res = await fetch(route, {
     method,
@@ -320,7 +320,7 @@ export type ChatEvent =
  * ChatEvent per line. Returns the chat's id, for the next question.
  */
 /** Asks in a chat. `onId` hears the chat's id as soon as the answer starts, so a stopped answer keeps its chat. */
-export async function talk(body: { id?: string; text: string; pasted?: boolean }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
+export async function talk(body: { id?: string; text: string; pasted?: boolean; side?: number }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
@@ -354,6 +354,8 @@ export interface ChatSummary {
   startedAt: string;
   updatedAt: string;
   turns: number;
+  /** The side the chat is in (so-17), or null for all of the owner's life. */
+  side: number | null;
 }
 
 /** One turn of a kept chat. A model turn carries the links first sent in it, and its claims checked again. */
@@ -371,5 +373,23 @@ export interface KeptChat {
   title: string;
   startedAt: string;
   updatedAt: string;
+  side: number | null;
   turns: KeptTurn[];
+}
+
+/** A side of the owner's life: a name and its own tone rules (src/choices.ts). */
+export interface Side {
+  id: number;
+  name: string;
+  tone: string;
+}
+
+/** GET /api/sides (src/sides.ts): the sides, whole sources, pieces waiting for a side, and choices to look at again. */
+export interface SidesView {
+  sides: Side[];
+  sources: Array<{ source: string; label: string; side: number | null; count: number }>;
+  waiting: number;
+  waitingPieces: Array<{ link: string; title: string; text: string; source: string }>;
+  pieces: Array<{ link: string; title: string; side: number; crosses: number[] }>;
+  again: Array<{ link: string; title: string; side: number; what: "side" | "crossing" }>;
 }

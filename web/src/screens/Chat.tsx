@@ -8,7 +8,7 @@
 // delete it. Pasted text is noted; it goes as material, not as the owner's words.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptChat, type Claim as Checked, type ModelAnswer, type ModelView } from "../api.ts";
+import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptChat, type Claim as Checked, type ModelAnswer, type ModelView, type Side, type SidesView } from "../api.ts";
 import { timelineHref } from "../route.ts";
 import { Claim, hasWords, plainWords, sentences, Words } from "../parts/Claim.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -37,6 +37,8 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [busy, setBusy] = useState(false);
   const [announce, setAnnounce] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [sides, setSides] = useState<Side[]>([]);
+  const [side, setSide] = useState<number | null>(null);
   const chatId = useRef<string | null>(null);
   const stopper = useRef<AbortController | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -79,6 +81,9 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
         setModel({ state: "unknown" });
       });
+    get<SidesView>("/api/sides")
+      .then((view) => live && setSides(view.sides))
+      .catch(() => undefined);
     return () => {
       live = false;
       stopper.current?.abort();
@@ -107,7 +112,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       else show({ ...turn, end: event });
     };
     try {
-      const body = { ...(chatId.current ? { id: chatId.current } : {}), text: question, ...(wasPasted ? { pasted: true } : {}) };
+      const body = { ...(chatId.current ? { id: chatId.current } : {}), text: question, ...(wasPasted ? { pasted: true } : {}), ...(side === null ? {} : { side }) };
       const id = await talk(body, stop.signal, onEvent, (id) => {
         chatId.current = id;
         setCurrent(id);
@@ -156,6 +161,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       const chat = await get<KeptChat>(`/api/chats/${encodeURIComponent(id)}`);
       chatId.current = chat.id;
       setCurrent(chat.id);
+      setSide(chat.side ?? null);
       setTurns(turnsOf(chat));
       setAnnounce(`Going on with: ${chat.title}`);
     } catch (error) {
@@ -205,6 +211,35 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
         <div className="talk mo-appear">
           {model.state === "unknown" && <p className="soft">Sosia could not read which model is chosen. You can still ask.</p>}
           <Kept chats={kept} problem={keptProblem} current={current} busy={busy} onGoOn={goOn} onDelete={remove} onNew={fresh} />
+          {sides.length > 0 && (
+            <p className="talk-side">
+              <label htmlFor="talk-side">Ask from</label>
+              <select id="talk-side" value={side === null ? "" : String(side)} disabled={turns.length > 0} onChange={(event) => setSide(event.target.value === "" ? null : Number(event.target.value))}>
+                <option value="">All of your life</option>
+                {sides.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              {turns.length > 0 && (
+                <>
+                  <span className="soft">A chat stays in its side.</span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    disabled={busy}
+                    onClick={() => {
+                      fresh();
+                      setAnnounce("A new chat. Pick its side.");
+                    }}
+                  >
+                    Start a new chat
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           <ol className="talk-turns" aria-label="This chat">
             {turns.map((turn, i) => (
               <li key={i}>
