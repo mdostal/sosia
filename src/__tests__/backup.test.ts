@@ -17,7 +17,7 @@ import { status } from "../twin.ts";
 import { addWriting, openWriting } from "../writing.ts";
 
 // Made up, and long enough to find in any file that holds it.
-const KEY = "sk-made-up-0123456789abcdefMADEUPKEYfedcba9876543210";
+const KEY = "made-up-key-0123456789abcdefNOBODYSfedcba9876543210";
 
 let root: string;
 let home: string;
