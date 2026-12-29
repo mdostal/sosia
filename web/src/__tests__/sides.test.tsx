@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { readRoute } from "../route.ts";
 import { Chat } from "../screens/Chat.tsx";
 import { Settings } from "../screens/Settings.tsx";
@@ -23,9 +24,13 @@ const VIEW = {
   ],
   waiting: 4,
   waitingPieces: [{ link: "sosia:recording/7#turn=0", title: "A made-up talk", text: "We glazed three bowls.", source: "recordings" }],
-  pieces: [{ link: "sosia:evidence/9", title: "Made-up kiln notes", side: 2, crosses: [] as number[] }],
+  pieces: [{ link: "sosia:evidence/9", title: "Made-up kiln notes", side: 2, from: "piece" as "piece" | "source", crosses: [] as number[] }],
   again: [{ link: "sosia:evidence/5", title: "Made-up changed note", side: 1, what: "crossing" as const }],
 };
+
+// A piece that takes its source's side (Repositories: Work).
+const REPO_PIECE = { link: "sosia:evidence/3", title: "made-up/wheel-jig", text: "A jig for truing wheels.", side: 1, from: "source" as "piece" | "source" | null, sourceSide: 1, again: false, skill: false, crosses: [] as number[] };
+const repoPage = (piece = REPO_PIECE) => ({ source: "repo", label: "Repositories", side: 1, count: 3, from: 0, pieces: [piece] });
 
 const body = (init: RequestInit) => JSON.parse(String(init.body ?? "null")) as Record<string, unknown>;
 
@@ -134,6 +139,96 @@ describe("sides", () => {
     await userEvent.click(yes);
     expect(body(calls.find((c) => c.url.pathname === "/api/sides/cross")!.init)).toEqual({ link: "sosia:evidence/9", side: 1, yes: true });
     expect((await screen.findByRole("button", { name: "Work may see it" })).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("opens a source to its pieces: one that takes its source's side can be let into another, or given its own", async () => {
+    let piece = REPO_PIECE;
+    const { calls } = fakeServer({
+      "/api/sides": { body: VIEW },
+      "/api/sides/sources/repo": () => ({ body: repoPage(piece) }),
+      "/api/sides/cross": (_url, init): Reply => {
+        piece = { ...piece, crosses: body(init).yes ? [2] : [] };
+        return { body: { ...VIEW, pieces: [...VIEW.pieces, { link: piece.link, title: piece.title, side: 1, from: "source", crosses: piece.crosses }] } };
+      },
+      "/api/sides/pieces": (_url, init): Reply => {
+        piece = { ...piece, side: body(init).side as number, from: "piece" };
+        return { body: VIEW };
+      },
+    });
+    render(<Sides onSessionEnded={() => {}} />);
+    const open = within((await screen.findByText("Repositories")).closest("li")!).getByRole("button", { name: "Its pieces" });
+    expect(open.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(open);
+    const list = await screen.findByRole("region", { name: "Pieces from Repositories" });
+    expect(await within(list).findByText("In Work, as its source.")).toBeTruthy();
+    expect((within(list).getByLabelText("Side for made-up/wheel-jig") as HTMLSelectElement).value).toBe("");
+    expect(within(list).getByRole("option", { name: "As its source: Work" })).toBeTruthy();
+
+    // The yes the owner could not give before.
+    const yes = within(list).getByRole("button", { name: "Pottery may see made-up/wheel-jig" });
+    expect(yes.getAttribute("aria-pressed")).toBe("false");
+    await userEvent.click(yes);
+    expect(body(calls.find((c) => c.url.pathname === "/api/sides/cross")!.init)).toEqual({ link: "sosia:evidence/3", side: 2, yes: true });
+    expect((await within(list).findByRole("button", { name: "Pottery may see made-up/wheel-jig", pressed: true })).getAttribute("aria-pressed")).toBe("true");
+    // The Sides screen shows that yes, and that the piece is in its source's side.
+    const cross = screen.getByRole("heading", { level: 2, name: "Seen from another side" }).closest("section")!;
+    expect(within(cross).getByText(/In Work, as its source/)).toBeTruthy();
+
+    // Its own side.
+    await userEvent.selectOptions(within(list).getByLabelText("Side for made-up/wheel-jig"), "2");
+    expect(body(calls.find((c) => c.url.pathname === "/api/sides/pieces")!.init)).toEqual({ link: "sosia:evidence/3", side: 2 });
+    expect(await within(list).findByText("In Pottery, its own side.")).toBeTruthy();
+  });
+
+  it("pages through a source with many pieces", async () => {
+    const { calls } = fakeServer({
+      "/api/sides": { body: VIEW },
+      "/api/sides/sources/repo": (url) => ({ body: { ...repoPage(), count: 120, from: Number(url.searchParams.get("from")) } }),
+    });
+    render(<Sides onSessionEnded={() => {}} />);
+    await userEvent.click(within((await screen.findByText("Repositories")).closest("li")!).getByRole("button", { name: "Its pieces" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Next pieces" }));
+    expect(await screen.findByText("51 to 51 of 120")).toBeTruthy();
+    expect(calls.filter((c) => c.url.pathname === "/api/sides/sources/repo").map((c) => c.url.searchParams.get("from"))).toEqual(["0", "50"]);
+    expect(screen.getByRole("button", { name: "Earlier pieces" })).toBeTruthy();
+  });
+
+  it("gives a piece its side, and lets it into another, from its source panel", async () => {
+    let piece = REPO_PIECE;
+    const { calls } = fakeServer({
+      "/api/open": { body: { link: "sosia:evidence/3", evidence: { passage: "A jig for truing wheels.", source_kind: "repo", source: "made-up/wheel-jig" } } },
+      "/api/sides/piece": () => ({ body: { ...piece, sides: [WORK, HOBBY] } }),
+      "/api/sides/cross": (_url, init): Reply => {
+        piece = { ...piece, crosses: body(init).yes ? [2] : [] };
+        return { body: VIEW };
+      },
+      "/api/sides/pieces": (_url, init): Reply => {
+        const side = body(init).side as number | null;
+        piece = side === null ? { ...piece, side: 1, from: "source" } : { ...piece, side, from: "piece" };
+        return { body: VIEW };
+      },
+    });
+    render(<SourcePanel link="sosia:evidence/3" mirror={false} onClose={() => {}} onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("heading", { level: 3, name: "Its side" })).toBeTruthy();
+    expect(screen.getByText("In Work, as its source.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Pottery may see this piece" }));
+    expect(body(calls.find((c) => c.url.pathname === "/api/sides/cross")!.init)).toEqual({ link: "sosia:evidence/3", side: 2, yes: true });
+    expect((await screen.findByRole("button", { name: "Pottery may see this piece", pressed: true })).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.selectOptions(screen.getByLabelText("Side for this piece"), "2");
+    expect(await screen.findByText("In Pottery, its own side.")).toBeTruthy();
+    await userEvent.selectOptions(screen.getByLabelText("Side for this piece"), "");
+    expect(await screen.findByText("In Work, as its source.")).toBeTruthy();
+    expect(body(calls.filter((c) => c.url.pathname === "/api/sides/pieces").at(-1)!.init)).toEqual({ link: "sosia:evidence/3", side: null });
+  });
+
+  it("shows no side part in the source panel while there is no side", async () => {
+    fakeServer({
+      "/api/open": { body: { link: "sosia:evidence/3", evidence: { passage: "A jig for truing wheels.", source_kind: "repo", source: "made-up/wheel-jig" } } },
+      "/api/sides/piece": { body: { ...REPO_PIECE, side: null, from: null, sourceSide: null, sides: [] } },
+    });
+    render(<SourcePanel link="sosia:evidence/3" mirror={false} onClose={() => {}} onSessionEnded={() => {}} />);
+    expect(await screen.findByText("A jig for truing wheels.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Its side" })).toBeNull();
   });
 
   it("asks again about a piece that changed since the owner chose", async () => {

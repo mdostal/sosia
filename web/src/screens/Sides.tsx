@@ -4,10 +4,13 @@
 // only with the owner's yes. A whole source can get its side at once.
 //
 // Everything here is the owner's choice, kept in choices.db by link: nothing
-// in the twin changes. A piece without a side stays out of every side.
+// in the twin changes. A piece without a side stays out of every side. Each
+// source opens to its pieces, so any one of them can get its own side or be
+// let into another, whichever side its source gave it.
 import { useCallback, useEffect, useId, useState } from "react";
 
-import { ApiError, get, send, type Side, type SidesView } from "../api.ts";
+import { ApiError, get, send, type Side, type SidesView, type SourcePieces } from "../api.ts";
+import { PieceSideChoice, pieceWhere } from "../parts/PieceSides.tsx";
 import { State } from "../parts/State.tsx";
 
 type Loaded = { state: "loading" } | { state: "error"; message: string } | { state: "newer" } | { state: "ready"; view: SidesView };
@@ -171,13 +174,7 @@ function Ready({ view, change }: { view: SidesView; change: Change }) {
             <small className="soft">Old and new pieces from a source take its side. A piece&apos;s own side comes first.</small>
             <ul className="rws">
               {view.sources.map((source) => (
-                <li key={source.source} className="rw">
-                  <span>
-                    <b>{source.label}</b>
-                    <span className="soft">{pieces(source.count)}</span>
-                  </span>
-                  <SidePick label={`Side for ${source.label}`} sides={sides} value={source.side} onPick={(side) => change(() => send("PUT", "/api/sides/sources", { source: source.source, side }), `${source.label}: ${nameOf(sides, side)}.`)} />
-                </li>
+                <SourceRow key={source.source} source={source} sides={sides} change={change} />
               ))}
             </ul>
           </section>
@@ -220,7 +217,10 @@ function Ready({ view, change }: { view: SidesView; change: Change }) {
                   <li key={piece.link} className="rw">
                     <span>
                       <b>{piece.title}</b>
-                      <span className="soft">In {nameOf(sides, piece.side)}</span>
+                      <span className="soft">
+                        In {nameOf(sides, piece.side)}
+                        {piece.from === "source" ? ", as its source" : ""}
+                      </span>
                     </span>
                     <span className="rw-do">
                       {sides
@@ -248,6 +248,98 @@ function Ready({ view, change }: { view: SidesView; change: Change }) {
         </>
       )}
     </>
+  );
+}
+
+type SourceLine = SidesView["sources"][number];
+type Pieces = { state: "loading" } | { state: "failed" } | { state: "open"; page: SourcePieces };
+const PAGE = 50;
+
+/** A whole source: its side, and its pieces when the owner opens it, a page at a time. */
+function SourceRow({ source, sides, change }: { source: SourceLine; sides: Side[]; change: Change }) {
+  /** Where the open page starts; null while the pieces are closed. */
+  const [from, setFrom] = useState<number | null>(null);
+  const [read, setRead] = useState(0);
+  const [shown, setShown] = useState<Pieces>({ state: "loading" });
+  const list = useId();
+
+  // Read again after every choice and every new side for the whole source: one choice can change more than one line.
+  useEffect(() => {
+    if (from === null) return;
+    let live = true;
+    get<SourcePieces>(`/api/sides/sources/${source.source}`, { from, list: PAGE })
+      .then((page) => live && setShown({ state: "open", page }))
+      .catch(() => live && setShown({ state: "failed" }));
+    return () => {
+      live = false;
+    };
+  }, [from, read, source.source, source.side]);
+
+  const choose = async (doing: () => Promise<unknown>, done: string) => {
+    if (await change(doing, done)) setRead((n) => n + 1);
+  };
+  const turn = (to: number) => {
+    setShown({ state: "loading" });
+    setFrom(to);
+  };
+
+  return (
+    <li className="rw rw-source">
+      <span>
+        <b>{source.label}</b>
+        <span className="soft">{pieces(source.count)}</span>
+      </span>
+      <span className="rw-do">
+        <SidePick label={`Side for ${source.label}`} sides={sides} value={source.side} onPick={(side) => change(() => send("PUT", "/api/sides/sources", { source: source.source, side }), `${source.label}: ${nameOf(sides, side)}.`)} />
+        <button type="button" className="btn mo-press" aria-expanded={from !== null} aria-controls={list} onClick={() => (from === null ? turn(0) : setFrom(null))}>
+          {from === null ? "Its pieces" : "Close its pieces"}
+        </button>
+      </span>
+      {from !== null && (
+        <div id={list} role="region" aria-label={`Pieces from ${source.label}`} className="source-pieces mo-appear">
+          {shown.state === "loading" && <p role="status">Opening…</p>}
+          {shown.state === "failed" && <p role="alert">Sosia could not read these pieces.</p>}
+          {shown.state === "open" && (
+            <>
+              {shown.page.pieces.length === 0 && <p className="soft">No piece comes from it now.</p>}
+              <ul className="rws">
+                {shown.page.pieces.map((piece) => (
+                  <li key={piece.link} className="rw">
+                    <span>
+                      <b>{piece.title}</b>
+                      <span className="soft">{pieceWhere(sides, piece)}</span>
+                    </span>
+                    <PieceSideChoice
+                      piece={piece}
+                      sides={sides}
+                      onSide={(side) => void choose(() => send("PUT", "/api/sides/pieces", { link: piece.link, side }), side === null ? `${piece.title} follows its source again.` : `${piece.title}: ${nameOf(sides, side)}.`)}
+                      onCross={(side, yes) => void choose(() => send("POST", "/api/sides/cross", { link: piece.link, side: side.id, yes }), yes ? `${side.name} may see ${piece.title}.` : `${piece.title} stays out of ${side.name}.`)}
+                    />
+                  </li>
+                ))}
+              </ul>
+              {shown.page.count > PAGE && (
+                <p className="rw-do">
+                  <span className="soft">
+                    {shown.page.from + 1} to {shown.page.from + shown.page.pieces.length} of {shown.page.count}
+                  </span>
+                  {shown.page.from > 0 && (
+                    <button type="button" className="btn mo-press" onClick={() => turn(Math.max(0, shown.page.from - PAGE))}>
+                      Earlier pieces
+                    </button>
+                  )}
+                  {shown.page.from + shown.page.pieces.length < shown.page.count && (
+                    <button type="button" className="btn mo-press" onClick={() => turn(shown.page.from + PAGE)}>
+                      Next pieces
+                    </button>
+                  )}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </li>
   );
 }
 
