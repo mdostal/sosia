@@ -48,6 +48,9 @@ Releases are made on our own machines, never by GitHub Actions. They follow the 
 **Each release.**
 
 1. Raise `version` in `package.json` through a pull request to `dev`, and promote `dev` to `main`.
+
+   Release from `dev` itself: the pull request to `main` has `dev` (or a branch cut from `dev`) as its head, so `main` gets nothing `dev` lacks. If a release has to be cut from its own branch instead, merge `origin/main` back into `dev`, through a pull request to `dev`, right after the release lands. Otherwise `main` holds commits `dev` does not have, and the next `dev` → `main` conflicts. Check before you open the release pull request: `git merge-tree --write-tree origin/main origin/dev` must report no conflict.
+
 2. On `main`, at the same commit as `origin/main`, with nothing uncommitted:
 
    ```sh
