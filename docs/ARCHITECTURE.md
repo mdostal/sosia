@@ -281,7 +281,27 @@ The private check is a short word list. It errs toward holding. It is a first ne
 
 `twin.db` carries its own SQLite application id. A file without it is refused before any table is created, so a twin can never grow inside another program's database. The folder and file are readable by the owner only.
 
-A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (import refuses). Import checks again right before it replaces the file, holding a write lock on it, so a twin that took ownership during an import is never overwritten. A twin written by an older Sosia is refused until it is imported again.
+A twin is a **mirror** (a copy; import replaces it) or it **owns** its records (import refuses). Import checks again right before it replaces the file, holding a write lock on it, so a twin that took ownership during an import is never overwritten. A twin written by an older Sosia is upgraded when it is opened (see below). One written by a newer Sosia is refused.
+
+### Upgrading an older twin (ap-10)
+
+`src/upgrade.ts`. `twin.db` keeps its format in `user_version` (now 2). An older one is copied with SQLite's backup, the steps from its format to this one run on the copy, and the copy is checked: its application id, its format, `integrity_check`, and the four reads. Only then is the old file kept as `twin.db.before-format-<n>-<time>` and the copy renamed over `twin.db`. Every step before that rename leaves `twin.db` untouched, so a crash or a failed check leaves the old twin answering as before, and the next open tries again. There is no upgrade without that snapshot.
+
+## Backups (ap-10)
+
+`src/backup.ts`. A backup is one SQLite file with its own application id (`SOSB`) and format: a row per file with its bytes and their SHA-256. It takes everything in the folder but `LEFT_OUT`, a short named list (the model key, the owner token, `sosia.lock`, `backups/`, `meaning-sent.json`, half-written files), so a file Sosia has never heard of still goes in. `model.json` goes in with its `key` field taken out. Every database is copied with SQLite's backup, so a twin in use is copied as it stood at one moment, rowids and links the same.
+
+The owner token (`settings.owner_token` in `neighbours.db`, what the owner's own chat gives `sosia mcp`) never goes in. `neighbours.copyWithoutOwnerToken` deletes its row in the copy and rebuilds the file with `VACUUM INTO`, so its bytes are not left in a freed page; any other file that holds the token, or the model key, is skipped and named in the report. The neighbours stay (`KEPT`, named in the report too): each with the print of its token, its switch and what it may read, so connected programs keep working after a move. A restore makes a new owner token when names are on (`neighbours.makeNewOwnerToken`); the old one is refused from then on, and the owner's chat is given the new one when it starts.
+
+A backup is written beside its target as a part file, read back whole and checked, and only then renamed: a full disk or a crash leaves the last good backup as it was. A restore unpacks into a new folder beside the twin's, checks every hash and opens the twin, and only then swaps it in. A twin already there needs `replace`, and is moved aside to `<folder>.before-restore-<time>`, whole.
+
+While the swap runs, that folder holds `RESTORE-NOT-FINISHED.txt`, which says in plain words what it is; it is taken away when the swap is done, or when a failed swap is undone. If Sosia is killed in between, the file is still there, and the next start finds it (`backup.unfinishedRestores`): the command line says on stderr (never to `sosia mcp`'s caller), `/api/status` gives the folder's name in `restoreStopped`, and the window says the old twin is safe and where it is. Nothing is deleted; the owner restores again or moves the old files back.
+
+The window downloads a backup from `POST /api/backup` and restores one with `POST /api/restore` (the file as `application/octet-stream`, `?replace=1` to replace). Errors say what happened and never carry a path.
+
+## One lock on the folder (ap-10)
+
+`src/lock.ts`. Import, restore, upgrade, backup and (later) the switch take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
 
 ## Moving out of GigRadar
 

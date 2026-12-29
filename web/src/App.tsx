@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getKey, start, takeCodeFromAddress } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
+import { Busy } from "./parts/Busy.tsx";
 import { CodeForm } from "./parts/CodeForm.tsx";
 import { Frame, type NavId } from "./parts/Frame.tsx";
 import { State } from "./parts/State.tsx";
@@ -53,6 +54,7 @@ export function App() {
           <p role="status">Opening…</p>
         </>
       )}
+      {phase === "ready" && <Busy key={`busy-${round}`} />}
       {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} />}
       {phase === "ended" && (
         <>
