@@ -97,6 +97,36 @@ The window shows everything on file: skills with their level, proof, last use an
 
 `sosia app` starts a server on this computer only (127.0.0.1, a port the system picks) and opens the window in your browser. It also prints a code: if no window opened, go to the address it shows and type the code. Each code works once, and a new start makes new ones. Ctrl-C stops it. Without a twin it still starts and says so. The window is built from `web/` (React and Vite) into plain files the server hands out; it loads nothing from anywhere else. Without `npm run build:web` the server still answers the same reads as the command line. To see it with the made-up person: `node src/cli.ts demo --home /tmp/sosia-demo`, then `node src/cli.ts app --home /tmp/sosia-demo`. `npm test -w web` runs the window's own tests and `npm run e2e -w web` drives it in a browser (Playwright's Chromium: `npx playwright install chromium` once). Set `SOSIA_BROWSER` to the browser to use, or to `none` to open nothing.
 
+### Adding documents and recordings
+
+**Add** in the window takes files you drop or choose: PDF, Word (`.docx`) or text, and transcripts. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. A PDF with no text in it, such as a scan, is kept and the window says so. **Paste text** takes a document or a transcript you paste.
+
+Nothing in a document becomes true on its own. Open it with **Read and mark**, mark a line or a first and last line, and say which skill they show: that is a suggestion, and it waits for your yes in **Waiting** like any other. Once you say yes, its evidence opens the document at that line.
+
+A transcript becomes a recording, with the same holds as an import: it is held when it may be private or when no speaker carries your name. When it says "Speaker 1", press **that is me** beside the one who is you, and your words become searchable. **It is not private** releases a recording held for that reason; **Hold it** holds it again, whatever else is true. A mirror refuses all of this: GigRadar owns the twin.
+
+**Folders** on the Add screen reads new material from folders you name, so you do not add each file by hand. Name a folder by its whole path and say what it holds (anything, recordings, documents or mail), and name the folders Sosia must never open. **Read now** takes what is new: transcripts become recordings with the same holds, documents are added as above, and mail you sent becomes your own writing. A refused folder is never opened, even inside one you named, and links are not followed. The same from the command line:
+
+```sh
+sosia intake add /path/to/Recordings --kind recordings
+sosia intake refuse /path/to/Recordings/Private
+sosia intake sync
+sosia intake list
+```
+
+**Repositories** work the same way, from the command line for now. Name a repository on this computer and say which commit author is you, by email. A sync reads your commits (never anybody else's) and the names of the files they touched, never their contents, and suggests the skills they show: `src/x.ts` shows TypeScript. Each suggestion is linked to its commit (`sosia:commit/<hash>`) and waits for your yes. A refused folder wins here too, and the twin calls a repository only by the label you give it.
+
+```sh
+sosia repo add /path/to/project --label "my project"
+sosia repo me you@example.org
+sosia repo sync
+sosia repo list
+```
+
+### Forgetting a source
+
+**Forget this source** in a source panel, or `sosia forget <link>`, takes a document, a recording or a piece of your writing (`sosia:document/<n>`, `sosia:recording/<n>`, `sosia:writing/<n>`) out of the twin. First it says what goes with it: the facts that lose their only proof, the facts that only get weaker, the suggestions, kept files, chats, writing, older snapshots and backups in the twin's folder. Nothing goes until you say so (`--yes` on the command line). Then it is taken out of the record, the index, the kept files, the chats that were sent it and your writing, and a print of it (a hash, never its words) keeps it out when it is added or imported again. In a mirror it is hidden here and is still in GigRadar. Backups outside the twin's folder are not changed. `sosia writing list` lists your writing with its links.
+
 ### What waits for you
 
 Nothing becomes true in your twin without your yes. A program may suggest a fact, a level, or a source that says yes or no to a skill (`twin_suggest` over `sosia mcp`), always with the words it read and where. A suggestion changes no answer until you decide it, and the same suggestion never comes back after a no.

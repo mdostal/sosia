@@ -71,11 +71,13 @@ The routes of slices 1 to 3. A story adds its own and no other:
 | `POST /api/twin`; `POST, DELETE /api/demo` | make the twin; look at the demo and leave it | ap-02 |
 | `POST /api/suggestions/{accept,refuse,take-back}` | what changed | ap-23 |
 | `POST /api/documents`; `GET /api/documents/:id` | text and link of a document | ap-09 |
+| `GET`, `PUT /api/intake`; `POST /api/intake/sync` | the folders read and never read; what one read took | so-09 |
 | `POST /api/recordings/:id/{speaker,release,hold}` | what became searchable | ap-09 |
 | `POST /api/documents/:id/read` | suggestions by the model | ap-21 |
 | `GET /api/themes`, `GET /api/connections?of=&until=` | moments per theme; pairs with their reasons | ap-27 |
 | `GET /api/hardly-shown` | strong and not shown; often said and not on file | ap-29 |
 | `GET, POST /api/review` | the next questions; the read-back | so-05 |
+| `GET, POST /api/interview`; `POST /api/interview/:id/{answer,pause,resume,take-back}` | the interview going or paused and past ones, read-only for GigRadar's; start at a depth; an answer or keep going, skip chapter, wrap up, with the next question and what waits; pause keeps the question now, resume asks it again; take-back undoes the last answer and asks its question again | so-24 |
 | `GET, POST /api/sides`; `PUT, DELETE /api/sides/:id` | the sides view; add, change or remove a side | so-17 |
 | `PUT /api/sides/sources`, `/api/sides/pieces`; `POST /api/sides/cross` | a side for a whole source or one piece; the owner's yes for another side; each answers with the sides view | so-17 |
 | `POST /api/chat { side? }` | a chat in one side; it stays there | so-17 |

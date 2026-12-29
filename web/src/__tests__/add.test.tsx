@@ -1,0 +1,194 @@
+// The Add screen (ap-09): files sent one by one, pasted text, marked lines,
+// and the owner's choices on a held recording. Made-up names only.
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { NAV } from "../parts/Frame.tsx";
+import { readRoute } from "../route.ts";
+import { Add } from "../screens/Add.tsx";
+import { fakeServer, type Reply } from "./fake-server.ts";
+
+beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
+afterEach(() => vi.unstubAllGlobals());
+
+const doc = (id: number, name: string, extra: Record<string, unknown> = {}) => ({
+  kind: "document",
+  link: `sosia:document/${id}`,
+  id,
+  name,
+  addedAt: "2026-12-01T10:00:00Z",
+  note: null,
+  lineCount: 3,
+  suggestions: { waiting: 0, kept: 0 },
+  onTheMap: [],
+  ...extra,
+});
+const rec = (id: number, name: string, extra: Record<string, unknown> = {}) => ({
+  kind: "recording",
+  link: `sosia:recording/${id}`,
+  id,
+  name,
+  addedAt: "2026-12-01T10:00:00Z",
+  held: null,
+  speakers: [],
+  released: false,
+  heldByOwner: false,
+  onTheMap: [],
+  ...extra,
+});
+const NO_FOLDERS = { body: { folders: [], refuse: [] } };
+const body = (init: RequestInit) => JSON.parse(String(init.body)) as Record<string, unknown>;
+
+describe("the Add screen", () => {
+  it("is in the navigation after the map, at #/add", () => {
+    expect(NAV.map((item) => item.id)).toEqual(["home", "talk", "timeline", "record", "map", "add", "waiting", "settings"]);
+    expect(readRoute("#/add")).toEqual({ screen: "add" });
+  });
+
+  it("sends each file on its own: nine are added and the one that fails says why", async () => {
+    const { calls } = fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": { body: { items: [] } },
+      "/api/documents": (url): Reply => {
+        const name = url.searchParams.get("name")!;
+        if (name === "broken.pdf") return { status: 400, body: { error: { code: "bad_request", message: "This PDF could not be read: it may be damaged." } } };
+        return { body: { as: "document", link: "sosia:document/1", id: 1, name, added: true, lines: 4, pages: 1, note: null } };
+      },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    const files = [...Array.from({ length: 9 }, (_, i) => new File([`Note ${i}`], `note-${i}.txt`, { type: "text/plain" })), new File(["%PDF-"], "broken.pdf", { type: "application/pdf" })];
+    await userEvent.upload(screen.getByLabelText("Files to add"), files);
+    const sent = await screen.findByRole("list", { name: "Files sent" });
+    await vi.waitFor(() => expect(within(sent).getAllByText(/4 lines read/)).toHaveLength(9));
+    const failed = within(sent).getByRole("alert");
+    expect(failed.textContent).toMatch(/Not added.*could not be read/);
+    expect(failed.closest("li")!.textContent).toMatch(/broken\.pdf/);
+    const posts = calls.filter((call) => call.url.pathname === "/api/documents");
+    expect(posts).toHaveLength(10);
+    expect(new Headers(posts[0]!.init.headers).get("Content-Type")).toBe("application/octet-stream");
+  });
+
+  it("says a PDF without text is kept, and a file sent twice was already here", async () => {
+    fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": { body: { items: [doc(2, "scan.pdf", { note: "no text", lineCount: 0 })] } },
+      "/api/documents": (url): Reply =>
+        url.searchParams.get("name") === "scan.pdf"
+          ? { body: { as: "document", link: "sosia:document/2", id: 2, name: "scan.pdf", added: true, lines: 0, pages: 2, note: "no text found: it may be a scan." } }
+          : { body: { as: "document", link: "sosia:document/1", id: 1, name: "again.txt", added: false, lines: 2, pages: null, note: null } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    await userEvent.upload(screen.getByLabelText("Files to add"), [new File(["x"], "scan.pdf"), new File(["y"], "again.txt")]);
+    expect(await screen.findByText(/Kept, but no text found/)).toBeTruthy();
+    expect(await screen.findByText(/Already here/)).toBeTruthy();
+    const added = await screen.findByRole("list", { name: "Added lately" });
+    expect(within(added).getByText(/found no text in it/)).toBeTruthy();
+    expect(within(added).queryByRole("button", { name: "Read and mark" })).toBeNull();
+  });
+
+  it("adds pasted text as a transcript", async () => {
+    const { calls } = fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": { body: { items: [] } },
+      "/api/documents/text": { body: { as: "recording", link: "sosia:recording/7", id: 7, name: "call", added: true, turns: 3, held: "owner's voice not named", searchable: 0 } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: /Paste text/ }));
+    await userEvent.type(screen.getByLabelText("Its name"), "call");
+    await userEvent.click(screen.getByLabelText(/A transcript/));
+    await userEvent.type(screen.getByLabelText("The text"), "Speaker 1: The kiln is hot.");
+    await userEvent.click(screen.getByRole("button", { name: "Add it" }));
+    expect((await screen.findByRole("status")).textContent).toMatch(/3 turns read\. Held: owner's voice not named\./);
+    const post = calls.find((call) => call.url.pathname === "/api/documents/text")!;
+    expect(body(post.init)).toEqual({ text: "Speaker 1: The kiln is hot.", as: "transcript", name: "call" });
+  });
+
+  it("marks lines of a document and suggests them: the suggestion waits for a yes", async () => {
+    const { calls } = fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": { body: { items: [doc(3, "notes.txt")] } },
+      "/api/documents/3": {
+        body: {
+          link: "sosia:document/3",
+          name: "notes.txt",
+          date: "2026-12-01T10:00:00Z",
+          note: null,
+          lineCount: 3,
+          lines: ["I fire wood kilns.", "I teach glaze mixing.", "Saturdays only."].map((text, i) => ({ link: `sosia:document/3#line=${i + 1}`, line: i + 1, here: false, text })),
+        },
+      },
+      "/api/documents/3/suggest": { body: { state: "added" } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Read and mark" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Line 2" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Line 3" }));
+    expect(screen.getByRole("link", { name: "Open at line 2" }).getAttribute("href")).toBe(`#/record?open=${encodeURIComponent("sosia:document/3#line=2")}`);
+    await userEvent.type(screen.getByLabelText(/Lines 2 to 3 show the skill/), "Glaze mixing");
+    await userEvent.click(screen.getByRole("button", { name: "Suggest it" }));
+    expect(await screen.findByText("Suggested. It waits for your yes in Waiting.")).toBeTruthy();
+    const post = calls.find((call) => call.url.pathname === "/api/documents/3/suggest")!;
+    expect(body(post.init)).toEqual({ from: 2, to: 3, change: { do: "fact", kind: "skill", name: "Glaze mixing" } });
+  });
+
+  it("holds a recording with Speaker 1 until the owner says that is them", async () => {
+    let named = false;
+    const { calls } = fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": () => ({ body: { items: [rec(4, "studio call", named ? { speakers: [{ name: "Speaker 1", owner: true }, { name: "Speaker 2", owner: false }] } : { held: "owner's voice not named", speakers: [{ name: "Speaker 1", owner: false }, { name: "Speaker 2", owner: false }] })] } }),
+      "/api/recordings/4/speaker": () => {
+        named = true;
+        return { body: { link: "sosia:recording/4", held: null, searchable: 2 } };
+      },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    expect(await screen.findByText("Held: owner's voice not named.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Speaker 1: that is me" }));
+    expect(await screen.findByText("Searchable")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Speaker 1 is not me" })).toBeTruthy();
+    expect(body(calls.find((call) => call.url.pathname === "/api/recordings/4/speaker")!.init)).toEqual({ speaker: "Speaker 1" });
+  });
+
+  it("releases a recording that may be private, and holds it again", async () => {
+    let state: "held" | "released" | "owner" = "held";
+    fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": () => ({
+        body: {
+          items: [
+            rec(5, "monday", {
+              speakers: [{ name: "Dana Example", owner: true }],
+              ...(state === "held" ? { held: "may be private" } : state === "released" ? { released: true } : { held: "held by the owner", heldByOwner: true }),
+            }),
+          ],
+        },
+      }),
+      "/api/recordings/5/release": () => ((state = "released"), { body: { held: null } }),
+      "/api/recordings/5/hold": () => ((state = "owner"), { body: { held: "held by the owner" } }),
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "It is not private" }));
+    expect(await screen.findByText("Searchable")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Hold it" }));
+    expect(await screen.findByText("Held: held by the owner.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Let it be searched" })).toBeTruthy();
+  });
+
+  it("says a mirror refuses, and a closed window ends the session", async () => {
+    fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": { body: { items: [] } },
+      "/api/documents": { status: 409, body: { error: { code: "mirror", message: "This twin is a mirror: it changes only by import." } } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    await userEvent.upload(screen.getByLabelText("Files to add"), [new File(["x"], "a.txt")]);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/mirror/);
+
+    vi.unstubAllGlobals();
+    const ended = vi.fn();
+    fakeServer({ "/api/added": { status: 401, body: {} } });
+    render(<Add onSessionEnded={ended} />);
+    await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+  });
+});

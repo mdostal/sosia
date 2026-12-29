@@ -5,7 +5,7 @@
 // Everything in it is record text, shown as text.
 import { useEffect, useId, useRef, useState } from "react";
 
-import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side } from "../api.ts";
+import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side, type WhatGoes } from "../api.ts";
 import { openHref, recordingHref } from "../route.ts";
 import { Mark } from "./Marks.tsx";
 import { PieceSideChoice, pieceWhere, sideName } from "./PieceSides.tsx";
@@ -64,6 +64,7 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded }: {
       {loaded.state === "open" && <Body link={link} found={loaded.found} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && <WhoMaySeeIt key={link} link={link} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && <ItsSide key={`side ${link}`} link={link} onSessionEnded={onSessionEnded} />}
+      {loaded.state === "open" && sourceOf(link, loaded.found) && <ForgetIt key={`forget ${link}`} source={sourceOf(link, loaded.found)!} onSessionEnded={onSessionEnded} />}
     </aside>
   );
 }
@@ -114,6 +115,13 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         <p className="soft">
           {found.evidence.source_kind}: {found.evidence.source}
         </p>
+        {/^sosia:document\/\d+#line=\d+$/.test(found.evidence.source) && (
+          <p>
+            <a className="mo-link" href={openHref(found.evidence.source)}>
+              Open the document at this line
+            </a>
+          </p>
+        )}
         {origin?.from === "recording" && origin.link && (
           <p>
             <a className="mo-link" href={openHref(origin.link)}>
@@ -121,6 +129,27 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
             </a>
           </p>
         )}
+      </div>
+    );
+  }
+  if (found.lines) {
+    return (
+      <div className="source-body">
+        <p className="soft">Document</p>
+        {found.name && <h3>{found.name}</h3>}
+        {found.date && <p className="soft">Added {day(found.date)}</p>}
+        {found.note ? (
+          <p>The file is kept, but Sosia found no text in it.</p>
+        ) : (
+          <ol className="doc-at" aria-label="Where it is written">
+            {found.lines.map((line) => (
+              <li key={line.link} value={line.line} className={line.here ? "here" : undefined} aria-current={line.here ? "true" : undefined}>
+                {line.text}
+              </li>
+            ))}
+          </ol>
+        )}
+        {found.lineCount !== undefined && found.lineCount > 0 && <p className="soft">{found.lineCount.toLocaleString("en")} lines in all.</p>}
       </div>
     );
   }
@@ -331,6 +360,117 @@ function ItsSide({ link, onSessionEnded }: { link: string; onSessionEnded: () =>
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {said}
       </div>
+    </section>
+  );
+}
+
+const SOURCE = /^sosia:(document|recording|writing)\/(\d+)(?:#.*)?$/;
+
+/** The source a panel shows, if it shows one: a fact is not a source, and is forgotten only with its proof. */
+export function sourceOf(link: string, found: Opened): string | null {
+  for (const candidate of [link, found.link, found.evidence?.source, found.origin?.from === "recording" ? found.origin.link : undefined]) {
+    const match = candidate ? SOURCE.exec(candidate) : null;
+    if (match) return `sosia:${match[1]}/${match[2]}`;
+  }
+  return null;
+}
+
+const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+
+type Forgetting = { state: "idle" } | { state: "asking" } | { state: "shown"; goes: WhatGoes } | { state: "forgetting"; goes: WhatGoes } | { state: "forgotten"; goes: WhatGoes };
+
+/**
+ * Forget this source (so-16): the button first says what goes with it, and
+ * only "Forget it" removes it, from the record, index, files, chats and the
+ * writing set, and keeps it from coming back. In a mirror the piece is hidden
+ * here and stays in the program it came from.
+ */
+function ForgetIt({ source, onSessionEnded }: { source: string; onSessionEnded: () => void }) {
+  const [step, setStep] = useState<Forgetting>({ state: "idle" });
+  const [problem, setProblem] = useState<string | null>(null);
+  const name = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (step.state === "shown") heading.current?.focus();
+  }, [step.state]);
+
+  const failed = (error: unknown, fallback: string) => {
+    if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+    setProblem(error instanceof ApiError ? error.message : fallback);
+  };
+
+  const ask = () => {
+    setProblem(null);
+    setStep({ state: "asking" });
+    get<WhatGoes>("/api/forget", { link: source })
+      .then((goes) => setStep({ state: "shown", goes }))
+      .catch((error: unknown) => {
+        setStep({ state: "idle" });
+        failed(error, "Sosia could not tell what goes with it. Nothing was forgotten.");
+      });
+  };
+
+  const forget = (goes: WhatGoes) => {
+    setProblem(null);
+    setStep({ state: "forgetting", goes });
+    send<{ forgotten: true; goes: WhatGoes }>("POST", "/api/forget", { link: source })
+      .then((done) => setStep({ state: "forgotten", goes: done.goes }))
+      .catch((error: unknown) => {
+        setStep({ state: "shown", goes });
+        failed(error, "Sosia could not forget it. Nothing was forgotten.");
+      });
+  };
+
+  if (step.state === "forgotten") {
+    return (
+      <p role="status" className="source-body">
+        {step.goes.name} is forgotten here{step.goes.stillIn ? `. It is still in ${step.goes.stillIn}` : ""}. If it is added again, it stays out.
+      </p>
+    );
+  }
+  if (step.state === "idle" || step.state === "asking") {
+    return (
+      <div className="source-body">
+        <button type="button" className="btn mo-press" onClick={ask} disabled={step.state === "asking"}>
+          Forget this source
+        </button>
+        {problem && <p role="alert">{problem}</p>}
+      </div>
+    );
+  }
+  const { goes } = step;
+  const also = [
+    goes.evidence && count(goes.evidence, "piece of proof", "pieces of proof"),
+    goes.suggestions && count(goes.suggestions, "suggestion"),
+    goes.files && count(goes.files, "kept file"),
+    goes.chats && count(goes.chats, "chat"),
+    goes.writing && count(goes.writing, "piece of writing", "pieces of writing"),
+    goes.snapshots && count(goes.snapshots, "older snapshot"),
+    goes.backups && count(goes.backups, "backup"),
+  ].filter(Boolean) as string[];
+  return (
+    <section className="source-body forget-it" aria-labelledby={`${name}-h`}>
+      <h3 id={`${name}-h`} ref={heading} tabIndex={-1}>
+        Forget this source
+      </h3>
+      <p>
+        Forgetting <b>{goes.name}</b> takes it out of the record, the index, its files, the chats that used it and the writing set, and keeps it out if it is added again.
+      </p>
+      {goes.stillIn && <p>This twin is a mirror: it is hidden here, and it is still in {goes.stillIn}.</p>}
+      {goes.facts.gone.length > 0 && <p>Facts that go with it: {goes.facts.gone.join(", ")}.</p>}
+      {goes.facts.weaker.length > 0 && <p>Facts that keep other proof, and get weaker: {goes.facts.weaker.join(", ")}.</p>}
+      {also.length > 0 && <p>Also: {also.join(", ")}.</p>}
+      <p className="soft">{goes.outOfReach}</p>
+      <p>
+        <button type="button" className="btn mo-press" onClick={() => forget(goes)} disabled={step.state === "forgetting"}>
+          Forget it
+        </button>{" "}
+        <button type="button" className="btn mo-press" onClick={() => setStep({ state: "idle" })} disabled={step.state === "forgetting"}>
+          Keep it
+        </button>
+      </p>
+      {problem && <p role="alert">{problem}</p>}
     </section>
   );
 }

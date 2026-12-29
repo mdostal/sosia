@@ -3,9 +3,11 @@
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
+import { COMMIT, commitKey } from "./commit-link.ts";
 import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listAllCareerEvidence, listCareerEvidence, listCareerNodes, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
+import { CHECKED_SQL } from "./index-recordings.ts";
 import { ownerYes, type OwnerYes } from "./yes.ts";
 
 export type FindKind = "fact" | "evidence" | "recording";
@@ -74,14 +76,27 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   return rows.map((row) => readHit(db, row.link, row.kind)).filter((hit) => hit !== null);
 }
 
-const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
+const LINK = /^sosia:(fact|evidence|recording|document)\/(\d+)(?:#(turn|t|line)=(\d+))?$/;
 
-/** The full record behind a link. A recording opens at the turn (or second), with the two turns around it, each with its own link. */
+/**
+ * The full record behind a link. A recording opens at the turn (or second),
+ * and a document at the line, with the two around it on each side, each
+ * with its own link.
+ */
 export function open(db: DatabaseSync, link: string) {
+  const commit = COMMIT.exec(link.trim());
+  if (commit) {
+    const row = db.prepare("SELECT id FROM documents WHERE hash = ?").get(commitKey(commit[1]!)) as { id: number } | undefined;
+    if (!row) return null;
+    const opened = openDocument(db, link, Number(row.id), commit[2] === undefined ? 1 : Number(commit[2]), `sosia:commit/${commit[1]}`);
+    return opened && { ...opened, kind: "commit" as const };
+  }
   const match = LINK.exec(link.trim());
-  if (!match) throw new Error(`Not a twin link: ${link}`);
+  const units: Record<string, ReadonlyArray<string | undefined>> = { fact: [undefined], evidence: [undefined], recording: [undefined, "turn", "t"], document: [undefined, "line"] };
+  if (!match || !units[match[1]!]!.includes(match[3])) throw new Error(`Not a twin link: ${link}`);
   const [, kind, rawId, unit, place] = match;
   const id = Number(rawId);
+  if (kind === "document") return openDocument(db, link, id, place === undefined ? 1 : Number(place));
   if (kind === "fact") {
     const detail = getCareerNodeDetail(id, { db });
     if (!detail) return null;
@@ -101,7 +116,7 @@ export function open(db: DatabaseSync, link: string) {
     if (held) return { link, visibility: "private" as const, held, evidence: null };
     return { link, visibility: "private" as const, held: null, origin: originOf(db, { source: row.source, sourceKind: row.source_kind }), evidence: { ...row } };
   }
-  const recording = db.prepare("SELECT id, title, occurred_at, metadata FROM episodes WHERE id = ? AND source = 'circleback'").get(id) as { id: number; title: string; occurred_at: string; metadata: string } | undefined;
+  const recording = db.prepare(`SELECT id, title, occurred_at, metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as { id: number; title: string; occurred_at: string; metadata: string } | undefined;
   if (!recording) return null;
   const held = recordingHold(db, id);
   // A held recording says that it exists, when, and why it waits. Its title alone can be the private part.
@@ -113,6 +128,38 @@ export function open(db: DatabaseSync, link: string) {
   const turns = db.prepare(`${PASSAGE} WHERE p.recording_id = ? AND p.seq BETWEEN ? AND ? ORDER BY p.seq`).all(id, seq - 2, seq + 2) as unknown as PassageRow[];
   if (!turns.some((turn) => turn.seq === seq)) return null;
   return { ...base, held: null, turns: turns.map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
+}
+
+/** A document the owner added, at one line (1 is the first). A file without text opens with no lines, and says so. A commit's record opens the same way, under its own link. */
+function openDocument(db: DatabaseSync, link: string, id: number, line: number, at = `sosia:document/${id}`) {
+  const row = db.prepare("SELECT id, name, file, text, added_at FROM documents WHERE id = ?").get(id) as { id: number; name: string; file: string | null; text: string; added_at: string } | undefined;
+  if (!row) return null;
+  const base = { link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
+  if (!row.text.trim()) return line === 1 ? { ...base, note: "no text" as const, lineCount: 0, lines: [] } : null;
+  const all = row.text.split("\n");
+  if (line < 1 || line > all.length) return null;
+  const lines = [];
+  for (let n = Math.max(1, line - 2); n <= Math.min(all.length, line + 2); n += 1) lines.push({ link: `${at}#line=${n}`, line: n, here: n === line, text: all[n - 1]! });
+  return { ...base, note: null, lineCount: all.length, lines };
+}
+
+/** The most lines one read of a whole document gives. */
+export const DOCUMENT_LINES_MAX = 20_000;
+/** A whole document, line by line, for the owner to read and mark (ap-09). Null when there is no such document. */
+export function readDocument(db: DatabaseSync, id: number) {
+  const row = db.prepare("SELECT id, name, file, text, added_at FROM documents WHERE id = ?").get(id) as { id: number; name: string; file: string | null; text: string; added_at: string } | undefined;
+  if (!row) return null;
+  const all = row.text.trim() ? row.text.split("\n") : [];
+  const shown = all.slice(0, DOCUMENT_LINES_MAX);
+  return {
+    link: `sosia:document/${id}`,
+    name: row.name,
+    date: row.added_at,
+    file: row.file !== null,
+    note: all.length === 0 ? ("no text" as const) : null,
+    lineCount: all.length,
+    lines: shown.map((text, i) => ({ link: `sosia:document/${id}#line=${i + 1}`, line: i + 1, here: false, text })),
+  };
 }
 
 export type Level = "entry" | "intermediate" | "advanced" | "expert";

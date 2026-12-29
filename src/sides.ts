@@ -14,6 +14,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { crossing, crossings, getSide, listSides, pieceSide, pieceSides, setCrossing, setPieceSide, sourceSides, ChoiceError, type Side } from "./choices.ts";
 import { getMeta } from "./home.ts";
 import { originOf } from "./held.ts";
+import { CHECKED_SQL } from "./index-recordings.ts";
 import type { SideOf } from "./model/for-model.ts";
 
 /** Where pieces come from, from the widest to the narrowest. The narrowest source with a side wins. */
@@ -75,7 +76,7 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
     const narrow: Source = origin.from === "recording" || origin.from === "recording that cannot be found" ? "recordings" : isSource(row.source_kind) ? row.source_kind : "document";
     return { skill: false, sources: [...wide, narrow], print: printOf(row.source, row.passage), title: evidenceName(db, row.source, origin), text: clip(row.passage) };
   }
-  const row = db.prepare("SELECT title, occurred_at, body FROM episodes WHERE id = ? AND source = 'circleback'").get(id) as { title: string; occurred_at: string; body: string } | undefined;
+  const row = db.prepare(`SELECT title, occurred_at, body FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as { title: string; occurred_at: string; body: string } | undefined;
   if (!row) return null;
   return { skill: false, sources: [...wide, "recordings"], print: printOf(row.title, row.body), title: recordingName(row), text: "" };
 }
@@ -150,7 +151,7 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
 /** Every piece a side could hold: evidence and recordings that are not held, and facts that are not skills or withdrawn. */
 export function* pieces(db: DatabaseSync): Generator<string> {
   for (const row of db.prepare("SELECT id FROM career_evidence WHERE id NOT IN (SELECT evidence_id FROM held_evidence) ORDER BY id").iterate() as Iterable<{ id: number }>) yield `sosia:evidence/${row.id}`;
-  for (const row of db.prepare("SELECT id FROM episodes WHERE source = 'circleback' AND id NOT IN (SELECT recording_id FROM held_recordings) ORDER BY id").iterate() as Iterable<{ id: number }>) yield `sosia:recording/${row.id}`;
+  for (const row of db.prepare(`SELECT id FROM episodes WHERE ${CHECKED_SQL} AND id NOT IN (SELECT recording_id FROM held_recordings) ORDER BY id`).iterate() as Iterable<{ id: number }>) yield `sosia:recording/${row.id}`;
   for (const row of db.prepare(`SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind NOT IN (${[...SKILL_KINDS].map((kind) => `'${kind}'`).join(", ")}) ORDER BY id`).iterate() as Iterable<{ id: number }>) yield `sosia:fact/${row.id}`;
 }
 

@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { z } from "zod";
 
+import { COMMIT, commitKey } from "./commit-link.ts";
 import { removeCareerNode } from "./graph/store.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { assertTwin } from "./home.ts";
@@ -215,9 +216,18 @@ function withhold(db: DatabaseSync, links: string[]): void {
     const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
     const held = words.map(plain).filter(Boolean);
     const blank = db.prepare("UPDATE documents SET text = '' WHERE id = ?");
+    // Evidence names a document, or a line of it (sosia:document/<id>#line=<n>).
+    const documentSources = new Set([...sources].map((source) => /^sosia:document\/(\d+)(?:#.*)?$/.exec(source)?.[1]).filter((id) => id !== undefined).map(Number));
+    // A commit's record is a document too, found by its hash (sosia:commit/<hash>).
+    const commitRow = db.prepare("SELECT id FROM documents WHERE hash = ?");
+    for (const source of sources) {
+      const commit = COMMIT.exec(source);
+      const row = commit ? (commitRow.get(commitKey(commit[1]!)) as { id: number } | undefined) : undefined;
+      if (row) documentSources.add(Number(row.id));
+    }
     for (const doc of db.prepare("SELECT id, text FROM documents").all() as Array<{ id: number; text: string }>) {
       const text = plain(doc.text);
-      if (sources.has(`sosia:document/${doc.id}`) || held.some((passage) => text.includes(passage))) blank.run(doc.id);
+      if (documentSources.has(doc.id) || held.some((passage) => text.includes(passage))) blank.run(doc.id);
     }
   }
 

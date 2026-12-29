@@ -21,13 +21,17 @@ import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
+import { forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
-import { accept, ChangeSchema, DecisionError, MirrorError, refuse, takeBack } from "../record.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { listAdded } from "../added.ts";
+import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
+import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { meaningFor, search } from "../meaning.ts";
-import { find, open, prove, status } from "../twin.ts";
+import { find, open, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
@@ -62,7 +66,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "internal";
+export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "forgotten" | "internal";
 
 class AppError extends Error {
   readonly status: number;
@@ -142,6 +146,7 @@ const until = z.string().regex(/^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?
 const fact = z.string().regex(/^(\d+|sosia:fact\/\d+)$/);
 const flag = z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true").optional();
 const QUERIES = {
+  added: z.object({ limit }),
   find: z.object({ q: z.string().trim().min(1).max(500), kind: z.enum(["fact", "evidence", "recording"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
   open: z.object({ link: z.string().trim().min(1).max(500) }),
   prove: z.object({ skill: z.string().trim().min(1).max(200) }),
@@ -185,6 +190,7 @@ const READS: Record<string, Read> = {
   "/api/facts": (db, p) => listFacts(db, defined(parse(QUERIES.facts, p))),
   "/api/evidence": (db, p) => listEvidence(db, defined(parse(QUERIES.evidence, p))),
   "/api/recordings": (db, p) => listRecordings(db, defined(parse(QUERIES.recordings, p))),
+  "/api/added": (db, p) => listAdded(db, defined(parse(QUERIES.added, p))),
   "/api/waiting": (db, p) => listWaiting(db, defined(parse(QUERIES.waiting, p))),
   "/api/themes": (db, p) => themes(db, defined(parse(QUERIES.themes, p))),
   "/api/connections": (db, p) => connections(db, defined(parse(QUERIES.connections, p))),
@@ -794,6 +800,7 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
 }
 
 function decisionError(error: unknown): AppError {
+  if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
   if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
   if (error instanceof BusyError) return new AppError(409, "busy", error.message);
   if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
@@ -801,6 +808,142 @@ function decisionError(error: unknown): AppError {
   if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");
   if (error instanceof Error && /one suggestion at a time|a yes and a no at once/.test(error.message)) return badRequest();
   return new AppError(500, "internal", "Sosia could not write that. Nothing was changed.");
+}
+
+const ForgetInput = z.object({ link: z.string().trim().min(1).max(200) }).strict();
+
+/**
+ * Story so-16, forget by link:
+ * - GET /api/forget?link=: what goes with it, said before anything is removed.
+ * - POST /api/forget {link}: removes it from the record, the index, the files, the chats,
+ *   the training set and this folder's backups, and keeps it out. A mirror hides it here; GigRadar keeps it.
+ */
+async function forgetRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const input = ForgetInput.safeParse(req.method === "POST" ? await readJson(req, 4096, "a link") : { link: searchParams.get("link") ?? "" });
+  if (!input.success) return fail(res, 400, "bad_request", "Say which document, recording or piece of writing to forget.");
+  try {
+    if (req.method === "POST") return json(res, 200, { forgotten: true, goes: forget(opts.home, input.data.link) });
+    return json(res, 200, whatGoes(opts.home, input.data.link));
+  } catch (error) {
+    if (error instanceof ForgetError) return error.code === "not_found" ? fail(res, 404, "not_found", `${error.message}.`) : fail(res, 400, "bad_request", "Forget takes a document, a recording or a piece of writing.");
+    throw decisionError(error);
+  }
+}
+
+const AddQuery = z.object({ name: z.string().trim().min(1).max(400), as: z.enum(["document", "transcript"]).optional() });
+const TextInput = z.object({ name: z.string().max(400).optional(), text: z.string().min(1).max(2_000_000), as: z.enum(["document", "transcript"]).optional() }).strict();
+const LinesInput = z.object({ from: z.number().int().positive(), to: z.number().int().positive().optional(), change: ChangeSchema }).strict();
+const SpeakerInput = z.object({ speaker: z.string().trim().min(1).max(400) }).strict();
+const RECORDING_CHOICE = /^\/api\/recordings\/(\d+)\/(speaker|unname|release|hold)$/;
+const DOCUMENT_LINES = /^\/api\/documents\/(\d+)\/suggest$/;
+
+/** Reads the request's body as bytes, at most `max`. Null when it was too big. */
+function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= max) chunks.push(chunk);
+    });
+    req.on("end", () => resolve(size > max ? null : Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+/** A file that could not be read says why in Sosia's words; the rest is said as for any change. */
+function addError(error: unknown): AppError {
+  if (error instanceof ReadError) return badRequest(error.message);
+  if (error instanceof DecisionError && /^No one called/.test(error.message)) return badRequest(`${error.message}.`);
+  return decisionError(error);
+}
+
+/**
+ * Story ap-09, adding material. Each file is sent on its own, so one that
+ * fails never stops the others:
+ * - POST /api/documents?name=&as=document|transcript: the file's bytes as they are.
+ * - POST /api/documents/text: pasted text, {name, text, as}.
+ * - POST /api/documents/<id>/suggest: lines the owner marked, {from, to, change}, as a suggestion.
+ * - POST /api/recordings/<id>/speaker|unname {speaker}, /release, /hold: the owner's choices on a recording.
+ * - GET /api/documents/<id>: the whole document, line by line, for marking. Documents open at a line through /api/open.
+ * Nothing here makes a fact; a suggestion waits for the owner's yes.
+ */
+async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  try {
+    if (pathname === "/api/documents") {
+      if (!/^application\/octet-stream\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the file as it is.");
+      const query = AddQuery.safeParse(Object.fromEntries(searchParams));
+      if (!query.success) return fail(res, 400, "bad_request", "Say the file's name.");
+      const bytes = await readBytes(req, MAX_FILE_BYTES);
+      if (bytes === null) return fail(res, 413, "bad_request", "That file is too big. Sosia takes files up to 50 MB.");
+      return json(res, 200, await addFile(opts.home, { name: query.data.name, bytes, ...(query.data.as ? { as: query.data.as } : {}) }));
+    }
+    if (pathname === "/api/documents/text") {
+      const input = TextInput.safeParse(await readJson(req, 4 * 1024 * 1024, "pasted text"));
+      if (!input.success) return fail(res, 400, "bad_request", "That is not text to add.");
+      const name = input.data.name?.trim() || (input.data.as === "transcript" ? "Pasted transcript" : "Pasted text");
+      return json(res, 200, input.data.as === "transcript" ? addTranscript(opts.home, { name, text: input.data.text }) : addText(opts.home, { name, text: input.data.text }));
+    }
+    const lines = DOCUMENT_LINES.exec(pathname);
+    if (lines) {
+      const input = LinesInput.safeParse(await readJson(req, 16 * 1024, "marked lines"));
+      if (!input.success) return fail(res, 400, "bad_request", "That is not a suggestion from marked lines.");
+      const said = suggestFromLines(opts.home, { document: Number(lines[1]), from: input.data.from, ...(input.data.to ? { to: input.data.to } : {}), change: input.data.change });
+      if (said === "refused") return fail(res, 400, "bad_request", "Those lines are not in that document.");
+      return json(res, 200, { state: said });
+    }
+    const choice = RECORDING_CHOICE.exec(pathname);
+    if (choice) {
+      const id = Number(choice[1]);
+      const which = choice[2]!;
+      if (which === "release") return json(res, 200, releaseRecording(opts.home, id));
+      if (which === "hold") return json(res, 200, holdRecording(opts.home, id));
+      const input = SpeakerInput.safeParse(await readJson(req, 4096, "a speaker"));
+      if (!input.success) return fail(res, 400, "bad_request", "Say which speaker.");
+      return json(res, 200, which === "speaker" ? nameSpeaker(opts.home, id, input.data.speaker) : unnameSpeaker(opts.home, id, input.data.speaker));
+    }
+  } catch (error) {
+    throw error instanceof AppError ? error : addError(error);
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+const IntakeInput = z
+  .object({
+    folders: z.array(z.object({ path: z.string().trim().min(1).max(4096), as: z.enum(FOLDER_KINDS) }).strict()).max(200),
+    refuse: z.array(z.string().trim().min(1).max(4096)).max(200),
+  })
+  .strict();
+
+/**
+ * Story so-09, the folders new material lands from. The lists sit in the
+ * twin's folder, never in twin.db:
+ * - GET /api/intake: the folders read and the folders never read.
+ * - PUT /api/intake {folders, refuse}: the owner's lists, whole.
+ * - POST /api/intake/sync: reads what is new in them now ("Read now").
+ */
+async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  if (pathname === "/api/intake" && req.method === "GET") return json(res, 200, readIntake(opts.home));
+  if (pathname === "/api/intake" && req.method === "PUT") {
+    const input = IntakeInput.safeParse(await readJson(req, 256 * 1024, "the folder lists"));
+    if (!input.success) return fail(res, 400, "bad_request", "That is not a list of folders.");
+    try {
+      return json(res, 200, saveIntake(opts.home, input.data));
+    } catch (error) {
+      return fail(res, 400, "bad_request", error instanceof Error && /whole path|holds/.test(error.message) ? error.message : "Those folders could not be kept.");
+    }
+  }
+  if (pathname === "/api/intake/sync" && req.method === "POST") {
+    try {
+      return json(res, 200, await syncIntake(opts.home));
+    } catch (error) {
+      throw error instanceof AppError ? error : decisionError(error);
+    }
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
 }
 
 /** While these run, the folder is being replaced: nothing but the status is answered. An import or a backup leaves the twin readable. */
@@ -1026,6 +1169,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
+  if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
+  if (pathname === "/api/intake" || pathname === "/api/intake/sync") return intakeRoute(req, res, opts, pathname);
+  if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
   if (pathname === "/api/search") {
@@ -1034,7 +1180,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
     return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   }
   const recording = /^\/api\/recordings\/([^/]+)$/.exec(pathname);
-  const read: Read | undefined = recording
+  const document = /^\/api\/documents\/([^/]+)$/.exec(pathname);
+  const read: Read | undefined = document
+    ? (db) => {
+        if (!/^\d+$/.test(document[1]!)) throw badRequest();
+        const found = readDocument(db, Number(document[1]));
+        if (!found) throw notFound();
+        return found;
+      }
+    : recording
     ? (db, p) => {
         if (!/^\d+$/.test(recording[1]!)) throw badRequest();
         const { show } = parse(QUERIES.recording, p);

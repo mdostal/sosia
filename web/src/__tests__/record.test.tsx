@@ -424,6 +424,36 @@ describe("the record", () => {
 });
 
 describe("the source panel", () => {
+  it("opens a document at its line, and evidence from it links there (ap-09)", async () => {
+    fakeServer({
+      "/api/open": (url) =>
+        url.searchParams.get("link") === "sosia:evidence/30"
+          ? { body: { link: "sosia:evidence/30", held: null, origin: null, evidence: { source: "sosia:document/3#line=2", source_kind: "document", passage: "I teach glaze mixing." } } }
+          : {
+              body: {
+                link: "sosia:document/3#line=2",
+                held: null,
+                name: "notes.txt",
+                date: "2026-12-01T10:00:00Z",
+                note: null,
+                lineCount: 3,
+                lines: ["I fire wood kilns.", "I teach glaze mixing.", "Saturdays only."].map((text, i) => ({ link: `sosia:document/3#line=${i + 1}`, line: i + 1, here: i === 1, text })),
+              },
+            },
+      "/api/seen": { status: 404, body: { error: { code: "not_found", message: "Nothing is here." } } },
+      "/api/sides/piece": { status: 404, body: { error: { code: "not_found", message: "Nothing is here." } } },
+    });
+    const { unmount } = render(<SourcePanel link="sosia:evidence/30" mirror={false} onClose={() => {}} onSessionEnded={() => {}} />);
+    const there = await screen.findByRole("link", { name: "Open the document at this line" });
+    expect(there.getAttribute("href")).toBe(`#/record?open=${encodeURIComponent("sosia:document/3#line=2")}`);
+    unmount();
+    render(<SourcePanel link="sosia:document/3#line=2" mirror={false} onClose={() => {}} onSessionEnded={() => {}} />);
+    const lines = await screen.findByRole("list", { name: "Where it is written" });
+    expect(within(lines).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["I fire wood kilns.", "I teach glaze mixing.", "Saturdays only."]);
+    expect(within(lines).getByText("I teach glaze mixing.").getAttribute("aria-current")).toBe("true");
+    expect(screen.getByText("notes.txt")).toBeTruthy();
+  });
+
   it("opens a piece of evidence with its words", async () => {
     fakeServer(opens());
     render(

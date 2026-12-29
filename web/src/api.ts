@@ -281,6 +281,29 @@ export interface Opened {
   date?: string;
   url?: string | null;
   turns?: Array<{ at: string | null; speaker: string | null; owner: boolean; here: boolean; text: string }>;
+  /** A document (ap-09): its name, and the lines around the one asked for. */
+  name?: string;
+  note?: string | null;
+  lineCount?: number;
+  lines?: Array<{ link: string; line: number; here: boolean; text: string }>;
+}
+
+/** What forgetting a source takes with it (so-16), shown before anything goes. */
+export interface WhatGoes {
+  link: string;
+  kind: "document" | "recording" | "writing";
+  name: string;
+  /** In a mirror: forgetting hides it here, and it is still in that program. */
+  stillIn: "GigRadar" | null;
+  evidence: number;
+  facts: { gone: string[]; weaker: string[] };
+  suggestions: number;
+  files: number;
+  chats: number;
+  writing: number;
+  snapshots: number;
+  backups: number;
+  outOfReach: string;
 }
 
 export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
@@ -562,4 +585,76 @@ export interface DraftCheck {
 /** Checks a draft for its side: links always, tone unless the owner means it. Nothing is sent anywhere else. */
 export function checkDraft(body: { text: string; side?: number; meanIt?: boolean }): Promise<DraftCheck> {
   return send<DraftCheck>("POST", "/api/drafts/check", body);
+}
+
+/** What the owner added lately (ap-09), from GET /api/added. */
+export interface AddedDocument {
+  kind: "document";
+  link: string;
+  id: number;
+  name: string;
+  addedAt: string;
+  note: "no text" | null;
+  lineCount: number;
+  suggestions: { waiting: number; kept: number };
+  onTheMap: string[];
+}
+export interface AddedRecording {
+  kind: "recording";
+  link: string;
+  id: number;
+  name: string;
+  addedAt: string;
+  held: string | null;
+  speakers: Array<{ name: string; owner: boolean }>;
+  released: boolean;
+  heldByOwner: boolean;
+  onTheMap: string[];
+}
+export type AddedItem = AddedDocument | AddedRecording;
+
+/** What adding one file or one paste gave back. */
+export type Added =
+  | { as: "document"; link: string; id: number; name: string; added: boolean; lines: number; pages: number | null; note: string | null }
+  | { as: "recording"; link: string; id: number; name: string; added: boolean; turns: number; held: string | null; searchable: number };
+
+export type AddAs = "document" | "transcript";
+
+/** POST /api/documents: one file as it is. Each file is sent on its own, so one that fails leaves the others. */
+export async function addFile(file: Blob, name: string, as?: AddAs): Promise<Added> {
+  const query = new URLSearchParams({ name, ...(as ? { as } : {}) });
+  const res = await fetch(`/api/documents?${query}`, { method: "POST", headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/octet-stream" }, body: file });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  return answer<Added>(res);
+}
+
+/** An opened document (GET /api/open with a sosia:document link). */
+export interface OpenedDocument {
+  link: string;
+  name: string;
+  date: string;
+  note: string | null;
+  lineCount: number;
+  lines: Array<{ link: string; line: number; here: boolean; text: string }>;
+}
+
+/** The folders Sosia reads new material from, and the folders it never opens (so-09). */
+export type FolderKind = "any" | "recordings" | "documents" | "mail";
+export interface IntakeLists {
+  folders: Array<{ path: string; as: FolderKind }>;
+  refuse: string[];
+}
+/** What one "Read now" came to (POST /api/intake/sync). */
+export interface SyncReport {
+  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null }>;
+  unchanged: number;
+  refused: number;
+  links: number;
+  notFromOwner: number;
+  skipped: number;
+  failed: Array<{ name: string; why: string }>;
+  missing: number;
 }

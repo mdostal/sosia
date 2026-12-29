@@ -1738,3 +1738,200 @@ textarea {
   bottom: var(--space-6);
   background: var(--lift);
 }
+
+/* ---------- add (ap-09, design 5-add) ---------- */
+.dz {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-6);
+  margin-top: var(--space-6);
+  padding: var(--space-6);
+  background: var(--you-field);
+  color: var(--on-you-field);
+  border: 2px solid var(--on-you);
+  border-radius: var(--radius-large);
+}
+
+.dz.over {
+  border-style: dashed;
+}
+
+.dz .btn {
+  background: var(--lift);
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.ways {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-6);
+  margin: var(--space-4) 0 var(--space-6);
+}
+
+.ways a,
+.ways .way {
+  min-height: var(--min-target);
+  text-decoration: none;
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.ways b {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1.5px;
+}
+
+.ways span {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--soft);
+}
+
+.add .f {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr 1.25fr;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  min-height: 52px;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.add .f > b {
+  font-family: var(--font-heading);
+  font-weight: var(--weight-medium);
+}
+
+.add .choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.lk {
+  font: inherit;
+  min-height: var(--min-target);
+  background: none;
+  border: 0;
+  padding: 0 var(--space-2);
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.paste,
+.suggest-lines {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  max-width: 44rem;
+  margin-bottom: var(--space-6);
+}
+
+.paste label,
+.suggest-lines label {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+  font-weight: var(--weight-bold);
+}
+
+.paste fieldset {
+  border: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.paste fieldset label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-weight: var(--weight-regular);
+}
+
+/* Folders read and never read (so-09): a path is long, so it may break. */
+.folders {
+  margin-bottom: var(--space-6);
+}
+
+.folders .f > b {
+  overflow-wrap: anywhere;
+}
+
+.folders select {
+  font: inherit;
+  min-height: var(--min-target);
+}
+
+.read-report {
+  margin-top: var(--space-4);
+}
+
+.doc-lines {
+  grid-column: 1 / -1;
+  padding: var(--space-4) 0;
+}
+
+.doc-lines ol {
+  max-height: 28rem;
+  overflow: auto;
+  padding-left: var(--space-10);
+}
+
+.doc-lines li label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-height: var(--min-target);
+  cursor: pointer;
+}
+
+.doc-lines li label.marked {
+  background: var(--you-pale);
+  color: var(--on-you-field);
+}
+
+@media (max-width: 760px) {
+  .dz {
+    display: block;
+  }
+
+  .dz .btn {
+    margin-top: var(--space-4);
+  }
+
+  .ways {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .add .f {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}
+
+.doc-at {
+  padding-left: var(--space-10);
+}
+
+.doc-at li {
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid transparent;
+}
+
+.doc-at li.here {
+  border-left-color: var(--source);
+  background: var(--source-pale);
+}
