@@ -119,6 +119,18 @@ Links look like `sosia:fact/12`, `sosia:evidence/40`, `sosia:recording/7#turn=3`
 
 The yes covers what was there when it was given. Evidence added later, and a proposed new level, count only after their own yes; until then the answer stays what the owner said yes to. A mirror copies the yes without its date, so there only evidence with its own yes counts. A withdrawn fact backs nothing: `prove` says `withdrawn`, proof 0.
 
+### What comes up, and with what
+
+`src/connections.ts` reads which skills, roles, subjects and projects come up, how often, and with what. It only reads, and nothing becomes true by being counted.
+
+- **A moment is one source at one time**: one recording, or one document. Ten mentions in one call are one moment. A mention is the owner's own turn in a recording that is not held, or a piece of evidence that is not held, naming the fact by its whole name. Held recordings, held evidence, other people's turns and evidence the owner denied add nothing.
+- **A mention found by name is a mention, never proof.** `themes()` gives each fact its moments (source, date, link), its first, last and busiest year, and the four values of the table above, still apart. Proof stays what the evidence says.
+- **Undated stays undated.** A moment without a date is counted as undated and kept off the timeline (`byYear`); no date is guessed. Evidence from a document has no date of its own, so it is undated.
+- **A connection is a pair with reasons**: they came up in the same passage, or within 10 turns of one recording; they share a source document; or the graph has an edge between them, with its rationale where the relation needs one. A pair needs two sources together, or an edge, so one shared word joins nothing. A document naming more than 100 facts is a list and joins no pair. Every reason carries a link that opens. Search by meaning (so-04) may later add "close in meaning", marked as such.
+- **Strong is one rule**, the same in `isStrong()` and on the screen: proof 2 or more, the owner's yes, nothing against it, and moments in at least 3 sources. Being mentioned often never makes a fact strong.
+
+`GET /api/themes` and `GET /api/connections?of=&until=` wait for the local server (ap-03).
+
 ## Recordings
 
 A recording is searchable at once, without review, because a search result claims nothing. It is held back when it may be private, when no speaker carries the owner's name, or when there is no transcript. Saying something *about* the owner still needs the owner's yes, once per claim.
