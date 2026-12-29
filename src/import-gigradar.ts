@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { assertTwin, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts";
 import { holdEvidence } from "./held.ts";
 import { withLock } from "./lock.ts";
-import { holdReason, isOwner, parseTranscript } from "./recordings.ts";
+import { indexRecordings } from "./index-recordings.ts";
 
 /** Parents first, so foreign keys hold while copying. */
 const GRAPH_TABLES = ["career_nodes", "career_edges", "career_skill_versions", "career_evidence", "career_facets"];
@@ -53,31 +53,8 @@ function copyTable(from: DatabaseSync, to: DatabaseSync, table: string): number 
   return after.count;
 }
 
-export function indexRecordings(db: DatabaseSync, ownerNames: readonly string[]): Pick<ImportReport, "recordings" | "ownPassages"> {
-  const held: Record<string, number> = {};
-  let searchable = 0;
-  let ownPassages = 0;
-  const hold = db.prepare("INSERT INTO held_recordings (recording_id, reason) VALUES (?, ?)");
-  const passage = db.prepare("INSERT INTO passages (recording_id, seq, at_seconds, speaker, text, own) VALUES (?, ?, ?, ?, ?, ?)");
-  const index = db.prepare("INSERT INTO find_index (text, link, kind) VALUES (?, ?, 'recording')");
-  const recordings = db.prepare("SELECT id, title, body FROM episodes WHERE source = 'circleback' ORDER BY id").all() as Array<{ id: number; title: string; body: string }>;
-  for (const recording of recordings) {
-    const turns = parseTranscript(recording.body);
-    const reason = holdReason(recording.title, turns, ownerNames);
-    if (reason) {
-      hold.run(recording.id, reason);
-      held[reason] = (held[reason] ?? 0) + 1;
-    } else searchable += 1;
-    turns.forEach((turn, seq) => {
-      const own = isOwner(turn.speaker, ownerNames);
-      passage.run(recording.id, seq, turn.atSeconds, turn.speaker, turn.text, own ? 1 : 0);
-      if (!own || reason) return;
-      index.run(turn.text, `sosia:recording/${recording.id}#turn=${seq}`);
-      ownPassages += 1;
-    });
-  }
-  return { recordings: { searchable, held }, ownPassages };
-}
+// indexRecordings moved to index-recordings.ts (ap-09), so a transcript the owner adds is checked the same way.
+export { indexRecordings };
 
 /** Current facts, and evidence that is not held and does not hang on a withdrawn fact. */
 export function indexFacts(db: DatabaseSync): void {

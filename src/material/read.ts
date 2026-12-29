@@ -220,7 +220,7 @@ async function readPdf(bytes: Uint8Array): Promise<Read> {
   pdfjs ??= import("pdfjs-dist/legacy/build/pdf.mjs");
   const { getDocument } = await pdfjs;
   // A copy: pdf.js takes the buffer it is given.
-  const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0, isEvalSupported: false, disableFontFace: true, useSystemFonts: false, stopAtErrors: false });
+  const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0, disableFontFace: true, useSystemFonts: false, stopAtErrors: false });
   let pages: string[][];
   try {
     const doc = await task.promise;
