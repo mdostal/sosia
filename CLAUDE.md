@@ -9,7 +9,7 @@ Read `docs/ARCHITECTURE.md` before changing anything under `src/`.
 - `src/graph/` came from GigRadar's `src/lib/experience-graph`. Until the switch, fix a bug in both.
 - **One twin per install, one owner per twin.** No accounts, no sign-in, no second twin. Parts of a life are sides of the same twin.
 - **No agent opens a real twin.** Never read `SOSIA_HOME`; tests make their own.
-- **Work runs through the hive.** Use the `plugin-hive` skill for the job (table in `.claude/rules/pantheon-ways-of-working.md`, section 7), never your own version of it.
+- **Work runs through the hive.** Use the `plugin-hive` skill for the job (table in `.claude/rules/pantheon-ways-of-working.md`, "Use the hive's skills, by name"), never your own version of it.
 - **Look and motion are settled before screens.** Colours, type and shapes come from `.pHive/brand/brand-system.yaml`, movement from `.pHive/brand/motion.yaml`. A movement that is not in there is added there first.
 - Before a change is done: `scripts/verify`. The pull request carries the output of `scripts/gate-summary`.
 - Work goes to a branch from `dev` and a pull request to `dev`. `main` takes releases only. Mark a breaking change with `!` in the subject (`feat!: ...`); updaters hold those back.
