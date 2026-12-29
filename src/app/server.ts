@@ -33,7 +33,7 @@ import { lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
-import { chooseSide, isSource, letCross, sideLimit, sidesView } from "../sides.ts";
+import { chooseSide, isSource, letCross, pieceSideView, sideLimit, sidesView, sourcePieces, SOURCES } from "../sides.ts";
 import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "../for-others.ts";
 import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
 import { checkKey, checkPlace } from "./guard.ts";
@@ -355,8 +355,9 @@ const SIDE_INPUT = {
  * the rest are the owner's own choices. They write choices.db only: the twin
  * is opened read-only, to know the pieces.
  */
-async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): Promise<void> {
   const one = /^\/api\/sides\/(\d+)$/.exec(pathname);
+  const ofSource = /^\/api\/sides\/sources\/([a-z]{1,40})$/.exec(pathname);
   const choices = openChoicesForRequest(opts.home);
   const twin = () => openForRequest(opts.home);
   const take = <T extends z.ZodType>(schema: T, raw: unknown, words: string): z.infer<T> => {
@@ -378,6 +379,31 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   const view = () => (fs.existsSync(twinDbPath(opts.home)) ? withTwin((db) => sidesView(db, choices)) : { sides: listSides(choices), sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
   try {
     if (pathname === "/api/sides" && req.method === "GET") return json(res, 200, view());
+    if (pathname === "/api/sides/piece" && req.method === "GET") {
+      const link = searchParams.get("link");
+      if (!link || link.length > 500) throw badRequest("Say which piece.");
+      if (!fs.existsSync(twinDbPath(opts.home))) throw notFound("The twin has nothing yet.");
+      try {
+        return json(res, 200, withTwin((db) => pieceSideView(db, choices, link)));
+      } catch (error) {
+        if (error instanceof ChoiceError) throw notFound(error.message);
+        throw error;
+      }
+    }
+    if (ofSource && req.method === "GET") {
+      if (!isSource(ofSource[1]!)) throw notFound("Sosia does not know that source.");
+      const source = ofSource[1];
+      const number = (name: string, fallback: number, max: number) => {
+        const raw = searchParams.get(name);
+        const value = raw === null ? fallback : Number(raw);
+        if (!Number.isInteger(value) || value < 0 || value > max) throw badRequest("That is not a page of pieces.");
+        return value;
+      };
+      const from = number("from", 0, 1_000_000);
+      const list = number("list", 50, 500);
+      if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { source, label: SOURCES[source], side: null, count: 0, from, pieces: [] });
+      return json(res, 200, withTwin((db) => sourcePieces(db, choices, source, { from, list })));
+    }
     if (pathname === "/api/sides" && req.method === "POST") {
       const input = take(SIDE_INPUT.add, await readJson(req, 8192, "a side"), "That is not a side. Give it a name.");
       return json(res, 201, { side: addSide(choices, { name: input.name, tone: input.tone ?? "" }) });
@@ -771,7 +797,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
-  if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname);
+  if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
