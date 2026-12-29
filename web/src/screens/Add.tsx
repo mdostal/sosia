@@ -17,6 +17,11 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 
 /** What one sent file came to, in the screen's words. */
 function outcome(added: Added): string {
+  if (added.as === "linkedin") {
+    const before = added.seen ? ` ${plural(added.seen, "thing was", "things were")} suggested before.` : "";
+    if (!added.suggested) return `LinkedIn export: nothing new.${before}`;
+    return `LinkedIn export: ${plural(added.suggested, "suggestion waits", "suggestions wait")} for your yes. Messages and contacts were not read.${before}`;
+  }
   if (added.as === "recording") {
     const was = added.added ? `${plural(added.turns, "turn")} read` : "Already here";
     return added.held ? `${was}. ${heldSays(added.held)}` : `${was}. Searchable.`;
@@ -89,7 +94,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
       >
         <div>
           <h2>Drop files here</h2>
-          <p>Papers, notes, documents, transcripts, a LinkedIn export. PDF, Word or text.</p>
+          <p>Papers, notes, documents, transcripts, a LinkedIn export. PDF, Word, text, or LinkedIn's zip.</p>
         </div>
         <button type="button" className="btn mo-press" onClick={() => picker.current?.click()}>
           Choose files
@@ -99,7 +104,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
           className="visually-hidden"
           type="file"
           multiple
-          accept=".pdf,.docx,.txt,.md,.vtt,.srt,application/pdf,text/plain"
+          accept=".pdf,.docx,.txt,.md,.vtt,.srt,.zip,application/pdf,text/plain,application/zip"
           aria-label="Files to add"
           tabIndex={-1}
           onChange={(event) => {
@@ -116,7 +121,17 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
             <li key={i} className="f">
               <b>{one.name}</b>
               {one.state === "sending" && <span role="status">Reading…</span>}
-              {one.state === "done" && <span>{outcome(one.added)}</span>}
+              {one.state === "done" && (
+                <span>
+                  {outcome(one.added)}
+                  {one.added.as === "linkedin" && one.added.suggested > 0 && (
+                    <>
+                      {" "}
+                      <a href="#/waiting">See what waits</a>
+                    </>
+                  )}
+                </span>
+              )}
               {one.state === "failed" && (
                 <span role="alert">
                   <Mark tone="no">Not added</Mark> {one.message}

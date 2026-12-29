@@ -84,6 +84,21 @@ describe("the Add screen", () => {
     expect(within(added).queryByRole("button", { name: "Read and mark" })).toBeNull();
   });
 
+  it("takes a LinkedIn export and says what waits for a yes (ap-22)", async () => {
+    fakeServer({
+      "/api/added": { body: { items: [] } },
+      "/api/documents": (url): Reply =>
+        url.searchParams.get("name") === "newer.zip"
+          ? { body: { as: "linkedin", link: "sosia:document/5", id: 5, name: "newer.zip", added: true, lines: 12, suggested: 0, seen: 6 } }
+          : { body: { as: "linkedin", link: "sosia:document/4", id: 4, name: "export.zip", added: true, lines: 12, suggested: 6, seen: 0 } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    await userEvent.upload(screen.getByLabelText("Files to add"), [new File(["PK"], "export.zip", { type: "application/zip" }), new File(["PK"], "newer.zip", { type: "application/zip" })]);
+    expect(await screen.findByText(/LinkedIn export: 6 suggestions wait for your yes\. Messages and contacts were not read\./)).toBeTruthy();
+    expect(await screen.findByText(/LinkedIn export: nothing new\. 6 things were suggested before\./)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "See what waits" }).getAttribute("href")).toBe("#/waiting");
+  });
+
   it("adds pasted text as a transcript", async () => {
     const { calls } = fakeServer({
       "/api/added": { body: { items: [] } },
