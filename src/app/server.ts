@@ -25,9 +25,11 @@ import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, o
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
-import { accept, ChangeSchema, DecisionError, MirrorError, refuse, takeBack } from "../record.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { listAdded } from "../added.ts";
+import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { meaningFor, search } from "../meaning.ts";
-import { find, open, prove, status } from "../twin.ts";
+import { find, open, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
@@ -142,6 +144,7 @@ const until = z.string().regex(/^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?
 const fact = z.string().regex(/^(\d+|sosia:fact\/\d+)$/);
 const flag = z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true").optional();
 const QUERIES = {
+  added: z.object({ limit }),
   find: z.object({ q: z.string().trim().min(1).max(500), kind: z.enum(["fact", "evidence", "recording"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
   open: z.object({ link: z.string().trim().min(1).max(500) }),
   prove: z.object({ skill: z.string().trim().min(1).max(200) }),
@@ -185,6 +188,7 @@ const READS: Record<string, Read> = {
   "/api/facts": (db, p) => listFacts(db, defined(parse(QUERIES.facts, p))),
   "/api/evidence": (db, p) => listEvidence(db, defined(parse(QUERIES.evidence, p))),
   "/api/recordings": (db, p) => listRecordings(db, defined(parse(QUERIES.recordings, p))),
+  "/api/added": (db, p) => listAdded(db, defined(parse(QUERIES.added, p))),
   "/api/waiting": (db, p) => listWaiting(db, defined(parse(QUERIES.waiting, p))),
   "/api/themes": (db, p) => themes(db, defined(parse(QUERIES.themes, p))),
   "/api/connections": (db, p) => connections(db, defined(parse(QUERIES.connections, p))),
@@ -803,6 +807,85 @@ function decisionError(error: unknown): AppError {
   return new AppError(500, "internal", "Sosia could not write that. Nothing was changed.");
 }
 
+const AddQuery = z.object({ name: z.string().trim().min(1).max(400), as: z.enum(["document", "transcript"]).optional() });
+const TextInput = z.object({ name: z.string().max(400).optional(), text: z.string().min(1).max(2_000_000), as: z.enum(["document", "transcript"]).optional() }).strict();
+const LinesInput = z.object({ from: z.number().int().positive(), to: z.number().int().positive().optional(), change: ChangeSchema }).strict();
+const SpeakerInput = z.object({ speaker: z.string().trim().min(1).max(400) }).strict();
+const RECORDING_CHOICE = /^\/api\/recordings\/(\d+)\/(speaker|unname|release|hold)$/;
+const DOCUMENT_LINES = /^\/api\/documents\/(\d+)\/suggest$/;
+
+/** Reads the request's body as bytes, at most `max`. Null when it was too big. */
+function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= max) chunks.push(chunk);
+    });
+    req.on("end", () => resolve(size > max ? null : Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+/** A file that could not be read says why in Sosia's words; the rest is said as for any change. */
+function addError(error: unknown): AppError {
+  if (error instanceof ReadError) return badRequest(error.message);
+  if (error instanceof DecisionError && /^No one called/.test(error.message)) return badRequest(`${error.message}.`);
+  return decisionError(error);
+}
+
+/**
+ * Story ap-09, adding material. Each file is sent on its own, so one that
+ * fails never stops the others:
+ * - POST /api/documents?name=&as=document|transcript: the file's bytes as they are.
+ * - POST /api/documents/text: pasted text, {name, text, as}.
+ * - POST /api/documents/<id>/suggest: lines the owner marked, {from, to, change}, as a suggestion.
+ * - POST /api/recordings/<id>/speaker|unname {speaker}, /release, /hold: the owner's choices on a recording.
+ * - GET /api/documents/<id>: the whole document, line by line, for marking. Documents open at a line through /api/open.
+ * Nothing here makes a fact; a suggestion waits for the owner's yes.
+ */
+async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  try {
+    if (pathname === "/api/documents") {
+      if (!/^application\/octet-stream\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the file as it is.");
+      const query = AddQuery.safeParse(Object.fromEntries(searchParams));
+      if (!query.success) return fail(res, 400, "bad_request", "Say the file's name.");
+      const bytes = await readBytes(req, MAX_FILE_BYTES);
+      if (bytes === null) return fail(res, 413, "bad_request", "That file is too big. Sosia takes files up to 50 MB.");
+      return json(res, 200, await addFile(opts.home, { name: query.data.name, bytes, ...(query.data.as ? { as: query.data.as } : {}) }));
+    }
+    if (pathname === "/api/documents/text") {
+      const input = TextInput.safeParse(await readJson(req, 4 * 1024 * 1024, "pasted text"));
+      if (!input.success) return fail(res, 400, "bad_request", "That is not text to add.");
+      const name = input.data.name?.trim() || (input.data.as === "transcript" ? "Pasted transcript" : "Pasted text");
+      return json(res, 200, input.data.as === "transcript" ? addTranscript(opts.home, { name, text: input.data.text }) : addText(opts.home, { name, text: input.data.text }));
+    }
+    const lines = DOCUMENT_LINES.exec(pathname);
+    if (lines) {
+      const input = LinesInput.safeParse(await readJson(req, 16 * 1024, "marked lines"));
+      if (!input.success) return fail(res, 400, "bad_request", "That is not a suggestion from marked lines.");
+      const said = suggestFromLines(opts.home, { document: Number(lines[1]), from: input.data.from, ...(input.data.to ? { to: input.data.to } : {}), change: input.data.change });
+      if (said === "refused") return fail(res, 400, "bad_request", "Those lines are not in that document.");
+      return json(res, 200, { state: said });
+    }
+    const choice = RECORDING_CHOICE.exec(pathname);
+    if (choice) {
+      const id = Number(choice[1]);
+      const which = choice[2]!;
+      if (which === "release") return json(res, 200, releaseRecording(opts.home, id));
+      if (which === "hold") return json(res, 200, holdRecording(opts.home, id));
+      const input = SpeakerInput.safeParse(await readJson(req, 4096, "a speaker"));
+      if (!input.success) return fail(res, 400, "bad_request", "Say which speaker.");
+      return json(res, 200, which === "speaker" ? nameSpeaker(opts.home, id, input.data.speaker) : unnameSpeaker(opts.home, id, input.data.speaker));
+    }
+  } catch (error) {
+    throw error instanceof AppError ? error : addError(error);
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
 /** While these run, the folder is being replaced: nothing but the status is answered. An import or a backup leaves the twin readable. */
 const HOLDS_THE_FOLDER: ReadonlySet<LockWhat> = new Set(["restore", "upgrade", "switch"]);
 /** The largest backup the window takes in. */
@@ -1026,6 +1109,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
+  if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
   if (pathname === "/api/search") {
@@ -1034,7 +1118,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
     return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   }
   const recording = /^\/api\/recordings\/([^/]+)$/.exec(pathname);
-  const read: Read | undefined = recording
+  const document = /^\/api\/documents\/([^/]+)$/.exec(pathname);
+  const read: Read | undefined = document
+    ? (db) => {
+        if (!/^\d+$/.test(document[1]!)) throw badRequest();
+        const found = readDocument(db, Number(document[1]));
+        if (!found) throw notFound();
+        return found;
+      }
+    : recording
     ? (db, p) => {
         if (!/^\d+$/.test(recording[1]!)) throw badRequest();
         const { show } = parse(QUERIES.recording, p);

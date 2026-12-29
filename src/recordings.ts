@@ -46,3 +46,65 @@ export function holdReason(title: string, turns: readonly Turn[], ownerNames: re
   if (!turns.some((turn) => isOwner(turn.speaker, ownerNames))) return "owner's voice not named";
   return null;
 }
+
+const STAMP = String.raw`(\d{1,2}(?::\d{2}){1,2})(?:[.,]\d+)?`;
+/** `[00:12] Speaker: words`, `00:12 Speaker: words` or `Speaker: words`. A speaker is a short name, never a sentence. */
+const PLAIN_TURN = new RegExp(String.raw`^(?:\[?${STAMP}\]?\s+)?([\p{L}\p{N}][\p{L}\p{N} .'’()-]{0,39}?):\s+(.+)$`, "u");
+/** A WebVTT or SRT cue's times. */
+const CUE = new RegExp(String.raw`^${STAMP}\s+-->\s+${STAMP}`);
+/** A WebVTT voice: `<v Speaker>words`. */
+const VOICE = /^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:<\/v>)?$/;
+
+/**
+ * The turns of a transcript the owner adds, whatever program wrote it: the
+ * stored form (`- [mm:ss] **Speaker:** words`), lines of `Speaker: words`
+ * with or without a time, or WebVTT and SRT captions. Lines without a
+ * speaker belong to the turn above. Empty when there are no speakers at all.
+ */
+export function readTranscript(text: string): Turn[] {
+  const body = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const stored = parseTranscript(/^##\s+Transcript\s*$/m.test(body) ? body : `## Transcript\n${body}`);
+  if (stored.length) return stored;
+  const turns: Turn[] = [];
+  let at: number | null = null;
+  let last: Turn | null = null;
+  const add = (speaker: string, words: string) => {
+    if (last && last.speaker === speaker && last.atSeconds === at) last.text += ` ${words}`;
+    else turns.push((last = { atSeconds: at, speaker, text: words }));
+  };
+  for (const raw of body.split("\n")) {
+    const line = raw.trim();
+    if (!line || line === "WEBVTT" || /^(NOTE|STYLE|REGION)\b/.test(line) || /^\d+$/.test(line)) continue;
+    const cue = CUE.exec(line);
+    if (cue) {
+      at = seconds(cue[1]!);
+      last = turns[turns.length - 1] ?? null;
+      continue;
+    }
+    const voice = VOICE.exec(line);
+    if (voice) {
+      add(voice[1]!.trim(), voice[2]!.replace(/<[^>]+>/g, "").trim());
+      continue;
+    }
+    const turn = PLAIN_TURN.exec(line);
+    if (turn && !/^https?$/i.test(turn[2]!)) {
+      if (turn[1]) at = seconds(turn[1]);
+      last = null;
+      add(turn[2]!.trim(), turn[3]!.trim());
+      continue;
+    }
+    if (last) last.text += ` ${line.replace(/<[^>]+>/g, "")}`;
+  }
+  return turns.filter((turn) => turn.text.trim()).map((turn) => ({ ...turn, text: turn.text.trim() }));
+}
+
+const stampOf = (at: number): string => {
+  const [h, m, s] = [Math.floor(at / 3600), Math.floor((at % 3600) / 60), Math.floor(at % 60)];
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+};
+
+/** Turns in the stored form parseTranscript reads back. */
+export function writeTranscript(turns: readonly Turn[]): string {
+  return ["## Transcript", ...turns.map((turn) => `- ${turn.atSeconds === null ? "" : `[${stampOf(turn.atSeconds)}] `}**${turn.speaker.replaceAll("*", "")}:** ${turn.text.replace(/\s+/g, " ")}`)].join("\n");
+}

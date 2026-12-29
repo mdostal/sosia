@@ -184,12 +184,18 @@ Each answers a different question. Only the first two are the truth. The other t
 
 | | Good at | Holds | State |
 | --- | --- | --- | --- |
-| **Files** | words the owner would edit: stories, positions, rules | plain text | planned |
+| **Files** | words the owner would edit: stories, positions, rules; documents the owner added, as they came | plain text; the original files (ap-09) | documents **built**, owner-edited files planned |
 | **Database** (`twin.db`) | counting, joining, dates, proof | facts, links between them, evidence, recordings, decisions | **built** |
 | **Index** | "where did I say that?" | short entries with a link | word search and search by meaning (Sosia's own Mnemosyne instance) **built** |
 | **Personal model** | sounding like the owner | a small add-on trained on the owner's own words | trial |
 
 **An index says where, the record says what.** Anything sent, printed or decided is read from the record.
+
+### Documents *(built, ap-09)*
+
+A document the owner adds is kept twice: the original file, as it came, under `files/` in the twin's folder (named by its hash, never by the folder it came from), and a row in `documents` with its name, hash and the text read out of it. The hash is unique, so the same file twice is one document. `src/material/read.ts` reads PDF (pdfjs-dist, columns in reading order), Word (`.docx`, read by Sosia itself: the zip's `word/document.xml`) and text. A PDF without text is kept with no lines and says so.
+
+`sosia:document/<id>#line=<n>` opens the document at that line. Lines the owner marks become one suggestion from that link (`suggestFromLines` in `record.ts`), which waits for a yes; once accepted, its evidence carries the same link. No model reads a document here (that is ap-21). Who wrote a pasted text is not kept yet.
 
 ### Search by meaning
 
@@ -300,6 +306,8 @@ A recording is searchable at once, without review, because a search result claim
 A held recording opens to its link, date and reason, and nothing else. Evidence from a held recording, evidence that quotes one word for word, and evidence whose recording cannot be found are held too, out of `find`, `prove` and `open`, until the owner lets the recording in. Every piece of evidence says where it came from, or that this cannot be told. Fact summaries are not checked for quotes yet.
 
 The private check is a short word list. It errs toward holding. It is a first net, not a guarantee, which is why everything Sosia returns is marked private.
+
+A transcript the owner adds (ap-09) becomes a recording with source `transcript`, checked the same way. The owner's choices on it are kept on the recording itself (`metadata.sosia`): which speakers are the owner ("Speaker 1" is held until the owner says that is them), that it is not private, or that the owner holds it. Holding by the owner wins over everything else. Each choice re-runs the check for that recording alone (`reindexRecording`), so its turns and the evidence from it move into or out of the index at once. A turn opens at `sosia:recording/<id>#turn=<n>`.
 
 ## The database file
 

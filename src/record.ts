@@ -9,6 +9,8 @@
 // so this file sets those columns itself, and keeps what was there before in
 // the suggestion's undo.
 import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { z } from "zod";
@@ -17,7 +19,10 @@ import { unfinishedRestores } from "./backup.ts";
 import { addCareerEvidence, careerNodeKey, upsertCareerNode, type CareerEvidence, type FluencyTier } from "./graph/index.ts";
 import { CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
+import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } from "./index-recordings.ts";
 import { takeLock } from "./lock.ts";
+import { readFile, ReadError, type Read } from "./material/read.ts";
+import { readTranscript, writeTranscript } from "./recordings.ts";
 import type { Level } from "./twin.ts";
 
 const kind = z.enum(CAREER_NODE_KINDS);
@@ -84,7 +89,8 @@ export function fingerprint(s: Pick<NewSuggestion, "source" | "change">): string
   return createHash("sha256").update(JSON.stringify([s.source.trim(), c.do, c.kind, careerNodeKey(c.kind, c.name), value])).digest("hex");
 }
 
-const DOCUMENT = /^sosia:document\/(\d+)$/;
+/** A document, or one line of it (1 is the first). */
+export const DOCUMENT = /^sosia:document\/(\d+)(?:#line=(\d+))?$/;
 /** Words only; spaces and line breaks do not count. */
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 
@@ -128,15 +134,16 @@ function write<T>(home: string, work: (db: DatabaseSync) => T): T {
 }
 
 /** Keeps a document word for word, so the passages taken from it can be checked. The same text is kept once. */
-export function addDocument(home: string, input: { name: string; text: string; file?: string }, opts: { now?: string } = {}): { id: number; link: string } {
+export function addDocument(home: string, input: { name: string; text: string; file?: string }, opts: { now?: string } = {}): { id: number; link: string; added: boolean } {
   const text = input.text;
   if (!squeeze(text)) throw new Error("The document is empty");
   const hash = createHash("sha256").update(text).digest("hex");
   return write(home, (db) => {
-    db.prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
+    const added = db
+      .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
       .run(input.name.trim() || "document", hash, input.file ?? null, text, opts.now ?? new Date().toISOString());
     const { id } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
-    return { id, link: `sosia:document/${id}` };
+    return { id, link: `sosia:document/${id}`, added: Number(added.changes) > 0 };
   });
 }
 
@@ -156,6 +163,7 @@ export function suggest(home: string, s: NewSuggestion, opts: { now?: string } =
       if (doc) {
         const row = db.prepare("SELECT text FROM documents WHERE id = ?").get(Number(doc[1])) as { text: string } | undefined;
         if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
+        if (doc[2] && (Number(doc[2]) < 1 || Number(doc[2]) > row.text.split("\n").length)) return "refused";
       }
       const added = db
         .prepare("INSERT INTO suggestions (from_source, what, passage, place, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint) DO NOTHING")
@@ -386,4 +394,180 @@ export function takeBack(home: string, id: number): void {
     reindex(db, undo.nodeId, now);
     db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?").run(id);
   });
+}
+
+// ---- Material the owner adds (story ap-09) ----
+
+/** The original files the owner added, kept under the twin's folder by their hash. */
+export const FILES_DIR = "files";
+const EXTENSIONS = new Set([".pdf", ".docx", ".txt", ".md", ".vtt", ".srt", ".text"]);
+
+/** Only the file's own name: a folder it came from can say more than the owner meant to. */
+export const fileName = (name: string): string => path.basename(name.replaceAll("\\", "/")).trim().slice(0, 200) || "document";
+
+/** Keeps the original bytes once, as files/<sha256><ext>, and gives that name back. */
+function keptName(hash: string, name: string, read: Read): string {
+  const ext = path.extname(name).toLowerCase();
+  return `${hash}${EXTENSIONS.has(ext) ? ext : read.kind === "pdf" ? ".pdf" : read.kind === "docx" ? ".docx" : ".txt"}`;
+}
+
+function writeKept(home: string, kept: string, bytes: Uint8Array): void {
+  const dir = path.join(home, FILES_DIR);
+  const file = path.join(dir, kept);
+  if (fs.existsSync(file)) return;
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const part = `${file}.${process.pid}.part`;
+  fs.writeFileSync(part, bytes, { mode: 0o600 });
+  fs.renameSync(part, file);
+}
+
+export type Added =
+  | { as: "document"; link: string; id: number; name: string; added: boolean; lines: number; pages: number | null; note: "no text" | null }
+  | { as: "recording"; link: string; id: number; name: string; added: boolean; turns: number; held: string | null; searchable: number };
+
+/**
+ * Adds one file the owner gave: its text comes out, the file is kept under
+ * files/, and it becomes a document, or a recording when it is a transcript.
+ * The same file twice is one document. A PDF without text is kept, and says
+ * so. Throws a ReadError that says why when the file cannot be read.
+ */
+export async function addFile(home: string, input: { name: string; bytes: Uint8Array; as?: "document" | "transcript" }, opts: { now?: string } = {}): Promise<Added> {
+  const name = fileName(input.name);
+  const read = await readFile(name, input.bytes);
+  const hash = createHash("sha256").update(input.bytes).digest("hex");
+  const kept = keptName(hash, name, read);
+  if (input.as === "transcript") return addTranscript(home, { name, text: read.text, file: kept, bytes: input.bytes }, opts);
+  return write(home, (db) => {
+    const now = opts.now ?? new Date().toISOString();
+    writeKept(home, kept, input.bytes);
+    const added = db.prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING").run(name, hash, kept, read.text, now);
+    const row = db.prepare("SELECT id, name, text FROM documents WHERE hash = ?").get(hash) as { id: number; name: string; text: string };
+    return {
+      as: "document",
+      link: `sosia:document/${row.id}`,
+      id: Number(row.id),
+      name: row.name,
+      added: Number(added.changes) > 0,
+      lines: row.text ? row.text.split("\n").length : 0,
+      pages: read.pages,
+      note: row.text.trim() ? null : "no text",
+    };
+  });
+}
+
+/**
+ * Adds a transcript as a recording, held by the same rules as one the import
+ * brings: until the owner's voice is named in it and nothing in it looks
+ * private. Only the owner's turns become searchable.
+ */
+export function addTranscript(home: string, input: { name: string; text: string; date?: string; file?: string; bytes?: Uint8Array }, opts: { now?: string } = {}): Added {
+  const turns = readTranscript(input.text);
+  if (!turns.length) throw new ReadError("No one speaks in this text. A transcript has lines like \"Name: what they said\", with or without a time.");
+  const body = writeTranscript(turns);
+  const hash = createHash("sha256").update(body).digest("hex");
+  const title = input.name.trim().replace(/\.(txt|md|vtt|srt|text|pdf|docx)$/i, "") || "Transcript";
+  return write(home, (db) => {
+    const now = opts.now ?? new Date().toISOString();
+    if (input.file && input.bytes) writeKept(home, input.file, input.bytes);
+    const added = db
+      .prepare(
+        `INSERT INTO episodes (source, external_id, occurred_at, title, participants, body, metadata, content_hash, file_path, ingested_at, updated_at)
+         VALUES ('transcript', ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?) ON CONFLICT (source, external_id) DO NOTHING`,
+      )
+      .run(hash, input.date ?? now, title, JSON.stringify([...new Set(turns.map((turn) => turn.speaker))]), body, hash, input.file ?? null, now, now);
+    const row = db.prepare("SELECT id, title FROM episodes WHERE source = 'transcript' AND external_id = ?").get(hash) as { id: number; title: string };
+    const id = Number(row.id);
+    const result = reindexRecording(db, id, namesOf(db));
+    return { as: "recording", link: `sosia:recording/${id}`, id, name: row.title, added: Number(added.changes) > 0, turns: turns.length, ...result };
+  });
+}
+
+/** Pasted text, kept as a document word for word. */
+export function addText(home: string, input: { name: string; text: string }, opts: { now?: string } = {}): Added {
+  const text = input.text.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "");
+  if (!squeeze(text)) throw new ReadError("There is no text to add.");
+  const name = input.name.trim().slice(0, 200) || "Pasted text";
+  const { id, link, added } = addDocument(home, { name, text }, opts);
+  return { as: "document", link, id, name, added, lines: text.split("\n").length, pages: null, note: null };
+}
+
+const namesOf = (db: DatabaseSync): string[] => {
+  try {
+    const names = JSON.parse(getMeta(db, "owner_names") ?? "[]") as unknown;
+    return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+};
+
+/** Changes what the owner said about one recording, then checks it again. */
+function choose(home: string, link: number | string, change: (choices: Choices, db: DatabaseSync, id: number) => Choices): { link: string; held: string | null; searchable: number } {
+  const id = typeof link === "number" ? link : Number(/^(?:sosia:recording\/)?(\d+)$/.exec(String(link))?.[1] ?? Number.NaN);
+  if (!Number.isInteger(id)) throw new DecisionError("not_found", `Not a recording: ${String(link)}`);
+  return write(home, (db) => {
+    const row = db.prepare(`SELECT metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as { metadata: string | null } | undefined;
+    if (!row) throw new DecisionError("not_found", `There is no recording ${id}`);
+    const metadata = metadataOf(row.metadata);
+    const next = change(choicesOf(row.metadata), db, id);
+    db.prepare("UPDATE episodes SET metadata = ?, updated_at = ? WHERE id = ?").run(JSON.stringify({ ...metadata, sosia: next }), new Date().toISOString(), id);
+    return { link: `sosia:recording/${id}`, ...reindexRecording(db, id, namesOf(db)) };
+  });
+}
+
+/** The owner says "that is me": this speaker's words in this recording are theirs. */
+export function nameSpeaker(home: string, recording: number | string, speaker: string) {
+  const said = speaker.trim();
+  return choose(home, recording, (choices, db, id) => {
+    const known = db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND speaker = ? LIMIT 1").get(id, said);
+    if (!known) throw new DecisionError("not_found", `No one called "${said}" speaks in this recording`);
+    return { ...choices, ownerSpeakers: [...new Set([...(choices.ownerSpeakers ?? []), said])] };
+  });
+}
+
+/** Takes back "that is me". */
+export function unnameSpeaker(home: string, recording: number | string, speaker: string) {
+  return choose(home, recording, (choices) => {
+    const left = (choices.ownerSpeakers ?? []).filter((name) => name !== speaker.trim());
+    const { ownerSpeakers: _drop, ...rest } = choices;
+    return left.length ? { ...rest, ownerSpeakers: left } : rest;
+  });
+}
+
+/** The owner has looked and it is not private: it may be searched, once their voice is named in it. */
+export function releaseRecording(home: string, recording: number | string) {
+  return choose(home, recording, (choices) => {
+    const { heldByOwner: _drop, ...rest } = choices;
+    return { ...rest, notPrivate: true };
+  });
+}
+
+/** The owner holds it again: nothing in it is searched, whatever else is true. */
+export function holdRecording(home: string, recording: number | string) {
+  return choose(home, recording, (choices) => {
+    const { notPrivate: _drop, ...rest } = choices;
+    return { ...rest, heldByOwner: true };
+  });
+}
+
+/**
+ * The owner marks lines of a document and says what they show: one
+ * suggestion, from `sosia:document/<id>#line=<first>`, so the evidence it
+ * becomes opens the document at those lines. It waits for the owner's yes
+ * like any other.
+ */
+export function suggestFromLines(home: string, input: { document: number; from: number; to?: number; change: Change }, opts: { now?: string } = {}): "added" | "seen" | "refused" {
+  const from = Math.trunc(input.from);
+  const to = Math.trunc(input.to ?? input.from);
+  if (!(from >= 1) || to < from) return "refused";
+  const db = openTwin(home);
+  let text: string | undefined;
+  try {
+    text = (db.prepare("SELECT text FROM documents WHERE id = ?").get(input.document) as { text: string } | undefined)?.text;
+  } finally {
+    db.close();
+  }
+  const lines = text?.split("\n") ?? [];
+  if (to > lines.length) return "refused";
+  const passage = lines.slice(from - 1, to).join("\n");
+  return suggest(home, { source: `sosia:document/${input.document}#line=${from}`, change: input.change, passage, place: from === to ? `line ${from}` : `lines ${from}-${to}` }, opts);
 }
