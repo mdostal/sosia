@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { checkContrast, compareCss, contrastRatio, toCss } from "../../scripts/tokens.ts";
+import { checkContrast, compareCss, contrastRatio, fontFiles, toCss } from "../../scripts/tokens.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CHECK = path.join(ROOT, "scripts/check-tokens");
@@ -45,6 +45,25 @@ describe("tokens.json and tokens.css", () => {
   it("sees a second value for the same token, which would win in the browser", () => {
     const css = read(CSS_FILE).replace(/( *--ink: #16211d;)/, "$1\n  --ink: #000000;");
     expect(compareCss(tokens(), css).join("\n")).toMatch(/--ink .*#000000/);
+  });
+});
+
+describe("the brand fonts", () => {
+  it("name a file of their package for every face, and the window depends on that package", () => {
+    const files = fontFiles(tokens());
+    expect(new Set(files.map(({ face }) => face.family))).toEqual(new Set(["Alegreya", "Alegreya Sans"]));
+    const web = JSON.parse(read("web/package.json"));
+    for (const { face, url } of files) {
+      expect(web.dependencies).toHaveProperty([face.package]);
+      expect(fs.existsSync(path.join(ROOT, "node_modules", url)), url).toBe(true);
+    }
+  });
+
+  it("are written into tokens.css as @font-face, served by the window itself", () => {
+    const css = read(CSS_FILE);
+    expect(css.match(/@font-face/g)).toHaveLength(fontFiles(tokens()).length);
+    expect(css).toContain('src: url("@fontsource/alegreya/files/alegreya-latin-700-normal.woff2") format("woff2");');
+    expect(css).not.toMatch(/url\(["']?(?:https?:)?\/\//);
   });
 });
 

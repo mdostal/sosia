@@ -18,8 +18,10 @@ const map = (page: Page) => page.getByRole("group", { name: /^Map of / });
 type Box = { x: number; y: number; width: number; height: number };
 type Drawn = { name: string; pill: Box; text: Box };
 
-/** Every word on the map, with the box of its pill and of its text, as drawn. */
+/** Every word on the map, with the box of its pill and of its text, as drawn once the brand fonts have come. */
 async function drawn(page: Page): Promise<Drawn[]> {
+  // The fonts swap in when they arrive (font-display: swap), so text measured before that is in the fallback.
+  await page.evaluate(() => document.fonts.ready);
   return page.locator("g.map-word").evaluateAll((words) =>
     words.map((g) => {
       const box = (el: Element | null): Box => {

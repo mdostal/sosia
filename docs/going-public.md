@@ -21,7 +21,7 @@ It names the file, the line and the rule, never the value, so its output can go 
 
 `--history` also looks through every line every commit before `HEAD` added, and every commit message. In a commit message, the address on a trailer such as `Co-authored-by:` passes: it is as public as the author's own. A copyright line names its holder on purpose and passes the private-word rule. `--all` looks through every branch and tag.
 
-`scripts/verify` runs `scripts/check-public --history` and `scripts/check-licences` before the tests, so every change is checked from now on. `scripts/check-licences` reads `package-lock.json`: what ships with the app may be MIT, ISC, BSD or Apache-2.0; tools used only in development may also be MPL-2.0.
+`scripts/verify` runs `scripts/check-public --history` and `scripts/check-licences` before the tests, so every change is checked from now on. `scripts/check-licences` reads `package-lock.json`: what ships with the app may be MIT, ISC, BSD or Apache-2.0; tools used only in development may also be MPL-2.0. A font from a `@fontsource/` package may also be SIL Open Font License 1.1 (OFL-1.1), and nothing else may (owner's decision, 2026-12-29, PANT-3937). The window ships Alegreya and Alegreya Sans this way. The OFL allows bundling them in an MIT app as long as the licence text goes with the fonts and they are never sold on their own, so the build puts `assets/OFL.txt` beside the woff2 files. The `@font-face` rules come from `.pHive/brand/tokens.json` and the files are served by the window itself (`font-src 'self'`).
 
 ## The owner's private words
 
