@@ -1369,3 +1369,18 @@ textarea {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+
+/* Who may see a piece (so-03). */
+.seen-it fieldset {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.seen-level {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}

@@ -355,6 +355,25 @@ export interface Side {
 }
 
 /** GET /api/sides (src/sides.ts): the sides, whole sources, pieces waiting for a side, and choices to look at again. */
+/** Who may see a piece, for anybody but the owner (so-03). */
+export type Seen = "private" | "described" | "public";
+
+export interface SeenAnswer {
+  link: string;
+  seen: Seen;
+  from: "piece" | "source" | "first read" | "skill";
+  again: boolean;
+  skill: boolean;
+  client?: { named: boolean };
+}
+
+export interface SeenView {
+  sources: Array<{ source: string; label: string; seen: Seen; from: "you" | "first read"; count: number }>;
+  pieces: Array<{ link: string; title: string; seen: Seen }>;
+  again: Array<{ link: string; title: string; seen: Seen }>;
+  clients: Array<{ link: string; name: string; named: boolean }>;
+}
+
 export interface SidesView {
   sides: Side[];
   sources: Array<{ source: string; label: string; side: number | null; count: number }>;

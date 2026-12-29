@@ -1,7 +1,7 @@
 // Where the window is: the address after "#/". A code never starts with "/", so the two do not meet.
 import { useEffect, useState } from "react";
 
-export type Route = { screen: "home" } | { screen: "talk" } | { screen: "record"; open: string | null } | { screen: "map" } | { screen: "waiting" } | { screen: "settings" } | { screen: "sides" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk" } | { screen: "record"; open: string | null } | { screen: "map" } | { screen: "waiting" } | { screen: "settings" } | { screen: "sides" } | { screen: "seen" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
   const [path = "", query = ""] = hash.replace(/^#/, "").split(/\?(.*)/s);
@@ -12,6 +12,7 @@ export function readRoute(hash: string = location.hash): Route {
   if (path === "/waiting") return { screen: "waiting" };
   if (path === "/settings") return { screen: "settings" };
   if (path === "/sides") return { screen: "sides" };
+  if (path === "/seen") return { screen: "seen" };
   if (path === "/timeline") return { screen: "timeline", at: params.get("at") };
   const recording = /^\/recording\/(\d+)$/.exec(path);
   if (recording) {

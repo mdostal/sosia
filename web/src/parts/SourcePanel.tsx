@@ -2,11 +2,12 @@
 // It opens every kind of twin link: a fact, a piece of evidence, a recording at its turn.
 // A held piece shows its reason; a held recording's words come only when the owner asks.
 // Everything in it is record text, shown as text.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
-import { ApiError, get, type Opened, type Recording } from "../api.ts";
+import { ApiError, get, send, type Opened, type Recording, type Seen, type SeenAnswer } from "../api.ts";
 import { openHref, recordingHref } from "../route.ts";
 import { Mark } from "./Marks.tsx";
+import { SEEN_LEVELS, seenFrom } from "./seen.ts";
 import { State } from "./State.tsx";
 import { day, heldSays, Turn } from "./Turns.tsx";
 
@@ -59,6 +60,7 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded }: {
       {loaded.state === "loading" && <p role="status">Opening…</p>}
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
       {loaded.state === "open" && <Body link={link} found={loaded.found} onSessionEnded={onSessionEnded} />}
+      {loaded.state === "open" && <WhoMaySeeIt key={link} link={link} onSessionEnded={onSessionEnded} />}
     </aside>
   );
 }
@@ -184,5 +186,92 @@ function HeldRecording({ id, turn, date, reason, onSessionEnded }: { id: string;
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Who may see this piece, for anybody but the owner (so-03): its level and
+ * where that comes from, and the owner's choice. A skill has no level of its
+ * own; a client is asked "May we name them?". If Sosia cannot tell, nothing
+ * shows: the rest of the source still opens.
+ */
+function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: () => void }) {
+  const [answer, setAnswer] = useState<SeenAnswer | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  const name = useId();
+
+  useEffect(() => {
+    let live = true;
+    get<SeenAnswer>("/api/seen", { link })
+      .then((found) => live && setAnswer(found))
+      .catch((error: unknown) => {
+        if (live && error instanceof ApiError && error.code === "session_ended") onSessionEnded();
+      });
+    return () => {
+      live = false;
+    };
+  }, [link, onSessionEnded]);
+
+  const choose = async (route: string, body: unknown, done: string) => {
+    setProblem(null);
+    setSaid("");
+    try {
+      setAnswer(await send<SeenAnswer>("PUT", route, body));
+      setSaid(done);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      setProblem(error instanceof ApiError ? error.message : "Sosia could not keep that choice.");
+    }
+  };
+
+  if (!answer) return null;
+  return (
+    <section className="source-body seen-it" aria-labelledby={`${name}-h`}>
+      <h3 id={`${name}-h`}>Who may see it</h3>
+      {answer.skill ? (
+        <p className="soft">{seenFrom(answer)}</p>
+      ) : (
+        <fieldset>
+          <legend className="soft">For anybody but you. {seenFrom(answer)}</legend>
+          {SEEN_LEVELS.map((level) => (
+            <label key={level.seen} className="seen-level">
+              <input
+                type="radio"
+                name={name}
+                value={level.seen}
+                checked={answer.seen === level.seen && !answer.again}
+                onChange={() => void choose("/api/seen/pieces", { link, seen: level.seen satisfies Seen }, `This piece: ${level.label}.`)}
+              />
+              <span>
+                <b>{level.label}</b> <span className="soft">{level.says}</span>
+              </span>
+            </label>
+          ))}
+          {answer.from === "piece" && (
+            <button type="button" className="btn mo-press" onClick={() => void choose("/api/seen/pieces", { link, seen: null }, "This piece follows its source again.")}>
+              Follow its source
+            </button>
+          )}
+        </fieldset>
+      )}
+      {answer.client && (
+        <p>
+          <button
+            type="button"
+            className={`o mo-press${answer.client.named ? " on" : ""}`}
+            aria-pressed={answer.client.named}
+            onClick={() => void choose("/api/seen/clients", { link, yes: !answer.client!.named }, answer.client!.named ? "This client is not named any more." : "This client may be named.")}
+          >
+            May we name them?
+          </button>{" "}
+          <span className="soft">{answer.client.named ? "Yes: answers may name them." : `Not yet: answers call them "a client".`}</span>
+        </p>
+      )}
+      {problem && <p role="alert">{problem}</p>}
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {said}
+      </div>
+    </section>
   );
 }
