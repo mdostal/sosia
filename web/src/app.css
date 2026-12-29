@@ -1159,6 +1159,10 @@ select {
   overflow-wrap: anywhere;
 }
 
+.tone > span {
+  display: block;
+}
+
 .rw .pick {
   flex: 1 1 100%;
 }
@@ -1171,6 +1175,21 @@ select {
 
 .rw-do .o {
   width: auto;
+}
+
+/* A source opened to its pieces: they sit under it, a step in, across the whole row. */
+.source-pieces {
+  flex: 1 1 100%;
+  padding-left: var(--space-4);
+  border-left: 2px solid var(--line);
+}
+
+.source-pieces .rws {
+  margin-bottom: var(--space-2);
+}
+
+.source-pieces .rw-do {
+  align-items: center;
 }
 
 textarea {
@@ -1422,6 +1441,21 @@ textarea {
   padding: var(--space-2) var(--space-3);
   border-left: 3px dashed var(--edge);
   font-size: var(--text-sm);
+}
+
+/* What holds the twin's folder (ap-10): the same quiet band as a waiting count. */
+.busy-note {
+  padding: var(--space-2) var(--space-3);
+  border-left: 4px solid var(--you-line);
+  background: var(--you-pale);
+  font-weight: var(--weight-bold);
+}
+
+.backup-ask {
+  padding: var(--space-3);
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
 }
 
 /* ---------- drafts for a side (ap-12, 2-work.html "Work together") ---------- */

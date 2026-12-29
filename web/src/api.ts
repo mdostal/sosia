@@ -55,6 +55,45 @@ export async function send<T>(method: "PUT" | "POST" | "DELETE", route: string, 
   return answer<T>(res);
 }
 
+/** POST /api/backup: the backup's bytes, and the name the server gave it. */
+export async function backUp(): Promise<{ blob: Blob; name: string }> {
+  const res = await fetch("/api/backup", { method: "POST", headers: { Authorization: `Bearer ${getKey() ?? ""}` } });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  if (!res.ok) return answer(res);
+  const name = /filename="([\w.-]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "sosia-backup.sosia";
+  return { blob: await res.blob(), name };
+}
+
+export interface Restored {
+  files: number;
+  /** The name of the folder the twin that was here was moved to, whole; null when there was none. */
+  aside: string | null;
+  /** The backup holds no model key: true when this computer has none for the model it names. */
+  keyNeeded: boolean;
+  /** A new owner token was made, since a backup holds none: the old one no longer works. */
+  newOwnerToken?: boolean;
+}
+
+/** POST /api/restore: the backup file as it is. */
+export async function restore(file: Blob, replace: boolean): Promise<Restored> {
+  const res = await fetch(replace ? "/api/restore?replace=1" : "/api/restore", { method: "POST", headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/octet-stream" }, body: file });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  return answer<Restored>(res);
+}
+
+/** What holds the twin's folder right now (ap-10), from /api/status. */
+export type BusyWhat = "import" | "restore" | "upgrade" | "switch" | "backup";
+export interface Busy {
+  what: BusyWhat;
+  since: string;
+}
+
 /** The code the start page put in the address, taken out of it at once. */
 export function takeCodeFromAddress(): string | null {
   const hash = location.hash.slice(1);
@@ -429,8 +468,31 @@ export interface SidesView {
   sources: Array<{ source: string; label: string; side: number | null; count: number }>;
   waiting: number;
   waitingPieces: Array<{ link: string; title: string; text: string; source: string }>;
-  pieces: Array<{ link: string; title: string; side: number; crosses: number[] }>;
+  pieces: Array<{ link: string; title: string; side: number; from: "piece" | "source"; crosses: number[] }>;
   again: Array<{ link: string; title: string; side: number; what: "side" | "crossing" }>;
+}
+
+/** One piece as the owner chooses its side (src/sides.ts): where it is now, why, and who else may see it. */
+export interface PieceSide {
+  link: string;
+  title: string;
+  text: string;
+  side: number | null;
+  from: "piece" | "source" | null;
+  sourceSide: number | null;
+  again: boolean;
+  skill: boolean;
+  crosses: number[];
+}
+
+/** GET /api/sides/sources/:source: a page of one source's pieces. */
+export interface SourcePieces {
+  source: string;
+  label: string;
+  side: number | null;
+  count: number;
+  from: number;
+  pieces: PieceSide[];
 }
 
 /** One thing about a draft that does not fit its side (src/draft/tone.ts). */
@@ -440,7 +502,7 @@ export interface Remark {
   why: string;
 }
 
-/** The tone check: at most three remarks, worst first; `more` says how many were left out. */
+/** The tone check: at most three remarks, one per sentence, worst first; `more` says how many were left out. */
 export interface ToneResult {
   passed: boolean;
   meantIt: boolean;

@@ -6,7 +6,7 @@
 // choices.db beside it, which an import never touches. Chats are kept in
 // chats.db (chats.ts, ap-18), each with the links it sent to the model and the
 // side it is in; the owner's typed words go to writing.db.
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,7 +18,9 @@ import { z } from "zod";
 
 import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
+import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { getMeta, openTwin, twinDbPath } from "../home.ts";
+import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, status } from "../twin.ts";
@@ -33,7 +35,7 @@ import { lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
-import { chooseSide, isSource, letCross, sideLimit, sidesView } from "../sides.ts";
+import { chooseSide, isSource, letCross, pieceSideView, sideLimit, sidesView, sourcePieces, SOURCES } from "../sides.ts";
 import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "../for-others.ts";
 import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
 import { checkKey, checkPlace } from "./guard.ts";
@@ -101,7 +103,9 @@ function openForRequest(home: string): DatabaseSync {
   try {
     return openTwin(home);
   } catch (error) {
+    if (error instanceof BusyError) throw new AppError(409, "busy", error.message);
     const message = error instanceof Error ? error.message : "";
+    if (message.includes("failed its check")) throw new AppError(409, "no_twin", "This twin is from an older Sosia and could not be upgraded. It was left as it was; the Sosia that wrote it still reads it.");
     if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
     if (message.includes("older Sosia")) throw new AppError(409, "no_twin", "This twin was written by an older Sosia. Import it again.");
     throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
@@ -355,8 +359,9 @@ const SIDE_INPUT = {
  * the rest are the owner's own choices. They write choices.db only: the twin
  * is opened read-only, to know the pieces.
  */
-async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): Promise<void> {
   const one = /^\/api\/sides\/(\d+)$/.exec(pathname);
+  const ofSource = /^\/api\/sides\/sources\/([a-z]{1,40})$/.exec(pathname);
   const choices = openChoicesForRequest(opts.home);
   const twin = () => openForRequest(opts.home);
   const take = <T extends z.ZodType>(schema: T, raw: unknown, words: string): z.infer<T> => {
@@ -378,6 +383,31 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   const view = () => (fs.existsSync(twinDbPath(opts.home)) ? withTwin((db) => sidesView(db, choices)) : { sides: listSides(choices), sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
   try {
     if (pathname === "/api/sides" && req.method === "GET") return json(res, 200, view());
+    if (pathname === "/api/sides/piece" && req.method === "GET") {
+      const link = searchParams.get("link");
+      if (!link || link.length > 500) throw badRequest("Say which piece.");
+      if (!fs.existsSync(twinDbPath(opts.home))) throw notFound("The twin has nothing yet.");
+      try {
+        return json(res, 200, { ...withTwin((db) => pieceSideView(db, choices, link)), sides: listSides(choices) });
+      } catch (error) {
+        if (error instanceof ChoiceError) throw notFound(error.message);
+        throw error;
+      }
+    }
+    if (ofSource && req.method === "GET") {
+      if (!isSource(ofSource[1]!)) throw notFound("Sosia does not know that source.");
+      const source = ofSource[1];
+      const number = (name: string, fallback: number, max: number) => {
+        const raw = searchParams.get(name);
+        const value = raw === null ? fallback : Number(raw);
+        if (!Number.isInteger(value) || value < 0 || value > max) throw badRequest("That is not a page of pieces.");
+        return value;
+      };
+      const from = number("from", 0, 1_000_000);
+      const list = number("list", 50, 500);
+      if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { source, label: SOURCES[source], side: null, count: 0, from, pieces: [] });
+      return json(res, 200, withTwin((db) => sourcePieces(db, choices, source, { from, list })));
+    }
     if (pathname === "/api/sides" && req.method === "POST") {
       const input = take(SIDE_INPUT.add, await readJson(req, 8192, "a side"), "That is not a side. Give it a name.");
       return json(res, 201, { side: addSide(choices, { name: input.name, tone: input.tone ?? "" }) });
@@ -712,6 +742,76 @@ function chatsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptio
   }
 }
 
+/** While these run, the folder is being replaced: nothing but the status is answered. An import or a backup leaves the twin readable. */
+const HOLDS_THE_FOLDER: ReadonlySet<LockWhat> = new Set(["restore", "upgrade", "switch"]);
+/** The largest backup the window takes in. */
+export const MAX_RESTORE_BYTES = 8 * 1024 ** 3;
+/** Messages from backup.ts that hold no path, and may be shown as they are. */
+const SAYABLE = [/^This folder already holds a twin/, /^This file is not a Sosia backup/, /^This backup (is damaged|holds no twin|was made by a newer Sosia)/, /^The backup did not read back whole/, /^There is no twin here/];
+function backupError(error: unknown): AppError {
+  if (error instanceof BusyError) return new AppError(409, "busy", error.message);
+  const message = error instanceof Error ? error.message : "";
+  if (!SAYABLE.some((said) => said.test(message))) return new AppError(500, "internal", "The backup or restore did not finish. Nothing was changed.");
+  const words = message.endsWith(".") ? message : `${message}.`;
+  if (/already holds a twin|no twin here/.test(message)) return new AppError(409, "bad_request", words);
+  if (/newer Sosia/.test(message)) return new AppError(409, "newer_format", words);
+  return new AppError(400, "bad_request", words);
+}
+
+/** POST /api/backup: a backup of the whole folder but the left-out list (backup.ts), kept in its backups folder and sent as a download. */
+async function backupRoute(res: ServerResponse, opts: ServerOptions): Promise<void> {
+  let made: Awaited<ReturnType<typeof makeBackup>>;
+  try {
+    made = await makeBackup({ home: opts.home });
+  } catch (error) {
+    throw backupError(error);
+  }
+  const bytes = fs.readFileSync(made.file);
+  send(res, 200, bytes, "application/octet-stream", { "Content-Disposition": `attachment; filename="${path.basename(made.file).replace(/[^\w.-]/g, "-")}"` });
+}
+
+/** Writes the request's body to a file, at most `max` bytes. False when it was too big. */
+function bodyToFile(req: IncomingMessage, file: string, max: number): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(file, { flags: "wx", mode: 0o600 });
+    let size = 0;
+    let tooBig = false;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > max) tooBig = true;
+      if (tooBig) return;
+      if (!out.write(chunk)) {
+        req.pause();
+        out.once("drain", () => req.resume());
+      }
+    });
+    req.on("end", () => out.end(() => resolve(!tooBig)));
+    req.on("error", (error) => out.destroy(error));
+    out.on("error", reject);
+  });
+}
+
+/** POST /api/restore[?replace=1]: the backup's bytes in, the folder put back from them. The twin there is kept aside, whole. */
+async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+  if (!/^application\/octet-stream\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the backup file as it is.");
+  const holder = lockHolder(opts.home);
+  if (holder) throw new AppError(409, "busy", new BusyError(holder).message);
+  const incoming = path.join(opts.home, BACKUPS_DIR, `.incoming-${process.pid}-${randomBytes(6).toString("hex")}.part`);
+  fs.mkdirSync(path.dirname(incoming), { recursive: true, mode: 0o700 });
+  try {
+    if (!(await bodyToFile(req, incoming, MAX_RESTORE_BYTES))) return fail(res, 413, "bad_request", "That file is too big to be a Sosia backup.");
+    let report: Awaited<ReturnType<typeof restoreBackup>>;
+    try {
+      report = await restoreBackup({ file: incoming, home: opts.home, replace: flag.parse(searchParams.get("replace") ?? undefined) ?? false });
+    } catch (error) {
+      throw backupError(error);
+    }
+    json(res, 200, report);
+  } finally {
+    fs.rmSync(incoming, { force: true });
+  }
+}
+
 const DraftInput = z.object({ text: z.string().min(1).max(20_000), side: sideId.optional(), meanIt: z.boolean().optional() });
 
 /**
@@ -768,20 +868,36 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   if (req.method === "POST" && pathname === "/api/start") return trade(req, res, opts.session, opts.onTraded);
   const noKey = checkKey(req, opts.session.key);
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
+  const holder = lockHolder(opts.home);
+  if (pathname === "/api/status" && req.method === "GET") {
+    const busy = holder ? { what: holder.what, since: holder.since } : null;
+    // A restore stopped in its swap: the names of the folders beside this one that hold the old twin. Read only; nothing is deleted.
+    const stopped = unfinishedRestores(opts.home).map((found) => path.basename(found.folder));
+    const extra = stopped.length ? { restoreStopped: stopped } : {};
+    if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
+    let read: ReturnType<typeof withTwin<ReturnType<typeof status>>>;
+    try {
+      read = withTwin(opts.home, status);
+    } catch (error) {
+      // Mid-restore or mid-upgrade the twin may not open; the window still hears what runs.
+      if (busy) return json(res, 200, { twin: null, busy });
+      if (stopped.length) return json(res, 200, { twin: null, busy, ...extra });
+      throw error;
+    }
+    return json(res, 200, { twin: read.value, busy, ...extra }, read.importedAt ? { "Sosia-Imported-At": read.importedAt } : {});
+  }
+  if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
+  if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
+  if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
   if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
-  if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname);
+  if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
-  if (pathname === "/api/status") {
-    if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null });
-    const { value, importedAt } = withTwin(opts.home, status);
-    return json(res, 200, { twin: value }, importedAt ? { "Sosia-Imported-At": importedAt } : {});
-  }
   if (pathname === "/api/search") {
     const { q, ...which } = parse(QUERIES.find, searchParams);
     const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home) }));
