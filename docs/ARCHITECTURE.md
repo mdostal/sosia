@@ -30,7 +30,7 @@ People keep parts of their life apart: work, a hobby, private life. Those are **
 
 **Which side a piece is in** (`src/sides.ts`): its own side first, then its source's side. A source is a kind of piece (recordings, facts, LinkedIn, documents, answers, what the owner told Sosia, websites, repositories) or, on a mirror, everything from GigRadar. A source's side holds for old and new pieces alike, so the next import lands in it. A piece with no side waits: it stays out of every side, and the app says how many wait.
 
-**A side is a limit on `forModel()`.** `forModel(call, sideLimit(...))` keeps a passage when its piece is in that side, or the owner said yes to it there. Skills (skills, methods, concepts) are always in. A chat asks from one side or from all of the owner's life, and stays in the side it started in. MCP has no side yet.
+**A side is a limit on `forModel()`.** `forModel(call, sideLimit(...))` keeps a passage when its piece is in that side, or the owner said yes to it there. Skills (skills, methods, concepts) are always in. A chat asks from one side or from all of the owner's life, and stays in the side it started in. For the Claude command, the chat starts `sosia mcp --side ID`. Each tool call reads the choices again and refuses a missing side. Standalone `sosia mcp` without a side still covers the whole twin.
 
 **A piece that changes behind its link.** Each choice keeps a print of the piece's words. When an import changes them, the stricter choice wins: neither its own side nor any yes counts any more, so the piece stays out of every side (a source's side does not take it over), and the Sides screen shows it under "Look again" until the owner chooses again.
 

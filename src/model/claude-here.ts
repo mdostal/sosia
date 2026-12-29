@@ -179,6 +179,7 @@ interface RunOptions {
   system?: string;
   /** The twin's folder, for sosia mcp; none for the test call, which has no tools. */
   home?: string;
+  sideId?: number;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -199,7 +200,7 @@ async function* runClaude(opts: RunOptions): AsyncGenerator<Piece> {
   try {
     fs.chmodSync(dir, 0o700);
     const mcpConfig = path.join(dir, "mcp.json");
-    const servers = opts.home === undefined ? {} : { sosia: { type: "stdio", command: process.execPath, args: [SOSIA_CLI, "mcp"], env: { SOSIA_HOME: opts.home } } };
+    const servers = opts.home === undefined ? {} : { sosia: { type: "stdio", command: process.execPath, args: [SOSIA_CLI, "mcp", ...(opts.sideId === undefined ? [] : ["--side", String(opts.sideId)])], env: { SOSIA_HOME: opts.home } } };
     fs.writeFileSync(mcpConfig, JSON.stringify({ mcpServers: servers }), { mode: 0o600 });
     // An empty folder of its own, so the command finds no project, settings or memory to read.
     const work = path.join(dir, "work");
@@ -335,8 +336,8 @@ export interface ClaudeOptions {
 /** The engine for the chat: the owner's claude command, with the twin's four reads through sosia mcp. */
 export function claudeEngine(home: string, setting: ModelSetting, opts: ClaudeOptions = {}): Engine {
   return {
-    async *run({ system, said, signal, record }) {
-      const pieces = runClaude({ command: opts.command ?? DEFAULT_CLAUDE, prompt: promptOf(said), model: setting.model, system: systemFor(system), home, signal, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) });
+    async *run({ system, sideId, said, signal, record }) {
+      const pieces = runClaude({ command: opts.command ?? DEFAULT_CLAUDE, prompt: promptOf(said), model: setting.model, system: systemFor(system), home, signal, ...(sideId !== undefined ? { sideId } : {}), ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) });
       for await (const piece of pieces) {
         if (piece.kind === "tool") {
           record(piece.name, piece.out);

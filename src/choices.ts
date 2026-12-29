@@ -42,9 +42,9 @@ const SCHEMA = `
 `;
 
 /** Opens choices.db in the twin's folder, making it the first time. A newer or a foreign file is refused and left as it is. */
-export function openChoices(home: string): DatabaseSync {
+export function openChoices(home: string, opts: { readOnly?: boolean } = {}): DatabaseSync {
   const file = choicesPath(home);
-  if (!fs.existsSync(file)) {
+  if (!opts.readOnly && !fs.existsSync(file)) {
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     fs.closeSync(fs.openSync(file, "wx", 0o600));
     const created = new DatabaseSync(file);
@@ -55,6 +55,7 @@ export function openChoices(home: string): DatabaseSync {
   const db = new DatabaseSync(file, { readOnly: true });
   const id = Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id);
   const version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+  if (opts.readOnly && id === CHOICES_APPLICATION_ID && version <= CHOICES_FORMAT) return db;
   db.close();
   if (id !== CHOICES_APPLICATION_ID) throw new ChoiceError(`${file} is not a choices store; nothing was changed`);
   if (version > CHOICES_FORMAT) throw new ChoiceError(`${file} was written by a newer Sosia; update Sosia to use it. Nothing was changed`);

@@ -80,6 +80,8 @@ export interface DoorTools {
 
 export interface EngineInput {
   system: string;
+  /** The same limit for tools running out of process. */
+  sideId?: number;
   said: readonly Said[];
   tools: DoorTools;
   signal: AbortSignal;
@@ -193,7 +195,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
     model = name;
   };
   try {
-    for await (const chunk of engine.run({ system: systemFor(opts.side), said: [...conversation.said], tools, signal, record, answeredBy: answered })) {
+    for await (const chunk of engine.run({ system: systemFor(opts.side), ...(conversation.side !== undefined ? { sideId: conversation.side } : {}), said: [...conversation.said], tools, signal, record, answeredBy: answered })) {
       yield* pending.splice(0);
       if (signal.aborted) break;
       if (!chunk) continue;

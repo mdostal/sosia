@@ -431,7 +431,7 @@ describe("in the window", () => {
     const add = async (name: string) => JSON.parse((await call("POST", "/api/sides", { name })).text).side.id;
     const work = await add("Work");
     const hobby = await add("Hobby");
-    expect((await call("PUT", "/api/sides/sources", { source: "document", side: hobby })).status).toBe(200);
+    expect((await call("PUT", "/api/sides/sources", { source: "recordings", side: hobby })).status).toBe(200);
     const askFrom = async (side: number) => {
       const answer = await call("POST", "/api/chat", { text: "What about brazing?", side });
       const events = answer.text.trim().split("\n").map((line) => JSON.parse(line) as ChatEvent);
