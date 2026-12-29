@@ -1,0 +1,121 @@
+// `sosia app`: the key, the codes, the start page and the browser.
+//
+// A key is made at each start and lives only in this process. The window gets
+// it by trading a code that works once (POST /api/start). The code reaches the
+// browser through a start page in a folder only the owner can read: the
+// browser is handed the file's path, so no code or key is ever in a command
+// line. A packaged browser may not be able to read that page, so the terminal
+// also shows a short code to type in, which works once too.
+import { randomBytes, randomInt } from "node:crypto";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { same } from "./guard.ts";
+import { exitWithParent } from "./parent.ts";
+import { startServer } from "./server.ts";
+
+/** Wrong codes in a row after which every code of this start is void. */
+export const WRONG_CODES = 10;
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+const typedForm = (code: string): string => code.toUpperCase().replace(/[\s-]/g, "");
+
+export class Session {
+  readonly key = randomBytes(32).toString("base64url");
+  readonly pageCode = randomBytes(32).toString("base64url");
+  /** Ten letters and digits, 50 bits, shown as XXXXX-XXXXX. */
+  readonly typedCode: string;
+  #unused = new Set<"page" | "typed">(["page", "typed"]);
+  #wrong = 0;
+
+  constructor() {
+    const letters = Array.from({ length: 10 }, () => CROCKFORD[randomInt(CROCKFORD.length)]).join("");
+    this.typedCode = `${letters.slice(0, 5)}-${letters.slice(5)}`;
+  }
+
+  /** The key for a code not used before, or null. Each code works once. */
+  trade(code: string): string | null {
+    return this.tradeFor(code)?.key ?? null;
+  }
+
+  /** As `trade`, and says which code it was. */
+  tradeFor(code: string): { key: string; which: "page" | "typed" } | null {
+    if (this.#wrong >= WRONG_CODES) return null;
+    const given = code.trim();
+    const which = this.#unused.has("page") && same(given, this.pageCode) ? "page" : this.#unused.has("typed") && same(typedForm(given), typedForm(this.typedCode)) ? "typed" : null;
+    if (!which) {
+      this.#wrong += 1;
+      if (this.#wrong >= WRONG_CODES) this.#unused.clear();
+      return null;
+    }
+    this.#unused.delete(which);
+    return { key: this.key, which };
+  }
+}
+
+/** Writes the start page in a new folder only the owner can read. */
+export function writeStartPage(url: string, code: string): { file: string; remove: () => void } {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-start-"));
+  fs.chmodSync(folder, 0o700);
+  const file = path.join(folder, "start.html");
+  const target = `${url}#${code}`;
+  fs.writeFileSync(
+    file,
+    `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="refresh" content="0;url=${target}">
+<title>Opening Sosia</title>
+</head>
+<body><p><a href="${target}" rel="noreferrer">Open Sosia</a></p></body>
+</html>
+`,
+    { mode: 0o600, flag: "wx" },
+  );
+  return { file, remove: () => fs.rmSync(folder, { recursive: true, force: true }) };
+}
+
+/** How to open a file in the owner's browser: SOSIA_BROWSER, "none", or the platform's own opener. */
+export function opener(file: string, env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform): { command: string; args: string[] } | null {
+  const chosen = env.SOSIA_BROWSER?.trim();
+  if (chosen === "none") return null;
+  if (chosen) return { command: chosen, args: [file] };
+  if (platform === "darwin") return { command: "open", args: [file] };
+  if (platform === "win32") return { command: "explorer.exe", args: [file] };
+  return { command: "xdg-open", args: [file] };
+}
+
+/** Runs the app until it is stopped (Ctrl-C, SIGTERM, or the desktop shell going away). */
+export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; print?: (line: string) => void }): Promise<void> {
+  const env = input.env ?? process.env;
+  const print = input.print ?? ((line: string) => console.log(line));
+  const session = new Session();
+  let page: { file: string; remove: () => void } | null = null;
+  const server = await startServer({ home: input.home, session, onTraded: (which) => which === "page" && page?.remove() });
+  page = writeStartPage(server.url, session.pageCode);
+  print(`Sosia is open at ${server.url}`);
+  print(`If no window opened, go there and type this code. It works once: ${session.typedCode}`);
+  const how = opener(page.file, env);
+  if (how) {
+    const browser = spawn(how.command, how.args, { detached: true, stdio: "ignore" });
+    browser.on("error", () => print("No browser could be opened. Go to the address above and type the code."));
+    browser.unref();
+  }
+  await new Promise<void>((resolve) => {
+    let stopping = false;
+    const stop = () => {
+      if (stopping) return;
+      stopping = true;
+      unwatch();
+      page?.remove();
+      server.close().then(resolve, resolve);
+    };
+    const unwatch = exitWithParent(env, stop);
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  });
+}
