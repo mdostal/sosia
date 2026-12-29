@@ -288,7 +288,8 @@ describe("taking back and forgetting (AC 4)", () => {
     expect(holds(publicPath(home), GOES)).toBe(true);
     const states = Object.fromEntries(copiesOf(home).map((item) => [item.file, item]));
     expect(states[publicPath(home)]).toMatchObject({ state: "current" });
-    expect(states[elsewhere]).toMatchObject({ state: "replace", goes: 1 });
+    // The forgotten line and the skill only it backed.
+    expect(states[elsewhere]).toMatchObject({ state: "replace", goes: 2 });
     expect(planCopy(home).pieces.some((item) => item.link === piece.evidence)).toBe(false);
   });
 
