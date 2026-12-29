@@ -117,7 +117,7 @@ stories:
   complexity: medium
   wave: W3
   depends_on: [ap-09-add-documents, ap-04-own-model]
-  status: pending
+  status: done
 - id: ap-22-linkedin
   title: Add a LinkedIn export
   complexity: small
