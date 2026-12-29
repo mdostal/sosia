@@ -3,9 +3,9 @@
 # cmyk values are plain arithmetic from the screen colour: have the printer proof them.
 name: Sosia
 story: >-
-  In a Roman comedy the servant Sosia comes home and meets his own double at the door.
-  The app is that double: a digital twin of one person that knows what they know and can
-  show where it got it.
+  In a Roman comedy the servant Sosia comes home and meets his own double at the door. His
+  name goes back to a Greek word for safe and whole. Sosia is that double: a digital twin
+  that keeps what you know safe and whole, stays at your side, and can show where it got it.
 colors:
   primary:
     name: "Twin teal"
@@ -153,6 +153,6 @@ contrast:  # WCAG 2 ratios, computed; text needs 4.5, control outlines need 3
   - {on: lift, use: edge, light: 4.33, dark: 4.51}
   - {on: twin_field, use: edge, light: 3.38, dark: 4.01}
 concept_directions:
-  - "The double at the door. A solid mustard #F6BB35 figure, a circle on a flat-based tapered body, stands left of a tall deep teal #0D5257 door slab. The slab has a hole in exactly the same outline. One person, once solid and once cut out. At 16 px it is two blocks and one repeated silhouette."
-  - "The margin hand. A printer's pointing hand, as readers once drew beside a line worth proving, built from five flat shapes: square mustard #F6BB35 cuff, deep teal #0D5257 fist with three straight finger cuts, long forefinger touching a short vertical madder #A0123C line. The servant showing his source. At 16 px drop the cuts; cuff, fist and finger remain."
-  - "The ditto mark. Two identical heavy wedges side by side, flat on top, tapering to a blunt foot, leaning ten degrees: left mustard #F6BB35, right deep teal #0D5257, one stroke-width apart. It means 'the same again', from Italian for 'said'. No curves or tails, so it never reads as quotation marks. Two bold strokes survive 16 px."
+  - "A square teal #0D5257 door. The twin is a person-shaped opening cut upright in it, bright paper #F2F5F4. From its feet the same outline, you, falls forward across the tile in mustard #F6BB35, slanted, like light on a floor. Both share one foot line. Shoulders round, head tipped forward, so no chess pawn. At 16 px: one paper figure, one slanted mustard one."
+  - "A tall teal #0D5257 doorway stands on one broad teal step. A mustard #F6BB35 person waits on the step. The identical outline, same size, is cut from the door in paper #F2F5F4, exactly one step higher and one step right, partly hidden behind the first. Round shoulders, head bent towards the door: neither toilet sign nor pawn. At 16 px: two stepped figures, one block."
+  - "Two tall slanted panels meet at one upright spine, like a book standing open or double doors ajar: left mustard #F6BB35, right teal #0D5257, exact mirror images. One paper #F2F5F4 person is cut across the spine, half in each leaf, and folds with them. Sloping shoulders running off the bottom edge avoid the pawn. At 16 px: two leaves, one bright person between."

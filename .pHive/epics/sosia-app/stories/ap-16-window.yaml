@@ -25,6 +25,7 @@ acceptance_criteria:
 - Given only a keyboard, when used, then every control is reached in order and focus is visible.
 - Given axe on home in light and dark, when run, then it finds nothing serious.
 - Given text in a record that looks like HTML, when shown, then it is text.
+- Given .pHive/brand/motion.css, when the window is built, then it is the only place movement comes from, and with less motion asked for nothing travels.
 - Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
 steps:
 - id: research
@@ -70,6 +71,8 @@ context:
   - path: src/app/server.ts
     purpose: The routes.
 files_to_modify:
+- file: web/src/motion.css
+  change: from .pHive/brand/motion.css; the switch for less motion goes in Settings
 - file: web/
   change: 'new: package.json, vite.config.ts, src/App.tsx, src/api.ts, src/parts/'
 - file: web/e2e/

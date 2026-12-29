@@ -1,0 +1,243 @@
+/*
+ * How Sosia moves. The words for all of this are in motion.yaml; see it live in motion-guide.html.
+ *
+ * One idea: you stay where you are, and the twin comes to you. Its half arrives from the right and
+ * closes the gap, until the two share one straight edge (the join).
+ *
+ * How to use it
+ *   Things that arrive   put the class on the element when it is added to the page. It plays once.
+ *   Things that switch   toggle is-linked, is-over, is-picked and so on. These are transitions, so they turn
+ *                        round halfway when somebody changes their mind.
+ *   Things that leave    are taken away at once. There are no exit animations, so nothing waits for one.
+ *
+ * Rules that keep it safe
+ *   Only transform, opacity, clip-path, stroke-dashoffset, colours, box-shadow and background-size move.
+ *   Nothing here changes a size or a place in the layout. Lines are drawn with clip-path or
+ *   background-size, never by scaling from 0. Nothing overshoots, turns or follows the pointer.
+ *   With less motion the same classes only fade: the block at the end changes the tokens, not the classes.
+ *
+ * Colours come from the brand's tokens: --source, --source-pale, --ink, --soft, --edge.
+ */
+
+:root {
+  /* how long */
+  --mo-touch: 80ms;   /* a button goes down */
+  --mo-quick: 140ms;  /* pointing at something, words appearing, another page */
+  --mo-meet: 240ms;   /* two parts meet; a source opens */
+  --mo-wide: 320ms;   /* the whole window or chart changes */
+  --mo-once: 480ms;   /* making the twin, once in its life */
+  --mo-beat: 50ms;    /* between one part and the next, three parts at most */
+  --mo-patience: 250ms; /* how long to wait before saying that we wait */
+
+  /* how it starts and stops */
+  --mo-arrive: cubic-bezier(0.2, 0.8, 0.2, 1);  /* fast, then settles: everything that comes to you */
+  --mo-cross: cubic-bezier(0.65, 0, 0.35, 1);   /* slow at both ends: the theme's edge, the waiting mark */
+
+  /* how far */
+  --mo-aside: 3px;    /* the twin steps aside while it looks */
+  --mo-near: 8px;     /* a note, a source */
+  --mo-gap: 24px;     /* the twin's half */
+  --mo-step: 40px;    /* the first meeting only */
+  --mo-press: 0.97;   /* a button goes down */
+  --mo-closer: 0.86;  /* where the chart starts when you look closer */
+  --mo-further: 1.14; /* where it starts when you step back */
+
+  /* where the hidden state of a drawing begins; the reduced block turns these into a plain fade */
+  --mo-shut: 100%;    /* clip-path: cut away completely */
+  --mo-undrawn: 0%;   /* background-size: no line yet */
+  --mo-veil: 1;       /* a drawn line starts opaque, since it is cut and not faded */
+  --mo-loose: 14px;   /* corners of a half that has not joined yet */
+  --mo-joined: 0 14px 14px 0; /* and once it has: straight where they meet. is-below changes it */
+
+  /* the shared kit's names, so its pieces keep the same time */
+  --mk-fast: var(--mo-quick);
+  --mk-base: var(--mo-meet);
+  --mk-slow: var(--mo-wide);
+  --mk-ease-out: var(--mo-arrive);
+  --mk-ease-in-out: var(--mo-cross);
+  --mk-thread: var(--source);
+}
+
+/* ---------- 1. the join: the twin's half meets yours ---------- */
+/* Your half is there first and never moves: it gets no class. Put --mo-i: 0, 1, 2 on the twin's parts.
+   Where the halves are stacked (a narrow window), add is-below: the twin comes from below. */
+.mo-meet {
+  --mo-dx: var(--mo-gap);
+  --mo-dy: 0px;
+  animation: mo-meet var(--mo-meet) var(--mo-arrive) calc(min(var(--mo-i, 0), 2) * var(--mo-beat)) backwards;
+}
+.mo-meet.is-below { --mo-dx: 0px; --mo-dy: var(--mo-gap); --mo-joined: 0 0 14px 14px; }
+@keyframes mo-meet {
+  from { opacity: 0; transform: translate(var(--mo-dx), var(--mo-dy)); clip-path: inset(0 round var(--mo-loose)); }
+  25% { opacity: 1; }
+  to { opacity: 1; transform: none; clip-path: inset(0 round var(--mo-joined)); }
+}
+/* The first meeting, when the twin is made. A whole half of the window, with square corners. */
+.mo-meet-first {
+  animation: mo-meet-first var(--mo-once) var(--mo-arrive) backwards;
+}
+@keyframes mo-meet-first {
+  from { opacity: 0; transform: translateX(var(--mo-step)); }
+  25% { opacity: 1; }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------- 2. words ---------- */
+/* Any text or state that takes the place of another: a page, a message, an error, a piece of an answer. */
+.mo-appear {
+  animation: mo-appear var(--mo-quick) ease-out backwards;
+}
+@keyframes mo-appear {
+  from { opacity: 0; }
+}
+
+/* ---------- 3. a claim and its note ---------- */
+/* The line under a claim is a background, so it follows the words over a line break. */
+.mo-claim {
+  background: linear-gradient(var(--source), var(--source)) 0 100% / 100% 1.5px no-repeat;
+  transition: background-color var(--mo-quick) ease-out, background-size var(--mo-quick) var(--mo-arrive);
+}
+.mo-claim.is-linked, .mo-claim:focus-visible { background-color: var(--source-pale); background-size: 100% 3px; }
+/* A tighter ring, so it does not cover the number behind the claim. */
+.mo-claim:focus-visible { outline-width: 2px; outline-offset: 0; }
+.mo-claim-drawn { animation: mo-claim-drawn var(--mo-meet) var(--mo-arrive) backwards; }
+@keyframes mo-claim-drawn {
+  from { background-size: var(--mo-undrawn) 1.5px; }
+}
+/* The note comes from the margin towards the words it belongs to. */
+.mo-note {
+  animation: mo-note var(--mo-meet) var(--mo-arrive) calc(min(var(--mo-i, 0), 2) * var(--mo-beat)) backwards;
+}
+@keyframes mo-note {
+  from { opacity: 0; transform: translateX(var(--mo-near)); }
+}
+/* The note answers in the same colour. */
+.mo-noted { transition: background-color var(--mo-quick) ease-out, box-shadow var(--mo-quick) ease-out; }
+.mo-noted.is-linked { background-color: var(--source-pale); box-shadow: 0 0 0 6px var(--source-pale); }
+/* The tie: the edge between text and margin turns madder from the claim's line to its note.
+   Set top and height once, when it is shown. Add is-up when the note is above the claim. */
+.mo-tie {
+  position: absolute;
+  width: 3px;
+  background: var(--source);
+  pointer-events: none;
+  opacity: 0;
+  clip-path: inset(0 0 var(--mo-shut) 0);
+  transition: clip-path var(--mo-quick) var(--mo-arrive), opacity var(--mo-quick) ease-out;
+}
+.mo-tie.is-up { clip-path: inset(var(--mo-shut) 0 0 0); }
+.mo-tie.is-linked { opacity: 1; clip-path: inset(0); }
+
+/* ---------- 4. a source opens ---------- */
+/* It lies over the margin, so nothing makes room. Then the exact words are marked. */
+.mo-source {
+  animation: mo-source var(--mo-meet) var(--mo-arrive) backwards;
+}
+@keyframes mo-source {
+  from { opacity: 0; transform: translateX(var(--mo-near)); }
+  25% { opacity: 1; } /* solid early, so the notes under it do not shine through */
+}
+.mo-exact {
+  background: linear-gradient(var(--source-pale), var(--source-pale)) 0 0 / 100% 100% no-repeat;
+  animation: mo-exact var(--mo-meet) var(--mo-arrive) calc(2 * var(--mo-beat)) backwards;
+}
+@keyframes mo-exact {
+  from { background-size: var(--mo-undrawn) 100%; }
+}
+
+/* ---------- 5. adding ---------- */
+.mo-drop { transition: box-shadow var(--mo-quick) ease-out; box-shadow: inset 0 0 0 0 var(--ink); }
+.mo-drop.is-over { box-shadow: inset 0 0 0 5px var(--ink); }
+/* Real progress. Set --mo-done to 0%-100%; never let it run by itself. */
+.mo-progress { clip-path: inset(0 calc(100% - var(--mo-done, 0%)) 0 0); transition: clip-path var(--mo-quick) linear; }
+
+/* ---------- 6. timeline ---------- */
+/* Set --mo-x to the place of the picked moment: the chart opens around it and the moment stays put. */
+.mo-closer, .mo-further {
+  transform-origin: var(--mo-x, 50%) 50%;
+  animation: mo-zoom var(--mo-wide) var(--mo-arrive) backwards;
+  --mo-from: var(--mo-closer);
+}
+.mo-further { --mo-from: var(--mo-further); }
+@keyframes mo-zoom {
+  from { opacity: 0; transform: scaleX(var(--mo-from)); }
+  60% { opacity: 1; }
+}
+/* A picked moment lets down its line to the words. */
+.mo-pin { animation: mo-pin var(--mo-meet) var(--mo-arrive) backwards; }
+@keyframes mo-pin {
+  from { opacity: var(--mo-veil); clip-path: inset(0 0 var(--mo-shut) 0); }
+}
+
+/* ---------- 7. map ---------- */
+/* No word ever changes place. What does not belong steps back in colour, so it stays readable
+   and covers the lines behind it. Never dim a word with opacity. */
+.mo-map-word { transition: border-color var(--mo-quick) ease-out, background-color var(--mo-quick) ease-out, color var(--mo-quick) ease-out, box-shadow var(--mo-quick) ease-out; }
+.mo-map-word.is-back { color: var(--soft); border-color: var(--edge); }
+/* The picked word's lines, drawn from it outwards. Give each line pathLength="1". */
+.mo-map-line { stroke-dasharray: 1; stroke-dashoffset: 0; animation: mo-map-line var(--mo-meet) var(--mo-arrive) backwards; }
+@keyframes mo-map-line {
+  from { opacity: var(--mo-veil); stroke-dashoffset: var(--mo-veil); }
+}
+
+/* ---------- 8. light and dark ---------- */
+/* The other theme is drawn over this one along one straight edge, from the twin's side.
+   On the whole window: add mo-turning to <html> and call document.startViewTransition(). */
+.mo-turn { animation: mo-turn var(--mo-wide) var(--mo-cross) backwards; }
+@keyframes mo-turn {
+  from { opacity: var(--mo-veil); clip-path: inset(0 0 0 var(--mo-shut)); }
+  to { opacity: 1; clip-path: inset(0); }
+}
+.mo-turning::view-transition-old(root) { animation: none; mix-blend-mode: normal; }
+.mo-turning::view-transition-new(root) { animation: mo-turn var(--mo-wide) var(--mo-cross) backwards; mix-blend-mode: normal; }
+
+/* ---------- 9. waiting for the model ---------- */
+/* A mark of two halves, 48 px at most, inside role="status". The twin's half steps aside to look and
+   comes back. It is the only thing in Sosia that repeats, and only while somebody really waits. */
+.mo-wait { animation: mo-appear var(--mo-quick) ease-out var(--mo-patience) backwards; }
+.mo-wait-twin { animation: mo-wait 1600ms var(--mo-cross) var(--mo-patience) infinite; }
+@keyframes mo-wait {
+  0%, 15%, 85%, 100% { transform: none; }
+  40%, 60% { transform: translateX(var(--mo-aside)); }
+}
+
+/* ---------- 10. pointing, pressing, focus ---------- */
+.mo-press { transition: transform var(--mo-touch) ease-out, box-shadow var(--mo-quick) ease-out, background-color var(--mo-quick) ease-out; }
+.mo-press:active { transform: scale(var(--mo-press)); }
+.mo-link { background: linear-gradient(currentColor, currentColor) 0 100% / 0% 2px no-repeat; transition: background-size var(--mo-quick) var(--mo-arrive), color var(--mo-quick) ease-out; }
+/* A link that is underlined all the time: its line gets thicker. */
+.mo-line { background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1.5px no-repeat; transition: background-size var(--mo-quick) var(--mo-arrive); }
+/* Hover only where a pointer can really hover, so a tap never leaves something stuck. */
+@media (hover: hover) and (pointer: fine) {
+  .mo-press:hover { box-shadow: inset 0 0 0 2px currentColor; }
+  .mo-link:hover { background-size: 100% 2px; }
+  .mo-line:hover { background-size: 100% 3px; }
+  .mo-claim:hover { background-color: var(--source-pale); background-size: 100% 3px; }
+  .mo-claim.is-linked:hover { background-size: 100% 4px; }
+}
+.mo-link:focus-visible { background-size: 100% 2px; }
+.mo-line:focus-visible { background-size: 100% 3px; }
+/* The focus ring is there at once. It is never animated. */
+:where(a, button, input, textarea, select, summary, [tabindex]):focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+
+/* ---------- less motion ---------- */
+/* Asked for by the computer, or by the switch in Settings (<html data-motion="reduce">, as in the shared kit;
+   "full" overrides the computer). Nothing travels, stretches or is drawn. Things fade in, or are simply there. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) {
+    --mo-touch: 0ms; --mo-quick: 120ms; --mo-meet: 120ms; --mo-wide: 120ms; --mo-once: 120ms; --mo-beat: 0ms;
+    --mo-aside: 0px; --mo-near: 0px; --mo-gap: 0px; --mo-step: 0px;
+    --mo-press: 1; --mo-closer: 1; --mo-further: 1;
+    --mo-shut: 0%; --mo-undrawn: 100%; --mo-veil: 0; --mo-loose: 0px;
+  }
+  :root:not([data-motion="full"]) .mo-wait-twin { animation: none; }
+  :root:not([data-motion="full"]) .mo-map-line { stroke-dasharray: none; }
+}
+:root[data-motion="reduce"] {
+  --mo-touch: 0ms; --mo-quick: 120ms; --mo-meet: 120ms; --mo-wide: 120ms; --mo-once: 120ms; --mo-beat: 0ms;
+  --mo-aside: 0px; --mo-near: 0px; --mo-gap: 0px; --mo-step: 0px;
+  --mo-press: 1; --mo-closer: 1; --mo-further: 1;
+  --mo-shut: 0%; --mo-undrawn: 100%; --mo-veil: 0; --mo-loose: 0px;
+}
+:root[data-motion="reduce"] .mo-wait-twin { animation: none; }
+:root[data-motion="reduce"] .mo-map-line { stroke-dasharray: none; }
