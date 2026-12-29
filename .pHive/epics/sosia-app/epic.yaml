@@ -33,7 +33,7 @@ stories:
   complexity: medium
   wave: W1
   depends_on: []
-  status: pending
+  status: done
 - id: ap-11-owner-reads
   title: Reads for the owner's own eyes
   complexity: medium
