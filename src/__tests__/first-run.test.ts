@@ -15,7 +15,7 @@ import { startServer, type AppServer } from "../app/server.ts";
 import { isLeftOut } from "../backup.ts";
 import { DEMO_OWNER } from "../demo.ts";
 import { clearHalfMade, dropDemo, holdsDemo, makeOwnTwin, ownerName, readyDemo } from "../first-run.ts";
-import { getMeta, OPENING_SEEN, openTwin, twinDbPath } from "../home.ts";
+import { createTwin, getMeta, OPENING_SEEN, openTwin, twinDbPath } from "../home.ts";
 import { takeLock } from "../lock.ts";
 
 const ownerNames = (db: DatabaseSync): unknown => JSON.parse(getMeta(db, "owner_names") ?? "null");
@@ -246,6 +246,71 @@ describe("the made-up twin", () => {
     const db = new DatabaseSync(twinDbPath(demo), { readOnly: true });
     expect(ownerNames(db)).toEqual([DEMO_OWNER]);
     db.close();
+  });
+
+  it.each(["own", "mirror"] as const)("leaves a nested %s twin intact even through a linked home", async (mode) => {
+    readyDemo(demo);
+    const nested = path.join(demo, "mine");
+    createTwin(twinDbPath(nested), mode).close();
+    if (mode === "mirror") fs.symlinkSync(nested, home);
+    else home = nested;
+    const ask = await start();
+    expect((await ask("DELETE", "/api/demo")).json().deleted).toBe(false);
+    expect((await ask("GET", "/api/status")).json().twin.mode).toBe(mode);
+  });
+
+  it("refuses a demo above a future home through an existing link", async () => {
+    fs.symlinkSync(dir, home);
+    home = path.join(home, "sosia-demo", "mine");
+    const ask = await start();
+    const look = await ask("POST", "/api/demo");
+    const made = await ask("POST", "/api/twin", { name: "Ada Penrose" });
+    expect(made.status).toBe(201);
+    expect(fs.existsSync(twinDbPath(home))).toBe(true);
+    expect(look.status).toBe(409);
+  });
+
+  it("never deletes an unopened demo", async () => {
+    readyDemo(demo);
+    const ask = await start();
+    expect((await ask("DELETE", "/api/demo")).json().deleted).toBe(false);
+    expect(holdsDemo(demo)).toBe(true);
+  });
+
+  it("leaves a changed folder alone when leaving an active demo", async () => {
+    const ask = await start();
+    expect((await ask("POST", "/api/demo")).status).toBe(200);
+    const other = path.join(demo, "elsewhere");
+    makeOwnTwin(other, "Ada Penrose");
+    expect((await ask("DELETE", "/api/demo")).json()).toEqual({ demo: false, deleted: false });
+    expect(fs.existsSync(twinDbPath(other))).toBe(true);
+    expect(holdsDemo(demo)).toBe(false);
+  });
+
+  it("checks the home again when leaving", async () => {
+    const ask = await start();
+    await ask("POST", "/api/demo");
+    fs.symlinkSync(demo, home);
+    expect((await ask("DELETE", "/api/demo")).json().deleted).toBe(false);
+    expect(holdsDemo(demo)).toBe(true);
+  });
+
+  it("refuses a linked demo directory or database", () => {
+    readyDemo(home);
+    fs.symlinkSync(home, demo);
+    expect(dropDemo(demo)).toBe(false);
+    fs.unlinkSync(demo);
+    fs.mkdirSync(demo);
+    fs.symlinkSync(twinDbPath(home), twinDbPath(demo));
+    expect(dropDemo(demo)).toBe(false);
+    expect(holdsDemo(home)).toBe(true);
+  });
+
+  it("never treats a staging name as proof that a folder is disposable", () => {
+    const other = demo + ".making-99999999-abcd1234";
+    makeOwnTwin(other, "Ada Penrose");
+    readyDemo(demo);
+    expect(fs.existsSync(twinDbPath(other))).toBe(true);
   });
 
   it("never lives in the owner's folder", async () => {
