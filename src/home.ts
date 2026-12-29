@@ -10,7 +10,8 @@ import { ensureCareerGraphSchema } from "./graph/index.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-export const TWIN_FORMAT = 1;
+/** 2: held_evidence and owner_yes (so-18). */
+export const TWIN_FORMAT = 2;
 
 /**
  * - mirror: a copy of what another program still owns. Import replaces it; nothing may be written to it.
@@ -27,10 +28,12 @@ export const twinDbPath = (home: string): string => path.join(home, "twin.db");
 
 const pragma = (db: DatabaseSync, name: string): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0]);
 
-export function assertTwin(db: DatabaseSync, file: string): void {
+export function assertTwin(db: DatabaseSync, file: string, opts: { olderIsFine?: boolean } = {}): void {
   if (pragma(db, "application_id") !== TWIN_APPLICATION_ID) throw new Error(`${file} is not a twin; nothing was changed`);
   const format = pragma(db, "user_version");
   if (format > TWIN_FORMAT) throw new Error(`${file} was written by a newer Sosia (format ${format}, this one knows ${TWIN_FORMAT})`);
+  // An older mirror does not know which evidence is held, so it is not read: importing again rebuilds it.
+  if (format < TWIN_FORMAT && !opts.olderIsFine) throw new Error(`${file} was written by an older Sosia (format ${format}); run the import again`);
 }
 
 /** Creates the tables of an empty twin. The file must not exist yet. */
@@ -51,6 +54,10 @@ export function createTwin(file: string, mode: TwinMode): DatabaseSync {
     );
     -- Recordings that are kept out of search until the owner says what they are.
     CREATE TABLE held_recordings (recording_id INTEGER PRIMARY KEY, reason TEXT NOT NULL);
+    -- Evidence that came out of a held recording, or cannot be told apart from one. Out of every answer while it is here.
+    CREATE TABLE held_evidence (evidence_id INTEGER PRIMARY KEY, recording_id INTEGER, reason TEXT NOT NULL);
+    -- When the owner said yes to a fact, and the level it had then. Evidence added later needs its own yes to count as proof.
+    CREATE TABLE owner_yes (node_id INTEGER PRIMARY KEY REFERENCES career_nodes(id) ON DELETE CASCADE, said_at TEXT NOT NULL, fluency_tier TEXT);
     -- The index says where, the record says what: rebuilt from the tables above at any time.
     CREATE VIRTUAL TABLE find_index USING fts5 (text, link UNINDEXED, kind UNINDEXED, tokenize = 'porter unicode61 remove_diacritics 2');
   `);

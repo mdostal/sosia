@@ -25,7 +25,7 @@ function gigradarDb(): DatabaseSync {
   db.exec("PRAGMA synchronous = OFF");
   const skill = upsertCareerNode({ kind: "skill", name: "Soldering", fluencyTier: "working", confirmationState: "owner_confirmed" }, { db });
   addCareerEvidence({ nodeId: skill.id }, { sourceKind: "linkedin", source: "profile", passage: "Soldering" }, { db });
-  addCareerEvidence({ nodeId: skill.id }, { sourceKind: "repo", source: "drone-board", passage: "Hand-soldered flight controller" }, { db });
+  addCareerEvidence({ nodeId: skill.id }, { sourceKind: "repo", source: "drone-board", passage: "Hand-soldered flight controller", ownerConfirmed: true }, { db });
   const rusty = upsertCareerNode({ kind: "skill", name: "Perl", fluencyTier: "rusty" }, { db });
   addCareerEvidence({ nodeId: rusty.id }, { sourceKind: "linkedin", source: "profile", passage: "Perl" }, { db });
   const split = upsertCareerNode({ kind: "skill", name: "Terraform", confirmationState: "owner_confirmed" }, { db });
@@ -127,13 +127,16 @@ describe("the door", () => {
   it("does not find other people's words or held recordings", () => {
     expect(find(db, "budget secret")).toEqual([]);
     expect(find(db, "kiln", { kind: "recording" }).map((hit) => hit.link)).toEqual(["sosia:recording/1#turn=1"]);
-    expect(open(db, "sosia:recording/2")).toMatchObject({ held: "may be private", turns: [] });
+    expect(open(db, "sosia:recording/2")).toEqual({ link: "sosia:recording/2", visibility: "private", date: "2026-10-02T15:00:00Z", held: "may be private" });
   });
   it("survives any query text", () => {
     for (const query of ['"', "a AND OR NOT", "C++ (.net)", "*", "", 'x" OR text:"y']) expect(() => find(db, query)).not.toThrow();
   });
   it("keeps level, proof and confirmation apart", () => {
-    expect(prove(db, "soldering")).toMatchObject({ answer: "proven", level: "intermediate", proof: 3, confirmed: true });
+    const soldering = prove(db, "soldering") as { evidence: Array<{ from: string; counts: boolean }> };
+    expect(soldering).toMatchObject({ answer: "proven", level: "intermediate", proof: 3, confirmed: true });
+    // A mirror has no date for the owner's yes, so only evidence with its own yes counts.
+    expect(soldering.evidence.map((item) => [item.from, item.counts])).toEqual(expect.arrayContaining([["linkedin", false], ["repo", true]]));
     expect(prove(db, "Perl")).toMatchObject({ answer: "not proven yet", level: null, proof: 1, confirmed: false });
     expect(prove(db, "Terraform")).toMatchObject({ answer: "disputed" });
   });
