@@ -115,7 +115,7 @@ stories:
   complexity: medium
   wave: W0
   depends_on: [so-02-the-door]
-  status: pending
+  status: done
 - id: so-19-lock-down
   title: Decide what may leave
   complexity: medium

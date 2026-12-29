@@ -1,7 +1,7 @@
 id: so-18-door-keeps-its-promises
 epic: twin-of-its-own
 title: 'Held words stay held, and a withdrawn skill proves nothing'
-status: pending
+status: done
 methodology: tdd
 repo: sosia
 depends_on: [so-02-the-door]
