@@ -101,7 +101,7 @@ describe("paging", () => {
       const held = all((after) => listRecordings(db, { held: true, limit: 1, ...(after && { after }) })).items;
       expect(held.map((row) => row.held)).toEqual(["may be private", "owner's voice not named"]);
       const shown = all((after) => listRecordings(db, { held: false, limit: 1, ...(after && { after }) })).items;
-      expect(shown.map((row) => row.title)).toEqual(["Frame shop planning", "Workshop walkthrough"]);
+      expect(shown.map((row) => (row.held === null ? row.title : null))).toEqual(["Frame shop planning", "Workshop walkthrough"]);
     } finally {
       db.close();
     }
@@ -147,7 +147,7 @@ describe("evidence", () => {
       expect(rows.length).toBe(3);
       expect(rows.every((row) => row.fact === brazing.link)).toBe(true);
       const held = rows.filter((row) => row.held !== null);
-      expect(held.map((row) => row.held).sort()).toEqual(["its recording cannot be found", "it quotes a held recording"]);
+      expect(held.map((row) => row.held).sort()).toEqual(["it quotes a held recording", "its recording cannot be found"]);
       for (const row of held) {
         expect(row.says).toBeNull();
         expect(row.source).toBeNull();
@@ -170,7 +170,7 @@ describe("a held recording", () => {
       const errand = rows.find((row) => row.held === "may be private")!;
       expect(errand).toEqual({ link: expect.stringMatching(/^sosia:recording\/\d+$/), source: "circleback", date: "2025-11-20T08:15:00Z", held: "may be private" });
       expect(JSON.stringify(rows.filter((row) => row.held))).not.toMatch(/errand|prescription|panel|Steel/i);
-      const planning = rows.find((row) => row.title === "Frame shop planning")!;
+      const planning = rows.find((row) => row.held === null && row.title === "Frame shop planning")!;
       expect(planning).toMatchObject({ held: null, url: "https://recordings.example/demo-planning", turns: 4, ownTurns: 2 });
     } finally {
       db.close();
