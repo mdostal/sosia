@@ -165,6 +165,7 @@ describe("the Add screen", () => {
 
   it("says when no model is chosen, and the lines can still be marked by hand", async () => {
     fakeServer({
+      "/api/intake": NO_FOLDERS,
       "/api/added": { body: { items: [doc(3, "notes.txt"), doc(4, "scan.pdf", { note: "no text", lineCount: 0 })] } },
       "/api/documents/3/read": { body: { ok: false, error: { code: "no_model", message: "No model is chosen yet. Choose one in the settings, or mark the lines yourself." } } },
     });
