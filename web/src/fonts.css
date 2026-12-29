@@ -1,0 +1,30 @@
+/*
+ * The brand's fonts (.pHive/brand/brand-system.yaml, typography), shipped
+ * inside the app: Vite copies the woff2 files into dist/assets, so the window
+ * loads nothing from outside (font-src 'self'). Only the weights the brand
+ * names, in Latin and Latin Extended; other scripts fall back to the stacks
+ * in tokens.css. Both fonts are SIL Open Font License 1.1; the licences ship
+ * beside them as dist/fonts/OFL-Alegreya.txt and OFL-Alegreya-Sans.txt.
+ */
+
+/* Alegreya: words that belong to somebody. 400 (and italic, a question), 500, 700, 800. */
+@import "@fontsource/alegreya/latin-400.css";
+@import "@fontsource/alegreya/latin-ext-400.css";
+@import "@fontsource/alegreya/latin-400-italic.css";
+@import "@fontsource/alegreya/latin-ext-400-italic.css";
+@import "@fontsource/alegreya/latin-500.css";
+@import "@fontsource/alegreya/latin-ext-500.css";
+@import "@fontsource/alegreya/latin-700.css";
+@import "@fontsource/alegreya/latin-ext-700.css";
+@import "@fontsource/alegreya/latin-800.css";
+@import "@fontsource/alegreya/latin-ext-800.css";
+
+/* Alegreya Sans: the program itself. 400 (and italic), 500, 700. */
+@import "@fontsource/alegreya-sans/latin-400.css";
+@import "@fontsource/alegreya-sans/latin-ext-400.css";
+@import "@fontsource/alegreya-sans/latin-400-italic.css";
+@import "@fontsource/alegreya-sans/latin-ext-400-italic.css";
+@import "@fontsource/alegreya-sans/latin-500.css";
+@import "@fontsource/alegreya-sans/latin-ext-500.css";
+@import "@fontsource/alegreya-sans/latin-700.css";
+@import "@fontsource/alegreya-sans/latin-ext-700.css";

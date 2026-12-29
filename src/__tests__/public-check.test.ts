@@ -149,6 +149,15 @@ describe("licences of the dependencies", () => {
     expect(checkLicences(lock({ tool: { license: "GPL-3.0", dev: true } }))).toEqual(["tool: GPL-3.0 is used in development"]);
   });
 
+  it("lets a font from @fontsource be OFL-1.1, and nothing else be", () => {
+    expect(checkLicences(lock({ "@fontsource/alegreya": { license: "OFL-1.1" }, "@fontsource/alegreya-sans": { license: "OFL-1.1", dev: true } }))).toEqual([]);
+    expect(checkLicences(lock({ "not-a-font": { license: "OFL-1.1" }, "@fontsourcery/x": { license: "OFL-1.1" }, "@fontsource/odd": { license: "GPL-3.0" } }))).toEqual([
+      "not-a-font: OFL-1.1 ships with the app",
+      "@fontsourcery/x: OFL-1.1 ships with the app",
+      "@fontsource/odd: GPL-3.0 ships with the app",
+    ]);
+  });
+
   it("passes on this repo's own lock file", () => {
     const run = spawnSync(process.execPath, [LICENCES], { cwd: ROOT, encoding: "utf8" });
     expect(run.stderr).toBe("");
