@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
+import { openNeighbours, ownerToken, setNames } from "../neighbours.ts";
 import { makeDemo } from "../demo.ts";
 import { ask, type ChatEvent, type Conversation } from "../model/chat.ts";
 import { CLAUDE_TOOLS, claudeArgs, claudeEngine, claudeError, promptOf, smallEnv, type ClaudeCommand } from "../model/claude-here.ts";
@@ -298,6 +299,19 @@ describe("the link check on what the tools returned in the stream", () => {
     expect(claims[0]).toMatchObject({ good: true });
     expect(claims[1]).toMatchObject({ good: false });
     expect(events.at(-1)).toEqual({ kind: "done" });
+  }, 30_000);
+
+  it("still reads everything once the owner turns names on, with the owner's token never on a command line (ap-07)", async () => {
+    const demo = path.join(dir, "demo");
+    makeDemo({ home: demo });
+    const store = openNeighbours(demo);
+    setNames(store, true);
+    store.close();
+    const token = ownerToken(demo)!;
+    const { command, read } = standIn({ live: { query: "SQLite", extraLink: "sosia:fact/999999" } });
+    const events = await collect(ask(db, claudeEngine(demo, CLAUDE, { command }), conversationOf("What about SQLite?")));
+    expect(read().argv.join(" ")).not.toContain(token);
+    expect(claimsOf(events)[0]).toMatchObject({ good: true });
   }, 30_000);
 });
 

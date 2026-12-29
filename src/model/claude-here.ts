@@ -24,6 +24,7 @@ import type { Engine, Said, ToolName } from "./chat.ts";
 import { ModelError, type ModelClient } from "./client.ts";
 import type { ModelSetting } from "./config.ts";
 import type { ForModel, Passage } from "./for-model.ts";
+import { ownerToken } from "../neighbours.ts";
 
 /** How the claude command is started: the program and any words before ours. */
 export interface ClaudeCommand {
@@ -172,6 +173,17 @@ function forModelOf(content: unknown): ForModel | null {
 
 type Piece = { kind: "text"; text: string } | { kind: "tool"; name: ToolName; out: ForModel };
 
+/** What sosia mcp gets: the twin's folder and, once names are on, the owner's own token, so the owner's chat still reads everything (ap-07). */
+function mcpEnv(home: string): Record<string, string> {
+  let token: string | null = null;
+  try {
+    token = ownerToken(home);
+  } catch {
+    // A neighbours file Sosia cannot use: sosia mcp answers as names are off, or says why.
+  }
+  return { SOSIA_HOME: home, ...(token && { SOSIA_OWNER_TOKEN: token }) };
+}
+
 interface RunOptions {
   command: ClaudeCommand;
   prompt: string;
@@ -200,7 +212,7 @@ async function* runClaude(opts: RunOptions): AsyncGenerator<Piece> {
   try {
     fs.chmodSync(dir, 0o700);
     const mcpConfig = path.join(dir, "mcp.json");
-    const servers = opts.home === undefined ? {} : { sosia: { type: "stdio", command: process.execPath, args: [SOSIA_CLI, "mcp", ...(opts.sideId === undefined ? [] : ["--side", String(opts.sideId)])], env: { SOSIA_HOME: opts.home } } };
+    const servers = opts.home === undefined ? {} : { sosia: { type: "stdio", command: process.execPath, args: [SOSIA_CLI, "mcp", ...(opts.sideId === undefined ? [] : ["--side", String(opts.sideId)])], env: mcpEnv(opts.home) } };
     fs.writeFileSync(mcpConfig, JSON.stringify({ mcpServers: servers }), { mode: 0o600 });
     // An empty folder of its own, so the command finds no project, settings or memory to read.
     const work = path.join(dir, "work");
