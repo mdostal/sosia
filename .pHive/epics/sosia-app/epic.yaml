@@ -171,7 +171,7 @@ stories:
   complexity: medium
   wave: W2
   depends_on: [ap-11-owner-reads]
-  status: pending
+  status: done
 - id: ap-26-timeline
   title: 'The timeline of a life'
   complexity: medium

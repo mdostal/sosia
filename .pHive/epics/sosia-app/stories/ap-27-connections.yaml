@@ -1,7 +1,7 @@
 id: ap-27-connections
 epic: sosia-app
 title: What comes up, how often, and with what
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W2
