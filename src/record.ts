@@ -431,12 +431,12 @@ export type Added =
  * The same file twice is one document. A PDF without text is kept, and says
  * so. Throws a ReadError that says why when the file cannot be read.
  */
-export async function addFile(home: string, input: { name: string; bytes: Uint8Array; as?: "document" | "transcript" }, opts: { now?: string } = {}): Promise<Added> {
+export async function addFile(home: string, input: { name: string; bytes: Uint8Array; as?: "document" | "transcript"; date?: string }, opts: { now?: string } = {}): Promise<Added> {
   const name = fileName(input.name);
   const read = await readFile(name, input.bytes);
   const hash = createHash("sha256").update(input.bytes).digest("hex");
   const kept = keptName(hash, name, read);
-  if (input.as === "transcript") return addTranscript(home, { name, text: read.text, file: kept, bytes: input.bytes }, opts);
+  if (input.as === "transcript") return addTranscript(home, { name, text: read.text, file: kept, bytes: input.bytes, ...(input.date ? { date: input.date } : {}) }, opts);
   return write(home, (db) => {
     const now = opts.now ?? new Date().toISOString();
     writeKept(home, kept, input.bytes);
@@ -491,7 +491,8 @@ export function addText(home: string, input: { name: string; text: string }, opt
   return { as: "document", link, id, name, added, lines: text.split("\n").length, pages: null, note: null };
 }
 
-const namesOf = (db: DatabaseSync): string[] => {
+/** The names the owner goes by, as the twin keeps them. */
+export const namesOf = (db: DatabaseSync): string[] => {
   try {
     const names = JSON.parse(getMeta(db, "owner_names") ?? "[]") as unknown;
     return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
