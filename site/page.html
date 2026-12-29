@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Ask my twin</title>
+    <link rel="stylesheet" href="/tokens.css" />
+    <link rel="stylesheet" href="/page.css" />
+    <script src="/page.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#question">Skip to the question</a>
+    <header>
+      <b id="owner">&nbsp;</b>
+      <span class="badge">Digital twin</span>
+    </header>
+    <main>
+      <section class="me" aria-labelledby="title">
+        <h1 id="title">Ask my twin</h1>
+        <p id="says-twin">This is my digital twin, not me. It answers in my voice, from what I have made public.</p>
+        <p id="says-check">It may say “let me check”. Then I answer you myself.</p>
+        <button type="button" class="btn" id="write">Write to the real me</button>
+        <p class="sm" id="says-scope">It answers questions about me and my work. It does no homework, code or other tasks.</p>
+        <p class="sm" id="says-read">I can read these chats. They are deleted after 30 days. Nothing tracks you here.</p>
+      </section>
+      <section class="chat" aria-labelledby="chat-title">
+        <h2 id="chat-title" class="visually-hidden">Chat with my twin</h2>
+        <ol id="log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat with my digital twin"></ol>
+        <p id="status" class="sm" role="status" aria-live="polite"></p>
+        <form id="ask" novalidate>
+          <label for="question" class="visually-hidden">Ask something</label>
+          <input id="question" name="question" type="text" autocomplete="off" placeholder="Ask something" required aria-describedby="question-help" />
+          <button type="submit" class="btn tw">Ask</button>
+        </form>
+        <p id="question-help" class="sm">About me and my work. Press Enter to ask.</p>
+
+        <section id="source" class="panel" hidden aria-labelledby="source-title" tabindex="-1">
+          <h2 id="source-title">Source</h2>
+          <p id="source-meta" class="sm"></p>
+          <blockquote id="source-words"></blockquote>
+          <button type="button" class="btn" id="source-close">Close the source</button>
+        </section>
+
+        <section id="message" class="panel" hidden aria-labelledby="message-title" tabindex="-1">
+          <h2 id="message-title">Write to the real me</h2>
+          <p class="sm">I read this myself and answer you. Your words stay here, for 30 days at most.</p>
+          <form id="message-form" novalidate>
+            <label for="m-name">Your name <span class="sm">(if you like)</span></label>
+            <input id="m-name" name="name" type="text" autocomplete="name" maxlength="120" />
+            <label for="m-reach">How I can reach you</label>
+            <input id="m-reach" name="reach" type="text" autocomplete="email" maxlength="300" required />
+            <label for="m-text">Your message</label>
+            <textarea id="m-text" name="text" rows="4" maxlength="4000" required></textarea>
+            <div class="row">
+              <button type="submit" class="btn yes">Send to me</button>
+              <button type="button" class="btn" id="message-close">Not now</button>
+            </div>
+            <p id="message-status" class="sm" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+      </section>
+    </main>
+  </body>
+</html>
