@@ -29,7 +29,8 @@ function records(file: string): Record<string, unknown[]> {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'find_index_%' ORDER BY name").all() as Array<{ name: string }>).map((row) => row.name);
-    return Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM "${table}" ORDER BY 1, 2, 3`).all()]));
+    const order = (table: string) => (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ cid: number }>).map((c) => c.cid + 1).join(", ");
+    return Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM "${table}" ORDER BY ${order(table)}`).all()]));
   } finally {
     db.close();
   }

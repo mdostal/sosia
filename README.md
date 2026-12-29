@@ -26,6 +26,19 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open, twin_prove, twin_status
 ```
 
+### Try it with the demo twin
+
+`sosia demo` makes a twin of a made-up person in a folder of its own: skills at every level and proof, one disputed, one denied, one withdrawn, recordings (two of them held) and a suggestion that waits for a yes. It is the same every time, and it never goes into `SOSIA_HOME`.
+
+```sh
+node src/cli.ts demo --home /tmp/sosia-demo          # --mode mirror for a copy; own is the default
+node src/cli.ts status --home /tmp/sosia-demo
+node src/cli.ts prove Terraform --home /tmp/sosia-demo   # disputed
+node src/cli.ts find "jig planner" --home /tmp/sosia-demo
+```
+
+It refuses a folder that is not empty. Without `--home` it goes to `sosia-demo` beside the usual twin folder.
+
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 
 ## Updates
