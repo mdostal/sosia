@@ -1,6 +1,43 @@
 # Contributing
 
-Work goes to a branch from `dev` and a pull request to `dev`. Run `scripts/verify` first; the pull request carries the output of `scripts/gate-summary`. Mark a breaking change with `!` in the commit subject (`feat!: ...`). Releases read it.
+Thank you for helping. Sosia is a twin of one person, so the first rule is about people: **only made-up people, here and everywhere in the repo.** No real names, companies, transcripts or counts from anybody's twin, yours included: not in code, tests, docs, pictures, commits or issues.
+
+A hole in Sosia's security goes to [SECURITY.md](SECURITY.md), not to an issue.
+
+## Running it
+
+Needs Node 24 or newer and git. There is no build step.
+
+```sh
+git clone https://github.com/mdostal/sosia.git
+cd sosia
+npm ci
+npm test          # the tests; each makes its own twin in a temporary folder
+scripts/verify    # everything a change must pass, ending with VERIFY OK
+```
+
+Try the program with `node src/cli.ts`. It keeps its twin in the folder `SOSIA_HOME` names; point that at a new, empty folder. A test never reads a real one, and neither should you while working on Sosia.
+
+## How the work is planned
+
+Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before changing anything under `src/`.
+
+The plan is in the repo. [The design](.pHive/epics/sosia-app/docs/design-discussion.md) says what Sosia is to become, [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) the order, and `.pHive/epics/sosia-app/stories/` holds one file per story with its acceptance criteria. Pick a story, or open an issue to talk about a new one first.
+
+A story is built test first: tests from its criteria that fail, then the code that makes them pass.
+
+## Sending a change
+
+1. Branch from `dev`. `main` takes releases only.
+2. Keep your branch up to date with `git merge origin/dev`. Do not rebase a branch others have seen.
+3. Run `scripts/verify`. It runs `scripts/check-public --history`, which fails on anything that must not be public (home folders, private network names, keys, real email addresses), `scripts/check-licences`, the type check and the tests. [docs/going-public.md](docs/going-public.md) says what each rule finds.
+4. Open a pull request to `dev`, with the output of `scripts/gate-summary` in its description.
+
+Mark a breaking change with `!` in the commit subject (`feat!: ...`). Releases read it, and updaters hold those back.
+
+A new dependency is named in the story that adds it. What ships with the app must be MIT, ISC, BSD or Apache-2.0; a tool used only in development may also be MPL-2.0.
+
+There is no GitHub Actions run to wait for: the checks run on your machine, and again before the merge.
 
 ## Making a release
 
