@@ -7,6 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { careerNodeKey, computeFreshness, getCareerNode, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type Freshness } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
+import { CHECKED_SOURCES } from "./index-recordings.ts";
 import { ChangeSchema, type Change } from "./record.ts";
 import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
 import { clock, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
@@ -232,7 +233,7 @@ function recordingOf(db: DatabaseSync, row: EpisodeRow, names: () => string[]): 
     text: string;
     own: number;
   }>;
-  const checked = row.source === "circleback";
+  const checked = (CHECKED_SOURCES as readonly string[]).includes(row.source);
   if (checked) {
     return { turns: stored.map((turn) => ({ atSeconds: turn.at_seconds, speaker: turn.speaker, text: turn.text, own: turn.own === 1 })), held: recordingHold(db, row.id) ?? (stored.length ? null : "no transcript") };
   }

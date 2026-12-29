@@ -101,6 +101,8 @@ function openPassages(result: OpenResult): Passage[] {
     return passages;
   }
   if (result.held) return [];
+  // A document is not true until the owner says yes to something in it; only that evidence is given.
+  if ("lines" in result) return [];
   if ("evidence" in result) {
     const row = result.evidence as { id: number; source_kind: string; passage: string; created_at: string } | null;
     return row ? [fromEvidence({ id: row.id, sourceKind: row.source_kind, passage: row.passage, createdAt: row.created_at })] : [];

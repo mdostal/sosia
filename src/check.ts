@@ -215,9 +215,11 @@ function withhold(db: DatabaseSync, links: string[]): void {
     const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
     const held = words.map(plain).filter(Boolean);
     const blank = db.prepare("UPDATE documents SET text = '' WHERE id = ?");
+    // Evidence names a document, or a line of it (sosia:document/<id>#line=<n>).
+    const documentSources = new Set([...sources].map((source) => /^sosia:document\/(\d+)(?:#.*)?$/.exec(source)?.[1]).filter((id) => id !== undefined).map(Number));
     for (const doc of db.prepare("SELECT id, text FROM documents").all() as Array<{ id: number; text: string }>) {
       const text = plain(doc.text);
-      if (sources.has(`sosia:document/${doc.id}`) || held.some((passage) => text.includes(passage))) blank.run(doc.id);
+      if (documentSources.has(doc.id) || held.some((passage) => text.includes(passage))) blank.run(doc.id);
     }
   }
 
