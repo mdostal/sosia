@@ -60,11 +60,11 @@ function onTheMap(db: DatabaseSync, link: string): string[] {
   return rows.map((row) => row.name);
 }
 
-/** The documents and transcripts the owner added, newest first. */
+/** The documents and transcripts the owner added, newest first. Commits a repository sync kept (so-23) are not among them. */
 export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { items: Added[] } {
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50), 1), 200);
   const items: Added[] = [];
-  const documents = db.prepare("SELECT id, name, text, added_at FROM documents ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; name: string; text: string; added_at: string }>;
+  const documents = db.prepare("SELECT id, name, text, added_at FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; name: string; text: string; added_at: string }>;
   const counts = db.prepare("SELECT state, count(*) AS n FROM suggestions WHERE from_source LIKE ? GROUP BY state");
   for (const row of documents) {
     const link = `sosia:document/${row.id}`;
