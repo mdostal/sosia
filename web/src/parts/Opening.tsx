@@ -5,7 +5,7 @@
 import "../../../.pHive/brand/logo/film/shapes.js";
 import "../../../.pHive/brand/logo/film/film.js";
 
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 interface Film {
   render: (seconds: number) => void;
@@ -36,7 +36,9 @@ export function Opening({ onDone }: { onDone: () => void }) {
   done.current = onDone;
   const stop = useRef<() => void>(() => undefined);
 
-  useEffect(() => {
+  // Before the first paint, not after: Skip has the focus and a key or press
+  // ends the film from the first frame, even on a busy computer (PANT-4121).
+  useLayoutEffect(() => {
     let ended = false;
     let frame = 0;
     let film: Film | null = null;

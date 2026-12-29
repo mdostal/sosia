@@ -8,6 +8,13 @@ import { openWindow, still, test } from "./fixture.ts";
 
 const twinMade = (page: Page) => expect(page.getByRole("region", { name: "Empty" })).toBeVisible();
 
+/** The film starts once the window has loaded and asked the server; on a busy computer that takes more than 5 s (PANT-4121). */
+const filmStarts = async (page: Page) => {
+  const film = page.getByRole("region", { name: "The opening", exact: true });
+  await expect(film).toBeVisible({ timeout: 20_000 });
+  return film;
+};
+
 test("a clean computer: the film, the name, one empty twin — with the keyboard alone, in 3 screens", async ({ page, serve }) => {
   const problems: string[] = [];
   page.on("pageerror", (error) => problems.push(error.message));
@@ -18,8 +25,7 @@ test("a clean computer: the film, the name, one empty twin — with the keyboard
   const screens: string[] = [];
 
   // 1. The opening film, Skip focused from the first frame.
-  const film = page.getByRole("region", { name: "The opening", exact: true });
-  await expect(film).toBeVisible();
+  const film = await filmStarts(page);
   screens.push("opening");
   await expect(page.getByRole("button", { name: "Skip" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -85,8 +91,7 @@ test("with less motion the film is not played and the logo stands there", async 
 
 test("the film ends at once on a press, and plays again from Settings", async ({ page, serve }) => {
   await openWindow(page, await serve("first"));
-  const film = page.getByRole("region", { name: "The opening", exact: true });
-  await expect(film).toBeVisible();
+  const film = await filmStarts(page);
   await film.click({ position: { x: 20, y: 20 } });
   await expect(film).toBeHidden();
   await page.getByLabel("What are you called?").fill("Robin Vale");
