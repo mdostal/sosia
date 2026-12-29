@@ -12,8 +12,8 @@ afterEach(() => vi.unstubAllGlobals());
 
 const body = (init: RequestInit) => JSON.parse(String(init.body ?? "null")) as Record<string, unknown>;
 
-const FOX = { id: 1, name: "Ledger Fox", reads: ["find", "prove"], on: true, madeAt: "2026-12-01T10:00:00Z", lastAskedAt: "2026-12-02T10:00:00Z", lastAnswer: "find: answered" };
-const DESK = { id: 2, name: "Harbor Desk", reads: ["status"], on: false, madeAt: "2026-12-01T11:00:00Z", lastAskedAt: null, lastAnswer: null };
+const FOX = { id: 1, name: "Ledger Fox", reads: ["find", "prove"], on: true, side: null, madeAt: "2026-12-01T10:00:00Z", lastAskedAt: "2026-12-02T10:00:00Z", lastAnswer: "find: answered" };
+const DESK = { id: 2, name: "Harbor Desk", reads: ["status"], on: false, side: null, madeAt: "2026-12-01T11:00:00Z", lastAskedAt: null, lastAnswer: null };
 const MADE_UP_TOKEN = "made-up-token-for-tests-only";
 
 describe("neighbours", () => {
@@ -94,5 +94,27 @@ describe("neighbours", () => {
     await userEvent.click(screen.getByRole("button", { name: "Remove Ledger Fox for good" }));
     expect(calls.find((c) => c.init.method === "DELETE")!.url.pathname).toBe("/api/neighbours/1");
     expect(await screen.findByText(/Nothing is missing without one/)).toBeTruthy();
+  });
+
+  it("gives a neighbour one side to answer from, in its tone, and lets it suggest test results (so-13)", async () => {
+    const { calls } = fakeServer({
+      "/api/neighbours": { body: { names: false, neighbours: [FOX] } },
+      "/api/sides": { body: { sides: [{ id: 7, name: "Front desk", tone: "Warm and plain." }], sources: [], waiting: 0, pieces: [], again: [] } },
+      "/api/neighbours/1": (_url, init): Reply => ({ body: { ...FOX, ...body(init) } }),
+    });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    const pick = (await screen.findByLabelText("Side for Ledger Fox")) as HTMLSelectElement;
+    expect(pick.value).toBe("");
+    await userEvent.selectOptions(pick, "7");
+    expect(body(calls.filter((c) => c.url.pathname === "/api/neighbours/1").at(-1)!.init)).toEqual({ side: 7 });
+    await userEvent.click(within(screen.getByText("Ledger Fox").closest("li")!).getByRole("checkbox", { name: /Suggest test results/ }));
+    expect(body(calls.filter((c) => c.url.pathname === "/api/neighbours/1").at(-1)!.init)).toEqual({ reads: ["find", "prove", "suggest"] });
+  });
+
+  it("with no sides, has nothing to choose", async () => {
+    fakeServer({ "/api/neighbours": { body: { names: false, neighbours: [FOX] } } });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    await screen.findByText("Ledger Fox");
+    expect(screen.queryByLabelText("Side for Ledger Fox")).toBeNull();
   });
 });

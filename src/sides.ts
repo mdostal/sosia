@@ -27,6 +27,7 @@ export const SOURCES = {
   owner: "What you told Sosia",
   site: "Websites",
   repo: "Repositories",
+  test: "Test results",
 } as const;
 export type Source = keyof typeof SOURCES;
 export const isSource = (value: string): value is Source => Object.hasOwn(SOURCES, value);
