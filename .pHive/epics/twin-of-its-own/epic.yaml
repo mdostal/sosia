@@ -139,7 +139,7 @@ stories:
   complexity: small
   wave: W6
   depends_on: [so-13-cardea-and-suada]
-  status: pending
+  status: done
 - id: so-23-repositories
   title: Repositories land here too
   complexity: medium
