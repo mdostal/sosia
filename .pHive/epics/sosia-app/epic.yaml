@@ -105,7 +105,7 @@ stories:
   complexity: small
   wave: W3
   depends_on: [ap-10-backup-and-upgrade]
-  status: pending
+  status: done
 - id: ap-09-add-documents
   title: Add documents and recordings
   complexity: medium

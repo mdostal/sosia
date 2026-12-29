@@ -29,7 +29,10 @@ describe("the window's look", () => {
     for (const file of ofType(".css").filter((f) => !f.endsWith("motion.css"))) {
       expect(read(file), file).not.toMatch(/transition|animation|@keyframes/);
     }
-    for (const file of [...ofType(".tsx"), ...ofType(".ts")]) expect(read(file), file).not.toMatch(/\.animate\(|requestAnimationFrame/);
+    // The one exception motion.yaml names: `opening` is the brand's film.js, "driven by requestAnimationFrame. Not in motion.css".
+    const film = path.join(web, "src", "parts", "Opening.tsx");
+    for (const file of [...ofType(".tsx"), ...ofType(".ts")].filter((f) => f !== film)) expect(read(file), file).not.toMatch(/\.animate\(|requestAnimationFrame/);
+    expect(read(film)).toMatch(/lessMotion\(\)/);
   });
 
   it("writes no inline style, which the window's CSP would refuse", () => {

@@ -45,6 +45,11 @@ export function App() {
     setRound((r) => r + 1);
     setPhase("ready");
   }, []);
+  // The twin the window shows is another now (the made-up one looked at, or left): start over at Home.
+  const changed = useCallback(() => {
+    if (location.hash.startsWith("#/")) location.hash = "#/";
+    started();
+  }, [started]);
 
   return (
     <Frame current={phase === "ready" ? navOf(route) : null}>
@@ -54,8 +59,8 @@ export function App() {
           <p role="status">Opening…</p>
         </>
       )}
-      {phase === "ready" && <Busy key={`busy-${round}`} />}
-      {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} />}
+      {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} />}
+      {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} onChanged={changed} />}
       {phase === "ended" && (
         <>
           <h1>Your twin</h1>
@@ -70,7 +75,7 @@ export function App() {
 
 const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" || route.screen === "seen" || route.screen === "neighbours" ? "settings" : route.screen);
 
-function Screen({ route, onSessionEnded }: { route: Route; onSessionEnded: () => void }) {
+function Screen({ route, onSessionEnded, onChanged }: { route: Route; onSessionEnded: () => void; onChanged: () => void }) {
   if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
   if (route.screen === "talk") return <Chat onSessionEnded={onSessionEnded} />;
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
@@ -81,5 +86,5 @@ function Screen({ route, onSessionEnded }: { route: Route; onSessionEnded: () =>
   if (route.screen === "seen") return <WhoMaySee onSessionEnded={onSessionEnded} />;
   if (route.screen === "neighbours") return <Neighbours onSessionEnded={onSessionEnded} />;
   if (route.screen === "recording") return <Recording key={route.id} id={route.id} turn={route.turn} onSessionEnded={onSessionEnded} />;
-  return <Home onSessionEnded={onSessionEnded} />;
+  return <Home onSessionEnded={onSessionEnded} onChanged={onChanged} />;
 }
