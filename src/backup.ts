@@ -11,6 +11,9 @@
 // target's name: a full disk or a crash leaves the last good one as it was.
 // A restore unpacks into a folder of its own, checks every hash and the twin,
 // and only then swaps it in; the twin that was there is kept aside, whole.
+// The cards and every answer about how the owner sounds (voice.db, vt-01) go
+// in like any database, and a restore checks it is a voice store this Sosia
+// reads before anything is swapped.
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,6 +23,7 @@ import { assertTwin, OPENING_SEEN, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { SEEN_FILE } from "./intake.ts";
 import { LOCK_FILE, lockHolder, takeLock } from "./lock.ts";
 import { KEYED, MODEL_FILE } from "./model/config.ts";
+import { voiceFileProblem, voicePath } from "./voice/store.ts";
 import { copyWithoutOwnerToken, keptOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
 export const BACKUP_APPLICATION_ID = 0x534f5342; // "SOSB"
@@ -381,6 +385,13 @@ export async function restoreBackup(input: {
     for (const name of fs.readdirSync(staging)) {
       const full = path.join(staging, name);
       if (fs.statSync(full).isFile() && isSqlite(full) && !integrityOk(full)) throw damaged();
+    }
+    // The answers about how the owner sounds: a newer Sosia's cards are not read, nor taken over, by this one.
+    const stagedVoice = voicePath(staging);
+    if (fs.existsSync(stagedVoice)) {
+      const problem = voiceFileProblem(stagedVoice);
+      if (problem?.includes("newer")) throw new Error("The cards in this backup were kept by a newer Sosia; update Sosia first. Nothing was changed");
+      if (problem) throw damaged();
     }
     const twin = new DatabaseSync(staged, { readOnly: true });
     try {
