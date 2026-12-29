@@ -90,8 +90,8 @@ stories:
   title: Releases, and looking for them
   complexity: medium
   wave: W5
-  depends_on: [ap-10-backup-and-upgrade, ap-14-open-source-ready]
-  status: pending
+  depends_on: [so-02-the-door]
+  status: done
 - id: so-15-switch
   title: Sosia owns the records
   complexity: medium

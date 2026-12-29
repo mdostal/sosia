@@ -64,6 +64,10 @@ files_to_modify:
   change: replace itself
 - file: scripts/package
   change: a good, a broken and a tampered release for the test
+- file: web/src/screens/Settings.tsx
+  change: 'what so-14 found: version, easy or breaking, off switch'
+- file: src/app/server.ts
+  change: the update routes
 cross_cutting:
 - concern: documentation
   action: 'README.md: updates.'

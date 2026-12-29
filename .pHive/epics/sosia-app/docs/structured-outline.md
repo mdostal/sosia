@@ -88,7 +88,7 @@ Every route but the first two needs the key in a header. Every route checks Host
 
 **Goal:** a question, an answer, and a source for each claim. **Needs:** slice 1.
 
-1. **`src/model/config.ts`, `client.ts`, `fake.ts`** (ap-04): one model at a time, four kinds, key in `model.json`.
+1. **`src/model/config.ts`, `client.ts`, `fake.ts`** (ap-04): one model at a time: what is on this computer first (a signed-in `claude` in ap-24, Ollama, Heimdall in ap-25), then the owner's own key or address. A key sits in `model.json`.
 2. **`src/model/for-model.ts`** (ap-05): takes what the door returned and keeps its answer (proven, unknown, level, counts), with passages that each have their own link. To do that, `open` gives every turn of a recording its link. Held pieces never get here. `src/mcp.ts` uses it too, or an agent would go around it.
 3. **`src/model/chat.ts`** (ap-05): question, tools, stream, link check.
 4. **`web/src/screens/Chat.tsx`** (ap-17): the answer, with passages beside claims.
@@ -124,7 +124,7 @@ ask(db, client, conversation, { signal }): AsyncIterable<ChatEvent>
 #### Before going on
 
 - Tests, all with the scripted model: made-up links, an order hidden in a record, a planted held marker, stop in the middle, each failure code.
-- By hand: the owner asks ten real questions, with their own key.
+- By hand: the owner asks ten real questions, with the model they have.
 - Could break unseen: a provider that words its failures differently. An unknown failure shows its own message, without the key.
 
 ### Slice 3: fill it
@@ -215,7 +215,7 @@ takeBack(db, id: number): void
 | Slice | By code | By a person |
 | --- | --- | --- |
 | 1 | vitest: reads, guard, import while open. Playwright and axe: every screen, keyboard only, light and dark | The owner picks the look, then uses it on their own twin |
-| 2 | vitest with a scripted model. Playwright: from claim to passage | The owner asks ten questions with their own key |
+| 2 | vitest with a scripted model. Playwright: from claim to passage | The owner asks ten questions with the model they have |
 | 3 | vitest: upgrade, restore, writer, ten documents. Playwright: first run to a proven skill | The owner adds one real document |
 | 4 | vitest: twenty drafts, a marker from another side | The owner sends one real draft and one goblin |
 | 5 | A good, a broken and a tampered release; `scripts/check-answers` | Installs on clean Linux, macOS and later Windows machines |
@@ -260,6 +260,7 @@ takeBack(db, id: number): void
 | `web/` | The window | ap-16, ap-06 |
 | `src/model/{config,client,fake}.ts` | The model setting | ap-04 |
 | `src/model/{for-model,chat}.ts` | The chat | ap-05 |
+| `src/model/{on-this-computer,claude-here}.ts` | Models that need no key | ap-04, ap-24 |
 | `src/app/chats.ts` | Kept chats | ap-18 |
 | `src/{lock,backup,upgrade}.ts` | Safety for the only copy | ap-10 |
 | `src/record.ts` | The only writer | so-06 |
@@ -313,7 +314,9 @@ graph TD
   accDescr: Arrows point from a story to the stories that wait for it, from the fixed door to the download and the neighbours
   so18[so-18 door fixed] --> ap15[ap-15 made-up twin] --> ap11[ap-11 owner's reads] --> ap03[ap-03 server] --> ap16[ap-16 window]
   ap01[ap-01 look] --> ap16 --> ap06[ap-06 every record]
-  ap16 --> ap04[ap-04 model] --> ap05[ap-05 engine] --> ap17[ap-17 chat] --> ap18[ap-18 chats kept]
+  ap16 --> ap04[ap-04 model] --> ap05[ap-05 engine] --> ap24[ap-24 claude here]
+  ap05 --> ap25[ap-25 Heimdall]
+  ap05 --> ap17[ap-17 chat] --> ap18[ap-18 chats kept]
   ap06 --> ap17
   ap18 --> ap10[ap-10 backup] --> ap02[ap-02 first run] --> so06[so-06 one writer] --> ap23[ap-23 say yes] --> ap09[ap-09 documents] --> ap21[ap-21 model reads] --> so05[so-05 review]
   ap06 --> ap23
@@ -339,7 +342,7 @@ graph TD
 
 **From outside:** React and Vite; the `ai` package with its Anthropic, OpenAI, Google and OpenAI-compatible providers; `pdfjs-dist` for PDF and `mammoth` for Word; Playwright and axe for tests; Tauri 2 in slice 5. If a model provider is down, the chat says so and the rest works.
 
-**Waiting for the owner:** a look (ap-01), a model key for their own tests (ap-04), making the repo public (before ap-08).
+**Waiting for the owner:** a look (ap-01), making the repo public (before ap-08).
 
 ## Part 7: Testing this plan
 
@@ -357,7 +360,7 @@ graph TD
 | --- | --- |
 | Reading works on the mirror, so slice 1 is useful at once | **Checked** in the code |
 | Online models may read what the twin holds | **Checked**: the owner's answer 2 |
-| Anthropic's plans cannot be used for sign-in inside other apps | **Checked** in their terms. So the chat needs a key, or a local model |
+| The owner's signed-in `claude` can answer for the twin | **Checked** by trying it, and in Anthropic's terms: an app may not offer a Claude sign-in, but the owner may use their own unchanged command. Their advice to products is to use keys, so keys stay a full choice |
 | Suada's shell and packaging can be reused | **Checked** in its code; Windows is not |
 | `node:sqlite` is stable enough | **Assumed**: the app ships its own Node |
 | A browser opens the start page in the same profile the owner uses | **Assumed**: ap-03 tries it on Linux and macOS |
@@ -386,11 +389,13 @@ graph TD
 
 ## Part 8: What needs a yes
 
+The owner said yes to all on 2026-12-28, with number 5 changed.
+
 1. **[Approach]** The server is a thin layer on this computer, with a browser window first and a desktop shell in slice 5. *Instead of* starting with the shell. Reason: usable sooner, same parts later.
 2. **[Scope]** Slices 1 to 3 are built from this page. 4 to 6 are looked at again after slice 2.
 3. **[Risk]** Everything not held may go to the online model the owner picks, other people's words included, until so-19.
 4. **[Risk]** A link proves where a claim comes from, not that it is right. The app shows both and counts the misses before each release.
-5. **[Trade]** The chat needs an API key or a local model. Owners with only a Claude plan connect Claude's own app to `sosia mcp`.
+5. **[Changed by the owner]** The chat uses whatever the owner has: a signed-in `claude`, Ollama, Heimdall, or their own key. Nobody has to get a key.
 6. **[Trade]** Unsigned downloads, with a warning on each system.
 
 ## Part 9: The two epics
@@ -399,7 +404,7 @@ graph TD
 | --- | --- | --- |
 | 0 | | so-18 |
 | 1 | ap-14, ap-15, ap-01, ap-11, ap-03, ap-16, ap-06 | |
-| 2 | ap-04, ap-05, ap-17, ap-18 | |
+| 2 | ap-04, ap-05, ap-24, ap-25, ap-17, ap-18 | |
 | 3 | ap-10, ap-02, ap-23, ap-09, ap-21, ap-22 | so-06, so-05 |
 | 4 | ap-12 | so-17 |
 | 5 | ap-13, ap-08, ap-20, ap-19 | so-16, so-14 |
