@@ -8,7 +8,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 export const CHOICES_APPLICATION_ID = 0x534f5343; // "SOSC"
-export const CHOICES_FORMAT = 2;
+export const CHOICES_FORMAT = 3;
 
 /** A choice the owner cannot make as asked: a name taken, a side that is not there. Its message is for the owner. */
 export class ChoiceError extends Error {}
@@ -38,6 +38,18 @@ const SEEN_SCHEMA = `
   );
 `;
 
+/**
+ * Added in format 3 (so-16). The sources the owner forgot, by prints only: a
+ * hash of the file, of its text, or of where it came from. Never a name or a
+ * word of it. A print here keeps the source from coming back, by an import or
+ * by being added again.
+ */
+const FORGOTTEN_SCHEMA = `
+  CREATE TABLE IF NOT EXISTS forgotten (
+    print TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('document', 'recording')), forgotten_at TEXT NOT NULL
+  );
+`;
+
 const SCHEMA = `
   PRAGMA application_id = ${CHOICES_APPLICATION_ID}; PRAGMA user_version = ${CHOICES_FORMAT};
   CREATE TABLE sides (
@@ -57,6 +69,7 @@ const SCHEMA = `
     PRIMARY KEY (link, side_id)
   );
   ${SEEN_SCHEMA}
+  ${FORGOTTEN_SCHEMA}
 `;
 
 /** Opens choices.db in the twin's folder, making it the first time. A newer or a foreign file is refused and left as it is. */
@@ -79,7 +92,7 @@ export function openChoices(home: string, opts: { readOnly?: boolean } = {}): Da
   if (version > CHOICES_FORMAT) throw new ChoiceError(`${file} was written by a newer Sosia; update Sosia to use it. Nothing was changed`);
   const open = new DatabaseSync(file);
   // An older file only gains empty tables, so even a reader may bring it forward: every choice in it stays.
-  if (version < CHOICES_FORMAT) open.exec(`BEGIN; ${SEEN_SCHEMA} PRAGMA user_version = ${CHOICES_FORMAT}; COMMIT;`);
+  if (version < CHOICES_FORMAT) open.exec(`BEGIN; ${SEEN_SCHEMA} ${FORGOTTEN_SCHEMA} PRAGMA user_version = ${CHOICES_FORMAT}; COMMIT;`);
   if (opts.readOnly) {
     open.close();
     return new DatabaseSync(file, { readOnly: true });
@@ -239,4 +252,26 @@ export function setClientName(db: DatabaseSync, link: string, yes: boolean, prin
 /** Every yes to name a client, by link, with the print of the client's fact when the owner said it. */
 export function clientNames(db: DatabaseSync): Map<string, string> {
   return new Map((db.prepare("SELECT link, print FROM client_names").all() as Array<{ link: string; print: string }>).map((row) => [row.link, row.print]));
+}
+
+/** Keeps a forgotten source out from now on, by its prints. */
+export function addForgotten(db: DatabaseSync, kind: "document" | "recording", prints: Iterable<string>, at = now()): void {
+  const put = db.prepare("INSERT OR IGNORE INTO forgotten (print, kind, forgotten_at) VALUES (?, ?, ?)");
+  for (const print of new Set(prints)) put.run(print, kind, at);
+}
+
+/** Every print of a forgotten source. */
+export function forgottenPrints(db: DatabaseSync): Set<string> {
+  return new Set((db.prepare("SELECT print FROM forgotten").all() as Array<{ print: string }>).map((row) => row.print));
+}
+
+/** Drops every choice about these links, and about the parts of each (`<link>#...`). */
+export function dropChoicesFor(db: DatabaseSync, links: Iterable<string>): number {
+  let dropped = 0;
+  for (const link of new Set(links)) {
+    for (const table of ["piece_sides", "crossings", "piece_seen", "client_names"]) {
+      dropped += Number(db.prepare(`DELETE FROM ${table} WHERE link = ? OR substr(link, 1, ?) = ?`).run(link, link.length + 1, `${link}#`).changes);
+    }
+  }
+  return dropped;
 }
