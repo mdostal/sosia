@@ -15,7 +15,7 @@ import { z } from "zod";
 import { ModelError, type ModelClient } from "../model/client.ts";
 import { LINKS, sentences } from "./claims.ts";
 
-/** At most this many remarks per draft, the worst first; the rest are counted. */
+/** At most this many remarks per draft, the worst first; the rest are counted. One sentence is one remark, with every reason it does not fit. */
 export const MAX_REMARKS = 3;
 
 export interface ToneRules {
@@ -26,10 +26,11 @@ export interface ToneRules {
 }
 
 export interface Remark {
-  /** word: a word the side avoids. length: the draft is too long. sentence: one sentence is too long. reading: the owner's model. */
+  /** word: a word the side avoids. length: the draft is too long. sentence: one sentence is too long. reading: the owner's model. For a sentence with several reasons, the worst of them. */
   kind: "word" | "length" | "sentence" | "reading";
   /** The sentence it is about, as it stands in the draft; null for the whole draft. */
   sentence: string | null;
+  /** Every reason, the worst first, one after the other. */
   why: string;
 }
 
@@ -180,6 +181,29 @@ export async function checkTone(draft: string, side: ToneSide, opts: { reader?: 
     }
   }
   const ranked = remarks.map((remark, at) => ({ remark, at })).sort((a, b) => RANK[a.remark.kind] - RANK[b.remark.kind] || a.at - b.at);
-  const shown = ranked.slice(0, MAX_REMARKS).map(({ remark }) => remark);
-  return { passed: remarks.length === 0, meantIt: false, remarks: shown, more: remarks.length - shown.length, reading, ...(readingMessage ? { readingMessage } : {}), draft };
+  const merged = bySentence(ranked.map(({ remark }) => remark));
+  const shown = merged.slice(0, MAX_REMARKS);
+  return { passed: remarks.length === 0, meantIt: false, remarks: shown, more: merged.length - shown.length, reading, ...(readingMessage ? { readingMessage } : {}), draft };
+}
+
+/** One remark per sentence, in the order given: a sentence's later reasons join its first. A remark on the whole draft stays on its own. */
+function bySentence(ranked: Remark[]): Remark[] {
+  const merged: Remark[] = [];
+  const at = new Map<string, Remark>();
+  for (const remark of ranked) {
+    if (remark.sentence === null) {
+      merged.push(remark);
+      continue;
+    }
+    const key = squash(remark.sentence);
+    const first = at.get(key);
+    if (first) {
+      if (!first.why.includes(remark.why)) first.why = `${first.why} ${remark.why}`;
+      continue;
+    }
+    const own = { ...remark };
+    at.set(key, own);
+    merged.push(own);
+  }
+  return merged;
 }
