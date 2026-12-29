@@ -31,7 +31,7 @@ Sosia is to be a program anybody can download: install it, make your twin, talk 
 
 - **A chat** between the owner, a language model the owner chooses, and the twin. The model only gets what the door returns, and every claim carries a link that opens.
 - **Everything can be seen.** Facts, evidence, recordings, what is held and what waits for a yes.
-- **The store stays on the machine.** The model may be an online one. The settings say that what the twin finds is sent to it, and each answer shows what was sent. Held pieces never are. A way to lock down what may leave comes later (so-19).
+- **The store stays on the machine.** The model is whatever the owner has: a signed-in `claude` command, a local model, Heimdall, or their own key. It may be an online one. The settings say that what the twin finds is sent to it, and each answer shows what was sent. Held pieces never are. A way to lock down what may leave comes later (so-19).
 - **Chats are kept here.** An old chat is never sent to a model. The owner's own typed words join their writing, to train their own model.
 - **Links are optional.** GigRadar, Cardea, Suada and others connect through adapters, and one page shows what each may read.
 
@@ -46,6 +46,7 @@ Each program owns its own record, memory and logs. They share only what a neighb
 | **GigRadar** (jobs, applications, outreach) | proven, related or unknown for each requirement; the facts behind a resume | what employers asked for, what got replies |
 | **Cardea** (calls, inboxes, booking) | what may be said about the owner, and how | recordings |
 | **Suada** (learning) | what is known, how fresh, what is missing | test results, as suggestions |
+| **Heimdall** (plans, keys, what works right now) | nothing | a model to ask, when it runs here (ap-25) |
 | **Rolodex** (people really known) | nothing | nothing. People are links, not records, here |
 
 ## Four ways of keeping things

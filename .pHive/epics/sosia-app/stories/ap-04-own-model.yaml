@@ -1,6 +1,6 @@
 id: ap-04-own-model
 epic: sosia-app
-title: The owner's language model
+title: Whatever model the owner has
 status: pending
 complexity: medium
 methodology: tdd
@@ -10,18 +10,20 @@ repo: sosia
 depends_on:
 - ap-16-window
 description: |-
-  A settings screen for one model at a time: Anthropic, OpenAI, Google, or any address that speaks OpenAI's format (Ollama, LM Studio, OpenRouter). The key sits in model.json beside the twin, readable by the owner only. Beside it: how to connect Claude's own app to sosia mcp, for owners with a plan instead of a key.
+  A settings screen for one model at a time. It first shows what is already on this computer: a signed-in claude command (ap-24), a running Ollama, later Heimdall (ap-25). Below that: the owner's own key for Anthropic, OpenAI or Google, or any address that speaks OpenAI's format. A key sits in model.json beside the twin, readable by the owner only. This story builds the screen, the search for what is there, keys, and addresses; the two lanes plug into it.
 
-  DO NOT: offer to sign in with a Claude or ChatGPT plan (Anthropic does not allow it in other people's apps), send anything before the owner saved a model, or build rules about what may leave: that is so-19.
+  DO NOT: show a sign-in for Claude or ChatGPT, or read, copy or store another program's sign-in: Anthropic does not allow that. Send anything before the owner has chosen. Build rules about what may leave: that is so-19.
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
+- Given a computer with nothing set up, when settings open, then they say what can be used and how to get it, and search and every record still work.
+- Given a running Ollama, when settings open, then its models are offered without a key.
+- Given something found on this computer, when the owner has not chosen it, then nothing was sent to it.
 - Given a saved key, when settings answers, logs and errors are searched for it, then it is only in model.json.
 - Given a changed provider or address, when saved, then the old key is dropped and never sent to the new one.
 - Given an address on another computer without https, when saved, then it is refused.
 - Given a wrong key, no network, too many requests or a local model that is off, when tried, then each has its own message.
 - Given an online model, when chosen, then the screen says what the twin finds will be sent to that company, in one sentence.
-- Given no model, when the app is used, then search and every record still work.
 - Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
 steps:
 - id: research
@@ -67,6 +69,8 @@ context:
 files_to_modify:
 - file: src/model/config.ts
   change: new
+- file: src/model/on-this-computer.ts
+  change: 'new: what can be used here without a key'
 - file: src/model/client.ts
   change: 'new: one client for the four kinds'
 - file: src/model/fake.ts
@@ -78,6 +82,8 @@ files_to_modify:
 design_decisions:
 - decision: The ai package with its Anthropic, OpenAI, Google and OpenAI-compatible providers
   rationale: Suada uses the first three; it streams and handles tools.
+- decision: What is on the computer comes first, a key second
+  rationale: 'The owner said so: people use what they have, or bring a key.'
 cross_cutting:
 - concern: documentation
   action: 'README.md: choosing a model. docs/ARCHITECTURE.md: The app.'

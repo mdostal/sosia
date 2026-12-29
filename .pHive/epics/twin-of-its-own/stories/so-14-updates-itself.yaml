@@ -1,15 +1,14 @@
 id: so-14-updates-itself
 epic: twin-of-its-own
 title: Releases, and looking for them
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W5
 action_id: SO-14
 repo: sosia
 depends_on:
-- ap-10-backup-and-upgrade
-- ap-14-open-source-ready
+- so-02-the-door
 description: |-
   Releases are made on our own machines and put on GitHub with a manifest: version, easy or breaking, what changes. The app looks there, checks the file with our own update key and says what is new. Installing it is ap-20, once there is something to install. It follows vulcan#64 as far as that is settled.
 
@@ -69,10 +68,6 @@ files_to_modify:
   change: 'new: look and check'
 - file: scripts/release
   change: new
-- file: src/app/server.ts
-  change: the routes this needs, from the route table in the outline
-- file: web/src/screens/Settings.tsx
-  change: updates
 cross_cutting:
 - concern: documentation
   action: 'README.md: updates. CONTRIBUTING.md: making a release.'

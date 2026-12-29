@@ -10,7 +10,7 @@ repo: sosia
 depends_on:
 - ap-04-own-model
 description: |-
-  The part behind the chat screen. The model gets the owner's question and four read tools. All it sees passes through forModel(), which keeps the answer of prove and status and gives every passage, each turn of a recording included, its own link. The answer streams. Code then checks each link: it counts only when its text was sent in this conversation, which the server remembers. The check also runs when an answer is stopped or fails. POST /api/chat answers with one JSON event per line; the shapes are in the outline. sosia mcp answers through forModel() too.
+  The part behind the chat screen. The model gets the owner's question and four read tools. All it sees passes through forModel(), which keeps the answer of prove and status and gives every passage, each turn of a recording included, its own link. The answer streams. Code then checks each link: it counts only when its text was sent in this conversation, which the server remembers. The check also runs when an answer is stopped or fails. POST /api/chat answers with one JSON event per line; the shapes are in the outline. sosia mcp answers through forModel() too. An engine is anything that turns a conversation into ChatEvents: the ai package here, the claude command in ap-24. The passages and the link check are the same for all.
 
   DO NOT: give the model a tool that writes, opens files or reaches the web; send earlier chats; or let the model decide which links are good.
 
