@@ -1159,6 +1159,10 @@ select {
   overflow-wrap: anywhere;
 }
 
+.tone > span {
+  display: block;
+}
+
 .rw .pick {
   flex: 1 1 100%;
 }
