@@ -4,9 +4,11 @@
 // and says why. Under each answer: what was sent, and to whom.
 // While an answer comes it says it is not checked yet, and a screen reader
 // hears it once, when it is done, never word by word.
+// Chats are kept on this computer (ap-18): the owner can go on with one, or
+// delete it. Pasted text is noted; it goes as material, not as the owner's words.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, talk, type ChatEvent, type Claim as Checked, type ModelAnswer, type ModelView } from "../api.ts";
+import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptChat, type Claim as Checked, type ModelAnswer, type ModelView } from "../api.ts";
 import { timelineHref } from "../route.ts";
 import { Claim, hasWords, plainWords, sentences, Words } from "../parts/Claim.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -15,6 +17,7 @@ type End = { kind: "done" } | { kind: "stopped" } | { kind: "error"; code: strin
 
 interface Turn {
   question: string;
+  pasted?: boolean;
   text: string;
   sent: string[];
   claims: Checked[] | null;
@@ -35,6 +38,34 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   const stopper = useRef<AbortController | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const [pasted, setPasted] = useState(false);
+  const [kept, setKept] = useState<ChatSummary[] | null>(null);
+  const [keptProblem, setKeptProblem] = useState<string | null>(null);
+  const [current, setCurrent] = useState<string | null>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  /** The kept chats, newest first. */
+  const loadKept = useCallback(() => {
+    if (!alive.current) return;
+    get<{ items: ChatSummary[] }>("/api/chats")
+      .then((page) => {
+        if (!alive.current) return;
+        setKept(page.items);
+        setKeptProblem(null);
+      })
+      .catch((error: unknown) => {
+        if (!alive.current) return;
+        if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+        setKeptProblem(error instanceof ApiError ? error.message : "Sosia could not read your chats.");
+      });
+  }, [onSessionEnded]);
+  useEffect(() => loadKept(), [loadKept]);
 
   useEffect(() => {
     let live = true;
@@ -54,12 +85,12 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   useEffect(() => heading.current?.focus(), []);
 
   /** Asks in this chat. The turn is kept here as it grows and shown after each line. */
-  const ask = async (question: string, at: number) => {
+  const ask = async (question: string, at: number, wasPasted: boolean) => {
     const stop = new AbortController();
     stopper.current = stop;
     setBusy(true);
     setAnnounce("");
-    let turn: Turn = { question, text: "", sent: [], claims: null, end: null };
+    let turn: Turn = { question, ...(wasPasted ? { pasted: true } : {}), text: "", sent: [], claims: null, end: null };
     const show = (next: Turn) => {
       turn = next;
       setTurns((all) => all.map((t, i) => (i === at ? next : t)));
@@ -71,7 +102,11 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       else show({ ...turn, end: event });
     };
     try {
-      const id = await talk(chatId.current ? { id: chatId.current, text: question } : { text: question }, stop.signal, onEvent, (id) => (chatId.current = id));
+      const body = { ...(chatId.current ? { id: chatId.current } : {}), text: question, ...(wasPasted ? { pasted: true } : {}) };
+      const id = await talk(body, stop.signal, onEvent, (id) => {
+        chatId.current = id;
+        setCurrent(id);
+      });
       if (id) chatId.current = id;
       if (!turn.end) show({ ...turn, end: { kind: "done" } });
     } catch (error) {
@@ -88,6 +123,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
     } finally {
       stopper.current = null;
       setBusy(false);
+      loadKept();
     }
     setAnnounce(spoken(turn));
   };
@@ -97,9 +133,47 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
     const text = box.value.trim();
     if (!text || busy) return;
     box.value = "";
+    const wasPasted = pasted;
+    setPasted(false);
     const at = turns.length;
-    setTurns((all) => [...all, { question: text, text: "", sent: [], claims: null, end: null }]);
-    void ask(text, at);
+    setTurns((all) => [...all, { question: text, ...(wasPasted ? { pasted: true } : {}), text: "", sent: [], claims: null, end: null }]);
+    void ask(text, at, wasPasted);
+  };
+
+  /** Goes on with a kept chat: its turns come back, and the next question goes into it. */
+  const goOn = async (id: string) => {
+    if (busy) return;
+    try {
+      const chat = await get<KeptChat>(`/api/chats/${encodeURIComponent(id)}`);
+      chatId.current = chat.id;
+      setCurrent(chat.id);
+      setTurns(turnsOf(chat));
+      setAnnounce(`Going on with: ${chat.title}`);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      setKeptProblem(error instanceof ApiError ? error.message : "Sosia could not open that chat.");
+      loadKept();
+    }
+  };
+
+  const fresh = () => {
+    if (busy) return;
+    chatId.current = null;
+    setCurrent(null);
+    setTurns([]);
+  };
+
+  /** Deletes a kept chat, and with it the owner's words from it in writing.db. */
+  const remove = async (id: string) => {
+    try {
+      await send<null>("DELETE", `/api/chats/${encodeURIComponent(id)}`);
+      if (chatId.current === id) fresh();
+      setAnnounce("The chat is deleted.");
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      setKeptProblem(error instanceof ApiError ? error.message : "Sosia could not delete that chat.");
+    }
+    loadKept();
   };
 
   const onOpen = useCallback((link: string, from: HTMLElement) => {
@@ -121,10 +195,12 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       {(model.state === "set" || model.state === "unknown") && (
         <div className="talk mo-appear">
           {model.state === "unknown" && <p className="soft">Sosia could not read which model is chosen. You can still ask.</p>}
+          <Kept chats={kept} problem={keptProblem} current={current} busy={busy} onGoOn={goOn} onDelete={remove} onNew={fresh} />
           <ol className="talk-turns" aria-label="This chat">
             {turns.map((turn, i) => (
               <li key={i}>
                 <h2 className="talk-question">{turn.question}</h2>
+                {turn.pasted && <p className="soft talk-pasted">You pasted this. It went as material, not as your words.</p>}
                 <Answer turn={turn} to={model.state === "set" ? model.view : null} onOpen={onOpen} />
               </li>
             ))}
@@ -137,7 +213,16 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
               submit(event.currentTarget);
             }}
           >
-            <input name="question" aria-label="Ask your twin" placeholder="Ask your twin…" maxLength={8000} autoComplete="off" />
+            <input
+              name="question"
+              aria-label="Ask your twin"
+              aria-describedby={pasted ? "talk-pasted-note" : undefined}
+              placeholder="Ask your twin…"
+              maxLength={8000}
+              autoComplete="off"
+              onPaste={() => setPasted(true)}
+              onChange={(event) => event.currentTarget.value.trim() === "" && setPasted(false)}
+            />
             {busy ? (
               <button type="button" className="btn mo-press" onClick={() => stopper.current?.abort()}>
                 Stop
@@ -148,7 +233,13 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
               </button>
             )}
           </form>
+          {pasted && (
+            <p id="talk-pasted-note" className="talk-pasted" role="note">
+              Something is pasted in. It goes to the model as material, not as your words, and it does not teach your own model how you write unless you say so.
+            </p>
+          )}
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
+          <p className="soft footnote">Chats are kept on this computer, with links to your record, not copies. What you type teaches your own model how you write; the model’s words never do.</p>
         </div>
       )}
       <div className="visually-hidden" aria-live="polite" aria-atomic="true" data-testid="announce">
@@ -156,6 +247,58 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       </div>
       {open && <SourcePanel link={open} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
+  );
+}
+
+/** A kept chat as turns again: each question with the answer that came to it. */
+function turnsOf(chat: KeptChat): Turn[] {
+  const out: Turn[] = [];
+  for (const said of chat.turns) {
+    if (said.by === "owner") out.push({ question: said.text, ...(said.pasted ? { pasted: true } : {}), text: "", sent: [], claims: [], end: { kind: "done" } });
+    else if (out.length) out[out.length - 1] = { ...out[out.length - 1]!, text: said.text, sent: said.sent ?? [], claims: said.claims ?? [] };
+  }
+  return out;
+}
+
+/** The kept chats: go on with one, or delete it after one more press. */
+function Kept({ chats, problem, current, busy, onGoOn, onDelete, onNew }: { chats: ChatSummary[] | null; problem: string | null; current: string | null; busy: boolean; onGoOn: (id: string) => void; onDelete: (id: string) => void; onNew: () => void }) {
+  const [asking, setAsking] = useState<string | null>(null);
+  if (!chats?.length && !problem) return null;
+  return (
+    <section className="talk-chats" aria-label="Your chats">
+      <h2>Your chats</h2>
+      {problem && <p role="alert" className="talk-error">{problem}</p>}
+      {current && (
+        <button type="button" className="btn mo-press" onClick={onNew} disabled={busy}>
+          New chat
+        </button>
+      )}
+      <ul>
+        {(chats ?? []).map((chat) => (
+          <li key={chat.id} className="talk-chat">
+            <button type="button" className="text-button mo-press" onClick={() => onGoOn(chat.id)} disabled={busy} aria-current={chat.id === current ? "true" : undefined}>
+              Go on: {chat.title}
+            </button>
+            <span className="soft">{new Date(chat.updatedAt).toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" })}</span>
+            {asking === chat.id ? (
+              <span className="talk-chat-confirm" role="group" aria-label={`Delete ${chat.title}?`}>
+                <span>Delete it? Its words go from this computer.</span>
+                <button type="button" className="btn mo-press" onClick={() => { setAsking(null); onDelete(chat.id); }} disabled={busy && chat.id === current}>
+                  Delete
+                </button>
+                <button type="button" className="text-button mo-press" onClick={() => setAsking(null)}>
+                  Keep it
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="text-button mo-press" aria-label={`Delete ${chat.title}`} onClick={() => setAsking(chat.id)}>
+                Delete
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

@@ -41,8 +41,8 @@ export async function get<T>(route: string, params: Record<string, string | numb
   return answer<T>(res);
 }
 
-/** A change: PUT or POST with a JSON body. Like get, a key the server no longer takes is dropped. */
-export async function send<T>(method: "PUT" | "POST", route: string, body?: unknown): Promise<T> {
+/** A change: PUT, POST or DELETE, with a JSON body if any. Like get, a key the server no longer takes is dropped. */
+export async function send<T>(method: "PUT" | "POST" | "DELETE", route: string, body?: unknown): Promise<T> {
   const res = await fetch(route, {
     method,
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
@@ -308,7 +308,7 @@ export type ChatEvent =
  * ChatEvent per line. Returns the chat's id, for the next question.
  */
 /** Asks in a chat. `onId` hears the chat's id as soon as the answer starts, so a stopped answer keeps its chat. */
-export async function talk(body: { id?: string; text: string }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
+export async function talk(body: { id?: string; text: string; pasted?: boolean }, signal: AbortSignal, onEvent: (event: ChatEvent) => void, onId: (id: string) => void = () => {}): Promise<string | null> {
   const res = await fetch("/api/chat", {
     method: "POST",
     headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/json" },
@@ -333,4 +333,31 @@ export async function talk(body: { id?: string; text: string }, signal: AbortSig
     if (done) break;
   }
   return id;
+}
+
+/** A kept chat in the list (ap-18). */
+export interface ChatSummary {
+  id: string;
+  title: string;
+  startedAt: string;
+  updatedAt: string;
+  turns: number;
+}
+
+/** One turn of a kept chat. A model turn carries the links first sent in it, and its claims checked again. */
+export interface KeptTurn {
+  by: "owner" | "model";
+  text: string;
+  pasted?: boolean;
+  at: string;
+  sent?: string[];
+  claims?: Claim[];
+}
+
+export interface KeptChat {
+  id: string;
+  title: string;
+  startedAt: string;
+  updatedAt: string;
+  turns: KeptTurn[];
 }

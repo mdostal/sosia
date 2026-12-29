@@ -1291,3 +1291,42 @@ select {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+
+/* ---------- kept chats (ap-18) ---------- */
+.talk-chats {
+  margin-bottom: var(--space-10);
+  font-size: var(--text-sm);
+}
+
+.talk-chats ul {
+  list-style: none;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+
+.talk-chat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.talk-chat > .text-button:first-child {
+  flex: 1;
+}
+
+.talk-chat-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.talk-pasted {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px dashed var(--edge);
+  font-size: var(--text-sm);
+}
