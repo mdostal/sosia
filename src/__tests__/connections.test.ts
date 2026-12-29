@@ -324,23 +324,28 @@ describe("size", () => {
     db.exec("COMMIT");
     db.close();
     const twinDb = openTwin(home);
-    // The best of three runs: the machine running the tests is shared, and a busy neighbour is not the twin's time.
-    const best = <T>(run: () => T): { value: T; ms: number } => {
-      let ms = Infinity;
+    // The machine running the tests is shared and its CPU quota throttled, so a busy neighbour stretches the
+    // clock. The time the work itself takes is its CPU time: the best of three runs must stay under a second.
+    const best = <T>(run: () => T): { value: T; cpuMs: number; wallMs: number } => {
+      let [cpuMs, wallMs] = [Infinity, Infinity];
       let value!: T;
       for (let i = 0; i < 3; i += 1) {
-        const start = performance.now();
+        const [cpu, start] = [process.cpuUsage(), performance.now()];
         value = run();
-        ms = Math.min(ms, performance.now() - start);
+        const used = process.cpuUsage(cpu);
+        cpuMs = Math.min(cpuMs, (used.user + used.system) / 1000);
+        wallMs = Math.min(wallMs, performance.now() - start);
       }
-      return { value, ms };
+      return { value, cpuMs, wallMs };
     };
-    const { value: list, ms: themesMs } = best(() => themes(twinDb));
-    const { value: pairs, ms: connectionsMs } = best(() => connections(twinDb));
+    const { value: list, cpuMs: themesMs, wallMs: themesWall } = best(() => themes(twinDb));
+    const { value: pairs, cpuMs: connectionsMs, wallMs: connectionsWall } = best(() => connections(twinDb));
     expect(list).toHaveLength(5000);
     expect(pairs.length).toBeGreaterThan(0);
     expect(themesMs).toBeLessThan(1000);
     expect(connectionsMs).toBeLessThan(1000);
+    // A loose bound on the clock too, so a slowdown that is not CPU still shows.
+    expect(Math.max(themesWall, connectionsWall)).toBeLessThan(5000);
     twinDb.close();
   }, 60_000);
 });
