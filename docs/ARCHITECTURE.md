@@ -304,6 +304,8 @@ A waiting suggestion changes nothing: every read answers as before. On the owner
 
 Every write is refused on a mirror, and while a restore is not finished; a write while the folder is locked is refused with `BusyError` and the suggestion stays waiting, so a yes is never lost. Every connection to `twin.db` (`openTwin` and `write()`) waits up to `BUSY_WAIT_MS` (5 s) for another's lock, and an `SQLITE_BUSY` that outlasts it becomes `BusyError` too. `accept(home, [id], { refuse })` gives one suggestion its yes and the other side of its dispute a no in the same transaction.
 
+`sosia named <text>` answers which of the owner's skills a text names (a job listing), each as `prove` gives it without its mentions. It is a question about the text it is given, not a list: a skill shows only when the text already has its whole name (3 characters or more, whole words). GigRadar asks it once Sosia owns the records (so-25).
+
 `open` gives a recording at a turn with the turns around it, each with its own link. `prove` gives the values and leaves the wording to the caller: the chat and `sosia mcp` say what is not on file through `forModel()`, and never "no".
 
 ### The owner's reads
@@ -421,6 +423,10 @@ Going back is one setting until the end of step 4.
 `sosia switch go --db <gigs.db> --solid` runs the same check under the folder lock and refuses unless it passes and the owner gave the word (`--solid`). It keeps the mirror as `twin.db.before-switch-<time>` (copied while it holds the file, readable by the owner only), then sets `mode` to `own` with `switched_at`, `way_back_until` (two weeks on) and the snapshot's name in `twin_meta`. From then on the twin takes the owner's yes and an import refuses.
 
 `sosia switch back` names everything written since the switch: every row added, changed or removed, compared with the snapshot, by its twin link where it has one (`sosia:document/…`, `sosia:fact/…`, `sosia:evidence/…`, `sosia:suggestion/…`). It changes nothing. With `--yes` it keeps the twin as it is as `twin.db.after-switch-<time>`, puts the mirror back, and GigRadar owns the records again; the next import replaces the mirror. After two weeks there is no way back. The window shows none of this yet.
+
+### GigRadar's half (so-25)
+
+GigRadar learns of the switch by asking Sosia, through the same command its so-07 setting names (`sosia switch state`); there is no second setting to forget. Once Sosia says `own`, GigRadar's career tables refuse every write, by name, for the two weeks of the way back, and its drafts ask Sosia for the facts (`named`, then `prove`) with no fallback to its own tables: if Sosia does not answer, no draft is made and GigRadar says why. If the owner goes back within the two weeks, Sosia says `mirror` again and GigRadar's tables take writes again, exactly as they were at the switch: nothing could change them in between. The tables go only after the tailored resume reads Sosia too.
 
 ## Checking the twin
 
