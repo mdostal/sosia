@@ -156,3 +156,8 @@ concept_directions:
   - "A square teal #0D5257 door. The twin is a person-shaped opening cut upright in it, bright paper #F2F5F4. From its feet the same outline, you, falls forward across the tile in mustard #F6BB35, slanted, like light on a floor. Both share one foot line. Shoulders round, head tipped forward, so no chess pawn. At 16 px: one paper figure, one slanted mustard one."
   - "A tall teal #0D5257 doorway stands on one broad teal step. A mustard #F6BB35 person waits on the step. The identical outline, same size, is cut from the door in paper #F2F5F4, exactly one step higher and one step right, partly hidden behind the first. Round shoulders, head bent towards the door: neither toilet sign nor pawn. At 16 px: two stepped figures, one block."
   - "Two tall slanted panels meet at one upright spine, like a book standing open or double doors ajar: left mustard #F6BB35, right teal #0D5257, exact mirror images. One paper #F2F5F4 person is cut across the spine, half in each leaf, and folds with them. Sloping shoulders running off the bottom edge avoid the pawn. At 16 px: two leaves, one bright person between."
+
+# Judged by Ariadne on 2026-12-28, light and dark: no text under WCAG AA. Two floors came out of it.
+minimums:
+  touch_target: "44px high, also for words and dots you can press on the map and timeline (the area may be larger than the shape)"
+  text: "13px, note numbers included"
