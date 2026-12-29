@@ -152,3 +152,9 @@ stories:
   wave: beside
   depends_on: [so-09-intake, ap-21-suggest-from-documents, ap-23-say-yes, ap-17-chat-screen]
   status: pending
+- id: so-25-gigradar-half
+  title: GigRadar's half of the switch
+  complexity: medium
+  wave: beside
+  depends_on: [so-15-switch, so-07-gigradar-asks]
+  status: in_review
