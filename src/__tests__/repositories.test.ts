@@ -303,3 +303,19 @@ describe("a mirror", () => {
     expect(twinBytes(home)).toBe(before);
   });
 });
+
+describe("sosia repo", () => {
+  it("names a repository and the owner's author, and syncs from the command line", () => {
+    const home = twin();
+    const repo = repository("quarry-ledger");
+    commit(repo, OWNER, { "src/a.ts": "x" }, "One");
+    const cli = (...args: string[]) =>
+      JSON.parse(execFileSync(process.execPath, [path.resolve(import.meta.dirname, "..", "cli.ts"), ...args, "--home", home], { encoding: "utf8", env: { ...process.env, SOSIA_HOME: path.join(root, "not-this-one") } })) as Record<string, unknown>;
+    expect(cli("repo", "add", repo, "--label", "the ledger")).toEqual({ repositories: [{ path: repo, label: "the ledger" }], me: [] });
+    expect(cli("repo", "sync")).toMatchObject({ authors: [{ email: OWNER, commits: 1 }] });
+    expect(cli("repo", "me", OWNER)).toMatchObject({ me: [OWNER] });
+    expect(cli("repo", "sync")).toMatchObject({ repositories: [{ label: "the ledger", read: 1, suggestions: [{ skill: "TypeScript", made: "added" }] }] });
+    expect(cli("repo", "not-me", OWNER)).toMatchObject({ me: [] });
+    expect(cli("repo", "remove", repo)).toEqual({ repositories: [], me: [] });
+  }, 60_000);
+});
