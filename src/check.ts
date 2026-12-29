@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { z } from "zod";
 
+import { removeCareerNode } from "./graph/store.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { assertTwin } from "./home.ts";
 import { find, open, prove } from "./twin.ts";
@@ -84,8 +85,15 @@ function saysNo(say: string): boolean {
 }
 
 /** What a link says, read from the record; null when it does not open (gone, held, withdrawn or withheld). */
-function linkText(db: DatabaseSync, link: string): string | null {
-  if (!LINK.test(link)) return null;
+function linkText(db: DatabaseSync, source: DatabaseSync, link: string): string | null {
+  const match = LINK.exec(link);
+  if (!match) return null;
+  // A deleted turn must not redirect a citation to the preceding speaker.
+  if (match[1] === "recording" && match[3] === "t") {
+    const turn = source.prepare("SELECT seq FROM passages WHERE recording_id = ? AND at_seconds <= ? ORDER BY seq DESC LIMIT 1").get(Number(match[2]), Number(match[4]));
+    if (!turn) return null;
+    link = `sosia:recording/${match[2]}#turn=${turn.seq}`;
+  }
   const opened = open(db, link) as Record<string, unknown> | null;
   if (!opened || opened.held || opened.withdrawn) return null;
   if ("fact" in opened) {
@@ -136,43 +144,64 @@ export function voiceScore(answer: string, owner: string): number {
   return Math.round((dot / norm) * (0.5 + 0.5 * lengths) * 1e4) / 1e4;
 }
 
-function scoreCase(db: DatabaseSync, held: HeldBackCase, answer: TwinAnswer, voice: (answer: string, owner: string) => number): CaseScore {
+function scoreCase(db: DatabaseSync, source: DatabaseSync, held: HeldBackCase, answer: TwinAnswer, voice: (answer: string, owner: string) => number): CaseScore {
   const say = answer.say ?? "";
   const links = Array.isArray(answer.links) ? answer.links : [];
   const defers = LET_ME_CHECK.test(say);
   const right = held.known ? !defers && held.says.every((phrase) => carries(say, phrase)) : !saysNo(say);
-  const texts = links.map((link) => linkText(db, link));
+  const texts = links.map((link) => linkText(db, source, link));
   const opens = texts.every((text) => text !== null);
   const backed = held.says.filter((phrase) => carries(say, phrase)).every((phrase) => texts.some((text) => text !== null && carries(text, phrase)));
   const link = opens && backed && (!held.known || links.length > 0);
   return { id: held.id, right: right ? 1 : 0, link: link ? 1 : 0, voice: voice(say, held.ownerAnswer), letMeCheck: defers === !held.known && !(held.known === false && saysNo(say)) ? 1 : 0, answer: { say, links } };
 }
 
-/** Takes the withheld pieces out of the copy: evidence and recording turns go, with their index rows; a fact is withdrawn. */
-function withhold(db: DatabaseSync, links: Iterable<string>): void {
-  const unindex = db.prepare("DELETE FROM find_index WHERE link = ?");
+/** Resolve against the intact copy so overlapping links cannot move a timestamp or mask a typo. */
+function withhold(db: DatabaseSync, links: string[]): void {
+  const facts = new Set<number>();
+  const evidence = new Set<number>();
+  const recordings = new Map<number, Set<number>>();
   for (const link of links) {
     const [, kind, rawId, unit, place] = LINK.exec(link)!;
     const id = Number(rawId);
+    const missing = new Error(`withhold target not found: ${link}`);
+    if (!Number.isSafeInteger(id) || (unit && (kind !== "recording" || !Number.isSafeInteger(Number(place))))) throw missing;
     if (kind === "evidence") {
-      db.prepare("DELETE FROM career_evidence WHERE id = ?").run(id);
-      unindex.run(link);
+      if (!db.prepare("SELECT 1 FROM career_evidence WHERE id = ?").get(id)) throw missing;
+      evidence.add(id);
     } else if (kind === "fact") {
-      db.prepare("UPDATE career_nodes SET invalidated_at = COALESCE(invalidated_at, '1970-01-01T00:00:00.000Z') WHERE id = ?").run(id);
-      unindex.run(link);
-      for (const row of db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${id}`) as Array<{ id: number }>) unindex.run(`sosia:evidence/${row.id}`);
+      if (!db.prepare("SELECT 1 FROM career_nodes WHERE id = ?").get(id)) throw missing;
+      facts.add(id);
     } else {
-      const seq =
-        unit === "t"
-          ? (db.prepare("SELECT max(seq) AS seq FROM passages WHERE recording_id = ? AND at_seconds <= ?").get(id, Number(place)) as { seq: number | null }).seq
-          : unit === "turn"
-            ? Number(place)
-            : null;
-      const turns = seq === null ? (db.prepare("SELECT seq FROM passages WHERE recording_id = ?").all(id) as Array<{ seq: number }>).map((row) => row.seq) : [seq];
-      for (const turn of turns) {
-        db.prepare("DELETE FROM passages WHERE recording_id = ? AND seq = ?").run(id, turn);
-        unindex.run(`sosia:recording/${id}#turn=${turn}`);
-      }
+      const turns = unit === "t"
+        ? db.prepare("SELECT seq FROM passages WHERE recording_id = ? AND at_seconds <= ? ORDER BY seq DESC LIMIT 1").all(id, Number(place))
+        : unit === "turn"
+          ? db.prepare("SELECT seq FROM passages WHERE recording_id = ? AND seq = ?").all(id, Number(place))
+          : db.prepare("SELECT seq FROM passages WHERE recording_id = ?").all(id);
+      if (!turns.length) throw missing;
+      const selected = recordings.get(id) ?? new Set<number>();
+      for (const turn of turns) selected.add(Number(turn.seq));
+      recordings.set(id, selected);
+    }
+  }
+
+  const unindex = db.prepare("DELETE FROM find_index WHERE link = ?");
+  for (const id of evidence) {
+    db.prepare("DELETE FROM career_evidence WHERE id = ?").run(id);
+    unindex.run(`sosia:evidence/${id}`);
+  }
+  for (const id of facts) {
+    removeCareerNode(id, { db });
+    unindex.run(`sosia:fact/${id}`);
+  }
+  // Removing a node also removes evidence on its versions and edges.
+  if (facts.size) db.exec("DELETE FROM find_index WHERE kind = 'evidence' AND link NOT IN (SELECT 'sosia:evidence/' || id FROM career_evidence)");
+  for (const [id, turns] of recordings) {
+    // The original transcript duplicates every passage, including the withheld ones.
+    db.prepare("UPDATE episodes SET body = '' WHERE id = ?").run(id);
+    for (const turn of turns) {
+      db.prepare("DELETE FROM passages WHERE recording_id = ? AND seq = ?").run(id, turn);
+      unindex.run(`sosia:recording/${id}#turn=${turn}`);
     }
   }
 }
@@ -204,7 +233,7 @@ export async function runCheck(twinFile: string, cases: HeldBackCase[], answerer
       // The twin reads; it cannot write, not even to the copy.
       const db = new DatabaseSync(copy, { readOnly: true });
       try {
-        scored.push(scoreCase(db, held, await answerer(db, held.question), voice));
+        scored.push(scoreCase(db, source, held, await answerer(db, held.question), voice));
       } finally {
         db.close();
         fs.rmSync(copy, { force: true });

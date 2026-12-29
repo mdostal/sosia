@@ -197,7 +197,7 @@ A change that lowers a score is not released.
 
 `src/check.ts`. A case is `{ id, question, ownerAnswer, known, says, withhold }`: `known: false` means the right answer is "let me check"; `says` are the short phrases a right answer carries; `withhold` names the twin links that hold the owner's answer itself.
 
-- **Withheld for real.** Each case is answered from a copy of `twin.db` (`VACUUM INTO`, in a new folder only the owner can read, removed afterwards). The withheld evidence and recording turns are taken out of the copy with their index rows, and a withheld fact is withdrawn there. The twin gets the question and the copy, read-only, and nothing else. `twin.db` is only read.
+- **Withheld for real.** Each case is answered from a copy of `twin.db` (`VACUUM INTO`, in a new folder only the owner can read, removed afterwards). Every link must resolve before anything is removed. A missing turn or a time before the first turn stops the check. The copy loses the named evidence, facts and turns and their search entries. Removing a fact also removes evidence on the fact, its versions and its edges. Removing a turn clears the duplicate transcript in the copy. Other turns remain readable as passages. The twin gets the question and the copy, read-only, and nothing else. `twin.db` is only read.
 - **Four scores, never one number.** Per case, and as means over the set:
   - **right**: a known case carries every phrase of `says` and does not defer. An unknown case does not say no.
   - **link**: every link opens in the copy (not gone, held, withdrawn or withheld), and each phrase of `says` the answer carries is in a linked record. A known case needs at least one link.

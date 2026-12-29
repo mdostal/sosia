@@ -109,6 +109,50 @@ describe("withheld means withheld", () => {
     expect(result.cases[0]).toMatchObject({ link: 0 });
   });
 
+  it.each(["#turn=3", "#t=91", ""])("removes the transcript text everywhere for recording 1%s", async (suffix) => {
+    const link = "sosia:recording/1" + suffix;
+    const result = await runCheck(twinDbPath(home), [{ ...KNOWN, withhold: [link] }], (db) => {
+      const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
+      for (const { name } of tables) {
+        const rows = db.prepare(`SELECT * FROM "${String(name).replaceAll('"', '""')}"`).all();
+        expect(JSON.stringify(rows), String(name)).not.toContain("cut list straight from the order");
+      }
+      expect(!!open(db, "sosia:recording/1#turn=2")).toBe(Boolean(suffix));
+      return { say: "SQLite.", links: [link] };
+    });
+    expect(result.scores.link).toBe(0);
+  });
+
+  it("does not give a withheld timestamp credit for the previous speaker's words", async () => {
+    const held = { ...KNOWN, says: ["cut list"], withhold: ["sosia:recording/1#turn=3"] };
+    const result = await runCheck(twinDbPath(home), [held], always({ say: "cut list", links: ["sosia:recording/1#t=91"] }));
+    expect(result.scores.link).toBe(0);
+  });
+
+  it("removes a fact's evidence even when only the fact was named", async () => {
+    const result = await runCheck(twinDbPath(home), [{ ...KNOWN, withhold: ["sosia:fact/5"] }], (db) => {
+      expect(readHit(db, "sosia:evidence/3", "evidence")).toBeNull();
+      expect(open(db, "sosia:evidence/3")).toBeNull();
+      return { say: "SQLite.", links: ["sosia:evidence/3"] };
+    });
+    expect(result.scores.link).toBe(0);
+  });
+
+  it.each(["recording/1#t=1", "recording/1#turn=999", "recording/999", "fact/999", "evidence/999", "fact/5#turn=1"])(
+    "rejects unresolved %s before asking the twin", async (target) => {
+      const held = { ...KNOWN, withhold: ["sosia:" + target] };
+      await expect(runCheck(twinDbPath(home), [held], () => { throw new Error("answerer called"); })).rejects.toThrow(/withhold/);
+    },
+  );
+
+  it("resolves overlapping links before removing any turn", async () => {
+    const held = { ...KNOWN, withhold: ["sosia:recording/1#turn=3", "sosia:recording/1#t=91"] };
+    await runCheck(twinDbPath(home), [held], (db) => {
+      expect(open(db, "sosia:recording/1#turn=2")).not.toBeNull();
+      return { say: "", links: [] };
+    });
+  });
+
   it("other pieces stay readable while one is withheld", async () => {
     const withheld = { ...KNOWN, withhold: ["sosia:evidence/3"] };
     const result = await runCheck(twinDbPath(home), [withheld], (db) => ({ say: readHit(db, "sosia:recording/1#turn=3", "recording")!.text, links: ["sosia:recording/1#turn=3"] }));

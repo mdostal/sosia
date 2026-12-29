@@ -1,7 +1,7 @@
 id: so-10-answers-like-the-owner
 epic: twin-of-its-own
 title: 'Held-back answers check'
-status: done
+status: in_review
 complexity: medium
 methodology: tdd
 wave: beside
@@ -17,7 +17,7 @@ description: |-
   - says: short phrases a right answer carries (known cases only).
   - withhold: twin links (sosia:evidence/40, sosia:recording/7#turn=3, sosia:fact/12) that hold the owner's answer itself. They are kept from the twin while it answers, so it cannot just read the answer back.
 
-  Kept from the twin, for real: runCheck copies twin.db (VACUUM INTO) into a new folder only the owner can read, takes the withheld pieces out of the copy (evidence and recording turns are removed, with their index rows; a fact is withdrawn), and lets the twin answer from the copy. The copy is removed afterwards. twin.db itself is never written.
+  Kept from the twin, for real: runCheck copies twin.db (VACUUM INTO) into a new folder only the owner can read, takes the withheld pieces out of the copy (evidence and recording turns are removed, with their index rows; a fact and its attached evidence are removed, and a recording loses its duplicate transcript), and lets the twin answer from the copy. The copy is removed afterwards. twin.db itself is never written.
 
   The four scores, each 0 or 1 per case, voice 0 to 1:
   - right: a known case carries every phrase in says and does not say "let me check". An unknown case does not say no: "Unknown is never no".
@@ -78,6 +78,7 @@ files_to_modify:
   change: new
 design_decisions:
 - Withheld means withheld. The twin answers from a copy without the owner's answer in it, so a twin that only reads back what it was told scores nothing on a held-back case.
+- Resolve all links before removal. Missing targets stop the check. Overlapping links remove a turn only once.
 - Four scores, never one number, like the four values of a skill. A gain in one never hides a loss in another.
 - The gate compares, it does not judge. A score that goes down blocks; how high a score must be is not set here.
 - The voice score is a plain profile, not a model, so the check runs offline, costs nothing and gives the same number twice. so-11 can replace it through the voice option.
