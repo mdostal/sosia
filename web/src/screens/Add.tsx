@@ -1,0 +1,380 @@
+// Add (story ap-09, design 5-add): the owner gives the twin files, pasted text
+// or a transcript. Each file is sent on its own, so one that fails says why
+// and leaves the others. A document waits for the owner to mark its lines; a
+// transcript may be held until the owner names their voice or releases it.
+// Nothing here makes a fact: marked lines become a suggestion that waits for a yes.
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedRecording, type OpenedDocument } from "../api.ts";
+import { Mark } from "../parts/Marks.tsx";
+import { openHref, recordingHref } from "../route.ts";
+import { heldSays } from "../parts/Turns.tsx";
+
+type Sent = { name: string; state: "sending" } | { name: string; state: "done"; added: Added } | { name: string; state: "failed"; message: string };
+type List = { state: "loading" } | { state: "failed" } | { state: "ready"; items: AddedItem[] };
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+
+/** What one sent file came to, in the screen's words. */
+function outcome(added: Added): string {
+  if (added.as === "recording") {
+    const was = added.added ? `${plural(added.turns, "turn")} read` : "Already here";
+    return added.held ? `${was}. ${heldSays(added.held)}` : `${was}. Searchable.`;
+  }
+  if (!added.added) return "Already here: the same file was added before.";
+  if (added.note) return `Kept, but ${added.note.replace(/\.$/, "")}.`;
+  return `${plural(added.lines, "line")} read. Mark the lines that show something.`;
+}
+
+const said = (error: unknown, fallback: string) => (error instanceof ApiError && error.code !== "internal" ? error.message : fallback);
+
+export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
+  const [sent, setSent] = useState<Sent[]>([]);
+  const [list, setList] = useState<List>({ state: "loading" });
+  const [pasting, setPasting] = useState(false);
+  const [over, setOver] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+
+  const ended = useCallback(
+    (error: unknown) => {
+      if (error instanceof ApiError && error.code === "session_ended") {
+        onSessionEnded();
+        return true;
+      }
+      return false;
+    },
+    [onSessionEnded],
+  );
+
+  const load = useCallback(() => {
+    get<{ items: AddedItem[] }>("/api/added", { limit: 50 })
+      .then(({ items }) => setList({ state: "ready", items }))
+      .catch((error: unknown) => ended(error) || setList({ state: "failed" }));
+  }, [ended]);
+  useEffect(load, [load]);
+
+  /** Sends the files one after another: a failure is that file's own. */
+  const take = async (files: File[]) => {
+    if (!files.length) return;
+    const start = sent.length;
+    setSent((before) => [...before, ...files.map((file): Sent => ({ name: file.name, state: "sending" }))]);
+    for (const [i, file] of files.entries()) {
+      let next: Sent;
+      try {
+        next = { name: file.name, state: "done", added: await addFile(file, file.name) };
+      } catch (error) {
+        if (ended(error)) return;
+        next = { name: file.name, state: "failed", message: said(error, "Sosia could not add this file.") };
+      }
+      setSent((before) => before.map((one, j) => (j === start + i ? next : one)));
+    }
+    load();
+  };
+
+  return (
+    <div className="add">
+      <h1>Give your twin something to learn from</h1>
+      <div
+        className={`dz${over ? " over" : ""}`}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setOver(false);
+          void take([...event.dataTransfer.files]);
+        }}
+      >
+        <div>
+          <h2>Drop files here</h2>
+          <p>Papers, notes, documents, transcripts, a LinkedIn export. PDF, Word or text.</p>
+        </div>
+        <button type="button" className="btn mo-press" onClick={() => picker.current?.click()}>
+          Choose files
+        </button>
+        <input
+          ref={picker}
+          className="visually-hidden"
+          type="file"
+          multiple
+          accept=".pdf,.docx,.txt,.md,.vtt,.srt,application/pdf,text/plain"
+          aria-label="Files to add"
+          tabIndex={-1}
+          onChange={(event) => {
+            const files = [...(event.target.files ?? [])];
+            event.target.value = "";
+            void take(files);
+          }}
+        />
+      </div>
+
+      {sent.length > 0 && (
+        <ul className="sent" aria-label="Files sent">
+          {sent.map((one, i) => (
+            <li key={i} className="f">
+              <b>{one.name}</b>
+              {one.state === "sending" && <span role="status">Reading…</span>}
+              {one.state === "done" && <span>{outcome(one.added)}</span>}
+              {one.state === "failed" && (
+                <span role="alert">
+                  <Mark tone="no">Not added</Mark> {one.message}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="ways">
+        <a href="#/talk">
+          <b>Just talk</b>
+          <span>Tell a story. Your twin listens.</span>
+        </a>
+        <button type="button" className="way" aria-expanded={pasting} onClick={() => setPasting(!pasting)}>
+          <b>Paste text</b>
+          <span>A document, or a transcript of a talk.</span>
+        </button>
+        <a href="#/waiting">
+          <b>Answer questions</b>
+          <span>What waits for your yes or no.</span>
+        </a>
+        <a href="#/settings">
+          <b>Connect</b>
+          <span>Other programs, if you have them.</span>
+        </a>
+      </div>
+      {pasting && <Paste onAdded={load} ended={ended} />}
+
+      <h2>Added lately</h2>
+      {list.state === "loading" && <p role="status">Opening…</p>}
+      {list.state === "failed" && <p role="alert">Sosia could not list what was added.</p>}
+      {list.state === "ready" && list.items.length === 0 && <p className="soft">Nothing added yet.</p>}
+      {list.state === "ready" && list.items.length > 0 && (
+        <ul className="added" aria-label="Added lately">
+          {list.items.map((item) => (item.kind === "document" ? <DocumentRow key={item.link} item={item} ended={ended} /> : <RecordingRow key={item.link} item={item} onChanged={load} ended={ended} />))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Paste({ onAdded, ended }: { onAdded: () => void; ended: (error: unknown) => boolean }) {
+  const [name, setName] = useState("");
+  const [text, setText] = useState("");
+  const [as, setAs] = useState<AddAs>("document");
+  const [state, setState] = useState<{ busy: boolean; said: string | null; failed: boolean }>({ busy: false, said: null, failed: false });
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setState({ busy: true, said: null, failed: false });
+    try {
+      const added = await send<Added>("POST", "/api/documents/text", { text, as, ...(name.trim() ? { name: name.trim() } : {}) });
+      setState({ busy: false, said: outcome(added), failed: false });
+      setText("");
+      setName("");
+      onAdded();
+    } catch (error) {
+      if (ended(error)) return;
+      setState({ busy: false, said: said(error, "Sosia could not add this text."), failed: true });
+    }
+  };
+
+  return (
+    <form className="paste" onSubmit={submit} aria-label="Paste text">
+      <label>
+        Its name
+        <input value={name} onChange={(event) => setName(event.target.value)} maxLength={400} />
+      </label>
+      <fieldset>
+        <legend>It is</legend>
+        <label>
+          <input type="radio" name="as" checked={as === "document"} onChange={() => setAs("document")} /> A document
+        </label>
+        <label>
+          <input type="radio" name="as" checked={as === "transcript"} onChange={() => setAs("transcript")} /> A transcript: each turn starts with who speaks
+        </label>
+      </fieldset>
+      <label>
+        The text
+        <textarea value={text} onChange={(event) => setText(event.target.value)} rows={8} required />
+      </label>
+      <button type="submit" className="btn mo-press" disabled={state.busy || !text.trim()}>
+        Add it
+      </button>
+      {state.said && <p role={state.failed ? "alert" : "status"}>{state.said}</p>}
+    </form>
+  );
+}
+
+function DocumentRow({ item, ended }: { item: AddedDocument; ended: (error: unknown) => boolean }) {
+  const [open, setOpen] = useState(false);
+  const { waiting, kept } = item.suggestions;
+  return (
+    <li className="f">
+      <b>{item.name}</b>
+      <span>
+        {item.note ? (
+          <>
+            <Mark tone="ask">No text</Mark> The file is kept, but Sosia found no text in it.
+          </>
+        ) : waiting + kept > 0 ? (
+          `${plural(waiting + kept, "suggestion")}, ${kept.toLocaleString("en")} kept`
+        ) : (
+          plural(item.lineCount, "line")
+        )}
+      </span>
+      <span>
+        {item.onTheMap.length > 0 && `On the map: ${item.onTheMap.join(", ")}`}
+        {!item.note && (
+          <button type="button" className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Close it" : "Read and mark"}
+          </button>
+        )}
+      </span>
+      {open && <Lines id={item.id} name={item.name} ended={ended} />}
+    </li>
+  );
+}
+
+type Whole = { state: "loading" } | { state: "failed" } | { state: "open"; doc: OpenedDocument };
+
+/** The whole document. The owner marks lines and says what they show: a suggestion, not a fact. */
+function Lines({ id, name, ended }: { id: number; name: string; ended: (error: unknown) => boolean }) {
+  const [whole, setWhole] = useState<Whole>({ state: "loading" });
+  const [from, setFrom] = useState<number | null>(null);
+  const [to, setTo] = useState<number | null>(null);
+  const [skill, setSkill] = useState("");
+  const [result, setResult] = useState<{ said: string; failed: boolean } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    get<OpenedDocument>(`/api/documents/${id}`)
+      .then((doc) => live && setWhole({ state: "open", doc }))
+      .catch((error: unknown) => live && !ended(error) && setWhole({ state: "failed" }));
+    return () => {
+      live = false;
+    };
+  }, [id, ended]);
+
+  const mark = (line: number) => {
+    setResult(null);
+    if (from === null || to !== null || line < from) {
+      setFrom(line);
+      setTo(null);
+    } else setTo(line);
+  };
+  const marked = (line: number) => from !== null && line >= from && line <= (to ?? from);
+
+  const suggest = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (from === null) return;
+    try {
+      const answer = await send<{ state: "added" | "seen" }>("POST", `/api/documents/${id}/suggest`, { from, ...(to !== null && to !== from ? { to } : {}), change: { do: "fact", kind: "skill", name: skill.trim() } });
+      setResult({ said: answer.state === "seen" ? "That was suggested before." : "Suggested. It waits for your yes in Waiting.", failed: false });
+      setFrom(null);
+      setTo(null);
+      setSkill("");
+    } catch (error) {
+      if (ended(error)) return;
+      setResult({ said: said(error, "Sosia could not make this suggestion."), failed: true });
+    }
+  };
+
+  if (whole.state === "loading") return <p role="status">Opening…</p>;
+  if (whole.state === "failed") return <p role="alert">Sosia could not open this document.</p>;
+  const { doc } = whole;
+  return (
+    <div className="doc-lines">
+      <p className="soft">Mark a line, or a first and a last line, then say what they show.</p>
+      <ol aria-label={`The lines of ${name}`}>
+        {doc.lines.map((line) => (
+          <li key={line.link} value={line.line}>
+            <label className={marked(line.line) ? "marked" : undefined}>
+              <input type="checkbox" checked={marked(line.line)} onChange={() => mark(line.line)} aria-label={`Line ${line.line}`} />
+              <span>{line.text}</span>
+            </label>
+          </li>
+        ))}
+      </ol>
+      {doc.lines.length < doc.lineCount && <p className="soft">The first {plural(doc.lines.length, "line")} of {doc.lineCount.toLocaleString("en")} are shown.</p>}
+      {from !== null && (
+        <form className="suggest-lines" onSubmit={suggest}>
+          <label>
+            {to !== null && to !== from ? `Lines ${from} to ${to} show the skill` : `Line ${from} shows the skill`}
+            <input value={skill} onChange={(event) => setSkill(event.target.value)} maxLength={200} required />
+          </label>
+          <button type="submit" className="btn mo-press" disabled={!skill.trim()}>
+            Suggest it
+          </button>
+          <a className="mo-link" href={openHref(`sosia:document/${id}#line=${from}`)}>
+            Open at line {from}
+          </a>
+        </form>
+      )}
+      {result && <p role={result.failed ? "alert" : "status"}>{result.said}</p>}
+    </div>
+  );
+}
+
+function RecordingRow({ item, onChanged, ended }: { item: AddedRecording; onChanged: () => void; ended: (error: unknown) => boolean }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const choose = async (route: string, body?: unknown) => {
+    setBusy(true);
+    setFailed(null);
+    try {
+      await send("POST", `/api/recordings/${item.id}/${route}`, body);
+      onChanged();
+    } catch (error) {
+      if (!ended(error)) setFailed(said(error, "Sosia could not change this recording."));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const named = item.speakers.some((speaker) => speaker.owner);
+  return (
+    <li className="f">
+      <b>
+        <a className="mo-link" href={recordingHref(item.id)}>
+          {item.name}
+        </a>
+      </b>
+      <span>{item.held ? <Mark tone="held">{heldSays(item.held)}</Mark> : <Mark tone="ok">Searchable</Mark>}</span>
+      <span className="choices">
+        {item.onTheMap.length > 0 && <span>On the map: {item.onTheMap.join(", ")}</span>}
+        {!named && item.speakers.length > 0 && <span className="soft">Which of these is you?</span>}
+        {item.speakers.map((speaker) =>
+          speaker.owner ? (
+            <button key={speaker.name} type="button" className="btn mo-press" disabled={busy} onClick={() => choose("unname", { speaker: speaker.name })}>
+              {speaker.name} is not me
+            </button>
+          ) : (
+            !named && (
+              <button key={speaker.name} type="button" className="btn mo-press" disabled={busy} onClick={() => choose("speaker", { speaker: speaker.name })}>
+                {speaker.name}: that is me
+              </button>
+            )
+          ),
+        )}
+        {item.held && !item.heldByOwner && !item.released && (
+          <button type="button" className="btn mo-press" disabled={busy} onClick={() => choose("release")}>
+            It is not private
+          </button>
+        )}
+        {(!item.held || item.released) && !item.heldByOwner && (
+          <button type="button" className="btn mo-press" disabled={busy} onClick={() => choose("hold")}>
+            Hold it
+          </button>
+        )}
+        {item.heldByOwner && (
+          <button type="button" className="btn mo-press" disabled={busy} onClick={() => choose("release")}>
+            Let it be searched
+          </button>
+        )}
+        {failed && <span role="alert">{failed}</span>}
+      </span>
+    </li>
+  );
+}
