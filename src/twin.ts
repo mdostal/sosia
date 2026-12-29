@@ -3,10 +3,10 @@
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
-import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listCareerEvidence, listCareerNodes, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
+import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listAllCareerEvidence, listCareerEvidence, listCareerNodes, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
-import { ownerYes } from "./yes.ts";
+import { ownerYes, type OwnerYes } from "./yes.ts";
 
 export type FindKind = "fact" | "evidence" | "recording";
 export interface Hit {
@@ -120,11 +120,11 @@ const answerOf = (s: { conflict: boolean; denied: boolean; proof: Proof; confirm
   s.conflict ? "disputed" : s.denied ? "denied by the owner" : s.proof >= 2 && s.confirmed ? "proven" : "not proven yet";
 
 /** How far one current fact stands: its proof, the owner's yes and the level said yes to. Shared by prove() and src/connections.ts. */
-function standingOf(db: DatabaseSync, node: CareerNode) {
-  const attached = listCareerEvidence({ nodeId: node.id }, { db });
-  const all = shown(db, attached);
+function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null }) {
+  const attached = loaded?.attached ?? listCareerEvidence({ nodeId: node.id }, { db });
+  const all = loaded?.all ?? shown(db, attached);
   const confirmed = node.confirmationState === "owner_confirmed";
-  const yes = confirmed ? ownerYes(db, node.id) : null;
+  const yes = confirmed ? (loaded ? loaded.yes : ownerYes(db, node.id)) : null;
   // Once the owner has said yes, only what was there at the yes, or what got a yes of its own, is proof.
   // A mirror copies the yes but not its date, so there only evidence with its own yes counts.
   const counts = (item: CareerEvidence): boolean => !confirmed || item.ownerConfirmed || (yes !== null && item.createdAt <= yes.saidAt);
@@ -139,10 +139,38 @@ function standingOf(db: DatabaseSync, node: CareerNode) {
 }
 
 /** The four separate values of a current fact, never mixed into one number. Withdrawn facts stand for nothing. */
-export function standing(db: DatabaseSync, node: CareerNode): { answer: Answer | "withdrawn"; level: Level | null; proof: Proof; confirmed: boolean } {
-  if (node.invalidatedAt) return { answer: "withdrawn", level: null, proof: 0, confirmed: false };
-  const s = standingOf(db, node);
-  return { answer: answerOf({ conflict: s.conflict, denied: s.denied.length > 0, proof: s.proof, confirmed: s.confirmed }), level: s.tier ? LEVELS[s.tier] : null, proof: s.proof, confirmed: s.confirmed };
+export type Standing = { answer: Answer | "withdrawn"; level: Level | null; proof: Proof; confirmed: boolean };
+const WITHDRAWN: Standing = { answer: "withdrawn", level: null, proof: 0, confirmed: false };
+const standingFrom = (s: ReturnType<typeof standingOf>): Standing => ({
+  answer: answerOf({ conflict: s.conflict, denied: s.denied.length > 0, proof: s.proof, confirmed: s.confirmed }),
+  level: s.tier ? LEVELS[s.tier] : null,
+  proof: s.proof,
+  confirmed: s.confirmed,
+});
+export function standing(db: DatabaseSync, node: CareerNode): Standing {
+  return node.invalidatedAt ? WITHDRAWN : standingFrom(standingOf(db, node));
+}
+
+/** standing() for many facts at once: the evidence, what is held and the yeses are read once, not once per fact. */
+export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<number, Standing> {
+  const attached = new Map<string, CareerEvidence[]>();
+  for (const item of listAllCareerEvidence({ db })) {
+    const list = attached.get(item.target);
+    if (list) list.push(item);
+    else attached.set(item.target, [item]);
+  }
+  const held = new Set((db.prepare("SELECT evidence_id FROM held_evidence").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));
+  const yeses = new Map((db.prepare("SELECT node_id, said_at, fluency_tier FROM owner_yes").all() as Array<{ node_id: number; said_at: string; fluency_tier: string | null }>).map((row) => [row.node_id, { saidAt: row.said_at, fluencyTier: row.fluency_tier }]));
+  const result = new Map<number, Standing>();
+  for (const node of nodes) {
+    if (node.invalidatedAt) {
+      result.set(node.id, WITHDRAWN);
+      continue;
+    }
+    const own = attached.get(`node:${node.id}`) ?? [];
+    result.set(node.id, standingFrom(standingOf(db, node, { attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null })));
+  }
+  return result;
 }
 
 /**
