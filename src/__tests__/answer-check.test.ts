@@ -1,6 +1,7 @@
 // The forty questions before a release (ap-13). A scripted engine and a
 // scripted judge stand in for the real models, so nothing here costs money.
 // Everything is asked of the made-up demo twin. All names here are made up.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -238,5 +239,27 @@ describe("a passed run for a release", () => {
     expect(readPassedRun(dir, "other")).toBeNull();
     writeRun(dir, "def456", { ...report, pass: false }, { model: "m", judge: "j" });
     expect(readPassedRun(dir, "def456")).toBeNull();
+  });
+});
+
+describe("scripts/check-answers", () => {
+  it("says the price and sends nothing when the answer is not yes", () => {
+    const script = path.join(import.meta.dirname, "..", "..", "scripts", "check-answers");
+    // The address is on this computer and nothing listens there; it is never reached, because nobody says yes.
+    const args = ["--provider", "address", "--model", "made-up-a", "--address", "http://127.0.0.1:9", "--judge-provider", "address", "--judge-model", "made-up-b", "--judge-address", "http://127.0.0.1:9"];
+    const run = spawnSync(script, args, { input: "no\n", encoding: "utf8", env: { ...process.env, SOSIA_HOME: path.join(dir, "never-read") } });
+    expect(run.status).toBe(1);
+    expect(run.stdout).toMatch(/40 questions/);
+    expect(run.stdout).toMatch(/\$0\.00/);
+    expect(run.stdout).toMatch(/nothing was sent/);
+    expect(run.stderr).not.toMatch(/1\/40/);
+    expect(fs.existsSync(path.join(dir, "never-read"))).toBe(false);
+  });
+
+  it("refuses a judge that is the answering model", () => {
+    const script = path.join(import.meta.dirname, "..", "..", "scripts", "check-answers");
+    const run = spawnSync(script, ["--provider", "ollama", "--model", "m", "--judge-provider", "ollama", "--judge-model", "m"], { input: "yes\n", encoding: "utf8" });
+    expect(run.status).toBe(2);
+    expect(run.stderr).toMatch(/another model/);
   });
 });
