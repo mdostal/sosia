@@ -1,0 +1,98 @@
+// Other programs that may ask the twin (story ap-07), in the window. Every neighbour and token is made up.
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { readRoute } from "../route.ts";
+import { Neighbours } from "../screens/Neighbours.tsx";
+import { fakeServer, type Reply } from "./fake-server.ts";
+
+beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
+afterEach(() => vi.unstubAllGlobals());
+
+const body = (init: RequestInit) => JSON.parse(String(init.body ?? "null")) as Record<string, unknown>;
+
+const FOX = { id: 1, name: "Ledger Fox", reads: ["find", "prove"], on: true, madeAt: "2026-12-01T10:00:00Z", lastAskedAt: "2026-12-02T10:00:00Z", lastAnswer: "find: answered" };
+const DESK = { id: 2, name: "Harbor Desk", reads: ["status"], on: false, madeAt: "2026-12-01T11:00:00Z", lastAskedAt: null, lastAnswer: null };
+const MADE_UP_TOKEN = "made-up-token-for-tests-only";
+
+describe("neighbours", () => {
+  it("lives at #/neighbours", () => {
+    expect(readRoute("#/neighbours")).toEqual({ screen: "neighbours" });
+  });
+
+  it("with no neighbour, says nothing is missing and that this is not a wall", async () => {
+    fakeServer({ "/api/neighbours": { body: { names: false, neighbours: [] } } });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    expect(await screen.findByText(/Nothing is missing without one/)).toBeTruthy();
+    const wall = screen.getByRole("region", { name: "This is not a wall" });
+    expect(within(wall).getByText("twin.db")).toBeTruthy();
+    expect(within(wall).getByText(/can read the twin/)).toBeTruthy();
+    expect(screen.getByRole("region", { name: "How to connect one" }).textContent).toContain("SOSIA_TOKEN");
+  });
+
+  it("shows each neighbour's reads, switch and when it last asked", async () => {
+    fakeServer({ "/api/neighbours": { body: { names: true, neighbours: [FOX, DESK] } } });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    const fox = (await screen.findByText("Ledger Fox")).closest("li")!;
+    expect(within(fox).getByText(/Last asked .*find: answered/)).toBeTruthy();
+    expect((within(fox).getByRole("checkbox", { name: /Search/ }) as HTMLInputElement).checked).toBe(true);
+    expect((within(fox).getByRole("checkbox", { name: /Quote words/ }) as HTMLInputElement).checked).toBe(false);
+    expect(within(fox).getByRole("button", { name: "Ledger Fox may ask" }).getAttribute("aria-pressed")).toBe("true");
+    const desk = screen.getByText("Harbor Desk").closest("li")!;
+    expect(within(desk).getByText("Has not asked yet")).toBeTruthy();
+    expect(within(desk).getByRole("button", { name: "Harbor Desk may ask" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: /Every program gives a name/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("adds a neighbour and shows its token once", async () => {
+    let view = { names: false, neighbours: [] as unknown[] };
+    const { calls } = fakeServer({
+      "/api/neighbours": (_url, init): Reply => {
+        if (init.method === "POST") {
+          view = { names: false, neighbours: [FOX] };
+          return { status: 201, body: { neighbour: FOX, token: MADE_UP_TOKEN } };
+        }
+        return { body: view };
+      },
+    });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    await userEvent.type(await screen.findByLabelText("A program's name"), "Ledger Fox");
+    const form = screen.getByRole("form", { name: "Add a neighbour" });
+    await userEvent.click(within(form).getByRole("checkbox", { name: /How much is in it/ }));
+    await userEvent.click(within(form).getByRole("button", { name: "Add this neighbour" }));
+    expect(body(calls.find((c) => c.init.method === "POST")!.init)).toEqual({ name: "Ledger Fox", reads: ["find", "open", "prove"] });
+    const token = await screen.findByRole("region", { name: "Ledger Fox's token" });
+    expect(within(token).getAllByText(new RegExp(MADE_UP_TOKEN)).length).toBeGreaterThan(0);
+    expect(await screen.findByText("Ledger Fox")).toBeTruthy();
+  });
+
+  it("switches a neighbour off, limits what it reads, and turns names on", async () => {
+    const { calls } = fakeServer({
+      "/api/neighbours": { body: { names: false, neighbours: [FOX] } },
+      "/api/neighbours/1": { body: { neighbour: { ...FOX, on: false } } },
+      "/api/neighbours/names": { body: { names: true, neighbours: [FOX] } },
+    });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Ledger Fox may ask" }));
+    expect(body(calls.filter((c) => c.url.pathname === "/api/neighbours/1").at(-1)!.init)).toEqual({ on: false });
+    await userEvent.click(within(screen.getByText("Ledger Fox").closest("li")!).getByRole("checkbox", { name: /Open a link/ }));
+    expect(body(calls.filter((c) => c.url.pathname === "/api/neighbours/1").at(-1)!.init)).toEqual({ reads: ["find", "open", "prove"] });
+    await userEvent.click(screen.getByRole("button", { name: /Every program gives a name/ }));
+    expect(body(calls.find((c) => c.url.pathname === "/api/neighbours/names")!.init)).toEqual({ on: true });
+    expect((await screen.findByRole("button", { name: /Every program gives a name/ })).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("asks once more before removing a neighbour", async () => {
+    const { calls } = fakeServer({
+      "/api/neighbours": { body: { names: false, neighbours: [FOX] } },
+      "/api/neighbours/1": { body: { names: false, neighbours: [] } },
+    });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Ledger Fox" }));
+    expect(calls.some((c) => c.init.method === "DELETE")).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Remove Ledger Fox for good" }));
+    expect(calls.find((c) => c.init.method === "DELETE")!.url.pathname).toBe("/api/neighbours/1");
+    expect(await screen.findByText(/Nothing is missing without one/)).toBeTruthy();
+  });
+});
