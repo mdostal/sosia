@@ -222,3 +222,51 @@ test("a running Ollama's models are offered without a key, and answer once chose
   await expect(inUse).toContainText("It answered");
   await expect(page.locator(".o.on .chip")).toHaveText("In use");
 });
+
+// Sides of one life (so-17): made on the demo twin, kept in choices.db, read back.
+async function openSides(page: Page) {
+  await openSettings(page);
+  await expect(page.getByRole("heading", { level: 2, name: "Your sides" })).toBeVisible();
+  await page.getByRole("link", { name: "Change your sides" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Your sides" })).toBeVisible();
+}
+
+test("a side is added with its tone, a whole source gets it, and settings show it", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  await openSides(page);
+  const add = page.getByRole("button", { name: "Add this side" }).locator("xpath=ancestor::form");
+  await add.getByLabel("Name").fill("Work");
+  await add.getByLabel("Its tone rules").fill("Short, plain, no jokes");
+  await add.getByRole("button", { name: "Add this side" }).click();
+  await expect(page.getByText("Short, plain, no jokes")).toBeVisible();
+  await expect(page.getByText(/wait for a side|No piece waits/).first()).toBeVisible();
+  await page.getByLabel("Side for Recordings").selectOption({ label: "Work" });
+  await expect(page.getByLabel("Side for Recordings")).toHaveValue(/\d+/);
+  await page.reload();
+  await expect(page.getByLabel("Side for Recordings")).toHaveValue(/\d+/);
+  await page.getByRole("link", { name: "Back to settings" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Your sides" })).toBeVisible();
+  await expect(page.getByText("Short, plain, no jokes")).toBeVisible();
+});
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`axe finds nothing serious on sides, ${scheme}`, async ({ page, serve }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openWindow(page, await serve("demo"));
+    await counts(page);
+    await openSides(page);
+    for (const name of ["Work", "Pottery"]) {
+      const add = page.getByRole("button", { name: "Add this side" }).locator("xpath=ancestor::form");
+      await add.getByLabel("Name").fill(name);
+      await add.getByRole("button", { name: "Add this side" }).click();
+      await expect(page.getByRole("button", { name: `Change ${name}` })).toBeVisible();
+    }
+    await page.getByLabel("Side for Recordings").selectOption({ label: "Work" });
+    await expect(page.getByRole("heading", { level: 2, name: "Whole sources" })).toBeVisible();
+    await still(page);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+}
