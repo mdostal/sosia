@@ -39,6 +39,16 @@ Sosia is to be a program anybody can download: install it, make your twin, talk 
 
 The stories are in `.pHive/epics/sosia-app/`.
 
+### The model setting
+
+One model at a time, set in the window's Settings (`src/model/`, `web/src/screens/Settings.tsx`).
+
+- **What is on this computer comes first.** `on-this-computer.ts` asks a local Ollama for its models (`GET /api/tags`, loopback only, short timeout, no redirects); a signed-in `claude` (ap-24) and Heimdall (ap-25) plug in here later. Looking sends nothing about the owner, and nothing is sent to a model before the owner has chosen it.
+- **Then a key.** Anthropic, OpenAI, Google, or an address that speaks OpenAI's format. An `http` address must be on this computer; anything else needs `https`, and an address with a name, password, `?` or `#` in it is refused. Sosia never offers a Claude or ChatGPT sign-in and never reads another program's.
+- **`model.json` beside the twin**, written mode `0600` through a temporary file. It is the only place the key lives: the settings answer says only whether there is one, and errors and logs never carry it. A new provider or address drops the old key, so it is never sent to the new one.
+- **One client** (`client.ts`) on the `ai` package. Every failure becomes one of Sosia's own codes and messages, never the provider's text: `bad_key`, `offline`, `too_many`, `model_not_running`, `unknown_model`, `failed`.
+- **The routes**: `GET /api/model` (the setting without its key, what is here, and a problem with the file if any), `PUT /api/model` (JSON only, at most 4 KB) and `POST /api/model/try` (one word, so the owner sees the model answer). The settings say in one sentence what is sent to an online model. What may leave is locked down later (so-19).
+
 ### Ask my twin *(planned, ap-30 to ap-32)*
 
 The owner can put their twin on their own website. Visitors ask; it answers in the owner's voice and says that it is a digital twin.
