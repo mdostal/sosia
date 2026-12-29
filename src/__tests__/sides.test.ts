@@ -318,4 +318,17 @@ describe("the sides view", () => {
     db.close();
     choices.close();
   });
+
+  it("names every piece as a person reads it, never by its raw link", () => {
+    const { db, choices } = demo();
+    const titles = () => sourcePieces(db, choices, "recordings").pieces.map((piece) => piece.title);
+    expect(titles()).toEqual(expect.arrayContaining(["Frame shop planning", "Workshop walkthrough", "From Workshop walkthrough"]));
+    expect(titles().filter((title) => title.includes("episode:"))).toEqual([]);
+
+    // A recording with no title is named by its day, and so is evidence from it.
+    db.prepare("UPDATE episodes SET title = '' WHERE external_id = 'demo-walkthrough'").run();
+    expect(titles()).toEqual(expect.arrayContaining(["Recording from 2025-03-14", "From Recording from 2025-03-14"]));
+    db.close();
+    choices.close();
+  });
 });
