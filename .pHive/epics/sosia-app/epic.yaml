@@ -99,7 +99,7 @@ stories:
   complexity: medium
   wave: W3
   depends_on: [ap-18-chats-kept]
-  status: pending
+  status: done
 - id: ap-02-first-run
   title: Make a twin without GigRadar
   complexity: small

@@ -188,6 +188,52 @@ export function ownerToken(home: string): string | null {
   return whenThere(home, null, (db) => (setting(db, "names") === "1" ? setting(db, "owner_token") : null));
 }
 
+/**
+ * For a backup (ap-10): writes a copy of the neighbours file at `from` to `to`
+ * with the owner token gone. The row is deleted in `from`, which must be a
+ * copy made for this, and `to` is built afresh with VACUUM INTO, so the
+ * token's bytes are not left in a freed page either. Every neighbour stays,
+ * with the print of its token, its switch and what it may read.
+ */
+export function copyWithoutOwnerToken(from: string, to: string): void {
+  const db = new DatabaseSync(from);
+  try {
+    db.exec("DELETE FROM settings WHERE key = 'owner_token'");
+    db.prepare("VACUUM INTO ?").run(to);
+  } finally {
+    db.close();
+  }
+}
+
+/** The owner token as it is kept, names on or off, or null; for a backup to make sure no file holds it. */
+export function keptOwnerToken(home: string): string | null {
+  try {
+    return whenThere(home, null, (db) => setting(db, "owner_token"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * After a restore (ap-10): a backup holds no owner token, so a new one is
+ * made when names are on. True when one was made. The owner's chat is given
+ * the new one when it starts; the old one is refused from now on.
+ */
+export function makeNewOwnerToken(home: string): boolean {
+  if (!fs.existsSync(neighboursPath(home))) return false;
+  const db = openNeighbours(home);
+  try {
+    if (setting(db, "names") !== "1") {
+      db.exec("DELETE FROM settings WHERE key = 'owner_token'");
+      return false;
+    }
+    db.prepare("INSERT INTO settings (key, value) VALUES ('owner_token', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(newToken());
+    return true;
+  } finally {
+    db.close();
+  }
+}
+
 const same = (a: string, b: string): boolean => {
   const x = Buffer.from(a, "utf8");
   const y = Buffer.from(b, "utf8");
