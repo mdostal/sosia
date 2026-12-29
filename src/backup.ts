@@ -17,6 +17,7 @@ import path from "node:path";
 import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 
 import { assertTwin, OPENING_SEEN, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { SEEN_FILE } from "./intake.ts";
 import { LOCK_FILE, lockHolder, takeLock } from "./lock.ts";
 import { KEYED, MODEL_FILE } from "./model/config.ts";
 import { copyWithoutOwnerToken, keptOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
@@ -34,6 +35,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
   { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
+  { what: SEEN_FILE, why: "which files in this computer's folders were read already; on another computer the next sync reads them again and adds nothing twice" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
   { what: "files being written (*.new, *.tmp, *.part-*, *.making-*, *.upgrading-*, *.restoring-*, *.stale-*)", why: "half-made files that are rebuilt or dropped" },
   { what: "database side files (*-journal, *-wal, *-shm)", why: "each database is copied whole through SQLite, so they are already in it" },
@@ -50,7 +52,7 @@ const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 /** Left in the folder a restore puts the old twin in, while the swap runs. Found beside the twin's folder, it says the swap was stopped. */
 export const RESTORE_NOT_FINISHED = "RESTORE-NOT-FINISHED.txt";
 
-const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", OPENING_SEEN]);
+const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
