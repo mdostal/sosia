@@ -83,7 +83,10 @@ test("with reduced motion, zooming slides nothing", async ({ page, serve }) => {
 test("passes axe with nothing serious", async ({ page, serve }) => {
   const chart = await openTimeline(page, await serve("demo"));
   await chart.locator("[data-dot]").first().click();
-  await expect(words(page).getByRole("heading", { level: 2 })).toBeVisible();
+  await expect(words(page).locator(".q")).toBeVisible();
+  // Both panels fade in. Measure contrast once the loaded text is at full opacity.
+  await expect(words(page)).toHaveCSS("opacity", "1");
+  await expect(page.getByRole("region", { name: "The theme" })).toHaveCSS("opacity", "1");
   const { violations } = await new AxeBuilder({ page }).analyze();
   const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
   expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
