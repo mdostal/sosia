@@ -214,6 +214,10 @@ A document the owner adds is kept twice: the original file, as it came, under `f
 
 `sosia:document/<id>#line=<n>` opens the document at that line. Lines the owner marks become one suggestion from that link (`suggestFromLines` in `record.ts`), which waits for a yes; once accepted, its evidence carries the same link. No model reads a document here (that is ap-21). Who wrote a pasted text is not kept yet.
 
+### LinkedIn export *(built, ap-22)*
+
+LinkedIn gives its members a zip of their data. `src/material/linkedin.ts` opens only four parts of it, `Positions.csv`, `Skills.csv`, `Education.csv` and `Publications.csv`, wherever they sit in the zip; messages, contacts and everything else are never unpacked, and the zip itself is not kept (`documents.file` is empty). The four parts, line for line, become one document, and each row becomes one suggestion from `sosia:document/<id>#line=<n>`: a role ("Title at Company", with its dates), a skill, an education, or a publication (an outcome). Code alone reads them; no model. A newer export suggests only what no earlier suggestion said, whatever was decided about it. `/api/documents` sends a zip that is not a Word file here.
+
 ### Intake *(built, so-09)*
 
 `src/intake.ts`. The owner names folders on this computer to read new material from, and folders never to open. Both lists are in `intake.json` in the twin's folder (only the owner can read it), never in `twin.db`. `sosia intake sync`, or **Read now** on the Add screen, walks each named folder:

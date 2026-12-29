@@ -68,9 +68,16 @@ export async function readFile(name: string, bytes: Uint8Array): Promise<Read> {
 
 // ---- Word ----
 
-/** One file out of a zip, by name. */
-function unzip(bytes: Uint8Array, wanted: string): Buffer | null {
-  const zip = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+/** One entry of a zip's central directory. */
+interface ZipEntry {
+  name: string;
+  method: number;
+  packedSize: number;
+  local: number;
+}
+
+/** The entries of a zip, by its central directory. Null when it is not one. */
+function zipEntries(zip: Buffer): ZipEntry[] | null {
   let end = -1;
   for (let at = zip.length - 22; at >= Math.max(0, zip.length - 22 - 0xffff); at -= 1) {
     if (zip.readUInt32LE(at) === 0x06054b50) {
@@ -81,23 +88,41 @@ function unzip(bytes: Uint8Array, wanted: string): Buffer | null {
   if (end < 0) return null;
   const count = zip.readUInt16LE(end + 10);
   let at = zip.readUInt32LE(end + 16);
+  const entries: ZipEntry[] = [];
   for (let i = 0; i < count && at + 46 <= zip.length; i += 1) {
     if (zip.readUInt32LE(at) !== 0x02014b50) return null;
-    const method = zip.readUInt16LE(at + 10);
-    const packedSize = zip.readUInt32LE(at + 20);
     const nameLength = zip.readUInt16LE(at + 28);
-    const skip = nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
-    const local = zip.readUInt32LE(at + 42);
-    const name = zip.subarray(at + 46, at + 46 + nameLength).toString("utf8");
-    at += 46 + skip;
-    if (name !== wanted) continue;
-    if (local + 30 > zip.length || zip.readUInt32LE(local) !== 0x04034b50) return null;
-    const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
-    const packed = zip.subarray(start, start + packedSize);
-    if (method === 0) return packed;
-    if (method === 8) return zlib.inflateRawSync(packed, { maxOutputLength: MAX_FILE_BYTES * 4 });
+    entries.push({
+      name: zip.subarray(at + 46, at + 46 + nameLength).toString("utf8"),
+      method: zip.readUInt16LE(at + 10),
+      packedSize: zip.readUInt32LE(at + 20),
+      local: zip.readUInt32LE(at + 42),
+    });
+    at += 46 + nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+  }
+  return entries;
+}
+
+/** The names of the files in a zip, or null when it is not one. Nothing is unpacked. */
+export function zipNames(bytes: Uint8Array): string[] | null {
+  try {
+    return zipEntries(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))?.map((entry) => entry.name) ?? null;
+  } catch {
     return null;
   }
+}
+
+/** One file out of a zip, by name. Only that file is unpacked. */
+export function unzip(bytes: Uint8Array, wanted: string): Buffer | null {
+  const zip = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const entry = zipEntries(zip)?.find((one) => one.name === wanted);
+  if (!entry) return null;
+  const { local } = entry;
+  if (local + 30 > zip.length || zip.readUInt32LE(local) !== 0x04034b50) return null;
+  const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+  const packed = zip.subarray(start, start + entry.packedSize);
+  if (entry.method === 0) return packed;
+  if (entry.method === 8) return zlib.inflateRawSync(packed, { maxOutputLength: MAX_FILE_BYTES * 4 });
   return null;
 }
 
