@@ -21,7 +21,7 @@ stories:
   complexity: small
   wave: W1
   depends_on: []
-  status: pending
+  status: done
 - id: ap-15-demo-twin
   title: A made-up twin to try and test on
   complexity: small
