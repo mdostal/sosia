@@ -6,7 +6,7 @@ replaces: tw-01 to tw-08 of gigradar epic people-and-memory-split
 version_bump: minor
 sidecar_retention: committed
 git_flow: {base_branch: dev, branch_strategy: per-story}
-planning: so-09, so-10, so-11, so-12 and so-15 are still in short form. Each is planned in full before it starts. The order of the rest is in .pHive/epics/sosia-app/docs/vertical-plan.md.
+planning: so-09, so-11, so-12 and so-15 are still in short form. Each is planned in full before it starts. The order of the rest is in .pHive/epics/sosia-app/docs/vertical-plan.md.
 stories:
 - id: so-01-own-home
   title: Its own home and a checked copy
@@ -67,7 +67,7 @@ stories:
   complexity: medium
   wave: beside
   depends_on: [so-04-search-by-meaning]
-  status: pending
+  status: in_review
 - id: so-11-personal-model-trial
   title: A small model trained on the owner's own words
   complexity: medium

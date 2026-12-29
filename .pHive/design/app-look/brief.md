@@ -26,12 +26,12 @@ Each has four pictures: `-light.png` and `-dark.png` (1200 by 780), `-phone-ligh
 
 ## Rules
 
-- Mustard is you, teal is the twin, madder is a source and nothing else. Never colour alone: there is always a word, a line or a shape.
+- Mustard is you, teal is the twin, maroon is a source and nothing else. Never colour alone: there is always a word, a line or a shape.
 - Ink shows where you are: the mark in the menu, the line under a tab, the open row. Mustard shows what waits for you: the count, the thick line under something you can answer, the Yes button.
 - States have a sign and a word: waiting `?`, done with a tick, stopped with a cross, held with a dashed outline and the word held.
 - Your words and the twin's draft share one straight edge; only outer corners are round.
 - Level, proof, last used and your yes are four separate words, never one score. On the map, size is how often something comes up and the outline is proof. Words that do not meet the picked one step back in colour. A thick ink outline marks what is strong but hardly shown.
-- On the timeline, jobs are plain, the picked theme is mustard, and the picked moment lets a madder line down to its words. A whole ribbon can be pressed and takes the nearest moment.
+- On the timeline, jobs are plain, the picked theme is mustard, and the picked moment lets a maroon line down to its words. A whole ribbon can be pressed and takes the nearest moment.
 - Unknown is "not on file", never "no".
 - Alegreya for words that belong to somebody, Alegreya Sans for the program. Both are under the Open Font License. The app ships them; it loads nothing from outside. The drawings load them from the web.
 - Everything you can press is at least 44 px high and wide, also when it looks smaller. Text is at least 13 px.

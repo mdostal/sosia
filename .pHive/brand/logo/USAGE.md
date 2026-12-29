@@ -23,7 +23,7 @@ The owner picked it on 2026-12-28 (candidate 12 of direction 1) and wants it **e
 | --- | --- | --- |
 | You | `#f6bb35` | `#f2b632` |
 | The twin | `#0d5257` | `#20696c` |
-| The book | `#a0123c` | `#ff93ac` |
+| The book, maroon, the lead colour | `#a0123c` | `#ff93ac` |
 
 ## Rules
 

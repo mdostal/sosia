@@ -1,10 +1,12 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
+import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./check.ts";
 import { demoHome, makeDemo } from "./demo.ts";
-import { openTwin, twinHome } from "./home.ts";
+import { openTwin, twinDbPath, twinHome } from "./home.ts";
 import { importGigradar } from "./import-gigradar.ts";
 import { addWriting, dropBoilerplate, KINDS, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
@@ -18,6 +20,7 @@ sosia meaning off | sync | status | layers   layers prints the layer file to ins
 sosia open <link>
 sosia prove <skill>
 sosia status
+sosia check [--cases <file>] [--save]   the held-back answers check; the set is <home>/held-back.json, --save keeps the scores as the baseline
 sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-up person to try things on
 sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
 sosia writing status
@@ -85,6 +88,21 @@ async function meaning(home: string, action: string | undefined, address: string
   throw new Error(USAGE);
 }
 
+/** The held-back answers check on the owner's twin. Exits 1 when a score went down, or there is nothing to compare with yet. */
+async function check(home: string, casesFile: string | undefined, save: boolean): Promise<unknown> {
+  const file = casesFile ? path.resolve(casesFile) : path.join(home, "held-back.json");
+  if (!fs.existsSync(file)) throw new Error(`No held-back set at ${file}. Write the questions you already answered there (see README, "Checking the twin").`);
+  const cases = readCases(file);
+  openTwin(home).close();
+  const result = await runCheck(twinDbPath(home), cases, doorAnswer);
+  const scoresFile = path.join(home, "check-scores.json");
+  const baseline = fs.existsSync(scoresFile) ? (JSON.parse(fs.readFileSync(scoresFile, "utf8")) as { fingerprint: string; scores: Scores }) : null;
+  const verdict = compareScores(baseline, result);
+  if (save) fs.writeFileSync(scoresFile, `${JSON.stringify({ fingerprint: result.fingerprint, scores: result.scores, savedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
+  else if (!verdict.release) process.exitCode = 1;
+  return { ...verdict, saved: save, scores: result.scores, before: baseline?.scores ?? null, cases: result.cases };
+}
+
 async function update(home: string, action = "check"): Promise<unknown> {
   if (action === "on" || action === "off") {
     setUpdates(home, action === "on");
@@ -98,7 +116,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (command === "demo") {
     if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
@@ -109,6 +127,7 @@ async function main(): Promise<unknown> {
   if (command === "mcp") return (await import("./mcp.ts")).serve(home);
   if (command === "app") return (await import("./app/launch.ts")).launch({ home });
   if (command === "update") return update(home, rest[0]);
+  if (command === "check") return check(home, values.cases, values.save ?? false);
   if (command === "meaning") return meaning(home, rest[0], rest[1], values["token-file"]);
   if (command === "writing") return writing(home, rest[0], rest[1], { ...(values.kind ? { kind: values.kind } : {}), ...(values.reason ? { reason: values.reason } : {}) });
   if (command === "import" && rest[0] === "gigradar" && values.db) return importGigradar({ source: values.db, home, ownerNames: values.owner ?? [] });

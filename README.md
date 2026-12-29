@@ -49,6 +49,22 @@ node src/cli.ts meaning off      # words alone again
 
 Without it, or when it does not answer, `find` answers by words and says so.
 
+### Checking the twin
+
+Write questions you already answered into `held-back.json` in the twin's folder. The twin never sees your answers: each question is answered from a copy without the pieces you name in `withhold`.
+
+```json
+[
+  { "id": "orders", "question": "What do you keep the orders in?", "ownerAnswer": "In SQLite, and I write the reports by hand.", "known": true, "says": ["SQLite"], "withhold": ["sosia:evidence/40"] },
+  { "id": "rust", "question": "Have you worked with Rust?", "ownerAnswer": "Let me check.", "known": false }
+]
+```
+
+```sh
+node src/cli.ts check            # each answer scored on right, link, voice and "let me check"
+node src/cli.ts check --save     # keeps these scores; later runs exit 1 when one went down
+```
+
 ### Try it with the demo twin
 
 `sosia demo` makes a twin of a made-up person in a folder of its own: skills at every level and proof, one disputed, one denied, one withdrawn, recordings (two of them held) and a suggestion that waits for a yes. It is the same every time, and it never goes into `SOSIA_HOME`.
@@ -88,3 +104,13 @@ node src/cli.ts app      # or with --home <folder>
 ## Open source
 
 MIT, see [LICENSE](LICENSE). Help is welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Found a hole? Please report it privately, as [SECURITY.md](SECURITY.md) says. The plan is in the repo too: [the design](.pHive/epics/sosia-app/docs/design-discussion.md), [the slices](.pHive/epics/sosia-app/docs/vertical-plan.md) and one file per story.
+
+## Colours
+
+| Colour | Light | Dark | What it is |
+| --- | --- | --- | --- |
+| Maroon | `#a0123c` | `#ff93ac` | the book, and the colour to know Sosia by |
+| Mustard | `#f6bb35` | `#f2b632` | you |
+| Teal | `#0d5257` | `#20696c` | the twin |
+
+The rest is in [the brand guide](.pHive/brand/brand-guide.html) and [brand-system.yaml](.pHive/brand/brand-system.yaml). They are right; a copy anywhere else may be old.
