@@ -87,6 +87,17 @@ describe("the owner's model reading the draft", () => {
     expect(result.remarks[0]!.kind).toBe("word");
     expect(result.more).toBeGreaterThan(0);
   });
+
+  it("gives one remark per sentence with every reason, so other sentences are still named (PANT-4078)", async () => {
+    const tone = "At most 20 words a sentence.\nAvoid: awesome, synergy";
+    const long = "This is an awesome synergy update for everyone on the team and it goes on and on with many words in it that never stop at all.";
+    const draft = `${long} We closed 12 tickets. Another awesome week. The synergy was there.`;
+    const result = await checkTone(draft, { name: "Work", tone }, { reader: fakeModel([JSON.stringify({ remarks: [{ sentence: "We closed 12 tickets.", why: "Too dry." }, { sentence: long, why: "Rambles." }] })]) });
+    expect(result.remarks.map((remark) => remark.sentence)).toEqual([long, "We closed 12 tickets.", "Another awesome week."]);
+    expect(result.remarks[0]).toMatchObject({ kind: "word" });
+    for (const reason of ['"awesome"', '"synergy"', "Rambles.", "27 words in one sentence"]) expect(result.remarks[0]!.why).toContain(reason);
+    expect(result.more).toBe(1);
+  });
 });
 
 describe("I mean it (AC 3)", () => {
