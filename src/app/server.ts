@@ -20,8 +20,10 @@ import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, status } from "../twin.ts";
-import { aiEngine, ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
-import { explain, heimdallMessage, languageModel, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
+import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
+import { claudeClient, type ClaudeCommand } from "../model/claude-here.ts";
+import { explain, heimdallMessage, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
+import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
@@ -243,6 +245,7 @@ function savedModel(home: string): { setting: ModelSetting | null; problem: stri
 const look = (opts: ServerOptions) =>
   lookHere({
     ...(opts.ollamaAddress ? { ollamaAddress: opts.ollamaAddress } : {}),
+    ...(opts.claude ? { claude: opts.claude } : {}),
     ...(opts.heimdallAddress ? { heimdallAddress: opts.heimdallAddress } : {}),
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
   });
@@ -296,7 +299,7 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   if (pathname === "/api/model/try" && req.method === "POST") {
     const { setting, problem } = savedModel(opts.home);
     if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one first." } });
-    const client = (opts.modelClient ?? ((s: ModelSetting) => modelClient(s, opts.fetch ? { fetch: opts.fetch } : {})))(setting);
+    const client = (opts.modelClient ?? ((s: ModelSetting) => (s.provider === "claude" ? claudeClient(s, opts.claude ? { command: opts.claude } : {}) : modelClient(s, opts.fetch ? { fetch: opts.fetch } : {}))))(setting);
     const tried = await tryModel(client);
     return json(res, 200, tried.ok ? tried : { ...tried, error: await heimdallElse(tried.error, setting, opts) });
   }
@@ -376,7 +379,8 @@ async function chatRoute(req: IncomingMessage, res: ServerResponse, opts: Server
     }
     let engine: Engine;
     try {
-      engine = (opts.chatEngine ?? ((s: ModelSetting) => aiEngine(languageModel(s, opts.fetch ? { fetch: opts.fetch } : {}), s)))(setting);
+      // The window's chat is the owner's own question, so the owner's claude command may answer it.
+      engine = (opts.chatEngine ?? ((s: ModelSetting) => engineFor(s, { home: opts.home, asker: "owner", ...(opts.claude ? { claude: opts.claude } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) })))(setting);
     } catch (error) {
       const known = explain(error, setting);
       write({ kind: "claims", claims: [] });
@@ -501,8 +505,10 @@ export interface ServerOptions {
   fetch?: typeof globalThis.fetch;
   /** Makes the client for a saved setting; for tests, a scripted model. */
   modelClient?: (setting: ModelSetting) => ModelClient;
-  /** Makes the chat's engine for a saved setting; for tests, a scripted one. The ai package's by default. */
+  /** Makes the chat's engine for a saved setting; for tests, a scripted one. engineFor() by default. */
   chatEngine?: (setting: ModelSetting) => Engine;
+  /** How the owner's claude command is started; `claude` on the PATH by default. Tests give a stand-in. */
+  claude?: ClaudeCommand;
 }
 
 export interface AppServer {

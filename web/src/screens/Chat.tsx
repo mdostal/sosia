@@ -21,12 +21,15 @@ interface Turn {
   text: string;
   sent: string[];
   claims: Checked[] | null;
+  /** The model that answered, by name, when the server said so. */
+  model: string | null;
+  destination: ModelView | null;
   end: End | null;
 }
 
 type Model = { state: "loading" } | { state: "none"; problem: string | null } | { state: "set"; view: ModelView } | { state: "unknown" };
 
-const FIX_IN_SETTINGS = new Set(["no_model", "bad_key", "unknown_model", "model_not_running"]);
+const FIX_IN_SETTINGS = new Set(["no_model", "bad_key", "not_signed_in", "too_many", "unknown_model", "model_not_running"]);
 
 export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [model, setModel] = useState<Model>({ state: "loading" });
@@ -85,12 +88,13 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   useEffect(() => heading.current?.focus(), []);
 
   /** Asks in this chat. The turn is kept here as it grows and shown after each line. */
-  const ask = async (question: string, at: number, wasPasted: boolean) => {
+  const ask = async (initial: Turn, at: number) => {
+    const { question, pasted: wasPasted } = initial;
     const stop = new AbortController();
     stopper.current = stop;
     setBusy(true);
     setAnnounce("");
-    let turn: Turn = { question, ...(wasPasted ? { pasted: true } : {}), text: "", sent: [], claims: null, end: null };
+    let turn = initial;
     const show = (next: Turn) => {
       turn = next;
       setTurns((all) => all.map((t, i) => (i === at ? next : t)));
@@ -99,6 +103,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       if (event.kind === "text") show({ ...turn, text: turn.text + event.text });
       else if (event.kind === "looked") show({ ...turn, sent: [...new Set([...turn.sent, ...event.passages.map((p) => p.link)])] });
       else if (event.kind === "claims") show({ ...turn, claims: event.claims });
+      else if (event.kind === "model") show({ ...turn, model: event.model });
       else show({ ...turn, end: event });
     };
     try {
@@ -136,8 +141,12 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
     const wasPasted = pasted;
     setPasted(false);
     const at = turns.length;
-    setTurns((all) => [...all, { question: text, ...(wasPasted ? { pasted: true } : {}), text: "", sent: [], claims: null, end: null }]);
-    void ask(text, at, wasPasted);
+    const turn: Turn = {
+      question: text, ...(wasPasted ? { pasted: true } : {}), text: "", sent: [], claims: null, end: null,
+      model: null, destination: model.state === "set" ? model.view : null,
+    };
+    setTurns((all) => [...all, turn]);
+    void ask(turn, at);
   };
 
   /** Goes on with a kept chat: its turns come back, and the next question goes into it. */
@@ -201,7 +210,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
               <li key={i}>
                 <h2 className="talk-question">{turn.question}</h2>
                 {turn.pasted && <p className="soft talk-pasted">You pasted this. It went as material, not as your words.</p>}
-                <Answer turn={turn} to={model.state === "set" ? model.view : null} onOpen={onOpen} />
+                <Answer turn={turn} to={turn.destination} onOpen={onOpen} />
               </li>
             ))}
           </ol>
@@ -254,7 +263,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
 function turnsOf(chat: KeptChat): Turn[] {
   const out: Turn[] = [];
   for (const said of chat.turns) {
-    if (said.by === "owner") out.push({ question: said.text, ...(said.pasted ? { pasted: true } : {}), text: "", sent: [], claims: [], end: { kind: "done" } });
+    if (said.by === "owner") out.push({ question: said.text, ...(said.pasted ? { pasted: true } : {}), text: "", sent: [], claims: [], model: null, destination: null, end: { kind: "done" } });
     else if (out.length) out[out.length - 1] = { ...out[out.length - 1]!, text: said.text, sent: said.sent ?? [], claims: said.claims ?? [] };
   }
   return out;
@@ -370,6 +379,7 @@ function Answer({ turn, to, onOpen }: { turn: Turn; to: ModelView | null; onOpen
           ))}
         </ol>
       )}
+      {turn.model && <p className="soft talk-model">Answered by {turn.model}.</p>}
       <Sent sent={turn.sent} to={to} coming={coming} />
     </article>
   );

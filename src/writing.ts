@@ -100,7 +100,8 @@ const lastDay = (date: string): string => date.length === 4 ? `${date}-12-31` : 
 export function judge(input: WritingInput, typed: string): { state: WritingState; reason: string | null } {
   if (input.kind === "email" && FORWARD_TITLE.test(input.title ?? "")) return { state: "left out", reason: "forwarded" };
   if (input.kind === "email" && AUTOMATIC_TITLE.test(input.title ?? "")) return { state: "left out", reason: "automatic" };
-  if (countWords(typed) < (input.pasted ? 1 : MIN_WORDS[input.kind])) return { state: "left out", reason: "too short" };
+  const localChat = input.source === SOSIA_CHAT && input.kind === "chat";
+  if (!typed || (!localChat && countWords(typed) < (input.pasted ? 1 : MIN_WORDS[input.kind]))) return { state: "left out", reason: "too short" };
   if (SECRET.test(typed)) return { state: "held", reason: "may hold a secret" };
   if (looksPrivate(input.title ?? "") || looksPrivate(typed)) return { state: "held", reason: "may be private" };
   if (input.kind === "email" || input.kind === "chat") {
@@ -109,7 +110,7 @@ export function judge(input: WritingInput, typed: string): { state: WritingState
     if (looksPasted(typed)) return { state: "ask", reason: "may be pasted" };
   }
   // Typed into Sosia, by the owner, now: not a draft some assistant wrote.
-  if (input.source === SOSIA_CHAT && input.kind === "chat") return { state: "own", reason: null };
+  if (localChat) return { state: "own", reason: null };
   const date = DATE.exec(input.writtenAt ?? "")?.[0];
   if (!date) return { state: "ask", reason: "no date" };
   if (lastDay(date) >= ASSISTANTS_SINCE) return { state: "ask", reason: "written since assistants" };

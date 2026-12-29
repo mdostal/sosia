@@ -1,18 +1,19 @@
-// What can be used on this computer without a provider key (stories ap-04 and
-// ap-25): Ollama, and Heimdall when it can carry a request. A signed-in
-// `claude` command (ap-24) plugs in here later.
-//
-// Looking sends nothing of the twin and no key: it asks a local address for
-// its list of models, or whether it can carry a chat, and only an address on
-// this computer. Heimdall is only asked GET /health, which needs no token;
-// Sosia never reads Heimdall's settings or keys, and never starts it. A model
-// is asked a question only after the owner chose it and saved that choice.
+// Discover Ollama, Heimdall and the owner's claude command without sending twin data or keys.
+// Only ask Heimdall for health and claude for sign-in status. Never read their settings.
+import { execFile } from "node:child_process";
+
+import { DEFAULT_CLAUDE, smallEnv, type ClaudeCommand } from "./claude-here.ts";
 import { checkModelAddress, HEIMDALL_ADDRESS, isLocal, OLLAMA_ADDRESS } from "./config.ts";
 
 export interface OllamaFound {
   running: boolean;
   address: string;
   models: string[];
+}
+
+export interface ClaudeFound {
+  installed: boolean;
+  signedIn: boolean;
 }
 
 export interface HeimdallFound {
@@ -30,6 +31,7 @@ export interface HeimdallFound {
 
 export interface FoundHere {
   ollama: OllamaFound;
+  claude: ClaudeFound;
   heimdall: HeimdallFound;
 }
 
@@ -40,6 +42,8 @@ export interface LookOptions {
   heimdallAddress?: string;
   fetch?: typeof globalThis.fetch;
   timeoutMs?: number;
+  /** How the claude command is started; `claude` on the PATH by default. */
+  claude?: ClaudeCommand;
 }
 
 const TIMEOUT_MS = 1500;
@@ -59,6 +63,26 @@ async function lookForOllama(address: string, opts: LookOptions): Promise<Ollama
   } catch {
     return none;
   }
+}
+
+const CLAUDE_TIMEOUT_MS = 5000;
+
+/** Whether the claude command is here and signed in, from its own `auth status`. Only the two answers come back. */
+export function claudeHere(opts: { command?: ClaudeCommand; timeoutMs?: number } = {}): Promise<ClaudeFound> {
+  const command = opts.command ?? DEFAULT_CLAUDE;
+  return new Promise((resolve) => {
+    execFile(command.file, [...command.args, "auth", "status", "--json"], { env: smallEnv(process.env), timeout: opts.timeoutMs ?? CLAUDE_TIMEOUT_MS, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout) => {
+      if (error && (error as NodeJS.ErrnoException).code === "ENOENT") return resolve({ installed: false, signedIn: false });
+      // It answers "not signed in" with exit 1 and the same JSON.
+      let signedIn = false;
+      try {
+        signedIn = (JSON.parse(String(stdout)) as { loggedIn?: unknown } | null)?.loggedIn === true;
+      } catch {
+        signedIn = false;
+      }
+      resolve({ installed: true, signedIn });
+    });
+  });
 }
 
 /** The chat path Heimdall gives, when it is a path on the same address that ends in /chat/completions. */
@@ -96,6 +120,10 @@ async function lookForHeimdall(address: string, opts: LookOptions): Promise<Heim
 export async function lookHere(opts: LookOptions = {}): Promise<FoundHere> {
   const ollamaAddress = (opts.ollamaAddress ?? OLLAMA_ADDRESS).replace(/\/+$/, "");
   const heimdallAddress = (opts.heimdallAddress ?? HEIMDALL_ADDRESS).replace(/\/+$/, "");
-  const [ollama, heimdall] = await Promise.all([lookForOllama(ollamaAddress, opts), lookForHeimdall(heimdallAddress, opts)]);
-  return { ollama, heimdall };
+  const [ollama, heimdall, claude] = await Promise.all([
+    lookForOllama(ollamaAddress, opts),
+    lookForHeimdall(heimdallAddress, opts),
+    claudeHere(opts.claude ? { command: opts.claude } : {}),
+  ]);
+  return { ollama, heimdall, claude };
 }

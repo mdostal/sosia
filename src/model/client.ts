@@ -14,7 +14,7 @@ import { APICallError, generateText, type LanguageModel } from "ai";
 import { destination, isLocal, OLLAMA_ADDRESS, type ModelSetting } from "./config.ts";
 
 /** What can go wrong when a model is asked. */
-export type ModelErrorCode = "no_model" | "bad_key" | "offline" | "too_many" | "model_not_running" | "unknown_model" | "failed";
+export type ModelErrorCode = "no_model" | "bad_key" | "offline" | "too_many" | "model_not_running" | "unknown_model" | "not_signed_in" | "unsafe_tools" | "failed";
 
 export class ModelError extends Error {
   readonly code: ModelErrorCode;
@@ -76,6 +76,9 @@ export function languageModel(setting: ModelSetting, opts: ClientOptions = {}): 
     case "heimdall":
       // Heimdall speaks OpenAI's format; nothing here is only for Heimdall.
       return createOpenAICompatible({ name: setting.provider, baseURL: setting.address ?? "", ...(setting.key ? { apiKey: setting.key } : {}), ...fetch })(setting.model);
+    case "claude":
+      // The claude command is no API: it is started and read (claude-here.ts).
+      throw new ModelError("failed", "The claude command is started on its own, not asked through an address.");
   }
 }
 

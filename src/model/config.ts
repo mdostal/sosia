@@ -16,8 +16,10 @@ export const MODEL_FILE = "model.json";
  * The kinds of model. `address` is any address that speaks OpenAI's format.
  * `heimdall` is one too: Heimdall on this computer, which picks one of the
  * owner's own plans for each question (story ap-25).
+ * `claude` is the owner's own signed-in claude command (ap-24): no key, no
+ * address, and Sosia never sees its sign-in.
  */
-export const PROVIDERS = ["ollama", "anthropic", "openai", "google", "address", "heimdall"] as const;
+export const PROVIDERS = ["ollama", "anthropic", "openai", "google", "address", "heimdall", "claude"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 /** The kinds that take the owner's own key, and need one. */
@@ -98,6 +100,7 @@ export function destination(setting: Pick<ModelSetting, "provider" | "address">)
       return "the address";
     }
   }
+  if (setting.provider === "claude") return COMPANY.anthropic;
   return COMPANY[setting.provider];
 }
 
@@ -143,6 +146,9 @@ export const SettingInput = z.object({
 });
 export type SettingInput = z.infer<typeof SettingInput>;
 
+/** A model name for the claude command: letters, digits, dots, dashes, brackets; never a leading dash. */
+export const CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._\-[\]]{0,99}$/;
+
 const filePath = (home: string): string => path.join(home, MODEL_FILE);
 
 /** The saved setting, or null when there is none. A file that cannot be read is an error that says what to do. */
@@ -165,6 +171,8 @@ export function saveModel(home: string, input: SettingInput): ModelSetting {
   const provider = input.provider;
   const model = input.model.trim();
   if (!model) throw new ModelSettingError("Say which model.");
+  // It goes to the claude command as an argument: a name, never something that reads as a flag.
+  if (provider === "claude" && !CLAUDE_MODEL.test(model)) throw new ModelSettingError("Say a model the claude command knows, like sonnet, or default for its own choice.");
   let address: string | undefined;
   if (provider === "address") {
     if (!input.address?.trim()) throw new ModelSettingError("Give the address the model answers at.");
@@ -189,9 +197,9 @@ export function saveModel(home: string, input: SettingInput): ModelSetting {
   }
   const same = previous !== null && previous.provider === provider && (previous.address ?? null) === (address ?? null);
   const typed = input.key?.trim() || undefined;
-  // Ollama takes no key. Otherwise a key is the one typed now, or the old one for the very same place.
   // For Heimdall the "key" is the app token the owner made in Heimdall for Sosia, never a provider key.
-  const key = provider === "ollama" ? undefined : (typed ?? (same ? previous?.key : undefined));
+  // Ollama and the claude command take no key. Otherwise a key is the one typed now, or the old one for the very same place.
+  const key = provider === "ollama" || provider === "claude" ? undefined : (typed ?? (same ? previous?.key : undefined));
   if ((KEYED as readonly string[]).includes(provider) && !key) throw new ModelSettingError(`${COMPANY[provider as (typeof KEYED)[number]]} needs your own key.`);
 
   const setting: ModelSetting = { provider, model, ...(address ? { address } : {}), ...(key ? { key } : {}) };

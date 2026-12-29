@@ -171,6 +171,36 @@ describe("talk to the twin", () => {
     expect((await screen.findByText(/2 passages from your twin were sent to Anthropic/)).textContent).toBeTruthy();
   });
 
+  it("names the model that answered, in plain words, and a model line does not end the answer", async () => {
+    const s = server({ ...MODEL, model: { ...MODEL.model, provider: "heimdall", online: true, to: "Heimdall", hasKey: true } });
+    render(<Chat onSessionEnded={() => {}} />);
+    await ask("What shows my brazing?");
+    await s.push({ kind: "text", text: GOOD });
+    await s.push({ kind: "model", model: "made-up-plan-small" });
+    const answer = await screen.findByRole("article", { name: /answer/i });
+    expect(answer.getAttribute("aria-busy")).toBe("true");
+    expect(answer.textContent).toMatch(/Not checked yet/);
+    await s.push({ kind: "claims", claims: [{ text: GOOD, links: ["sosia:evidence/4"], good: true }] });
+    await s.push({ kind: "done" });
+    await s.end();
+    expect((await within(answer).findByText("Answered by made-up-plan-small.")).textContent).toBeTruthy();
+    expect(answer.getAttribute("aria-busy")).toBe("false");
+    expect(answer.textContent).not.toMatch(/test-key/);
+  });
+
+  it("ends an answer whose stream stops after the model line without a done", async () => {
+    const s = server();
+    render(<Chat onSessionEnded={() => {}} />);
+    await ask("Anything?");
+    await s.push({ kind: "text", text: GOOD });
+    await s.push({ kind: "model", model: "made-up-plan-small" });
+    await s.end();
+    const answer = await screen.findByRole("article", { name: /answer/i });
+    await within(answer).findByText("Answered by made-up-plan-small.");
+    expect(answer.getAttribute("aria-busy")).toBe("false");
+    expect(answer.textContent).not.toMatch(/Not checked yet/);
+  });
+
   it("with no model, leads to settings and to search", async () => {
     server(NO_MODEL);
     render(<Chat onSessionEnded={() => {}} />);
@@ -180,14 +210,18 @@ describe("talk to the twin", () => {
     expect(screen.queryByRole("textbox", { name: "Ask your twin" })).toBeNull();
   });
 
-  it("a model that fails says so and leads to settings", async () => {
+  it.each([
+    ["bad_key", "The key was not taken."],
+    ["too_many", "Your claude command says the plan is used up. Or choose Ollama or your own key in settings."],
+    ["not_signed_in", "Your claude command is not signed in. Run claude in a terminal and sign in there. Or choose Ollama or your own key in settings."],
+  ] as const)("shows the server's explanation for %s and leads to settings", async (code, message) => {
     const s = server();
     render(<Chat onSessionEnded={() => {}} />);
     await ask("Anything?");
     await s.push({ kind: "claims", claims: [] });
-    await s.push({ kind: "error", code: "bad_key", message: "The key was not taken." });
+    await s.push({ kind: "error", code, message });
     await s.end();
-    expect((await screen.findByRole("alert")).textContent).toMatch(/The key was not taken\./);
+    expect((await screen.findByRole("alert")).textContent).toContain(message);
     expect(screen.getByRole("link", { name: /Settings/ }).getAttribute("href")).toBe("#/settings");
   });
 
@@ -224,6 +258,9 @@ describe("kept chats (ap-18)", () => {
     await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
     expect(await screen.findByRole("heading", { name: "What did I braze?" })).toBeTruthy();
     expect(await screen.findByRole("button", { name: /They brazed a tandem frame/ })).toBeTruthy();
+    // The current setting says nothing about who answered an earlier question.
+    expect(screen.queryByText(/^Answered by /)).toBeNull();
+    expect(screen.getByText("1 passage from your twin was sent to the model.")).toBeTruthy();
     await ask("And when?");
     const body = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
     expect(body).toEqual({ id: KEPT.id, text: "And when?" });

@@ -56,6 +56,8 @@ describe("what may be learned from", () => {
     const chat = (over: Partial<WritingInput>) => piece({ source: SOSIA_CHAT, kind: "chat", writtenAt: "2026-12-29", title: null, ...over });
     addWriting(db, chat({ id: "c1/0", text: "I want to plan the next frame build" }));
     addWriting(db, chat({ id: "c1/2", text: "ok", pasted: true }));
+    addWriting(db, chat({ id: "c1/6", text: "?", pasted: true }));
+    expect(row("c1/6")).toMatchObject({ state: "ask", reason: "pasted" });
     addWriting(db, chat({ id: "c1/4", text: "Here is the password for the kiln shed", pasted: true }));
     addWriting(db, chat({ id: "c2/0", text: "The same kind of words but from somewhere else entirely", source: "elsewhere" }));
     expect(["c1/0", "c1/2", "c1/4", "c2/0"].map((id) => [row(id).state, row(id).reason])).toEqual([["own", null], ["ask", "pasted"], ["held", "may hold a secret"], ["ask", "written since assistants"]]);
