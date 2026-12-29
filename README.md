@@ -99,11 +99,13 @@ The window shows everything on file: skills with their level, proof, last use an
 
 ### Adding documents and recordings
 
-**Add** in the window takes files you drop or choose: PDF, Word (`.docx`) or text, and transcripts. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. A PDF with no text in it, such as a scan, is kept and the window says so. **Paste text** takes a document or a transcript you paste.
+**Add** in the window takes files you drop or choose: PDF, Word (`.docx`) or text, transcripts, and a LinkedIn export. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. A PDF with no text in it, such as a scan, is kept and the window says so. **Paste text** takes a document or a transcript you paste.
 
 Nothing in a document becomes true on its own. Open it with **Read and mark**, mark a line or a first and last line, and say which skill they show: that is a suggestion, and it waits for your yes in **Waiting** like any other. Once you say yes, its evidence opens the document at that line.
 
 A transcript becomes a recording, with the same holds as an import: it is held when it may be private or when no speaker carries your name. When it says "Speaker 1", press **that is me** beside the one who is you, and your words become searchable. **It is not private** releases a recording held for that reason; **Hold it** holds it again, whatever else is true. A mirror refuses all of this: GigRadar owns the twin.
+
+**A LinkedIn export.** LinkedIn lets you download a zip of your data (Settings, Data privacy, Get a copy of your data). Drop that zip on **Add**. Sosia reads only your positions, skills, education and publications from it, and each one waits for your yes in **Waiting**, opening at its line. Messages and contacts are never read: those are other people's. The zip is not kept, only those four parts' lines. A newer export later suggests only what is new.
 
 **Folders** on the Add screen reads new material from folders you name, so you do not add each file by hand. Name a folder by its whole path and say what it holds (anything, recordings, documents or mail), and name the folders Sosia must never open. **Read now** takes what is new: transcripts become recordings with the same holds, documents are added as above, and mail you sent becomes your own writing. A refused folder is never opened, even inside one you named, and links are not followed. The same from the command line:
 

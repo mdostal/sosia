@@ -616,7 +616,9 @@ export type AddedItem = AddedDocument | AddedRecording;
 /** What adding one file or one paste gave back. */
 export type Added =
   | { as: "document"; link: string; id: number; name: string; added: boolean; lines: number; pages: number | null; note: string | null }
-  | { as: "recording"; link: string; id: number; name: string; added: boolean; turns: number; held: string | null; searchable: number };
+  | { as: "recording"; link: string; id: number; name: string; added: boolean; turns: number; held: string | null; searchable: number }
+  /** A LinkedIn export (ap-22): its roles, skills, education and publications, suggested; what an earlier export suggested is `seen`. */
+  | { as: "linkedin"; link: string; id: number; name: string; added: boolean; lines: number; suggested: number; seen: number };
 
 export type AddAs = "document" | "transcript";
 
