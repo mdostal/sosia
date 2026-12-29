@@ -1,12 +1,14 @@
 // The source behind a claim: it lies over the margin, from the right (mo-source).
 // It opens every kind of twin link: a fact, a piece of evidence, a recording at its turn.
 // A held piece shows its reason; a held recording's words come only when the owner asks.
+// Who may see it, and its side, are the owner's choices, made right here.
 // Everything in it is record text, shown as text.
 import { useEffect, useId, useRef, useState } from "react";
 
-import { ApiError, get, send, type Opened, type Recording, type Seen, type SeenAnswer } from "../api.ts";
+import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side } from "../api.ts";
 import { openHref, recordingHref } from "../route.ts";
 import { Mark } from "./Marks.tsx";
+import { PieceSideChoice, pieceWhere, sideName } from "./PieceSides.tsx";
 import { SEEN_LEVELS, seenFrom } from "./seen.ts";
 import { State } from "./State.tsx";
 import { day, heldSays, Turn } from "./Turns.tsx";
@@ -61,6 +63,7 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded }: {
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
       {loaded.state === "open" && <Body link={link} found={loaded.found} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && <WhoMaySeeIt key={link} link={link} onSessionEnded={onSessionEnded} />}
+      {loaded.state === "open" && <ItsSide key={`side ${link}`} link={link} onSessionEnded={onSessionEnded} />}
     </aside>
   );
 }
@@ -268,6 +271,62 @@ function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: (
           <span className="soft">{answer.client.named ? "Yes: answers may name them." : `Not yet: answers call them "a client".`}</span>
         </p>
       )}
+      {problem && <p role="alert">{problem}</p>}
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {said}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * The piece's side (so-17): its own, or its source's, and the other sides the
+ * owner lets see it. A skill belongs to every side. With no side made yet, or
+ * if Sosia cannot tell, nothing shows: the rest of the source still opens.
+ */
+function ItsSide({ link, onSessionEnded }: { link: string; onSessionEnded: () => void }) {
+  const [answer, setAnswer] = useState<(PieceSide & { sides: Side[] }) | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  const name = useId();
+
+  useEffect(() => {
+    let live = true;
+    get<PieceSide & { sides: Side[] }>("/api/sides/piece", { link })
+      .then((found) => live && setAnswer(found))
+      .catch((error: unknown) => {
+        if (live && error instanceof ApiError && error.code === "session_ended") onSessionEnded();
+      });
+    return () => {
+      live = false;
+    };
+  }, [link, onSessionEnded]);
+
+  const choose = async (method: "PUT" | "POST", route: string, body: unknown, done: string) => {
+    setProblem(null);
+    setSaid("");
+    try {
+      await send(method, route, body);
+      setAnswer(await get<PieceSide & { sides: Side[] }>("/api/sides/piece", { link }));
+      setSaid(done);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      setProblem(error instanceof ApiError ? error.message : "Sosia could not keep that choice.");
+    }
+  };
+
+  if (!answer || answer.sides.length === 0) return null;
+  const { sides } = answer;
+  return (
+    <section className="source-body side-it" aria-labelledby={`${name}-h`}>
+      <h3 id={`${name}-h`}>Its side</h3>
+      <p className="soft">{pieceWhere(sides, answer)}</p>
+      <PieceSideChoice
+        piece={{ ...answer, title: "this piece" }}
+        sides={sides}
+        onSide={(side) => void choose("PUT", "/api/sides/pieces", { link, side }, side === null ? "This piece follows its source again." : `This piece: ${sideName(sides, side)}.`)}
+        onCross={(side, yes) => void choose("POST", "/api/sides/cross", { link, side: side.id, yes }, yes ? `${side.name} may see this piece.` : `This piece stays out of ${side.name}.`)}
+      />
       {problem && <p role="alert">{problem}</p>}
       <div className="visually-hidden" aria-live="polite" aria-atomic="true">
         {said}

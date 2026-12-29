@@ -126,6 +126,35 @@ describe("the sides routes", () => {
     expect(fs.readdirSync(home).filter((name) => name.endsWith(".db")).sort()).toEqual(["choices.db", "twin.db"]);
   });
 
+  it("lists a source's pieces and one piece's side, so a piece that takes its source's side can be let into another", async () => {
+    const home = demoHome();
+    const twinBefore = printOf(path.join(home, "twin.db"));
+    const { send } = await begin(home);
+    const work = (await send("POST", "/api/sides", { name: "Work" })).json().side;
+    const own = (await send("POST", "/api/sides", { name: "Private" })).json().side;
+    await send("PUT", "/api/sides/sources", { source: "repo", side: own.id });
+
+    const repo = await send("GET", "/api/sides/sources/repo?list=1");
+    expect(repo.status).toBe(200);
+    expect(repo.json()).toMatchObject({ source: "repo", label: "Repositories", side: own.id, from: 0 });
+    expect(repo.json().count).toBeGreaterThan(0);
+    const piece = repo.json().pieces[0];
+    expect(piece).toMatchObject({ side: own.id, from: "source", crosses: [] });
+
+    const crossed = await send("POST", "/api/sides/cross", { link: piece.link, side: work.id, yes: true });
+    expect(crossed.json().pieces).toContainEqual(expect.objectContaining({ link: piece.link, side: own.id, from: "source", crosses: [work.id] }));
+    const one = await send("GET", `/api/sides/piece?link=${encodeURIComponent(piece.link)}`);
+    expect(one.json()).toMatchObject({ link: piece.link, side: own.id, from: "source", sourceSide: own.id, crosses: [work.id] });
+    expect(one.json().sides.map((s: { name: string }) => s.name)).toEqual(["Private", "Work"]);
+
+    expect((await send("GET", "/api/sides/piece?link=sosia%3Aevidence%2F99999")).status).toBe(404);
+    expect((await send("GET", "/api/sides/piece")).status).toBe(400);
+    expect((await send("GET", "/api/sides/sources/somewhere")).status).toBe(404);
+    expect((await send("GET", "/api/sides/sources/repo?from=-1")).status).toBe(400);
+    expect((await send("GET", "/api/sides/sources/repo?list=9999")).status).toBe(400);
+    expect(printOf(path.join(home, "twin.db"))).toBe(twinBefore);
+  });
+
   it("is guarded like every other route", async () => {
     const home = demoHome();
     const { port, key } = await begin(home);
