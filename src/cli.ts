@@ -4,6 +4,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
+import { LEFT_OUT, makeBackup, restoreBackup, unfinishedRestores } from "./backup.ts";
 import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./check.ts";
 import { demoHome, makeDemo } from "./demo.ts";
 import { openTwin, twinDbPath, twinHome } from "./home.ts";
@@ -11,6 +12,7 @@ import { importGigradar } from "./import-gigradar.ts";
 import { addWriting, dropBoilerplate, KINDS, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
 import { open, prove, status } from "./twin.ts";
+import { twinFormat, upgradeTwin } from "./upgrade.ts";
 import { installedVersion, look, readUpdateKey, setUpdates, updatesOn } from "./app/update.ts";
 
 const USAGE = `sosia import gigradar --db <gigs.db> --owner "<name>" [--owner "<other spelling>"]
@@ -26,6 +28,9 @@ sosia writing add        reads one JSON piece per line: {source, id, kind, writt
 sosia writing status
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
 sosia update [check|on|off]   looks for a new release, or turns looking on or off
+sosia backup [--to <file>]   writes the whole folder but the model key, the owner token and what is rebuilt to one file; <home>/backups/ by default
+sosia restore <file> [--replace]   puts a backup back, on this computer or another; --replace keeps the twin there aside, whole
+sosia upgrade            upgrades a twin from an older Sosia: a copy is upgraded and checked, the old one is kept as a snapshot
 sosia app                starts the window on this computer only (127.0.0.1) and opens it
 sosia mcp [--side ID | --for-others | --as NAME]   the twin for agents; --for-others answers somebody else, with only what you let others see;
                          --as answers one neighbour you added in the window, with its token in SOSIA_TOKEN (never on the command line)
@@ -117,7 +122,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (command === "demo") {
     if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
@@ -125,6 +130,8 @@ async function main(): Promise<unknown> {
   }
   const home = values.home ? path.resolve(values.home) : twinHome();
   const text = rest.join(" ");
+  // A restore stopped half way: the owner hears where the old twin is, on every start but sosia mcp's (another program reads that).
+  if (command !== "mcp") for (const stopped of unfinishedRestores(home)) console.error(stopped.say);
   if (command === "mcp") {
     // Tokens come from the environment only: a command line is seen by every program on the computer.
     const { SOSIA_TOKEN: token, SOSIA_OWNER_TOKEN: ownerToken } = process.env;
@@ -135,6 +142,15 @@ async function main(): Promise<unknown> {
   if (command === "check") return check(home, values.cases, values.save ?? false);
   if (command === "meaning") return meaning(home, rest[0], rest[1], values["token-file"]);
   if (command === "writing") return writing(home, rest[0], rest[1], { ...(values.kind ? { kind: values.kind } : {}), ...(values.reason ? { reason: values.reason } : {}) });
+  if (command === "backup") {
+    const made = await makeBackup({ home, ...(values.to ? { to: path.resolve(values.to) } : {}) });
+    return { ...made, leftOut: LEFT_OUT };
+  }
+  if (command === "restore" && rest[0]) return restoreBackup({ file: path.resolve(rest[0]), home, replace: values.replace ?? false });
+  if (command === "upgrade") {
+    const done = upgradeTwin(home);
+    return done ? { upgraded: true, ...done } : { upgraded: false, format: twinFormat(home) };
+  }
   if (command === "import" && rest[0] === "gigradar" && values.db) return importGigradar({ source: values.db, home, ownerNames: values.owner ?? [] });
   const reads: Record<string, (db: ReturnType<typeof openTwin>) => unknown> = {
     find: (db) => {

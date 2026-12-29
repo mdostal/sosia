@@ -1,7 +1,7 @@
 id: ap-10-backup-and-upgrade
 epic: sosia-app
 title: Back up, move and upgrade
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W3
