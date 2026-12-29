@@ -1,7 +1,7 @@
 id: ap-28-map
 epic: sosia-app
 title: The map of skills and knowledge
-status: pending
+status: done
 complexity: large
 methodology: tdd
 wave: W2
