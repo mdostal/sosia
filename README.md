@@ -170,6 +170,19 @@ What you type in a chat joins your writing (`writing.db`, kind `chat`) to teach 
 
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 
+### The switch
+
+Until the switch, GigRadar owns your records and Sosia keeps a copy. When you call Sosia solid, it can own them:
+
+```sh
+node src/cli.ts switch check --db <gigs.db>          # every count and link compared, and GigRadar's two quiet weeks; changes nothing
+node src/cli.ts switch go --db <gigs.db> --solid     # only when that check passes; the copy from before is kept
+node src/cli.ts switch back                          # within two weeks: names everything written since
+node src/cli.ts switch back --yes                    # keeps that aside and puts the copy back; GigRadar owns again
+```
+
+The switch happens only when every count and link matches, GigRadar asked Sosia for facts for at least two weeks, and no difference that matters turned up in the last two. For now it also waits while GigRadar holds career interviews: they move once the interview runs in Sosia. After two weeks there is no way back.
+
 ### Backing up and moving
 
 Your twin is the only copy, so keep a backup somewhere else.
