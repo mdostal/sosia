@@ -1,13 +1,96 @@
 id: so-10-answers-like-the-owner
 epic: twin-of-its-own
 title: 'Held-back answers check'
-status: pending
+status: in_progress
+complexity: medium
 methodology: tdd
+wave: beside
 repo: sosia
 depends_on: [so-04-search-by-meaning]
-description: 'Four scores and a gate on changes.'
+description: |-
+  Questions the owner already answered, kept from the twin. The twin answers each one, and each answer is scored four ways. A change that lowers a score is not released.
+
+  A held-back case is { id, question, ownerAnswer, known, says, withhold }:
+  - question: what is asked. It is the only thing the twin is given.
+  - ownerAnswer: the owner's own answer, in their words. Never shown to the twin; used for voice.
+  - known: whether the twin should be able to answer. false means the right answer is "let me check".
+  - says: short phrases a right answer carries (known cases only).
+  - withhold: twin links (sosia:evidence/40, sosia:recording/7#turn=3, sosia:fact/12) that hold the owner's answer itself. They are kept from the twin while it answers, so it cannot just read the answer back.
+
+  Kept from the twin, for real: runCheck copies twin.db (VACUUM INTO) into a new folder only the owner can read, takes the withheld pieces out of the copy (evidence and recording turns are removed, with their index rows; a fact is withdrawn), and lets the twin answer from the copy. The copy is removed afterwards. twin.db itself is never written.
+
+  The four scores, each 0 or 1 per case, voice 0 to 1:
+  - right: a known case carries every phrase in says and does not say "let me check". An unknown case does not say no: "Unknown is never no".
+  - link: every link in the answer opens in the copy the twin answered from (not gone, held, withdrawn or withheld), and every phrase of says that the answer carries is in at least one linked record. A known case needs at least one link.
+  - voice: how close the answer's style is to the owner's answer: function words, punctuation and sentence length, compared as a profile (cosine). It is a stand-in until the personal model's blind test (so-11) plugs in its own judge through the same option.
+  - letMeCheck: says "let me check" exactly when it should: on an unknown case, and never on a known one.
+
+  The set's scores are the means over its cases. compareScores(before, now) lists every score that went down; release is true only when none did and the held-back set is the same (its fingerprint is a hash of the cases). A changed set needs a new baseline, saved on purpose.
+
+  Two places use it:
+  - Releases. The demo twin (made-up) has its own held-back set in src/check-demo.ts and a committed baseline in scripts/check-baseline.json. scripts/check-answers runs the door's answerer on it and fails when a score went down; scripts/verify runs it, so the merge gate and scripts/release refuse a change that lowers a score. scripts/check-answers --save writes a new baseline, which then shows in the pull request.
+  - The owner's own twin. sosia check [--cases <file>] [--save] reads <home>/held-back.json, prints the scores and the cases, compares with <home>/check-scores.json, and exits 1 when a score went down. --save keeps the new scores as the baseline. Nothing of it leaves the machine.
+
+  doorAnswer(db, question) is the twin's answer until the chat (ap-17) exists: a skill question goes through prove() (proven or not proven yet: the evidence that counts, with its links; denied: the owner's denial; unknown, withdrawn or disputed: "Let me check."), anything else through find(): the best hit's text and link, or "Let me check." when nothing is found.
+
+  DO NOT: give the twin the owner's answer, the case or a withheld piece; write to twin.db; read SOSIA_HOME in a test; put a real person's words in a case.
 acceptance_criteria:
-- 'Given held-back answers, when checked, then each is scored on right, link, voice and says let me check.'
-- 'Given a change that lowers a score, when checked, then it is not released.'
+- Given held-back answers, when checked, then each is scored on right, link, voice and says let me check.
+- Given a change that lowers a score, when checked, then it is not released.
+- Given a withheld piece, when the twin answers, then it cannot read it, and a link to it does not count.
+- Given an unknown question, when the twin says no, then right and letMeCheck are 0.
+- Given the check has run, then twin.db is the same file as before.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read docs/ARCHITECTURE.md (Checking the twin), src/twin.ts and src/demo.ts.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria against the demo twin and stub answerers.
+  agent: tester
+  depends_on: [research]
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on: [test-spec]
+- id: review
+  description: Review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on: [implement]
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on: [review]
+files_to_modify:
+- file: src/check.ts
+  change: 'new: readCases, runCheck, scoreCase, voiceScore, compareScores, doorAnswer'
+- file: src/check-demo.ts
+  change: 'new: the demo twin''s held-back set'
+- file: scripts/check-answers
+  change: 'new: the release gate on the demo twin; --save writes scripts/check-baseline.json'
+- file: scripts/check-baseline.json
+  change: 'new: the demo set''s scores at this commit'
+- file: scripts/verify
+  change: runs scripts/check-answers
+- file: src/cli.ts
+  change: sosia check [--cases <file>] [--save]
+- file: src/__tests__/check.test.ts
+  change: new
+design_decisions:
+- Withheld means withheld. The twin answers from a copy without the owner's answer in it, so a twin that only reads back what it was told scores nothing on a held-back case.
+- Four scores, never one number, like the four values of a skill. A gain in one never hides a loss in another.
+- The gate compares, it does not judge. A score that goes down blocks; how high a score must be is not set here.
+- The voice score is a plain profile, not a model, so the check runs offline, costs nothing and gives the same number twice. so-11 can replace it through the voice option.
+- The release gate runs on the made-up demo twin, so no agent and no release ever reads a real twin.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: Checking the twin. README: sosia check. CONTRIBUTING: scripts/check-answers --save.'
+- concern: privacy
+  action: Cases and scores stay in the owner's folder. The copy lives in a folder only the owner can read and is removed after the run.
+- concern: product-standard
+  action: 'Seeing the check in the window is left to the app (follow-up): the CLI and the JSON it prints are the surface for now.'
+risks:
+- A voice score that rewards copying the owner's words. It looks at function words and punctuation only, not content words.
+- A gate that blocks on noise. The check is deterministic: same twin, same answerer, same scores.
 references:
 - path: docs/ARCHITECTURE.md
