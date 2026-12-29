@@ -282,8 +282,8 @@ describe("the link check on what the tools returned in the stream", () => {
   it("works end to end with sosia mcp on a made-up twin", async () => {
     const demo = path.join(dir, "demo");
     makeDemo({ home: demo });
-    const { command, read } = standIn({ live: { query: "wheel", extraLink: "sosia:fact/999999" } });
-    const events = await collect(ask(db, claudeEngine(demo, CLAUDE, { command }), conversationOf("What about wheels?")));
+    const { command, read } = standIn({ live: { query: "brazing", extraLink: "sosia:fact/999999" } });
+    const events = await collect(ask(db, claudeEngine(demo, CLAUDE, { command }), conversationOf("What about brazing?")));
     const started = read();
     expect(started.argv.join(" ")).not.toContain(demo);
     const claims = claimsOf(events);
