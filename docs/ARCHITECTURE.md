@@ -129,7 +129,7 @@ The yes covers what was there when it was given. Evidence added later, and a pro
 - **A connection is a pair with reasons**: they came up in the same passage, or within 10 turns of one recording; they share a source document; or the graph has an edge between them, with its rationale where the relation needs one. A pair needs two sources together, or an edge, so one shared word joins nothing. A document naming more than 100 facts is a list and joins no pair. Every reason carries a link that opens. Search by meaning (so-04) may later add "close in meaning", marked as such.
 - **Strong is one rule**, the same in `isStrong()` and on the screen: proof 2 or more, the owner's yes, nothing against it, and moments in at least 3 sources. Being mentioned often never makes a fact strong.
 
-`GET /api/themes` and `GET /api/connections?of=&until=` wait for the local server (ap-03).
+The local server reads them at `GET /api/themes?until=` and `GET /api/connections?of=&until=`, behind the same guard and key as every other read. `of` is a fact (`sosia:fact/<id>` or the id), `until` a year, month or day; anything else is `bad_request`.
 
 ## Who may call the server
 
