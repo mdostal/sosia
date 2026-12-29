@@ -72,11 +72,23 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
     if (!row) return null;
     const origin = originOf(db, { source: row.source, sourceKind: row.source_kind as never });
     const narrow: Source = origin.from === "recording" || origin.from === "recording that cannot be found" ? "recordings" : isSource(row.source_kind) ? row.source_kind : "document";
-    return { skill: false, sources: [...wide, narrow], print: printOf(row.source, row.passage), title: row.source, text: clip(row.passage) };
+    return { skill: false, sources: [...wide, narrow], print: printOf(row.source, row.passage), title: evidenceName(db, row.source, origin), text: clip(row.passage) };
   }
-  const row = db.prepare("SELECT title, body FROM episodes WHERE id = ? AND source = 'circleback'").get(id) as { title: string; body: string } | undefined;
+  const row = db.prepare("SELECT title, occurred_at, body FROM episodes WHERE id = ? AND source = 'circleback'").get(id) as { title: string; occurred_at: string; body: string } | undefined;
   if (!row) return null;
-  return { skill: false, sources: [...wide, "recordings"], print: printOf(row.title, row.body), title: row.title, text: "" };
+  return { skill: false, sources: [...wide, "recordings"], print: printOf(row.title, row.body), title: recordingName(row), text: "" };
+}
+
+/** A recording's title, or its day when it has none. */
+const recordingName = (row: { title: string | null; occurred_at: string | null }): string =>
+  row.title?.trim() || (/^\d{4}-\d{2}-\d{2}/.test(row.occurred_at ?? "") ? `Recording from ${row.occurred_at!.slice(0, 10)}` : "A recording with no title");
+
+/** Evidence from a recording is named after the recording, never by its raw link. */
+function evidenceName(db: DatabaseSync, source: string, origin: ReturnType<typeof originOf>): string {
+  if (origin.from === "recording that cannot be found") return "From a recording that is not here";
+  if (origin.from !== "recording") return source;
+  const row = db.prepare("SELECT title, occurred_at FROM episodes WHERE id = ?").get(Number(origin.link.split("/")[1])) as { title: string; occurred_at: string } | undefined;
+  return row ? `From ${recordingName(row)}` : "From a recording that is not here";
 }
 
 export interface SideAnswer {
