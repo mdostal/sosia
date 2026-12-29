@@ -21,13 +21,13 @@ colors:
     cmyk: "cmyk(0, 24, 78, 4)"
     pms: "PMS 143 C"
     usage: "You: your words, what waits for you, and the button that gives your yes. Text on it: #2b1d00. Never as text on paper"
-  accent:
-    name: "Madder"
+  accent:  # the lead colour: other products stay away from it
+    name: "Maroon"
     hex: "#a0123c"
     rgb: "rgb(160, 18, 60)"
     cmyk: "cmyk(0, 89, 62, 37)"
     pms: "PMS 7426 C"
-    usage: "Sources and nothing else: note numbers, the line under a claim, links that open a source, daggers around a claim without one"
+    usage: "The colour to know Sosia by: the book in the logo. Large on covers, the website and pictures to share. In the app it marks what is written down: note numbers, the line under a claim, links that open a source, daggers around a claim without one. Never a button, never a warning"
   neutral:
     name: "Ink"
     hex: "#16211d"
@@ -91,7 +91,8 @@ colors:
     stopped: "#ffab85"  # something went wrong; with a cross and a word
     stopped_pale: "#43200f"  # behind stopped
   rules:
-    - "Mustard is you, teal is the twin, madder is a source. No other job for any of the three."
+    - "Mustard is you, teal is the twin, maroon is the book: a source in the app, the cover outside it. No other job for any of the three."
+    - "Maroon leads wherever Sosia stands beside other products. Several of them already lead with dark teal and amber"
     - "Never colour alone: there is always a word, a line or a shape too."
     - "You are always the lighter of the two fills and the twin the darker, on both screens, so the pair works without seeing colour."
     - "Waiting for you is mustard with a question mark. Held is a dashed outline with the word held. Neither is an error."

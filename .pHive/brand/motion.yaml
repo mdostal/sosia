@@ -129,7 +129,7 @@ moments:
   - id: claim-link
     name: "A claim and its note"
     trigger: "Pointing at a claim or its note, focus, or a tap"
-    moves: "The claim's line thickens, both are tinted, and the edge between text and margin turns madder from the claim to its note"
+    moves: "The claim's line thickens, both are tinted, and the edge between text and margin turns maroon from the claim to its note"
     class: [mo-claim, mo-noted, mo-tie]
     properties: [background-color, background-size, box-shadow, clip-path, opacity]
     duration: quick
@@ -206,7 +206,7 @@ moments:
   - id: timeline-pick
     name: "Picking a moment"
     trigger: "Click, Enter or arrow keys on a moment"
-    moves: "A madder line is let down from the moment to its words; its dot settles; the words appear"
+    moves: "A maroon line is let down from the moment to its words; its dot settles; the words appear"
     class: [mo-pin, mo-pop, mo-appear]
     properties: [clip-path, scale, opacity]
     duration: "open; the words quick"
@@ -256,7 +256,7 @@ moments:
   - id: opening
     name: "The opening film"
     trigger: "The first time Sosia is opened on a computer, before Make your twin. Also Play it again in Settings"
-    moves: "Dark green all over with the decanter in it. Madder is poured in, you step in, light spreads and the twin is seen to stand there already, and the book rises out of the decanter. The last frame is the logo"
+    moves: "Dark green all over with the decanter in it. Maroon is poured in, you step in, light spreads and the twin is seen to stand there already, and the book rises out of the decanter. The last frame is the logo"
     build: "logo/film/film.js: render(seconds), driven by requestAnimationFrame. Not in motion.css"
     duration: "11.5 s, once"
     easing: "inside film.js"
