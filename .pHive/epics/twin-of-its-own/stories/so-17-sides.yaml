@@ -16,6 +16,7 @@ description: |-
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
+- Given pieces with matching titles or a changed piece in both lists, when Sides opens, then every side picker has a distinct accessible name (PANT-4076).
 - Given a skill learned in one side, when another side asks, then it is found, and says its proof is in another side without naming the piece.
 - Given a piece from one side, when forModel() runs for another side, then it stays out until the owner says yes.
 - Given everything from one source set to a side, when a new import comes, then old and new pieces from it have that side.

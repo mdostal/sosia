@@ -28,12 +28,18 @@ const firstWords = (text: string, many = 6): string => {
  * controls: a title that repeats gets the piece's first words, and names that
  * still repeat get their place among them.
  */
-const pickNames = (items: Array<{ link: string; title: string; text?: string }>): Map<string, string> => {
+const pickNames = (
+  items: Array<{ link: string; title: string; text?: string }>,
+  prefix: string,
+  used = new Set<string>(),
+): Map<string, string> => {
   const count = (names: string[]) => names.reduce((m, n) => m.set(n, (m.get(n) ?? 0) + 1), new Map<string, number>());
-  const titles = count(items.map((i) => i.title));
+  const cleanTitle = (title: string) => title.trim().replace(/\s+/g, " ");
+  const titles = count(items.map((i) => cleanTitle(i.title)));
   const named = items.map((i) => {
+    const title = cleanTitle(i.title);
     const words = i.text ? firstWords(i.text) : "";
-    return (titles.get(i.title) ?? 0) > 1 && words ? `${i.title}, ${words}` : i.title;
+    return (titles.get(title) ?? 0) > 1 && words ? `${title}, ${words}` : title;
   });
   const left = count(named);
   const seen = new Map<string, number>();
@@ -41,10 +47,15 @@ const pickNames = (items: Array<{ link: string; title: string; text?: string }>)
     items.map((item, at) => {
       const n = named[at] ?? item.title;
       const of = left.get(n) ?? 0;
-      if (of < 2) return [item.link, `Side for ${n}`];
       const place = (seen.get(n) ?? 0) + 1;
       seen.set(n, place);
-      return [item.link, `Side for ${n} (${place} of ${of})`];
+      const base = `${prefix} ${n}${of > 1 ? ` (${place} of ${of})` : ""}`;
+      // A title can itself match a source label or a numbered name.
+      let label = base;
+      let index = 1;
+      while (used.has(label)) label = `${base} (piece ${index++})`;
+      used.add(label);
+      return [item.link, label];
     }),
   );
 };
@@ -117,8 +128,9 @@ type Change = (doing: () => Promise<unknown>, done: string) => Promise<boolean>;
 
 function Ready({ view, change }: { view: SidesView; change: Change }) {
   const { sides } = view;
-  const waitingNames = pickNames(view.waitingPieces);
-  const againNames = pickNames(view.again.filter((piece) => piece.what === "side"));
+  const sourceNames = new Set(view.sources.map((source) => `Side for ${source.label}`));
+  const waitingNames = pickNames(view.waitingPieces, "Side for", sourceNames);
+  const againNames = pickNames(view.again.filter((piece) => piece.what === "side"), "Review side for");
   return (
     <>
       <section aria-labelledby="sides-list" className="mo-appear">
@@ -182,7 +194,7 @@ function Ready({ view, change }: { view: SidesView; change: Change }) {
                       <span className="soft">{piece.what === "side" ? `Was in ${nameOf(sides, piece.side)}` : `Was seen from ${nameOf(sides, piece.side)}`}</span>
                     </span>
                     {piece.what === "side" ? (
-                      <SidePick label={againNames.get(piece.link) ?? `Side for ${piece.title}`} sides={sides} value={null} onPick={(side) => change(() => send("PUT", "/api/sides/pieces", { link: piece.link, side }), `${piece.title}: ${nameOf(sides, side)}.`)} />
+                      <SidePick label={againNames.get(piece.link) ?? `Review side for ${piece.title}`} sides={sides} value={null} onPick={(side) => change(() => send("PUT", "/api/sides/pieces", { link: piece.link, side }), `${piece.title}: ${nameOf(sides, side)}.`)} />
                     ) : (
                       <span className="rw-do">
                         <button type="button" className="btn mo-press" onClick={() => void change(() => send("POST", "/api/sides/cross", { link: piece.link, side: piece.side, yes: true }), `${piece.title} is seen from ${nameOf(sides, piece.side)} again.`)}>

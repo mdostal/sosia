@@ -85,6 +85,7 @@ describe("sides", () => {
             twin("sosia:recording/1#turn=0", "We talked about the kiln and the glaze for an hour."),
             twin("sosia:recording/1#turn=1", "Then the bowls cracked."),
             twin("sosia:recording/1#turn=2", "Then the bowls cracked."),
+            { link: "sosia:evidence/4", title: "Recordings", text: "Kiln log.", source: "repo" },
             { link: "sosia:evidence/3", title: "A made-up note", text: "Short.", source: "repo" },
           ],
           again: [
@@ -102,7 +103,24 @@ describe("sides", () => {
     expect(names).toContain("Side for Made-up interview, Then the bowls cracked. (1 of 2)");
     expect(names).toContain("Side for Made-up interview, Then the bowls cracked. (2 of 2)");
     expect(names).toContain("Side for A made-up note");
-    expect(names).toContain("Side for Made-up changed note (1 of 2)");
+    expect(names).toContain("Review side for Made-up changed note (1 of 2)");
+  });
+
+  it("distinguishes a changed piece in Look again from the same piece waiting for a side", async () => {
+    const piece = { link: "sosia:evidence/5", title: "A changed note" };
+    fakeServer({
+      "/api/sides": {
+        body: {
+          ...VIEW,
+          waitingPieces: [{ ...piece, text: "New glaze.", source: "repo" }],
+          again: [{ ...piece, side: 1, what: "side" }],
+        },
+      },
+    });
+    render(<Sides onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { name: "Look again" });
+    expect(screen.getByRole("combobox", { name: "Side for A changed note" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Review side for A changed note" })).toBeTruthy();
   });
 
   it("lets a piece be seen from another side only when the owner says yes", async () => {
