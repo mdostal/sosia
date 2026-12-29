@@ -16,10 +16,12 @@ import type { Engine } from "../../src/model/chat.ts";
 import { saveModel } from "../../src/model/config.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
 import { markOpeningSeen } from "../../src/first-run.ts";
-import { createTwin, twinDbPath } from "../../src/home.ts";
+import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
+import { addDocument, suggest } from "../../src/record.ts";
+import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
-export const SCENARIOS = ["demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat"] as const;
+export const SCENARIOS = ["demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -65,6 +67,26 @@ if (scenario === "forty") {
     for (let j = 0; j < times; j += 1) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `notes-${(i + j) % 9}.txt`, passage: `${name} came up in note ${j}.` }, { db });
   });
   db.close();
+}
+
+if (scenario === "waiting" || scenario === "waiting-mirror") {
+  // Ten made-up suggestions from a made-up note, and one skill two sources disagree about.
+  createTwin(twinDbPath(home), "own").close();
+  const db = new DatabaseSync(twinDbPath(home));
+  const node = upsertCareerNode({ kind: "skill", name: DISPUTED.name, summary: null }, { db });
+  addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: "club-notes.txt", passage: DISPUTED.onFile }, { db });
+  db.close();
+  const note = addDocument(home, { name: "workshop-notes.txt", text: SUGGESTED.map((name) => `Did ${name.toLowerCase()} this week.`).join("\n") });
+  SUGGESTED.forEach((name, i) =>
+    suggest(home, { source: note.link, change: { do: "fact", kind: "skill", name }, passage: `Did ${name.toLowerCase()} this week.`, place: `line ${i + 1}` }),
+  );
+  suggest(home, { source: "https://letters.example/a-made-up-letter", change: { do: "evidence", kind: "skill", name: DISPUTED.name, stance: "denies" }, passage: DISPUTED.against });
+  if (scenario === "waiting-mirror") {
+    // The same twin, then made a mirror: what waits is shown, nothing can be decided.
+    const mirror = new DatabaseSync(twinDbPath(home));
+    setMeta(mirror, "mode", "mirror");
+    mirror.close();
+  }
 }
 
 // "chat": the demo twin with a model chosen, and a scripted model instead of a real one. It picks
