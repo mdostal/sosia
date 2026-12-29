@@ -384,7 +384,7 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
       if (!link || link.length > 500) throw badRequest("Say which piece.");
       if (!fs.existsSync(twinDbPath(opts.home))) throw notFound("The twin has nothing yet.");
       try {
-        return json(res, 200, withTwin((db) => pieceSideView(db, choices, link)));
+        return json(res, 200, { ...withTwin((db) => pieceSideView(db, choices, link)), sides: listSides(choices) });
       } catch (error) {
         if (error instanceof ChoiceError) throw notFound(error.message);
         throw error;

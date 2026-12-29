@@ -145,6 +145,7 @@ describe("the sides routes", () => {
     expect(crossed.json().pieces).toContainEqual(expect.objectContaining({ link: piece.link, side: own.id, from: "source", crosses: [work.id] }));
     const one = await send("GET", `/api/sides/piece?link=${encodeURIComponent(piece.link)}`);
     expect(one.json()).toMatchObject({ link: piece.link, side: own.id, from: "source", sourceSide: own.id, crosses: [work.id] });
+    expect(one.json().sides.map((s: { name: string }) => s.name)).toEqual(["Private", "Work"]);
 
     expect((await send("GET", "/api/sides/piece?link=sosia%3Aevidence%2F99999")).status).toBe(404);
     expect((await send("GET", "/api/sides/piece")).status).toBe(400);
