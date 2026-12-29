@@ -1369,3 +1369,47 @@ textarea {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+
+/* ---------- drafts for a side (ap-12, 2-work.html "Work together") ---------- */
+/* The check says what does not fit and why, in words; the draft itself is never changed. Nothing moves by itself. */
+.talk-draft {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--min-target);
+  white-space: nowrap;
+}
+
+.draft-check {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-left: 3px solid var(--twin);
+}
+
+.draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.draft-remarks,
+.draft-held {
+  display: grid;
+  gap: var(--space-2);
+  padding-left: var(--space-4);
+}
+
+.draft-held li {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--stopped);
+  background: var(--stopped-pale);
+}
+
+.draft-paste {
+  margin-top: var(--space-4);
+}
+
+.draft-paste textarea {
+  width: 100%;
+}

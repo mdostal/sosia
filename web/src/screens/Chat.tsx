@@ -9,12 +9,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, get, talk, type ChatEvent, type Claim as Checked, type ModelAnswer, type ModelView, type Side, type SidesView } from "../api.ts";
 import { timelineHref } from "../route.ts";
 import { Claim, hasWords, plainWords, sentences, Words } from "../parts/Claim.tsx";
+import { DraftCheck, PasteDraft } from "../parts/DraftCheck.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 
 type End = { kind: "done" } | { kind: "stopped" } | { kind: "error"; code: string; message: string };
 
 interface Turn {
   question: string;
+  /** Asked as a draft for the chat's side (ap-12): then it can be checked and copied, never sent. */
+  draft: boolean;
   text: string;
   sent: string[];
   claims: Checked[] | null;
@@ -35,6 +38,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const [sides, setSides] = useState<Side[]>([]);
   const [side, setSide] = useState<number | null>(null);
+  const [draft, setDraft] = useState(false);
   const chatId = useRef<string | null>(null);
   const stopper = useRef<AbortController | null>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -61,12 +65,12 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   useEffect(() => heading.current?.focus(), []);
 
   /** Asks in this chat. The turn is kept here as it grows and shown after each line. */
-  const ask = async (question: string, at: number) => {
+  const ask = async (question: string, at: number, asDraft: boolean) => {
     const stop = new AbortController();
     stopper.current = stop;
     setBusy(true);
     setAnnounce("");
-    let turn: Turn = { question, text: "", sent: [], claims: null, model: null, end: null };
+    let turn: Turn = { question, draft: asDraft, text: "", sent: [], claims: null, model: null, end: null };
     const show = (next: Turn) => {
       turn = next;
       setTurns((all) => all.map((t, i) => (i === at ? next : t)));
@@ -79,7 +83,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       else show({ ...turn, end: event });
     };
     try {
-      const id = await talk({ ...(chatId.current ? { id: chatId.current } : {}), text: question, ...(side === null ? {} : { side }) }, stop.signal, onEvent, (id) => (chatId.current = id));
+      const id = await talk({ ...(chatId.current ? { id: chatId.current } : {}), text: question, ...(side === null ? {} : { side }), ...(asDraft ? { draft: true } : {}) }, stop.signal, onEvent, (id) => (chatId.current = id));
       if (id) chatId.current = id;
       if (!turn.end) show({ ...turn, end: { kind: "done" } });
     } catch (error) {
@@ -106,8 +110,8 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
     if (!text || busy) return;
     box.value = "";
     const at = turns.length;
-    setTurns((all) => [...all, { question: text, text: "", sent: [], claims: null, model: null, end: null }]);
-    void ask(text, at);
+    setTurns((all) => [...all, { question: text, draft, text: "", sent: [], claims: null, model: null, end: null }]);
+    void ask(text, at, draft);
   };
 
   const onOpen = useCallback((link: string, from: HTMLElement) => {
@@ -125,7 +129,12 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
         Talk to your twin
       </h1>
       {model.state === "loading" && <p role="status">Opening…</p>}
-      {model.state === "none" && <NoModel problem={model.problem} />}
+      {model.state === "none" && (
+        <>
+          <NoModel problem={model.problem} />
+          <PasteDraft sides={sides} onSessionEnded={onSessionEnded} />
+        </>
+      )}
       {(model.state === "set" || model.state === "unknown") && (
         <div className="talk mo-appear">
           {model.state === "unknown" && <p className="soft">Sosia could not read which model is chosen. You can still ask.</p>}
@@ -164,6 +173,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
               <li key={i}>
                 <h2 className="talk-question">{turn.question}</h2>
                 <Answer turn={turn} to={model.state === "set" ? model.view : null} onOpen={onOpen} />
+                {turn.draft && turn.end?.kind === "done" && hasWords(turn.text) && <DraftCheck text={turn.text} side={side} sideName={sides.find((s) => s.id === side)?.name ?? null} onSessionEnded={onSessionEnded} />}
               </li>
             ))}
           </ol>
@@ -176,6 +186,9 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
             }}
           >
             <input name="question" aria-label="Ask your twin" placeholder="Ask your twin…" maxLength={8000} autoComplete="off" />
+            <label className="talk-draft">
+              <input type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} /> A draft
+            </label>
             {busy ? (
               <button type="button" className="btn mo-press" onClick={() => stopper.current?.abort()}>
                 Stop
@@ -186,6 +199,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
               </button>
             )}
           </form>
+          <PasteDraft sides={sides} onSessionEnded={onSessionEnded} />
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
         </div>
       )}
