@@ -139,6 +139,20 @@ Each program owns its own record, memory and logs. They share only what a neighb
 | **Heimdall** (plans, keys, what works right now) | nothing | a model to ask, when it runs here (ap-25) |
 | **Rolodex** (people really known) | nothing | nothing. People are links, not records, here |
 
+None is needed. With no neighbour, nothing in Sosia is missing or works differently.
+
+### Connecting one *(built, ap-07)*
+
+**What is kept** (`src/neighbours.ts`): `neighbours.db` beside the twin, readable by the owner only, with its own application id and format, refused when newer or foreign. A neighbour is a name, a fingerprint (SHA-256) of its token, what it may read (`find`, `open`, `prove`, `status`, `words`), a switch, and when it last asked with what came of it. The token is made by Sosia, shown once and never kept. Nothing about a neighbour goes into `twin.db`, and reading the settings never makes the file.
+
+**How it asks.** The program runs `sosia mcp --as NAME` with its token in `SOSIA_TOKEN`, never on the command line. That door answers with `forOthers()` (so-03), so it sees only what others may see, and it cannot be combined with `--side` or `--for-others`. Each call reads the store again: an unknown name and a wrong token get the same answer; a neighbour switched off, or asking for a read it was not given, gets nothing and is told why. Without `words`, a passage becomes what it is about (`described`), never its words.
+
+**Names.** The owner can turn names on (`PUT /api/neighbours/names`). Then a caller that gives no neighbour's name, through `sosia mcp` or `sosia mcp --for-others`, gets only public pieces. The owner's own chat still reads everything: the `claude` command Sosia starts gets the owner's token in `SOSIA_OWNER_TOKEN` (made when names are first turned on, kept in `neighbours.db`).
+
+**Not a wall.** A program the owner runs can open `twin.db` itself, as it can any of the owner's files. The switch and the limits keep a program that asks through Sosia to its part; they lock nothing. The page says so.
+
+**Routes**: `GET, POST /api/neighbours`, `PUT, DELETE /api/neighbours/:id` (`{ name?, reads?, on?, newToken: true }`), `PUT /api/neighbours/names`. The window's screen is `#/neighbours`, linked from Settings.
+
 ## Four ways of keeping things
 
 Each answers a different question. Only the first two are the truth. The other two can be deleted and rebuilt from them.

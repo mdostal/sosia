@@ -165,7 +165,7 @@ stories:
   complexity: medium
   wave: W6
   depends_on: [so-03-who-may-see, ap-16-window]
-  status: pending
+  status: done
 - id: ap-27-connections
   title: 'What comes up, how often, and with what'
   complexity: medium
