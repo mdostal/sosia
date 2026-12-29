@@ -33,7 +33,7 @@ node src/cli.ts import gigradar --db /path/to/gigs.db --owner "Your Name"   # as
 node src/cli.ts find "kiln controller"
 node src/cli.ts open "sosia:recording/1#turn=1"
 node src/cli.ts prove Soldering
-node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open, twin_prove, twin_status
+node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
 
 `find` searches by words. To search by meaning too, give Sosia a Mnemosyne instance of its own on this computer. Nothing goes to any other address, and the instance's embedder must run here (none, or Ollama):
@@ -93,9 +93,24 @@ node src/cli.ts app      # or with --home <folder>
 
 ![The record in the window, with the made-up demo person: skills with their level, proof, last use and the owner's yes, and one source open beside them](docs/pictures/record.png)
 
-The window shows everything on file: skills with their level, proof, last use and your yes side by side, roles, projects, evidence, recordings and what is held, with search. Any `sosia:` link opens in one source panel, a recording at the turn it names. A held piece shows why it is held, and its words only when you ask. "Timeline" draws your roles, projects and study by year and, below them, how often your five most frequent themes came up; pick a moment to read its words and open its source. A date not on file is never guessed. "Waiting" lists what waits for your yes; saying yes comes later. "Map" draws your skills as words, bigger when they come up more, joined by thicker lines when they meet more often, solid when proven and dashed when not yet; pick a word or a line to see why, drag back in time, or read the same in its list. In a mirror, each screen says GigRadar owns the twin. The picture comes from the demo twin: `SOSIA_PICTURES=1 npx playwright test -g "README picture"` in `web/`.
+The window shows everything on file: skills with their level, proof, last use and your yes side by side, roles, projects, evidence, recordings and what is held, with search. Any `sosia:` link opens in one source panel, a recording at the turn it names. A held piece shows why it is held, and its words only when you ask. "Timeline" draws your roles, projects and study by year and, below them, how often your five most frequent themes came up; pick a moment to read its words and open its source. A date not on file is never guessed. "Waiting" lists what waits for your yes, and you decide it there (below). "Map" draws your skills as words, bigger when they come up more, joined by thicker lines when they meet more often, solid when proven and dashed when not yet; pick a word or a line to see why, drag back in time, or read the same in its list. In a mirror, each screen says GigRadar owns the twin. The picture comes from the demo twin: `SOSIA_PICTURES=1 npx playwright test -g "README picture"` in `web/`.
 
 `sosia app` starts a server on this computer only (127.0.0.1, a port the system picks) and opens the window in your browser. It also prints a code: if no window opened, go to the address it shows and type the code. Each code works once, and a new start makes new ones. Ctrl-C stops it. Without a twin it still starts and says so. The window is built from `web/` (React and Vite) into plain files the server hands out; it loads nothing from anywhere else. Without `npm run build:web` the server still answers the same reads as the command line. To see it with the made-up person: `node src/cli.ts demo --home /tmp/sosia-demo`, then `node src/cli.ts app --home /tmp/sosia-demo`. `npm test -w web` runs the window's own tests and `npm run e2e -w web` drives it in a browser (Playwright's Chromium: `npx playwright install chromium` once). Set `SOSIA_BROWSER` to the browser to use, or to `none` to open nothing.
+
+### What waits for you
+
+Nothing becomes true in your twin without your yes. A program may suggest a fact, a level, or a source that says yes or no to a skill (`twin_suggest` over `sosia mcp`), always with the words it read and where. A suggestion changes no answer until you decide it, and the same suggestion never comes back after a no.
+
+**Waiting** in the window shows each suggestion beside those words; **Where it comes from** opens its source. Each one has its own buttons:
+
+- **Yes** puts it on your record at once, as you said it, with its words as evidence. **See it on the record** goes there.
+- **No** keeps it out, and it is not suggested again.
+- **Change it first** lets you fix the name, the level or the line before your yes.
+- **Take it back** undoes a yes, unless you changed the same skill since.
+
+When two sources disagree, they stand side by side and you pick the one that is right. The other is set aside: it no longer counts, but it still opens. There is no button that says yes to everything, and nothing over MCP can say yes, no or take back. Each decision moves the keyboard on to the next suggestion, so a screen of them can be settled without a mouse. What came with a GigRadar import and the facts already on file wait here too, without buttons. In a mirror nothing has a button: GigRadar owns the twin.
+
+Once names are on (Neighbours), only the owner's own programs may suggest. The owner's own chat only reads: its `sosia mcp` gives the four reads and no `twin_suggest`.
 
 ### Choosing a model
 

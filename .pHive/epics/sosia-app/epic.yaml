@@ -129,7 +129,7 @@ stories:
   complexity: small
   wave: W3
   depends_on: [so-06-suggest, ap-06-see-everything]
-  status: pending
+  status: done
 - id: ap-20-updates-install
   title: Updates that install themselves
   complexity: medium
