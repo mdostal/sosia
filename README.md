@@ -110,6 +110,10 @@ When the answer is done, Sosia checks every sentence against your twin. A senten
 
 Nothing in an answer is loaded by itself. A picture shows as words ("A picture, not loaded"), and an outside link opens only after you press to see its address. Without a model, Talk says so and leads to **Settings** and to search. "Not on file" never means no.
 
+**What is kept.** Every chat is kept on this computer in `chats.db` beside the twin, readable by you only: what you asked, what the model answered, and the links it was given. The passages themselves are not copied; they are opened again from the twin. **Your chats** lists them, newest first. **Go on** brings one back and lets you keep asking; its passages are read again, and one you have held since stays out. An old chat is never sent to a model unless you go on with it. **Delete** asks once more, then removes the chat's words from `chats.db` and from your writing.
+
+What you type in a chat joins your writing (`writing.db`, kind `chat`) to teach your own voice model. The model's words never do. When you paste something in, Talk says so, sends it to the model as material rather than as your words, and the message waits for your yes before it can teach anything, however short it is.
+
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 
 ## Updates
