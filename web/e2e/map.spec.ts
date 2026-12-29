@@ -3,7 +3,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
-import { openWindow, test } from "./fixture.ts";
+import { openWindow, still, test } from "./fixture.ts";
 
 async function openMap(page: Page): Promise<void> {
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -69,6 +69,7 @@ for (const [width, height] of [
     const svg = await map(page).boundingBox();
     expect(svg!.x + svg!.width).toBeLessThanOrEqual(width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await still(page);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 }
@@ -156,5 +157,6 @@ test("with only a keyboard, the list gives the same words, numbers and connectio
   await first.focus();
   await page.keyboard.press("Enter");
   await expect(first).toHaveAttribute("aria-expanded", "true");
+  await still(page);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });

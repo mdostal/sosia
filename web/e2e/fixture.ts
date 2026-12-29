@@ -45,3 +45,15 @@ export async function openWindow(page: Page, served: Served): Promise<void> {
   await page.goto(`${served.url}#${served.code}`);
 }
 
+
+/** Wait until nothing is still fading or sliding in, so axe measures the colours as they end up. */
+export async function still(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => Number.isFinite(Number(a.effect?.getComputedTiming().endTime)))
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
+  );
+}
