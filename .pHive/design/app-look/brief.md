@@ -26,7 +26,7 @@ Each has four pictures: `-light.png` and `-dark.png` (1200 by 780), `-phone-ligh
 
 ## Rules
 
-- Mustard is you, teal is the twin, madder is a source and nothing else. Never colour alone: there is always a word, a line or a shape.
+- Mustard is you, teal is the twin, madder is the book: a source as a line, the cover (menu, top of the phone) as a large area. The colour logo sits on the cover on a paper label. Never colour alone: there is always a word, a line or a shape.
 - Ink shows where you are: the mark in the menu, the line under a tab, the open row. Mustard shows what waits for you: the count, the thick line under something you can answer, the Yes button.
 - States have a sign and a word: waiting `?`, done with a tick, stopped with a cross, held with a dashed outline and the word held.
 - Your words and the twin's draft share one straight edge; only outer corners are round.

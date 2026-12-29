@@ -22,6 +22,9 @@
   --source-on-twin: #ffc2d0;
   --source: #a0123c;
   --source-pale: #f7d9e1;
+  --book: #a0123c;
+  --on-book: #fff3f1;
+  --on-book-soft: #fbdce2;
   --done: #24633a;
   --done-pale: #dcecdf;
   --stopped: #963405;
@@ -50,6 +53,9 @@
     --source-on-twin: #ffd3dd;
     --source: #ff93ac;
     --source-pale: #4a1c2b;
+    --book: #7d1435;
+    --on-book: #fff3f1;
+    --on-book-soft: #f3cbd4;
     --done: #92d5a3;
     --done-pale: #183322;
     --stopped: #ffab85;
@@ -78,6 +84,9 @@
   --source-on-twin: #ffd3dd;
   --source: #ff93ac;
   --source-pale: #4a1c2b;
+  --book: #7d1435;
+  --on-book: #fff3f1;
+  --on-book-soft: #f3cbd4;
   --done: #92d5a3;
   --done-pale: #183322;
   --stopped: #ffab85;
