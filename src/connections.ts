@@ -1,0 +1,472 @@
+// What comes up, how often, and with what. Plain reads of twin.db: nothing
+// here writes, and nothing becomes true by being counted.
+//
+// A moment is one source at one time: one recording, or one document.
+// Ten mentions in one call are one moment. A mention is the owner's own
+// turn in a recording that is not held, or a piece of evidence that is not
+// held, naming a fact by its whole name. A mention found by name is a
+// mention, never proof: proof stays what the evidence says (src/twin.ts).
+import type { DatabaseSync } from "node:sqlite";
+
+import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
+import { foldText, keyTokens } from "./graph/text-key.ts";
+import { originOf } from "./held.ts";
+import { standings, type Level, type Proof, type Standing } from "./twin.ts";
+
+/** What a theme is, in the owner's words. Concepts and methodologies are skills; domains, study and courses are subjects. */
+export type ThemeKind = "skill" | "role" | "subject" | "project";
+const THEME_OF: Partial<Record<CareerNodeKind, ThemeKind>> = {
+  skill: "skill",
+  concept: "skill",
+  methodology: "skill",
+  role: "role",
+  domain: "subject",
+  education: "subject",
+  coursework: "subject",
+  project: "project",
+};
+
+/** Two mentions this many turns apart, or fewer, in one recording came up together. */
+export const TURNS_APART = 10;
+/** A document that names more themes than this is a list (a profile, a skills page), not a context, so it joins no pair. */
+export const DOCUMENT_THEMES_MAX = 100;
+
+export interface Moment {
+  /** The recording's link, or the name of the document the evidence came from. */
+  source: string;
+  /** Opens with the door's `open`: a recording turn or a piece of evidence. */
+  link: string;
+  /** When it happened, or null: undated, never guessed. */
+  date: string | null;
+  mentions: number;
+  /** "on the fact": evidence hangs on the fact. "by name": its name came up, which is a mention, never proof. */
+  found: "on the fact" | "by name";
+}
+
+export interface Theme {
+  link: string;
+  kind: ThemeKind;
+  factKind: CareerNodeKind;
+  name: string;
+  /** Dated moments by date, then undated ones. */
+  moments: Moment[];
+  /** How many different sources it came up in. */
+  sources: number;
+  first: string | null;
+  last: string | null;
+  /** The year it came up in most often, or null when no moment has a date. */
+  peak: { year: string; moments: number } | null;
+  undated: number;
+  // The four values, kept apart and never mixed into one score.
+  level: Level | null;
+  proof: Proof;
+  /** When it was last used, or null: unknown. */
+  lastUsed: string | null;
+  confirmed: boolean;
+  answer: Standing["answer"];
+  strong: boolean;
+}
+
+/** The rule for strong, as the screen says it. isStrong() is the same rule in code. */
+export const STRONG_RULE = "Strong means proof 2 or more, the owner's yes, nothing against it, and moments in at least 3 sources.";
+
+/** The one rule for strong. A mention counts toward sources, never toward proof. */
+export function isStrong(theme: { proof: number; confirmed: boolean; answer?: string; sources: number }): boolean {
+  const against = theme.answer === "disputed" || theme.answer === "denied by the owner" || theme.answer === "withdrawn";
+  return theme.proof >= 2 && theme.confirmed && !against && theme.sources >= 3;
+}
+
+export type Reason =
+  | { why: "same passage"; source: string; link: string; date: string | null }
+  | { why: "within 10 turns"; source: string; link: string; date: string | null; turns: number }
+  | { why: "same document"; source: string; link: string; other: string; date: null }
+  | { why: "edge"; relation: CareerEdgeRelation; rationale: string | null; confirmation: ConfirmationState; link: string }
+  /** Reserved for search by meaning (so-04), and always marked as such. Not made by words alone. */
+  | { why: "close in meaning"; link: string; marked: "by meaning, not by words" };
+
+export interface Connection {
+  a: { link: string; name: string; kind: ThemeKind };
+  b: { link: string; name: string; kind: ThemeKind };
+  reasons: Reason[];
+}
+
+interface Options {
+  /** Only what happened by then. Undated moments cannot say, so they are left out. */
+  until?: string;
+}
+
+interface Mention {
+  theme: number;
+  source: string;
+  link: string;
+  date: string | null;
+  onFact: boolean;
+  /** Where in the source: a recording turn, or one piece of evidence. */
+  place: { turn: number } | { evidence: number };
+}
+
+const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
+const dateOf = (text: string | null): string | null => (text && /^\d{4}/.test(text.trim()) && !Number.isNaN(endOfPeriod(text.trim().slice(0, 10))) ? text.trim() : null);
+const yearOf = (date: string): string => date.slice(0, 4);
+/** The first instant a partial date can mean ("2019" is 1 January 2019). NaN when unreadable, which never compares as later. */
+const startOf = (text: string): number => {
+  const value = text.trim();
+  return Date.parse(/^\d{4}$/.test(value) ? `${value}-01-01` : /^\d{4}-\d{2}$/.test(value) ? `${value}-01` : value);
+};
+
+/** Finds facts by their whole name in a text: the words of the name, in order, as whole words. */
+class NameMatcher {
+  private readonly byFirst = new Map<string, Array<{ id: number; words: string[] }>>();
+  constructor(nodes: Iterable<{ id: number; name: string }>) {
+    for (const node of nodes) {
+      const words = keyTokens(foldText(node.name));
+      if (!words.length) continue;
+      const list = this.byFirst.get(words[0]!) ?? [];
+      list.push({ id: node.id, words });
+      this.byFirst.set(words[0]!, list);
+    }
+  }
+  /** Each fact named in the text, with how many times. */
+  find(text: string): Map<number, number> {
+    const found = new Map<number, number>();
+    const words = keyTokens(foldText(text));
+    words.forEach((word, at) => {
+      for (const name of this.byFirst.get(word) ?? []) {
+        if (name.words.every((w, i) => words[at + i] === w)) found.set(name.id, (found.get(name.id) ?? 0) + 1);
+      }
+    });
+    return found;
+  }
+}
+
+/** Every mention of every current theme, from what may be shown. */
+function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNode>; mentions: Mention[]; counts: Map<string, number> } {
+  const nodes = new Map<number, CareerNode>();
+  for (const node of listCareerNodes({}, { db })) if (!node.invalidatedAt && THEME_OF[node.kind]) nodes.set(node.id, node);
+  const matcher = new NameMatcher(nodes.values());
+  const mentions: Mention[] = [];
+  /** How many mentions each (theme, source) holds. */
+  const counts = new Map<string, number>();
+  const add = (mention: Mention, times = 1) => {
+    mentions.push(mention);
+    const key = `${mention.theme}\u0000${mention.source}`;
+    counts.set(key, (counts.get(key) ?? 0) + times);
+  };
+
+  const dates = new Map<number, string | null>();
+  if (hasTable(db, "episodes")) {
+    for (const row of db.prepare("SELECT id, occurred_at FROM episodes").iterate() as Iterable<{ id: number; occurred_at: string | null }>) dates.set(row.id, dateOf(row.occurred_at));
+  }
+
+  // The owner's own turns, in recordings that are not held. Other people's words are not the owner's.
+  if (hasTable(db, "passages")) {
+    const turns = db.prepare(
+      `SELECT p.recording_id, p.seq, p.text FROM passages p
+       WHERE p.own = 1 AND p.recording_id NOT IN (SELECT recording_id FROM held_recordings)
+       ORDER BY p.recording_id, p.seq`,
+    );
+    for (const row of turns.iterate() as Iterable<{ recording_id: number; seq: number; text: string }>) {
+      const source = `sosia:recording/${row.recording_id}`;
+      for (const [theme, times] of matcher.find(row.text)) {
+        add({ theme, source, link: `${source}#turn=${row.seq}`, date: dates.get(row.recording_id) ?? null, onFact: false, place: { turn: row.seq } }, times);
+      }
+    }
+  }
+
+  // Evidence that is not held: on a theme itself (or a version of it), and any theme its words name.
+  const evidence = db.prepare(
+    `SELECT e.id, e.target, e.source, e.source_kind, e.passage, e.stance, v.skill_id
+     FROM career_evidence e LEFT JOIN career_skill_versions v ON e.target = 'version:' || v.id
+     WHERE e.id NOT IN (SELECT evidence_id FROM held_evidence) ORDER BY e.id`,
+  );
+  const origins = new Map<string, ReturnType<typeof originOf>>();
+  for (const row of evidence.iterate() as Iterable<{ id: number; target: string; source: string; source_kind: Parameters<typeof originOf>[1]["sourceKind"]; passage: string; stance: string | null; skill_id: number | null }>) {
+    const originKey = `${row.source_kind}\u0000${row.source}`;
+    let origin = origins.get(originKey);
+    if (!origin) origins.set(originKey, (origin = originOf(db, { source: row.source, sourceKind: row.source_kind })));
+    const recording = origin.from === "recording" ? Number(origin.link.split("/")[1]) : null;
+    const source = origin.from === "recording" ? origin.link : row.source;
+    const date = recording === null ? null : (dates.get(recording) ?? null);
+    const link = `sosia:evidence/${row.id}`;
+    const owner = row.target.startsWith("node:") ? Number(row.target.slice(5)) : row.skill_id;
+    // The owner said no: it did not come up as theirs.
+    const onFact = owner !== null && nodes.has(owner) && row.stance !== "denies";
+    if (onFact) add({ theme: owner!, source, link, date, onFact: true, place: { evidence: row.id } });
+    if (row.stance === "denies") continue;
+    for (const [theme, times] of matcher.find(row.passage)) {
+      if (onFact && theme === owner) continue;
+      add({ theme, source, link, date, onFact: false, place: { evidence: row.id } }, times);
+    }
+  }
+
+  if (opts.until !== undefined) {
+    const until = endOfPeriod(opts.until);
+    if (Number.isNaN(until)) throw new Error(`Not a date: ${opts.until}`);
+    const kept = mentions.filter((m) => m.date !== null && startOf(m.date) <= until);
+    return { nodes, mentions: kept, counts: recount(kept, counts) };
+  }
+  return { nodes, mentions, counts };
+}
+
+/** Counts again, for the mentions an `until` kept. */
+function recount(kept: Mention[], all: Map<string, number>): Map<string, number> {
+  const keys = new Set(kept.map((m) => `${m.theme}\u0000${m.source}`));
+  return new Map([...all].filter(([key]) => keys.has(key)));
+}
+
+/** Folds mentions into moments: one per source. */
+function momentsOf(mentions: Mention[], counts: Map<string, number>): Map<number, Moment[]> {
+  const byTheme = new Map<number, Map<string, Moment>>();
+  for (const mention of mentions) {
+    const moments = byTheme.get(mention.theme) ?? new Map<string, Moment>();
+    byTheme.set(mention.theme, moments);
+    const moment = moments.get(mention.source);
+    if (!moment) {
+      moments.set(mention.source, {
+        source: mention.source,
+        link: mention.link,
+        date: mention.date,
+        mentions: counts.get(`${mention.theme}\u0000${mention.source}`) ?? 1,
+        found: mention.onFact ? "on the fact" : "by name",
+      });
+    } else if (mention.onFact && moment.found === "by name") {
+      // Evidence on the fact is the better link to open.
+      moment.found = "on the fact";
+      moment.link = mention.link;
+    }
+  }
+  const sorted = new Map<number, Moment[]>();
+  for (const [theme, moments] of byTheme) sorted.set(theme, [...moments.values()].sort(byDate));
+  return sorted;
+}
+
+/** Plain order for dates and links; names sort the way people read them. */
+const plain = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const byName = new Intl.Collator().compare;
+
+const byDate = (a: Moment, b: Moment): number => {
+  if (a.date === null || b.date === null) return a.date === b.date ? plain(a.source, b.source) : a.date === null ? 1 : -1;
+  return plain(a.date, b.date) || plain(a.source, b.source);
+};
+
+/** Moments by year, and the undated ones apart: a moment without a date is never put in a year. */
+export function byYear(moments: readonly Moment[]): { years: Array<{ year: string; moments: Moment[] }>; undated: Moment[] } {
+  const years = new Map<string, Moment[]>();
+  const undated: Moment[] = [];
+  for (const moment of moments) {
+    if (moment.date === null) {
+      undated.push(moment);
+      continue;
+    }
+    const list = years.get(yearOf(moment.date)) ?? [];
+    list.push(moment);
+    years.set(yearOf(moment.date), list);
+  }
+  return { years: [...years].sort(([a], [b]) => plain(a, b)).map(([year, list]) => ({ year, moments: list })), undated };
+}
+
+const KINDS_ORDER: ThemeKind[] = ["skill", "role", "subject", "project"];
+
+/** Every current skill, role, subject and project, with its moments. Most often first. */
+export function themes(db: DatabaseSync, opts: Options = {}): Theme[] {
+  const { nodes, mentions, counts } = gather(db, opts);
+  const moments = momentsOf(mentions, counts);
+  const stood = standings(db, nodes.values());
+  const list = [...nodes.values()].map((node): Theme => {
+    const own = moments.get(node.id) ?? [];
+    const { years, undated } = byYear(own);
+    const dated = own.filter((m) => m.date !== null);
+    const peak = years.reduce<{ year: string; moments: number } | null>((best, y) => (best === null || y.moments.length > best.moments ? { year: y.year, moments: y.moments.length } : best), null);
+    const stands = stood.get(node.id)!;
+    const sources = own.length;
+    return {
+      link: `sosia:fact/${node.id}`,
+      kind: THEME_OF[node.kind]!,
+      factKind: node.kind,
+      name: node.name,
+      moments: own,
+      sources,
+      first: dated[0]?.date ?? null,
+      last: dated[dated.length - 1]?.date ?? null,
+      peak,
+      undated: undated.length,
+      level: stands.level,
+      proof: stands.proof,
+      lastUsed: node.lastPracticedAt ?? node.validTo ?? null,
+      confirmed: stands.confirmed,
+      answer: stands.answer,
+      strong: isStrong({ ...stands, sources }),
+    };
+  });
+  return list.sort((a, b) => b.sources - a.sources || KINDS_ORDER.indexOf(a.kind) - KINDS_ORDER.indexOf(b.kind) || byName(a.name, b.name));
+}
+
+const idOfFact = (link: string): number => {
+  const match = /^sosia:fact\/(\d+)$/.exec(link.trim());
+  if (!match) throw new Error(`Not a fact link: ${link}`);
+  return Number(match[1]);
+};
+
+/** Lower is closer: the same passage (0), then fewer turns apart, then only the same document. */
+const DOCUMENT_RANK = 100;
+
+/**
+ * Pairs of themes and why they belong together. Words alone give three
+ * reasons: in the same passage or within 10 turns of one recording, or in
+ * the same document. The graph gives the fourth: an edge between them. A
+ * pair needs two moments together, or an edge, so one shared word joins
+ * nothing. Every reason carries a link that opens.
+ */
+export function connections(db: DatabaseSync, opts: Options & { of?: string } = {}): Connection[] {
+  const of = opts.of === undefined ? null : idOfFact(opts.of);
+  const { nodes, mentions, counts } = gather(db, opts);
+  // Pairs are counted in plain numbers, and reasons are made only for the pairs that are kept:
+  // a twin can hold hundreds of thousands of pairs that came up together once.
+  const ids = [...nodes.keys()];
+  const slot = new Map(ids.map((id, i) => [id, i]));
+  const n = ids.length;
+  const ofSlot = of === null ? null : (slot.get(of) ?? -1);
+  const themeSlot = mentions.map((m) => slot.get(m.theme)!);
+  const keyOf = (x: number, y: number): number => (x < y ? x * n + y : y * n + x);
+
+  // A theme in one source only joins a pair through an edge, so it is left out of the counting otherwise.
+  const sourcesOf = new Map<number, number>();
+  for (const key of counts.keys()) {
+    const theme = Number(key.slice(0, key.indexOf("\u0000")));
+    sourcesOf.set(theme, (sourcesOf.get(theme) ?? 0) + 1);
+  }
+  const onEdge = new Set<number>();
+  for (const row of db.prepare("SELECT from_id, to_id FROM career_edges WHERE invalidated_at IS NULL").iterate() as Iterable<{ from_id: number; to_id: number }>) {
+    onEdge.add(row.from_id);
+    onEdge.add(row.to_id);
+  }
+  const counted = (theme: number): boolean => (sourcesOf.get(theme) ?? 0) >= 2 || onEdge.has(theme);
+
+  // Group mentions by source, as indexes into `mentions`.
+  const sources: string[] = [];
+  const bySource = new Map<string, number[]>();
+  mentions.forEach((m, at) => {
+    if (!counted(m.theme)) return;
+    const list = bySource.get(m.source);
+    if (list) list.push(at);
+    else {
+      bySource.set(m.source, [at]);
+      sources.push(m.source);
+    }
+  });
+
+  // The closest place each pair came up in each source: [key, source, mention, other mention, rank], flat.
+  const won: number[] = [];
+  /** How many sources each pair came up together in. */
+  const shared = new Map<number, number>();
+  sources.forEach((source, sourceAt) => {
+    const list = bySource.get(source)!;
+    const best = new Map<number, number>();
+    const rank: number[] = [];
+    const xs: number[] = [];
+    const ys: number[] = [];
+    const offer = (x: number, y: number, r: number) => {
+      const [sx, sy] = [themeSlot[x]!, themeSlot[y]!];
+      if (sx === sy || (ofSlot !== null && sx !== ofSlot && sy !== ofSlot)) return;
+      const key = keyOf(sx, sy);
+      const at = best.get(key);
+      if (at === undefined) {
+        best.set(key, rank.length);
+        rank.push(r);
+        xs.push(x);
+        ys.push(y);
+      } else if (r < rank[at]!) {
+        rank[at] = r;
+        xs[at] = x;
+        ys[at] = y;
+      }
+    };
+    const turnOf = (at: number): number | null => {
+      const place = mentions[at]!.place;
+      return "turn" in place ? place.turn : null;
+    };
+    const turns = list.filter((at) => turnOf(at) !== null).sort((a, b) => turnOf(a)! - turnOf(b)!);
+    for (let i = 0; i < turns.length; i += 1) {
+      const ti = turnOf(turns[i]!)!;
+      for (let j = i + 1; j < turns.length && turnOf(turns[j]!)! - ti <= TURNS_APART; j += 1) offer(turns[i]!, turns[j]!, turnOf(turns[j]!)! - ti);
+    }
+    const pieces = new Map<number, number[]>();
+    const first = new Map<number, number>();
+    for (const at of list) {
+      const place = mentions[at]!.place;
+      if (!("evidence" in place)) continue;
+      const piece = pieces.get(place.evidence);
+      if (piece) piece.push(at);
+      else pieces.set(place.evidence, [at]);
+      if (!first.has(themeSlot[at]!)) first.set(themeSlot[at]!, at);
+    }
+    for (const piece of pieces.values()) for (let i = 0; i < piece.length; i += 1) for (let j = i + 1; j < piece.length; j += 1) offer(piece[i]!, piece[j]!, 0);
+    // A document holds them together even in different passages, unless it is only a list.
+    if (!source.startsWith("sosia:recording/") && first.size <= DOCUMENT_THEMES_MAX) {
+      const seen = [...first.values()];
+      for (let i = 0; i < seen.length; i += 1) for (let j = i + 1; j < seen.length; j += 1) offer(seen[i]!, seen[j]!, DOCUMENT_RANK);
+    }
+    for (const [key, at] of best) {
+      won.push(key, sourceAt, xs[at]!, ys[at]!, rank[at]!);
+      shared.set(key, (shared.get(key) ?? 0) + 1);
+    }
+  });
+
+  const reasonOf = (sourceAt: number, x: number, y: number, r: number): Reason => {
+    const [source, mx, my] = [sources[sourceAt]!, mentions[x]!, mentions[y]!];
+    if (r === 0) return { why: "same passage", source, link: mx.link, date: mx.date };
+    if (r === DOCUMENT_RANK) return { why: "same document", source, link: mx.link, other: my.link, date: null };
+    return { why: "within 10 turns", source, link: mx.link, date: mx.date, turns: r };
+  };
+
+  // Edges between two current themes. An edge that needs a rationale shows it.
+  const until = opts.until === undefined ? null : endOfPeriod(opts.until);
+  const edges = db.prepare("SELECT id, from_id, to_id, relation, rationale, confirmation_state, valid_from FROM career_edges WHERE invalidated_at IS NULL ORDER BY id").all() as Array<{
+    id: number;
+    from_id: number;
+    to_id: number;
+    relation: CareerEdgeRelation;
+    rationale: string | null;
+    confirmation_state: ConfirmationState;
+    valid_from: string | null;
+  }>;
+  const edgeReasons = new Map<number, Reason[]>();
+  for (const edge of edges) {
+    if (!nodes.has(edge.from_id) || !nodes.has(edge.to_id) || edge.from_id === edge.to_id) continue;
+    if (of !== null && edge.from_id !== of && edge.to_id !== of) continue;
+    // Unknown is never "no": an edge without a readable date stays.
+    if (until !== null && edge.valid_from && startOf(edge.valid_from) > until) continue;
+    const key = keyOf(slot.get(edge.from_id)!, slot.get(edge.to_id)!);
+    const list = edgeReasons.get(key) ?? [];
+    list.push({
+      why: "edge",
+      relation: edge.relation,
+      rationale: RATIONALE_RELATIONS.includes(edge.relation) ? edge.rationale : null,
+      confirmation: edge.confirmation_state,
+      link: `sosia:fact/${edge.from_id}`,
+    });
+    edgeReasons.set(key, list);
+  }
+
+  // Keep a pair with an edge, or one that came up together in two sources or more.
+  const kept = new Map<number, Reason[]>();
+  for (let at = 0; at < won.length; at += 5) {
+    const key = won[at]!;
+    if (!edgeReasons.has(key) && shared.get(key)! < 2) continue;
+    const list = kept.get(key) ?? [];
+    list.push(reasonOf(won[at + 1]!, won[at + 2]!, won[at + 3]!, won[at + 4]!));
+    kept.set(key, list);
+  }
+  for (const [key, list] of edgeReasons) kept.set(key, [...(kept.get(key) ?? []), ...list]);
+
+  // One side object per theme, and names put in order once.
+  const sides = ids.map((id) => {
+    const node = nodes.get(id)!;
+    return { link: `sosia:fact/${id}`, name: node.name, kind: THEME_OF[node.kind]! };
+  });
+  const order = new Array<number>(n);
+  ids.map((_, i) => i).sort((x, y) => byName(sides[x]!.name, sides[y]!.name)).forEach((i, place) => (order[i] = place));
+  const result = [...kept].map(([key, reasons]) => ({ a: Math.floor(key / n), b: key % n, reasons }));
+  result.sort((x, y) => y.reasons.length - x.reasons.length || order[x.a]! - order[y.a]! || order[x.b]! - order[y.b]!);
+  return result.map(({ a, b, reasons }): Connection => ({ a: sides[a]!, b: sides[b]!, reasons }));
+}

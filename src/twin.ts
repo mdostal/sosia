@@ -3,10 +3,10 @@
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
-import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listCareerEvidence, listCareerNodes, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
+import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listAllCareerEvidence, listCareerEvidence, listCareerNodes, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
-import { ownerYes } from "./yes.ts";
+import { ownerYes, type OwnerYes } from "./yes.ts";
 
 export type FindKind = "fact" | "evidence" | "recording";
 export interface Hit {
@@ -115,6 +115,64 @@ function findSkill(db: DatabaseSync, name: string): CareerNode | null {
   return hits.find((node) => !node.invalidatedAt) ?? hits[0] ?? null;
 }
 
+type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner";
+const answerOf = (s: { conflict: boolean; denied: boolean; proof: Proof; confirmed: boolean }): Answer =>
+  s.conflict ? "disputed" : s.denied ? "denied by the owner" : s.proof >= 2 && s.confirmed ? "proven" : "not proven yet";
+
+/** How far one current fact stands: its proof, the owner's yes and the level said yes to. Shared by prove() and src/connections.ts. */
+function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null }) {
+  const attached = loaded?.attached ?? listCareerEvidence({ nodeId: node.id }, { db });
+  const all = loaded?.all ?? shown(db, attached);
+  const confirmed = node.confirmationState === "owner_confirmed";
+  const yes = confirmed ? (loaded ? loaded.yes : ownerYes(db, node.id)) : null;
+  // Once the owner has said yes, only what was there at the yes, or what got a yes of its own, is proof.
+  // A mirror copies the yes but not its date, so there only evidence with its own yes counts.
+  const counts = (item: CareerEvidence): boolean => !confirmed || item.ownerConfirmed || (yes !== null && item.createdAt <= yes.saidAt);
+  const denied = all.filter((item) => item.stance === "denies");
+  const backing = all.filter(backsDirectly).sort((a, b) => PROOF_OF[b.sourceKind] - PROOF_OF[a.sourceKind]);
+  const proving = backing.filter(counts);
+  const proof = proving.length ? PROOF_OF[proving[0]!.sourceKind] : 0;
+  const conflict = denied.length > 0 && backing.length > 0;
+  // The level the owner said yes to; a later proposal does not move it.
+  const tier = (yes ? (yes.fluencyTier as FluencyTier | null) : node.fluencyTier) ?? null;
+  return { attached, all, confirmed, counts, denied, backing, proof: proof as Proof, conflict, tier };
+}
+
+/** The four separate values of a current fact, never mixed into one number. Withdrawn facts stand for nothing. */
+export type Standing = { answer: Answer | "withdrawn"; level: Level | null; proof: Proof; confirmed: boolean };
+const WITHDRAWN: Standing = { answer: "withdrawn", level: null, proof: 0, confirmed: false };
+const standingFrom = (s: ReturnType<typeof standingOf>): Standing => ({
+  answer: answerOf({ conflict: s.conflict, denied: s.denied.length > 0, proof: s.proof, confirmed: s.confirmed }),
+  level: s.tier ? LEVELS[s.tier] : null,
+  proof: s.proof,
+  confirmed: s.confirmed,
+});
+export function standing(db: DatabaseSync, node: CareerNode): Standing {
+  return node.invalidatedAt ? WITHDRAWN : standingFrom(standingOf(db, node));
+}
+
+/** standing() for many facts at once: the evidence, what is held and the yeses are read once, not once per fact. */
+export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<number, Standing> {
+  const attached = new Map<string, CareerEvidence[]>();
+  for (const item of listAllCareerEvidence({ db })) {
+    const list = attached.get(item.target);
+    if (list) list.push(item);
+    else attached.set(item.target, [item]);
+  }
+  const held = new Set((db.prepare("SELECT evidence_id FROM held_evidence").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));
+  const yeses = new Map((db.prepare("SELECT node_id, said_at, fluency_tier FROM owner_yes").all() as Array<{ node_id: number; said_at: string; fluency_tier: string | null }>).map((row) => [row.node_id, { saidAt: row.said_at, fluencyTier: row.fluency_tier }]));
+  const result = new Map<number, Standing>();
+  for (const node of nodes) {
+    if (node.invalidatedAt) {
+      result.set(node.id, WITHDRAWN);
+      continue;
+    }
+    const own = attached.get(`node:${node.id}`) ?? [];
+    result.set(node.id, standingFrom(standingOf(db, node, { attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null })));
+  }
+  return result;
+}
+
 /**
  * What the twin can prove about one skill. Level, proof, freshness and
  * confirmation are separate answers and are never mixed into one number.
@@ -126,26 +184,13 @@ export function prove(db: DatabaseSync, name: string) {
   if (!node) return { skill: name, answer: "unknown" as const, say: "Let me check with the team.", mentions };
   // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
   if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, say: "Let me check with the team.", level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
-  const attached = listCareerEvidence({ nodeId: node.id }, { db });
-  const all = shown(db, attached);
-  const confirmed = node.confirmationState === "owner_confirmed";
-  const yes = confirmed ? ownerYes(db, node.id) : null;
-  // Once the owner has said yes, only what was there at the yes, or what got a yes of its own, is proof.
-  // A mirror copies the yes but not its date, so there only evidence with its own yes counts.
-  const counts = (item: CareerEvidence): boolean => !confirmed || item.ownerConfirmed || (yes !== null && item.createdAt <= yes.saidAt);
-  const denied = all.filter((item) => item.stance === "denies");
-  const backing = all.filter(backsDirectly).sort((a, b) => PROOF_OF[b.sourceKind] - PROOF_OF[a.sourceKind]);
-  const proving = backing.filter(counts);
-  const proof = proving.length ? PROOF_OF[proving[0]!.sourceKind] : 0;
+  const { attached, all, confirmed, counts, denied, backing, proof, conflict, tier } = standingOf(db, node);
   const detail = getCareerNodeDetail(node.id, { db })!;
-  const conflict = denied.length > 0 && backing.length > 0;
-  // The level the owner said yes to; a later proposal does not move it.
-  const tier = (yes ? (yes.fluencyTier as FluencyTier | null) : node.fluencyTier) ?? null;
   return {
     skill: node.name,
     link: `sosia:fact/${node.id}`,
     // Two sources that disagree back nothing until the owner settles it.
-    answer: conflict ? ("disputed" as const) : denied.length ? ("denied by the owner" as const) : proof >= 2 && confirmed ? ("proven" as const) : ("not proven yet" as const),
+    answer: answerOf({ conflict, denied: denied.length > 0, proof, confirmed }),
     level: tier ? LEVELS[tier] : null,
     proof,
     proofMeans: PROOF_MEANS[proof],
