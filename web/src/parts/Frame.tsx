@@ -30,7 +30,7 @@ export const BAR: readonly NavId[] = ["talk", "timeline", "map", "add"];
 export const PHONE = "(max-width: 760px)";
 
 /** True while the window is phone-wide; follows the window as it changes. */
-function usePhone(): boolean {
+export function usePhone(): boolean {
   const query = () => (typeof matchMedia === "function" ? matchMedia(PHONE) : null);
   const [phone, setPhone] = useState(() => query()?.matches ?? false);
   useEffect(() => {
