@@ -90,6 +90,8 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
       targets.add(row.target);
     }
   }
+  // A yes said to a fact itself (PANT-4410) covered the fact as it stood: when any of its evidence goes, that yes goes too.
+  for (const row of rows) if (targets.has(row.target) && row.source === `sosia:fact/${row.target.slice("node:".length)}`) result.evidence.add(Number(row.id));
   const left = (target: string): number => rows.filter((row) => row.target === target && !result.evidence.has(Number(row.id))).length;
   const nodeName = (id: number): string | null => (db.prepare("SELECT name FROM career_nodes WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? null;
   const edges = new Set<number>();
