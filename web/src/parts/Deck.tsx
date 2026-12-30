@@ -3,7 +3,9 @@
 // flicked faster than --mo-flick, it commits to a way. Which way means what is the screen's to say;
 // the deck only moves. Saving comes first: a committed card is held where it was let go until the
 // screen calls letGo (saved) or home (not saved). With less motion nothing flies: cards only fade.
-// How Settings shows cards (vt-06) and the twin's own cards (vt-23) use this same part.
+// How Settings shows cards (vt-06) and the twin's own cards (vt-23) use this same part. In a hand a
+// sideways throw swaps the two cards; on one card (both versions, or one version yes or no) it is an
+// answer like up, held until saved (swaps false), and with no card behind.
 import { forwardRef, useCallback, useImperativeHandle, useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { lessMotion } from "./Opening.tsx";
@@ -44,6 +46,8 @@ interface Props {
   onPress?: () => void;
   /** No dragging, while a field is open on the card. */
   still?: boolean;
+  /** Whether a sideways throw swaps the two cards (a hand) rather than answers. Default true. */
+  swaps?: boolean;
   frontLabel: string;
   frontDescribed: string;
 }
@@ -287,7 +291,7 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
     const act = latest.current.ways[way];
     const throws = (dist >= commitAt() && along > -flick) || (along >= flick && dist >= 28);
     if (!act || !throws) return home();
-    if (way === "left" || way === "right") {
+    if ((way === "left" || way === "right") && latest.current.swaps !== false) {
       // A swap: nothing to save. The card goes back to rest and the screen swaps the two.
       card.current!.style.transform = "";
       showBadges(null, 0);

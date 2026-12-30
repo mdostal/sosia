@@ -733,7 +733,14 @@ export interface VoiceCard {
   second: string;
   later: boolean;
   typing: string | null;
+  /** In a round dealt the one way: the version this card asks about (0 the first, 1 the second). */
+  half?: 0 | 1;
 }
+
+/** How a round shows its cards (vt-06): a hand of two, both on one card, or one version yes or no. */
+export type VoiceWay = "hand" | "both" | "one";
+/** The owner's choice in Settings: a way, or mix (a different way each round). */
+export type VoiceStyle = VoiceWay | "mix";
 
 /** An answered card: the answer that counts now. */
 export interface VoiceAnswered extends Omit<VoiceCard, "later" | "typing"> {
@@ -751,11 +758,14 @@ export interface VoiceSummary {
   neither: number;
   later: number;
   test: { picks: number };
+  /** One true thing counted from this round's answers, or null when nothing true can be said. */
+  lesson: { says: string; twin: string } | null;
 }
 
 /** A round of five as the window sees it. */
 export interface VoiceRound {
   round: number;
+  way: VoiceWay;
   ended: boolean;
   hand: VoiceCard[];
   answered: VoiceAnswered[];
