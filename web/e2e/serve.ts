@@ -81,7 +81,7 @@ if (scenario === "waiting" || scenario === "waiting-mirror") {
   db.close();
   const note = addDocument(home, { name: "workshop-notes.txt", text: SUGGESTED.map((name) => `Did ${name.toLowerCase()} this week.`).join("\n") });
   SUGGESTED.forEach((name, i) =>
-    suggest(home, { source: note.link, change: { do: "fact", kind: "skill", name }, passage: `Did ${name.toLowerCase()} this week.`, place: `line ${i + 1}` }),
+    suggest(home, { source: `${note.link}#line=${i + 1}`, change: { do: "fact", kind: "skill", name }, passage: `Did ${name.toLowerCase()} this week.`, place: `line ${i + 1}` }),
   );
   suggest(home, { source: "https://letters.example/a-made-up-letter", change: { do: "evidence", kind: "skill", name: DISPUTED.name, stance: "denies" }, passage: DISPUTED.against });
   if (scenario === "waiting-mirror") {
