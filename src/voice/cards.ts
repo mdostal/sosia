@@ -164,6 +164,11 @@ export interface OpenCard {
   typing: string | null;
   /** In a round dealt the one way: the version this card asks about. */
   half?: Half;
+  /**
+   * In a round dealt the one way: whether the other version has no answer yet, so the owner may turn
+   * to it and answer that one instead (it then still comes as its own card).
+   */
+  otherOpen?: boolean;
 }
 
 /** An answered card. `voices` and `test` are there only once its round has ended. */
@@ -433,7 +438,7 @@ export function roundNow(db: DatabaseSync): RoundView | null {
     if (!row) return [];
     const v = versionsOf(db, row);
     const open: OpenCard = { card: slot.card, to: row.to_whom, about: row.about, plain: row.plain, first: v.first.text, second: v.second.text, later: later.has(keyOf(slot)), typing: typing.get(slot.card) ?? null };
-    return [slot.half === null ? open : { ...open, half: slot.half }];
+    return [slot.half === null ? open : { ...open, half: slot.half, otherOpen: !counting(db, slot.card, (1 - slot.half) as Half) }];
   });
   const answered: AnsweredCard[] = [];
   const cards = [...new Set(round.slots.map((s) => s.card))];

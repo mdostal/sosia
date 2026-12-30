@@ -160,11 +160,14 @@ describe("the one-card way", () => {
     let view = startRound(db)!;
     const a = view.hand[0]!;
     const other = (1 - a.half!) as 0 | 1;
+    expect(a.otherOpen).toBe(true);
     // The owner looked at the other version and answered that one.
     view = answerCard(db, a.card, "no", { half: other });
     const rest = view.hand.filter((c) => c.card === a.card);
     expect(rest).toHaveLength(1);
     expect(rest[0]!.half).toBe(a.half);
+    // Its other version has its answer now, so the window offers no turn to it.
+    expect(rest[0]!.otherOpen).toBe(false);
     // That version has its answer; it cannot be answered twice in the hand.
     expect(() => answerCard(db, a.card, "yes", { half: other })).toThrow(CardError);
     // Undo puts it back as it was dealt.

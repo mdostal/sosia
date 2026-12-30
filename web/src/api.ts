@@ -735,6 +735,8 @@ export interface VoiceCard {
   typing: string | null;
   /** In a round dealt the one way: the version this card asks about (0 the first, 1 the second). */
   half?: 0 | 1;
+  /** In a round dealt the one way: whether the other version is still open, so it may be turned to. */
+  otherOpen?: boolean;
 }
 
 /** How a round shows its cards (vt-06): a hand of two, both on one card, or one version yes or no. */
