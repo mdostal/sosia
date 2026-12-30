@@ -296,6 +296,8 @@ Every write is refused on a mirror, and while a restore is not finished; a write
 
 `sosia named <text>` answers which of the owner's skills a text names (a job listing), each as `prove` gives it without its mentions. It is a question about the text it is given, not a list: a skill shows only when the text already has its whole name (3 characters or more, whole words). GigRadar asks it once Sosia owns the records (so-25).
 
+`sosia bears <skill>` answers what in the twin bears on one skill or domain: the transferable experience (`cross_knowledge` and `transfers_to` edges) that leads into it, each with the owner's reason, the edge's id, whether the owner said yes to it, and a link to the fact it comes from. It is a question about one name, matched by its whole key as `prove` matches, not a list: at most five, those with the owner's yes first, then those from a proven fact. A transfer is never direct experience; the caller frames it as related work. A withdrawn fact bears nothing, and an edge whose every piece of evidence is held is left out and only counted (`held`). Nothing bears is `unknown`, never "no". GigRadar asks it for every draft requirement Sosia does not prove, so drafts keep transferable experience after the switch (PANT-4259). Like `named`, it is not offered to a model.
+
 `open` gives a recording at a turn with the turns around it, each with its own link. `prove` gives the values and leaves the wording to the caller: the chat and `sosia mcp` say what is not on file through `forModel()`, and never "no".
 
 ### The owner's reads
