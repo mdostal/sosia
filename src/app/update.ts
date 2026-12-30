@@ -239,7 +239,7 @@ function startListens(file: string, home: string): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn(file, ["--no-window"], {
       stdio: ["ignore", "pipe", "ignore"],
-      env: { ...process.env, SOSIA_HOME: home, SOSIA_UPDATE_PROBE: "1" },
+      env: { ...process.env, SOSIA_HOME: home, SOSIA_UPDATE_PROBE: "1", SOSIA_RESTART_PORT: undefined, SOSIA_RESTART_HIDDEN: undefined },
       // A group of its own: without FUSE an AppImage unpacks itself and starts
       // the app as a second process, and a signal to the first never reaches it.
       detached: process.platform !== "win32",

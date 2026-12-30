@@ -389,6 +389,26 @@ describe("installed desktop updates", () => {
     await next.close();
   });
 
+  it.skipIf(process.platform === "win32")("does not pass the running restart port into a trial start", async () => {
+    const probe = '#!/bin/sh\ntest -z "$SOSIA_RESTART_PORT" || exit 1\necho "SOSIA_DESKTOP_URL http://127.0.0.1:3456/#test"\n';
+    const name = "Sosia.AppImage";
+    const files = { ...published(manifest({ files: [fileEntry(name, Buffer.from(probe))] })), [name]: probe };
+    const found = await lookAt(files);
+    if (!found.looked || found.upToDate) throw new Error("expected release");
+    const occupied = http.createServer();
+    await new Promise<void>(resolve => occupied.listen(0, "127.0.0.1", resolve));
+    const previous = process.env.SOSIA_RESTART_PORT;
+    process.env.SOSIA_RESTART_PORT = String((occupied.address() as { port: number }).port);
+    try {
+      const result = await installRelease({ offer: found.offer, agreed: false, kind: "appimage", current, dataDir: home, get: page(files).get, address: ADDRESS });
+      expect(result.installed).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.SOSIA_RESTART_PORT;
+      else process.env.SOSIA_RESTART_PORT = previous;
+      await new Promise<void>(resolve => occupied.close(() => resolve()));
+    }
+  });
+
   // An AppImage without FUSE unpacks itself and runs the app as a second process, which keeps the output open.
   it.skipIf(process.platform === "win32")("ends the trial start whole, with every process it started", async () => {
     const forks = '#!/bin/sh\n(echo "SOSIA_DESKTOP_URL http://127.0.0.1:3456/#test"; echo $$ > "$PROBED"; exec sleep 60) &\nwait\n';
