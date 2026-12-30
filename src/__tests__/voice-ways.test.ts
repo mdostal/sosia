@@ -35,7 +35,7 @@ const sideOf = (view: RoundView, card: number, voice: string): "first" | "second
 };
 
 /** The owner's taste: the plain voice (VOICES[1]) on every card. */
-const LIKES = VOICES[1];
+const LIKES: string = VOICES[1];
 
 /** Plays every round in a way with the same taste, until no card waits. */
 function playAll(way: Way) {
