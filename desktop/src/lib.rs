@@ -203,6 +203,23 @@ fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHan
         .map_err(|e| format!("cannot start Sosia with {} (set SOSIA_NODE to a Node 24): {e}", node.display()))
 }
 
+/// Presence snapshots may be dropped, but a rejection must eventually unfreeze the server.
+fn reply_restart(handle: &AppHandle, accepted: bool) {
+    loop {
+        let retry = if let Ok(mut server) = handle.state::<Server>().0.lock() {
+            if let Some(child) = server.as_mut() {
+                if !matches!(child.try_wait(), Ok(None)) { return; }
+                child.stdin.as_mut().is_some_and(|stdin| {
+                    matches!(writeln!(stdin, "SOSIA_DESKTOP_RESTART_{}", if accepted { "ACCEPTED" } else { "REJECTED" }), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock || error.kind() == std::io::ErrorKind::Interrupted)
+                })
+            } else { false }
+        } else { false };
+        if !retry { return; }
+        // Release Server between attempts so shutdown is never blocked by backpressure.
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// Reads the server's stdout until its ready line; the rest is drained so the pipe never fills.
 fn wait_ready(stdout: ChildStdout, child_alive: impl Fn() -> bool, handle: Option<AppHandle>) -> Result<String, String> {
     let (tx, rx) = mpsc::channel::<String>();
@@ -214,11 +231,7 @@ fn wait_ready(stdout: ChildStdout, child_alive: impl Fn() -> bool, handle: Optio
                     if restart_package().is_some() {
                         let hidden = handle.get_webview_window("main").is_some_and(|w| w.is_visible().is_ok_and(|visible| !visible));
                         let accepted = !automatic || hidden;
-                        if let Ok(mut server) = handle.state::<Server>().0.lock() {
-                            if let Some(stdin) = server.as_mut().and_then(|child| child.stdin.as_mut()) {
-                                let _ = writeln!(stdin, "SOSIA_DESKTOP_RESTART_{}", if accepted { "ACCEPTED" } else { "REJECTED" });
-                            }
-                        }
+                        reply_restart(handle, accepted);
                         if !accepted { continue; }
                         if let Ok(mut restart) = handle.state::<Restart>().0.lock() {
                             *restart = Some((port, hidden));
