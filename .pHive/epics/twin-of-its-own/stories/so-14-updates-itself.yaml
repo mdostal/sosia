@@ -17,6 +17,7 @@ description: |-
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
 - Given a new release, when the app looks, then it shows the version, easy or breaking, and what changes.
+- Given a signed breaking release, Settings shows the summary once and lists every other change in order before consent in both themes. A summary alone needs no list.
 - Given a file or manifest changed after signing, when offered, then it is refused.
 - Given an older release offered as new, when looked at, then it is refused.
 - Given the owner turned updates off, when the app runs, then it does not look.
