@@ -18,7 +18,7 @@ export const NEIGHBOURS_FORMAT = 1;
  * What a neighbour may do: the four doors, whether public words may be quoted or only described, and
  * whether it may suggest test results (so-13). A suggestion waits for the owner; no neighbour can say yes.
  */
-export const READS = ["find", "open", "prove", "status", "words", "suggest"] as const;
+export const READS = ["find", "open", "prove", "status", "words", "suggest", "draft"] as const;
 export type Read = (typeof READS)[number];
 
 /** A choice the owner cannot make as asked, or a file Sosia cannot use. Its message is for the owner. */
@@ -291,6 +291,7 @@ const READ_WORDS: Record<Read, string> = {
   status: "ask how much is in the twin",
   words: "quote words",
   suggest: "suggest test results",
+  draft: "ask for reply drafts",
 };
 
 /** Checks a name and its token. A wrong token answers as an unknown name: it does not tell that the name is there. */

@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { draftPairs, decideDraftPair } from "../neighbour-drafts.ts";
 import { buildServer } from "../mcp.ts";
 import { neighbourForToken, noteAsked } from "../neighbours.ts";
 
@@ -1669,7 +1670,7 @@ async function handle(
   }
   const { pathname, searchParams } = url;
   // Native MCP clients need not send Origin; a supplied Origin is still checked.
-  const refused = checkPlace(req, port, localName, devicesConfig, pathname === "/mcp");
+  const refused = checkPlace(req, port, localName, devicesConfig);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
   if (pathname === "/mcp") {
     for (const [name, value] of Object.entries(SAFETY_HEADERS)) res.setHeader(name, value);
@@ -1880,6 +1881,18 @@ async function handle(
     const result = await opts.links.owner(opts.home, body, tailnetAddress(devicesConfig));
     if (result.status >= 400) return fail(res, result.status, "bad_request", "Couldn’t connect. Check the app, address and permissions and try again.");
     return json(res, result.status, result.body);
+  }
+  if (pathname === "/api/neighbour-drafts" && req.method === "GET") return json(res, 200, { pairs: draftPairs(opts.home) });
+  const draftPair = /^\/api\/neighbour-drafts\/([0-9a-f-]{36})$/.exec(pathname);
+  if (draftPair && req.method === "POST") {
+    const input = z.object({ decision: z.enum(["yes", "no"]) }).safeParse(await readJson(req, 1024, "a decision"));
+    if (!input.success) return fail(res, 400, "bad_request", "Choose yes or no.");
+    if (!decideDraftPair(opts.home, draftPair[1]!, input.data.decision)) throw notFound("That draft pair is no longer there.");
+    return json(res, 200, { pairs: draftPairs(opts.home) });
+  }
+  if (draftPair && req.method === "DELETE") {
+    forget(opts.home, `sosia:draft/${draftPair[1]}`);
+    return json(res, 200, { pairs: draftPairs(opts.home) });
   }
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
