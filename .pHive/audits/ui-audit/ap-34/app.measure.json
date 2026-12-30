@@ -6,7 +6,7 @@
       "id": "ask-open-source",
       "name": "ask and open a source",
       "to": {
-        "route": "/#/record?open=*"
+        "heading": "Source"
       }
     },
     {
@@ -27,14 +27,19 @@
       "id": "skill-on-map",
       "name": "find a skill on the map",
       "to": {
-        "route": "/#/map*"
+        "route": "/#/map*",
+        "heading": "TypeScript"
       }
     },
     {
       "id": "write-message",
       "name": "write a message",
       "to": {
-        "route": "/#/talk"
+        "route": "/#/talk",
+        "control": {
+          "role": "button",
+          "name": "Check a draft you wrote"
+        }
       }
     }
   ],
