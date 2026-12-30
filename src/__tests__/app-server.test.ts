@@ -37,10 +37,14 @@ interface Answer {
   json: () => any;
 }
 
-/** A raw request, so Host and Origin can be anything. */
+/**
+ * A raw request, so Host and Origin can be anything. Each call opens its own
+ * connection: a kept-alive one can be closed by the server while a slow step
+ * holds the process, and the next call then fails with ECONNRESET.
+ */
 function call(port: number, opts: { method?: string; path?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Answer> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, method: opts.method ?? "GET", path: opts.path ?? "/", headers: { host: `127.0.0.1:${port}`, ...opts.headers } }, (res) => {
+    const req = http.request({ host: "127.0.0.1", port, agent: false, method: opts.method ?? "GET", path: opts.path ?? "/", headers: { host: `127.0.0.1:${port}`, ...opts.headers } }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk) => (body += chunk));
@@ -314,6 +318,14 @@ describe("the reads", () => {
     }
     expect((await get(server.port, key, "/api/nothing-here")).status).toBe(404);
   });
+
+  it("answers the next call after a pause longer than the server keeps an idle connection", async () => {
+    const { server, key } = await start(demoHome());
+    expect((await get(server.port, key, "/api/status")).status).toBe(200);
+    // Hold the whole process, as a slow makeDemo() does, past the server's keep-alive (5 s, plus Node's 1 s grace).
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000);
+    expect((await get(server.port, key, "/api/status")).status).toBe(200);
+  }, 15_000);
 
   it("answers from a newly imported file at the next request, and tells when it was imported", async () => {
     const home = demoHome("mirror");
