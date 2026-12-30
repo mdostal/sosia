@@ -4,6 +4,8 @@
 
 - Public copy: Settings has "Make a public copy". It writes a new file with only the pieces you marked public, their words, the skills they prove, what you offer and how to reach you, for a website to read. You see what goes, what stays out, what changed since your last copy and any other person a piece names, and nothing is written until you say yes. Sosia sends it nowhere. `sosia public` does the same.
 - Forgetting a source or taking a piece back says which public copies must be replaced.
+- Ask my twin: a small site (`node site/server.ts <folder>`, set up in `site.json`) lets visitors to your website chat with your twin. It answers in the first person from your public copy alone, each claim with a source the visitor can open, and says at the top that it is your digital twin, not you. What it cannot back up it says it will check with you; those questions, and messages visitors leave, wait in Waiting under "From your website". It does no homework, code or other tasks, names no price or date you have not written down, stops for the day at the limit you set, and refuses to use your signed-in `claude` command. How to set it up is in [docs/public.md](docs/public.md).
+- The site goes public only after a passed attack run: with `"public": true` it starts only when `scripts/attack-public` passed for this version and this code.
 
 ## 0.4.0: sides and drafts
 
