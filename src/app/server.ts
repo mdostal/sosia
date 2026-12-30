@@ -33,13 +33,14 @@ import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
+import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
 import { claudeClient, type ClaudeCommand } from "../model/claude-here.ts";
-import { explain, heimdallMessage, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
+import { explain, heimdallMessage, ModelError, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
 import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { lookHere } from "../model/on-this-computer.ts";
@@ -52,6 +53,7 @@ import { chooseSide, isSource, letCross, pieceSideView, sideLimit, sidesView, so
 import { makeCopy, planCopy, PublicCopyError, setAbout } from "../public-copy.ts";
 import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "../for-others.ts";
 import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
+import { dropSiteLink, fetchWaiting, readSiteLink, removeWaiting, saveSiteLink, SiteFetchError, SiteLinkError, SiteLinkInput, viewOfLink } from "../site-link.ts";
 import { checkKey, checkPlace } from "./guard.ts";
 import type { Session } from "./launch.ts";
 
@@ -72,7 +74,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "internal";
+export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | "internal";
 
 class AppError extends Error {
   readonly status: number;
@@ -651,6 +653,46 @@ async function publicRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   }
 }
 
+/**
+ * The website routes (story ap-31). The owner's site keeps what it could not
+ * answer; the app fetches it, and the website never calls this computer.
+ * - GET /api/site: the linked address, never the token.
+ * - PUT /api/site {address, token?}: links the site; DELETE unlinks it.
+ * - GET /api/site/waiting: the questions and messages waiting on the site.
+ * - DELETE /api/site/waiting/(question|message)/<id>: deletes one on the site.
+ */
+async function siteRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  try {
+    if (pathname === "/api/site" && req.method === "GET") return json(res, 200, { site: viewOfLink(readSiteLink(opts.home)) });
+    if (pathname === "/api/site" && req.method === "PUT") {
+      const input = SiteLinkInput.safeParse(await readJson(req, 2048, "your website's address"));
+      if (!input.success) return fail(res, 400, "bad_request", "Give your website's address and the owner token from site.json.");
+      return json(res, 200, { site: viewOfLink(saveSiteLink(opts.home, input.data)) });
+    }
+    if (pathname === "/api/site" && req.method === "DELETE") {
+      dropSiteLink(opts.home);
+      return json(res, 200, { site: null });
+    }
+    const link = readSiteLink(opts.home);
+    const fetchOpts = opts.siteFetch ? { fetch: opts.siteFetch } : {};
+    if (pathname === "/api/site/waiting" && req.method === "GET") {
+      if (!link) return fail(res, 409, "no_link", "Your website is not linked yet.");
+      return json(res, 200, await fetchWaiting(link, fetchOpts));
+    }
+    const one = /^\/api\/site\/waiting\/(question|message)\/([0-9a-f-]{36})$/.exec(pathname);
+    if (one && req.method === "DELETE") {
+      if (!link) return fail(res, 409, "no_link", "Your website is not linked yet.");
+      await removeWaiting(link, one[1] as "question" | "message", one[2]!, fetchOpts);
+      return json(res, 200, { removed: true });
+    }
+    return fail(res, 404, "not_found", "Nothing is here.");
+  } catch (error) {
+    if (error instanceof SiteLinkError) return fail(res, 400, "bad_request", error.message);
+    if (error instanceof SiteFetchError) return fail(res, 502, error.code === "no_link" ? "no_link" : "site", error.message);
+    throw error;
+  }
+}
+
 const ChatInput = z.object({ id: z.string().uuid().optional(), text: z.string().trim().min(1).max(8000), pasted: z.boolean().optional(), side: sideId.optional(), draft: z.boolean().optional() });
 /** The chats answering right now, per server. Two answers never run in one chat. */
 const busyOf = new WeakMap<ServerOptions, Set<string>>();
@@ -878,6 +920,7 @@ const LinesInput = z.object({ from: z.number().int().positive(), to: z.number().
 const SpeakerInput = z.object({ speaker: z.string().trim().min(1).max(400) }).strict();
 const RECORDING_CHOICE = /^\/api\/recordings\/(\d+)\/(speaker|unname|release|hold)$/;
 const DOCUMENT_LINES = /^\/api\/documents\/(\d+)\/suggest$/;
+const DOCUMENT_READ = /^\/api\/documents\/(\d+)\/read$/;
 
 /** Reads the request's body as bytes, at most `max`. Null when it was too big. */
 function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
@@ -907,6 +950,7 @@ function addError(error: unknown): AppError {
  *   not a Word file is a LinkedIn export (ap-22): its roles, skills, education and publications become suggestions.
  * - POST /api/documents/text: pasted text, {name, text, as}.
  * - POST /api/documents/<id>/suggest: lines the owner marked, {from, to, change}, as a suggestion.
+ * - POST /api/documents/<id>/read: the owner's model reads it and suggests (ap-21); `{ ok: false, error }` when it cannot.
  * - POST /api/recordings/<id>/speaker|unname {speaker}, /release, /hold: the owner's choices on a recording.
  * - GET /api/documents/<id>: the whole document, line by line, for marking. Documents open at a line through /api/open.
  * Nothing here makes a fact; a suggestion waits for the owner's yes.
@@ -937,6 +981,18 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
       const said = suggestFromLines(opts.home, { document: Number(lines[1]), from: input.data.from, ...(input.data.to ? { to: input.data.to } : {}), change: input.data.change });
       if (said === "refused") return fail(res, 400, "bad_request", "Those lines are not in that document.");
       return json(res, 200, { state: said });
+    }
+    const reading = DOCUMENT_READ.exec(pathname);
+    if (reading) {
+      const { setting, problem } = savedModel(opts.home);
+      // Without a model, marking lines by hand still works.
+      if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one in the settings, or mark the lines yourself." } });
+      try {
+        return json(res, 200, { ok: true, ...(await modelReads(opts.home, Number(reading[1]), clientFor(opts, setting))) });
+      } catch (error) {
+        if (!(error instanceof ModelError)) throw error;
+        return json(res, 200, { ok: false, error: await heimdallElse({ code: error.code, message: error.message }, setting, opts) });
+      }
     }
     const choice = RECORDING_CHOICE.exec(pathname);
     if (choice) {
@@ -1305,6 +1361,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/public" || pathname === "/api/public/about") return publicRoute(req, res, opts, pathname);
+  if (pathname === "/api/site" || pathname.startsWith("/api/site/")) return siteRoute(req, res, opts, pathname);
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
@@ -1352,6 +1409,8 @@ export interface ServerOptions {
   ollamaAddress?: string;
   /** Where Heimdall is looked for; 127.0.0.1:4870 by default. */
   heimdallAddress?: string;
+  /** In place of the global fetch for the owner's website (ap-31), for tests. */
+  siteFetch?: typeof globalThis.fetch;
   /** In place of the global fetch for models, for tests. */
   fetch?: typeof globalThis.fetch;
   /** Makes the client for a saved setting; for tests, a scripted model. */

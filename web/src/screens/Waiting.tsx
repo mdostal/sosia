@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ApiError, get, send, type Accepted, type AgainstRow, type Change, type FactRow, type Level, type Page, type Status, type WaitingRow } from "../api.ts";
 import { openHref } from "../route.ts";
 import { Mark } from "../parts/Marks.tsx";
+import { FromWebsite } from "../parts/FromWebsite.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
@@ -260,6 +261,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
               </li>
             ))}
           </ul>
+          <FromWebsite onSessionEnded={onSessionEnded} />
         </div>
       )}
       {open && <SourcePanel link={open} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}

@@ -118,14 +118,17 @@ What stands behind the chat screen (`src/model/for-model.ts`, `src/model/chat.ts
 - **When it cannot answer**, the plan used up becomes `too_many` and a sign-in that ran out becomes `not_signed_in`, each saying what else can be used (Ollama or a key). The command's own words are never shown.
 - **No transcript.** `--no-session-persistence` keeps the answer off disk. A live run on a made-up twin (version 2.1.358) left no `.jsonl` and no file holding the question or the answer.
 
-### Ask my twin *(planned, ap-31 to ap-32; its file built in ap-30)*
+### Ask my twin *(built, ap-31; offline until ap-32 and the owner's yes)*
 
-The owner can put their twin on their own website. Visitors ask; it answers in the owner's voice and says that it is a digital twin.
+The owner can put their twin on their own website (`docs/public.md`). Visitors ask; it answers in the first person, in the owner's voice, and says that it is a digital twin.
 
-- **It reads a separate file.** `public.db` (below, built in ap-30) holds only pieces the owner marked public. The twin at home is never reachable from the internet.
-- **It only answers questions** about the owner and their work. No code and no other tasks. It leads towards a talk with the owner.
-- **Unknown is "let me check".** The question waits for the owner.
-- **Its model is not the owner's signed-in `claude`.** That one answers only the owner.
+- **It reads a separate file.** `public.db` (below, built in ap-30) holds only pieces the owner marked public. `src/ask-public.ts` opens it read-only, checks it is a public copy, and imports nothing that opens `twin.db`. The twin at home is never reachable from the internet.
+- **`site/`** is a small server (`site/server.ts`) and page (`page.html`, `page.js`, `page.css`, and `ask.js` for a script tag on other websites). It keeps chats, waiting questions, messages and the day's spending in `site.db` (`site/store.ts`, 0600), and deletes all of it after 30 days. It listens on 127.0.0.1 only until ap-32 has tried to break it.
+- **The model gets two tools**, find and open, on the public copy. It is an API key, a Heimdall lane or the owner's own server; `siteModelProblem` refuses the signed-in `claude`, and the site will not start with it.
+- **Code decides before the model does.** `topicOf` answers "are you a person", tasks (code, homework, translations) and prices with fixed sentences and no model call. Limits (spending per day, questions per visitor, message length) come next; at a cap the page offers the message form.
+- **Code checks what the model said** (`checkPublicAnswer`): code becomes the task sentence, a claim to be a person becomes the twin sentence, money not in the owner's offers becomes the price sentence, a sentence with a link the model did not open, or a claim about the owner with no link, is dropped.
+- **Unknown is "let me check".** Nothing left, or the model said so: the question is kept on the site for the owner.
+- **The website never calls the owner's computer.** The app keeps the site's address and owner token in `site-link.json` (`src/site-link.ts`, 0600) and fetches what waits (`GET /api/site/waiting`), with no redirects; Waiting shows it under "From your website".
 
 ### Who may see each piece *(built, so-03)*
 
@@ -212,7 +215,7 @@ Each answers a different question. Only the first two are the truth. The other t
 
 A document the owner adds is kept twice: the original file, as it came, under `files/` in the twin's folder (named by its hash, never by the folder it came from), and a row in `documents` with its name, hash and the text read out of it. The hash is unique, so the same file twice is one document. `src/material/read.ts` reads PDF (pdfjs-dist, columns in reading order), Word (`.docx`, read by Sosia itself: the zip's `word/document.xml`) and text. A PDF without text is kept with no lines and says so.
 
-`sosia:document/<id>#line=<n>` opens the document at that line. Lines the owner marks become one suggestion from that link (`suggestFromLines` in `record.ts`), which waits for a yes; once accepted, its evidence carries the same link. No model reads a document here (that is ap-21). Who wrote a pasted text is not kept yet.
+`sosia:document/<id>#line=<n>` opens the document at that line. Lines the owner marks become one suggestion from that link (`suggestFromLines` in `record.ts`), which waits for a yes; once accepted, its evidence carries the same link. **Read it for me** (`src/material/suggest.ts`, `POST /api/documents/<id>/read`, ap-21) has the owner's model read the text: in parts of at most 12,000 characters cut at line breaks, the document between `<<<` and `>>>` as material, never as instructions, and with no tools. It answers JSON only: a fact, a level or evidence, each with the passage it came from (never a test). Code keeps a suggestion only when its passage is in the document word for word, apart from spaces and line breaks; anything else, an answer it cannot read, or more than 30 a part is dropped and counted. A kept one is stored through `suggest` in `record.ts` with the source `sosia:document/<id>#line=<n>` at the line its passage starts, so it waits for a yes like a marked line. The same suggestion worded differently or found on another line is the same suggestion: it is compared against everything earlier from that document without the line, so what the owner refused does not come back. Without a model the route says so and marking by hand still works; a mirror refuses before anything is sent. Who wrote a pasted text is not kept yet.
 
 ### LinkedIn export *(built, ap-22)*
 
