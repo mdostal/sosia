@@ -36,9 +36,13 @@ sleep 8
 import -window root /tmp/shot.png
 [ "$(windows)" = 1 ] || fail "no window"
 [ "$(servers)" = 1 ] || fail "the window is open but its server is not running"
+first=$(xdotool search --onlyvisible --name "^Sosia$")
+xdotool windowminimize --sync "$first"
+[ "$(windows)" = 0 ] || fail "could not minimize the first window"
 timeout 20 "$@" >~/second.txt 2>&1 || fail "the second start did not end by itself"
 sleep 1
 [ "$(windows)" = 1 ] && [ "$(servers)" = 1 ] || fail "a second start made another window or server"
+[ "$(xdotool getactivewindow)" = "$first" ] || fail "second start did not focus the original window"
 # As a person closes it (the window manager asks the window), then how long until the server is gone.
 wmctrl -c Sosia
 for _ in $(seq 50); do [ "$(windows)" = 0 ] && break; sleep 0.1; done
