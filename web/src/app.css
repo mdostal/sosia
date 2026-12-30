@@ -1123,16 +1123,26 @@ select {
     height: 44px;
   }
 
-  .nav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-2);
-    justify-content: flex-end;
-    min-width: 0;
-  }
-
   main {
     padding: var(--space-6) var(--space-4);
+  }
+
+  /* The phone's menu (voice-cards v3): the logo and name on top, one bar at the bottom. */
+  .frame-phone {
+    padding-bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px));
+  }
+
+  .frame-phone main {
+    padding-top: var(--space-2);
+  }
+
+  .frame-phone .side {
+    border-bottom: 0;
+  }
+
+  /* The source panel ends where the bar starts, so its end can be read and reached. */
+  .frame-phone .source {
+    bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px));
   }
 
   h1 {
@@ -1141,6 +1151,111 @@ select {
 
   .counts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---------- the phone's bar ---------- */
+:root {
+  --bar-h: 62px;
+}
+
+html:has(.frame-phone) {
+  scroll-padding-bottom: calc(var(--bar-h) + var(--space-3) + env(safe-area-inset-bottom, 0px));
+}
+
+.bar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 8;
+  display: grid;
+  grid-template-columns: 1fr 1.15fr 0.95fr 0.95fr 1.2fr;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: var(--lift);
+  border-top: 1px solid var(--line);
+}
+
+.bar > a,
+.bar summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 60px;
+  color: var(--soft);
+  text-decoration: none;
+  font-size: var(--text-xs);
+  list-style: none;
+  border-top: 3px solid transparent;
+  cursor: pointer;
+}
+
+.bar summary::-webkit-details-marker {
+  display: none;
+}
+
+.bar > a[aria-current="page"],
+.bar details.here > summary {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
+  border-top-color: var(--ink);
+}
+
+.bar :focus-visible {
+  outline-offset: -4px;
+}
+
+.bar details > ul {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  width: 240px;
+  max-width: 100vw;
+  margin: 0;
+  padding: var(--space-2) 18px;
+  list-style: none;
+  background: var(--lift);
+  border: 1px solid var(--line);
+}
+
+.bar details > ul a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 48px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.bar details > ul a[aria-current="page"] {
+  font-weight: var(--weight-bold);
+}
+
+.bar .count {
+  display: inline-block;
+  min-width: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--you);
+  color: var(--on-you);
+  font: var(--weight-bold) var(--text-xs) / 24px var(--font-body);
+  font-variant-numeric: lining-nums;
+  text-align: center;
+}
+
+@media print {
+  .bar {
+    display: none;
+  }
+  .frame-phone {
+    padding-bottom: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .bar > a[aria-current="page"],
+  .bar details.here > summary {
+    border-top-color: Highlight;
   }
 }
 
