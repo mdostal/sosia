@@ -106,7 +106,7 @@ test("the panel takes focus when opened by keyboard and gives it back on close",
   await openWindow(page, await serve("demo"));
   await ready(page);
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
-  const row = page.getByRole("table", { name: "Skills" }).getByRole("button").first();
+  const row = page.getByRole("table", { name: "Skills" }).locator("tbody").getByRole("button").first();
   await row.focus();
   await page.keyboard.press("Enter");
   const panel = source(page);
@@ -162,7 +162,7 @@ for (const path of ["#/record", "#/waiting", "#/recording/1?turn=1"]) {
       await page.goto(page.url().replace(/#.*$/, "") + path);
       await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
       await expect(page.getByRole("main")).toHaveCount(1);
-      if (path === "#/record") await page.getByRole("table", { name: "Skills" }).getByRole("button").first().click();
+      if (path === "#/record") await page.getByRole("table", { name: "Skills" }).locator("tbody").getByRole("button").first().click();
       if (path === "#/waiting") await expect(page.getByRole("list", { name: "Waiting for your yes" })).toBeVisible();
       if (path.startsWith("#/recording/")) await expect(page.getByRole("list", { name: "What was said" })).toBeVisible();
       await still(page);
@@ -195,6 +195,31 @@ test("390 wide: the record's controls are 44 px high and nothing is cut off", as
   }
 });
 
+test("390 wide: Only stays on the line of its select (PANT-4405)", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openWindow(page, await serve("demo"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  const label = (await page.locator("label[for=find-kind]").boundingBox())!;
+  const select = (await page.getByLabel("Only", { exact: true }).boundingBox())!;
+  expect(Math.abs(label.y + label.height / 2 - (select.y + select.height / 2))).toBeLessThan(4);
+  expect(select.x - (label.x + label.width)).toBeLessThan(24);
+});
+
+test("a sort and the not-yet filter outlive a reload (PANT-4405)", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  const skills = page.getByRole("table", { name: "Skills" });
+  await skills.getByRole("button", { name: "Proof" }).click();
+  await page.getByRole("button", { name: "Only not yet" }).click();
+  await expect(page).toHaveURL(/#\/record\?sort=-proof&only=not-yet$/);
+  await page.reload();
+  await expect(skills.getByRole("columnheader", { name: /Proof/ })).toHaveAttribute("aria-sort", "descending");
+  await expect(page.getByRole("button", { name: "Only not yet" })).toHaveAttribute("aria-pressed", "true");
+  for (const yes of await skills.locator("tbody tr td:last-child").allTextContents()) expect(yes).toBe("Not yet");
+});
+
 // The README's picture, from the made-up demo twin: SOSIA_PICTURES=1 npx playwright test -g "README picture".
 test("README picture of the record", async ({ page, serve }) => {
   test.skip(!process.env.SOSIA_PICTURES, "only when SOSIA_PICTURES is set");
@@ -203,7 +228,7 @@ test("README picture of the record", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await ready(page);
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
-  await page.getByRole("table", { name: "Skills" }).getByRole("button").first().click();
+  await page.getByRole("table", { name: "Skills" }).locator("tbody").getByRole("button").first().click();
   await expect(source(page).getByRole("status")).toHaveCount(0);
   await page.screenshot({ path: new URL("../../docs/pictures/record.png", import.meta.url).pathname });
 });

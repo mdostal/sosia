@@ -42,6 +42,46 @@ describe("home", () => {
     expect(missing.textContent).toMatch(/Nothing waits for you/);
   });
 
+  it("offers a question to try, which opens Talk with it in the box", async () => {
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts() });
+    render(<Home onSessionEnded={() => {}} />);
+    const card = await screen.findByRole("region", { name: "Try a question" });
+    const link = within(card).getByRole("link", { name: /What am I best at, and what shows it\?/ });
+    expect(link.getAttribute("href")).toBe(`#/talk?ask=${encodeURIComponent("What am I best at, and what shows it?")}`);
+    expect(card.textContent).toMatch(/links to where it came from/);
+  });
+
+  it("lists four first steps, ticks what is done, and links what is not", async () => {
+    const NONE = { model: null, here: {} };
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model": { body: NONE }, "/api/chats": { body: { items: [], next: null } } });
+    render(<Home onSessionEnded={() => {}} />);
+    const steps = await screen.findByRole("list", { name: "First steps" });
+    const items = within(steps).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual(["Done Add a file", "Done Say yes to a fact", "Choose who thinks with your twin", "Ask your twin something"]);
+    expect(within(steps).getByRole("link", { name: "Choose who thinks with your twin" }).getAttribute("href")).toBe("#/settings");
+    expect(within(steps).getByRole("link", { name: "Ask your twin something" }).getAttribute("href")).toMatch(/^#\/talk\?ask=/);
+    expect(screen.getByRole("region", { name: "First steps" }).textContent).toMatch(/2 of 4 done/);
+  });
+
+  it("shows a step it could not check as still to do: unknown is never no", async () => {
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model": { status: 500, body: { error: { code: "failed", message: "x" } } } });
+    render(<Home onSessionEnded={() => {}} />);
+    const steps = await screen.findByRole("list", { name: "First steps" });
+    expect(within(steps).getByRole("link", { name: "Choose who thinks with your twin" })).toBeTruthy();
+    expect(within(steps).getByRole("link", { name: "Ask your twin something" })).toBeTruthy();
+  });
+
+  it("drops the first steps once all four are done, and keeps the question", async () => {
+    const MODEL = { model: { provider: "ollama", model: "made-up:8b" }, here: {} };
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model": { body: MODEL }, "/api/chats": { body: { items: [{ id: "c1" }], next: null } } });
+    render(<Home onSessionEnded={() => {}} />);
+    await screen.findByRole("region", { name: "Try a question" });
+    // Both reads have answered once the counts show and a tick of the event loop has passed.
+    await screen.findByRole("list", { name: "In your twin" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("region", { name: "First steps" })).toBeNull();
+  });
+
   it("with no twin yet, starts first run: a name, or a look at a made-up one", async () => {
     fakeServer({ "/api/status": { body: { twin: null } } });
     render(<Home onSessionEnded={() => {}} />);
