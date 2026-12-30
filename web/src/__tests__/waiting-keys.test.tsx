@@ -126,7 +126,10 @@ describe("keys on Waiting", () => {
     await within(item("Wheel truing")).findByText(/on your record now/);
     const next = within(item("Rim taping")).getByRole("button", { name: "Yes" });
     expect(next).toBe(document.activeElement);
-    for (const key of ["y", "n", "c", "Enter"]) expect(fireEvent.keyDown(next, { key, repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(next, { key: "Enter", repeat: true })).toBe(false);
+    for (const key of ["y", "n", "c"]) fireEvent.keyDown(next, { key, repeat: true });
+    // The browser's own held keys still go on.
+    for (const key of ["Tab", "PageDown", "PageUp", " "]) expect(fireEvent.keyDown(next, { key, repeat: true })).toBe(true);
     expect(within(item("Rim taping")).queryByLabelText("Name")).toBeNull();
     fireEvent.keyDown(next, { key: "j", repeat: true });
     expect(within(item("Spoke lacing")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);

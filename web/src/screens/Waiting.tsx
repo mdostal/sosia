@@ -51,9 +51,10 @@ function onKeys(event: KeyboardEvent<HTMLUListElement>) {
   if (!item) return;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   const step = key === "j" || key === "ArrowDown" ? 1 : key === "k" || key === "ArrowUp" ? -1 : 0;
-  // A held key moves, but never decides one item after another (ap-23): not a letter, not Enter.
+  // A held key moves, but never decides one item after another (ap-23): a held letter does nothing,
+  // a held Enter does not click again. Every other held key (Tab, Page Down) is the browser's.
   if (event.repeat && !step) {
-    event.preventDefault();
+    if (key === "Enter") event.preventDefault();
     return;
   }
   if (step) {
