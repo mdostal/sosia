@@ -276,6 +276,12 @@ function neighbourGate(home: string, name: string, token: string | undefined): G
   };
 }
 
+/** The HTTP adapter uses exactly the neighbour path, including holds, sides and word limits. */
+export async function readForApp(home: string, name: string, token: string, ask: OthersQuestion): Promise<Reply> {
+  const result = await gated(home, neighbourGate(home, name, token), ask);
+  return JSON.parse(result.content[0]!.text);
+}
+
 /** A test result's address: somewhere outside the twin, so the evidence it becomes links back to the test. */
 const TestSource = z
   .string()

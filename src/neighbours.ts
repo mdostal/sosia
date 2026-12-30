@@ -184,6 +184,9 @@ export function changeNeighbour(db: DatabaseSync, id: number, change: { name?: s
 }
 
 export function removeNeighbour(db: DatabaseSync, id: number): boolean {
+  // SQLite can reuse this row id. Detach the grant before that can happen.
+  db.prepare("UPDATE settings SET value = json_remove(value, '$.neighbour') WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') = ?").run(id);
+  db.exec("DELETE FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.held') IS NULL AND json_extract(value, '$.neighbour') IS NULL");
   db.prepare("DELETE FROM settings WHERE key = ?").run(sideKey(id));
   return Number(db.prepare("DELETE FROM neighbours WHERE id = ?").run(id).changes) > 0;
 }
@@ -221,6 +224,9 @@ export function copyWithoutOwnerToken(from: string, to: string): void {
   const db = new DatabaseSync(from);
   try {
     db.exec("DELETE FROM settings WHERE key = 'owner_token'");
+    // The other app issued this bearer to this install only.
+    db.exec("UPDATE settings SET value = json_remove(value, '$.held') WHERE key LIKE 'pair:%'");
+    db.exec("DELETE FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') IS NULL");
     db.prepare("VACUUM INTO ?").run(to);
   } finally {
     db.close();
@@ -247,6 +253,9 @@ export function makeNewOwnerToken(home: string): boolean {
   try {
     if (setting(db, "names") !== "1") {
       db.exec("DELETE FROM settings WHERE key = 'owner_token'");
+    // The other app issued this bearer to this install only.
+    db.exec("UPDATE settings SET value = json_remove(value, '$.held') WHERE key LIKE 'pair:%'");
+    db.exec("DELETE FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') IS NULL");
       return false;
     }
     db.prepare("INSERT INTO settings (key, value) VALUES ('owner_token', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(newToken());
