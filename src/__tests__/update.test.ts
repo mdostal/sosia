@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assertReleasePackages, checkFile, describeCommits, fileEntry, installRelease, look, newUpdateKey, packageFile, PRODUCT, SCHEMA, setUpdates, signManifest, updatesOn, UpdateError, type Get, type Manifest } from "../app/update.ts";
 
@@ -310,7 +310,7 @@ describe("installed desktop updates", () => {
 
   // An AppImage without FUSE unpacks itself and runs the app as a second process, which keeps the output open.
   it.skipIf(process.platform === "win32")("ends the trial start whole, with every process it started", async () => {
-    const forks = '#!/bin/sh\n(echo "SOSIA_DESKTOP_URL http://127.0.0.1:3456/#test"; echo $$ > "$PROBED"; exec sleep 60) &\nwait\n';
+    const forks = '#!/bin/sh\n(echo $$ > "$PROBED"; echo "SOSIA_DESKTOP_URL http://127.0.0.1:3456/#test"; exec sleep 60) &\nwait\n';
     const probed = path.join(root, "probed");
     const files = { ...published(manifest({ files: [fileEntry("Sosia.AppImage", Buffer.from(forks))] })), "Sosia.AppImage": forks };
     const found = await lookAt(files);
@@ -320,7 +320,9 @@ describe("installed desktop updates", () => {
       const outcome = await installRelease({ offer: found.offer, agreed: false, kind: "appimage", current, dataDir: home, get: page(files).get, address: ADDRESS });
       expect(outcome.installed).toBe(true);
       const group = Number(fs.readFileSync(probed, "utf8"));
-      expect(() => process.kill(-group, 0)).toThrow(/ESRCH/);
+      expect(group).toBeGreaterThan(0);
+      // The parent close event can precede macOS reaping the last group member.
+      await vi.waitFor(() => expect(() => process.kill(-group, 0)).toThrow(/ESRCH/), { timeout: 1000 });
     } finally {
       delete process.env.PROBED;
     }
