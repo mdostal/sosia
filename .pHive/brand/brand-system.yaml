@@ -47,8 +47,8 @@ colors:
     lift: "#ffffff"  # a part laid on the page
     ink: "#16211d"  # text
     soft: "#4b5a54"  # softer text
-    line: "#c5cfca"  # dividing lines, decoration only
-    edge: "#6d7d76"  # outline of fields and other controls, at least 3:1
+    line: "#c5cfca"  # dividing lines and cards that only show, decoration only
+    edge: "#6d7d76"  # outline of fields, other controls and cards you can open, at least 3:1
     you: "#f6bb35"  # fill: your words, your turn, your yes
     on_you: "#2b1d00"  # text on you
     you_field: "#f6bb35"  # your half of the Work screen
@@ -71,8 +71,8 @@ colors:
     lift: "#1b2522"  # a part laid on the page
     ink: "#e8eeeb"  # text
     soft: "#a9b7b1"  # softer text
-    line: "#35433e"  # dividing lines, decoration only
-    edge: "#7d8d86"  # outline of fields and other controls, at least 3:1
+    line: "#35433e"  # dividing lines and cards that only show, decoration only
+    edge: "#7d8d86"  # outline of fields, other controls and cards you can open, at least 3:1
     you: "#f2b632"  # fill: your words, your turn, your yes
     on_you: "#2b1d00"  # text on you
     you_field: "#3b2c08"  # your half of the Work screen
@@ -96,6 +96,7 @@ colors:
     - "Never colour alone: there is always a word, a line or a shape too."
     - "You are always the lighter of the two fills and the twin the darker, on both screens, so the pair works without seeing colour."
     - "Waiting for you is mustard with a question mark. Held is a dashed outline with the word held. Neither is an error."
+    - "A card that opens something is outlined in edge, at least 3:1 on paper and lift in both themes. A card that only shows is outlined in line, or not at all."
 typography:
   heading_font: "Alegreya"
   body_font: "Alegreya Sans"
