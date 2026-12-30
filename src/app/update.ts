@@ -5,10 +5,12 @@
 // manifest's exact bytes made with our own update key. The manifest names
 // every file with its hash, so one signature covers them all. Looking sends
 // nothing but the address: no version, no twin, no header of ours.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { LOCK_FILE, withLock } from "../lock.ts";
 
 export const PRODUCT = "mdostal/sosia";
 export const SCHEMA = "pantheon.release/v1";
@@ -197,7 +199,7 @@ export function signManifest(manifest: Manifest, privateKey: KeyObject): { bytes
 
 export type PackageKind = "appimage" | "deb" | "app" | "none";
 
-const PACKAGE_NAME = { appimage: /\.AppImage$/, deb: /\.deb$/, app: /\.app(\.tar)?$/ } as const;
+const PACKAGE_NAME = { appimage: /\.AppImage$/, deb: /\.deb$/, app: /\.app\.tar$/ } as const;
 
 /** The one package file of this kind the signed manifest names, or a refusal. */
 export function packageFile(manifest: Manifest, kind: Exclude<PackageKind, "none">): Manifest["files"][number] {
@@ -232,30 +234,43 @@ export interface InstallOutcome {
   how?: string;
 }
 
-const copyTree = (from: string, to: string) => {
-  fs.rmSync(to, { recursive: true, force: true });
-  fs.cpSync(from, to, { recursive: true });
-};
-
-/** Starts the new file and resolves true only when it prints that it is listening. */
-export function startListens(file: string, timeoutMs = 20_000): Promise<boolean> {
+/** The shell consumes READY internally. Its --no-window protocol reports URL to us. */
+function startListens(file: string, home: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const child = spawn(file, ["--no-window"], { stdio: ["ignore", "pipe", "ignore"] });
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      resolve(false);
-    }, timeoutMs);
-    const done = (ok: boolean) => {
-      clearTimeout(timer);
-      child.kill("SIGTERM");
-      resolve(ok);
-    };
-    child.on("error", () => done(false));
-    child.stdout?.on("data", (chunk: Buffer) => {
-      if (chunk.toString().includes("SOSIA_DESKTOP_READY ")) done(true);
+    const child = spawn(file, ["--no-window"], {
+      stdio: ["ignore", "pipe", "ignore"],
+      env: { ...process.env, SOSIA_HOME: home, SOSIA_UPDATE_PROBE: "1" },
     });
-    child.on("exit", () => done(false));
+    let ready = false;
+    let output = "";
+    const timer = setTimeout(() => child.kill("SIGKILL"), 65_000);
+    child.stdout.on("data", (chunk: Buffer) => {
+      output = (output + chunk.toString()).slice(-4096);
+      if (!ready && /^SOSIA_DESKTOP_URL http:\/\/127\.0\.0\.1:\d+\/#[-\w]+\r?\n/m.test(output)) {
+        ready = true;
+        child.kill("SIGTERM");
+      }
+    });
+    child.once("error", () => { clearTimeout(timer); resolve(false); });
+    child.once("close", () => { clearTimeout(timer); resolve(ready); });
   });
+}
+
+function stagePackage(stage: string, bytes: Uint8Array, bundle: boolean) {
+  if (!bundle) {
+    const file = path.join(stage, "Sosia.AppImage");
+    fs.writeFileSync(file, bytes, { flag: "wx", mode: 0o755 });
+    return { file, program: file };
+  }
+  // scripts/release archives just this bundle. Extract only its tree, after checkFile.
+  execFileSync("tar", ["-xf", "-", "-C", stage, "Sosia.app"], { input: bytes, timeout: 60_000, stdio: "pipe" });
+  const file = path.join(stage, "Sosia.app");
+  const program = path.join(file, "Contents", "MacOS", "sosia-desktop");
+  if (!fs.lstatSync(file).isDirectory() || !fs.lstatSync(program).isFile() ||
+      !fs.realpathSync(program).startsWith(fs.realpathSync(file) + path.sep)) {
+    throw new UpdateError("bad_manifest", "The app bundle is incomplete.");
+  }
+  return { file, program };
 }
 
 /**
@@ -295,32 +310,44 @@ export async function installRelease(options: {
   const bytes = await download(options.get, options.address + entry.name);
   checkFile(offer.manifest, entry.name, bytes);
   const current = options.current;
-  const snapshot = `${current}.snapshot`;
-  const next = `${current}.new`;
-  fs.mkdirSync(snapshot, { recursive: true });
-  fs.cpSync(current, path.join(snapshot, "app"), { recursive: true });
-  if (options.dataDir && fs.existsSync(options.dataDir)) copyTree(options.dataDir, path.join(snapshot, "data"));
-  fs.writeFileSync(next, bytes);
-  fs.chmodSync(next, 0o755);
-  const start = options.start ?? startListens;
-  let ok = false;
+  const stage = fs.mkdtempSync(path.join(path.dirname(current), ".sosia-update-"));
+  const snapshot = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-probe-"));
   try {
-    ok = await start(next);
-  } catch {
-    ok = false;
+    const { file, program } = stagePackage(stage, bytes, options.kind === "app");
+    const home = options.dataDir;
+    if (home && fs.existsSync(home)) {
+      withLock(home, "backup", () => fs.cpSync(home, snapshot, {
+        recursive: true, filter: (source) => source !== path.join(home, LOCK_FILE),
+      }));
+    }
+    // Only the private copy can be migrated by the new server. The running app
+    // keeps the original, including writes that arrive during the probe.
+    const ok = await (options.start ?? startListens)(program, snapshot).catch(() => false);
+    if (!ok) {
+      if (options.start && home) fs.cpSync(snapshot, home, { recursive: true });
+      return { installed: false, returned: true, version: offer.version, say: "The new version did not start. The previous version and your data are back." };
+    }
+    if (home && !updatesOn(home)) throw new UpdateError("not_accepted", "Updates are off.");
+    if (options.kind === "app") {
+      // A non-empty directory cannot be replaced by rename. Keep the original
+      // beside it until the second rename succeeds, including on swap failure.
+      const previous = stage + ".previous";
+      fs.renameSync(current, previous);
+      try {
+        fs.renameSync(file, current);
+      } catch (error) {
+        fs.renameSync(previous, current);
+        throw error;
+      }
+      fs.rmSync(previous, { recursive: true, force: true });
+    } else {
+      fs.renameSync(file, current);
+    }
+    return { installed: true, version: offer.version, say: `Sosia ${offer.version} is installed.` };
+  } finally {
+    fs.rmSync(snapshot, { recursive: true, force: true });
+    fs.rmSync(stage, { recursive: true, force: true });
   }
-  if (!ok) {
-    fs.rmSync(next, { force: true });
-    if (options.dataDir && fs.existsSync(path.join(snapshot, "data"))) copyTree(path.join(snapshot, "data"), options.dataDir);
-    fs.cpSync(path.join(snapshot, "app"), current, { recursive: true });
-    return { installed: false, returned: true, version: offer.version, say: "The new version did not start. The previous version and your data are back." };
-  }
-  const previous = `${current}.previous`;
-  fs.rmSync(previous, { recursive: true, force: true });
-  fs.renameSync(current, previous);
-  fs.renameSync(next, current);
-  fs.chmodSync(current, 0o755);
-  return { installed: true, version: offer.version, say: `Sosia ${offer.version} is installed.` };
 }
 
 export function fileEntry(name: string, bytes: Uint8Array): Manifest["files"][number] {

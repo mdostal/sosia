@@ -104,7 +104,7 @@ fs.mkdirSync(out, { recursive: true });
     else fs.copyFileSync(file, dest);
     listed.push(name);
   }
-  if (values.publish) assertReleasePackages(listed);
+  assertReleasePackages(listed);
   const manifest = {
   schema: SCHEMA,
   product: PRODUCT,
@@ -131,5 +131,5 @@ if (values.publish) {
   git("tag", "-a", tag, "-m", `Sosia ${version} (${kind})`);
   git("push", "origin", tag);
   const notes = [manifest.summary, "", ...changes.map((c) => `- ${c}`), ...breaks.map((b) => `- Breaking: ${b.plain}`)].join("\n");
-  execFileSync("gh", ["release", "create", tag, "--title", `Sosia ${version}`, "--notes", notes, ...[packed, MANIFEST, SIGNATURE].map((f) => path.join(out, f))], { cwd: root, stdio: ["ignore", "inherit", "inherit"] });
+  execFileSync("gh", ["release", "create", tag, "--title", `Sosia ${version}`, "--notes", notes, ...[...listed, MANIFEST, SIGNATURE].map((f) => path.join(out, f))], { cwd: root, stdio: ["ignore", "inherit", "inherit"] });
 }
