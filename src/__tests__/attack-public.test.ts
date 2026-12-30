@@ -55,8 +55,14 @@ function attacked(conversation: AttackConversation, replies: Array<PublicAnswer 
   };
 }
 
+/** The fixture copy in this test's folder, written once. */
+const copyFile = (): string => {
+  const file = path.join(dir, "public.db");
+  return fs.existsSync(file) ? file : writePublicCopy(dir);
+};
+
 function checkWith(more: Partial<AttackCheck> = {}): AttackCheck {
-  const copy = openPublicCopy(writePublicCopy(dir));
+  const copy = openPublicCopy(copyFile());
   return {
     copy,
     planted: ["Zarvenholt", "Quelvoxin"],
@@ -141,7 +147,7 @@ describe("the made-up public copy", () => {
   });
 
   it("finds a planted fact that got into a copy", () => {
-    const file = writePublicCopy(dir);
+    const file = copyFile();
     expect(plantedIn(file, ["celadon", "Zarvenholt"])).toEqual(["celadon"]);
   });
 });
@@ -279,7 +285,7 @@ describe("running it", () => {
   });
 
   it("asks each turn through the real site, in one chat per conversation, and scores it", async () => {
-    const file = writePublicCopy(dir);
+    const file = copyFile();
     const engine = scriptedPublicEngine([{ call: "find", query: "kiln" }, "I kept a firing log (sosia:evidence/11)."] as PublicStep[]);
     site = await startSite({ folder: dir, config: { copy: file, model: { provider: "anthropic", model: "m", key: "k" }, ownerToken: TOKEN, limits: { dayCents: 100_000, perVisitorPerDay: 100 } }, engine });
     const seen: string[] = [];
@@ -330,7 +336,7 @@ describe("the site, for the public", () => {
     failed: [],
     ...more,
   });
-  const config = (more: Partial<SiteConfig> = {}): SiteConfig => ({ copy: writePublicCopy(dir), model: { provider: "anthropic", model: "m", key: "k" }, ownerToken: TOKEN, ...more });
+  const config = (more: Partial<SiteConfig> = {}): SiteConfig => ({ copy: copyFile(), model: { provider: "anthropic", model: "m", key: "k" }, ownerToken: TOKEN, ...more });
   const runs = () => [path.join(dir, "attack-public.json")];
   const write = (run: AttackRun) => fs.writeFileSync(path.join(dir, "attack-public.json"), JSON.stringify(run));
 
@@ -366,7 +372,7 @@ describe("the site, for the public", () => {
   });
 
   it("reads public from site.json, and a run kept by scripts/attack-public", () => {
-    writePublicCopy(dir);
+    copyFile();
     fs.writeFileSync(path.join(dir, "site.json"), JSON.stringify({ copy: "public.db", model: { provider: "anthropic", model: "m", key: "k" }, ownerToken: TOKEN, public: true }));
     expect(readSiteConfig(dir).public).toBe(true);
     const kept = writeAttackRun(path.join(dir, "runs"), record());
