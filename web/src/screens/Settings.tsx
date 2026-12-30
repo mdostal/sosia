@@ -177,9 +177,80 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
           </a>
         </p>
       </section>
+      <Updates ended={ended} />
       <BackUp onSessionEnded={onSessionEnded} />
       <OpeningAgain />
     </div>
+  );
+}
+
+type UpdateAnswer = {
+  on: boolean;
+  looked: boolean;
+  why?: string;
+  say: string;
+  upToDate?: boolean;
+  package: string;
+  offer?: { version: string; kind: string; summary: string; changes: string[]; breaks: { plain: string }[] };
+  installed?: boolean;
+  waiting?: boolean;
+  how?: string;
+};
+
+/** What a checked release means, and the switch that stops looking. A private release page is "can't reach releases", never "up to date". */
+export function Updates({ ended }: { ended: (error: unknown) => string }) {
+  const [view, setView] = useState<UpdateAnswer | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    get<UpdateAnswer>("/api/update")
+      .then((found) => live && setView(found))
+      .catch(() => live && setView({ on: true, looked: false, why: "unreachable", say: "Can't reach releases.", package: "none" }));
+    return () => {
+      live = false;
+    };
+  }, [ended]);
+  const agree = () => {
+    send<UpdateAnswer>("POST", "/api/update", { agree: true, version: view?.offer?.version })
+      .then(setView)
+      .catch((err: unknown) => setError(ended(err)));
+  };
+  const toggle = () => {
+    if (!view) return;
+    send<UpdateAnswer>("PUT", "/api/update", { on: !view.on })
+      .then(setView)
+      .catch((err: unknown) => setError(ended(err)));
+  };
+  return (
+    <section aria-labelledby="updates">
+      <h2 id="updates">Updates</h2>
+      {error && <p role="alert">{error}</p>}
+      {!view && !error && <p aria-live="polite">Looking for a release…</p>}
+      {view && (
+        <>
+          <p aria-live="polite">{view.why === "unreachable" ? "Can't reach releases." : view.say}</p>
+          {view.offer && (
+            <p>
+              {view.offer.version}, {view.offer.kind}. {view.offer.summary}
+            </p>
+          )}
+          {view.offer?.breaks.map((change, i) => <p key={i}>{change.plain}</p>)}
+          {view.how && <p>{view.how}</p>}
+          {view.waiting && (
+            <p>
+              <button type="button" className="btn mo-press" onClick={agree}>
+                Install this update
+              </button>
+            </p>
+          )}
+          <p>
+            <button type="button" className="btn" onClick={toggle}>
+              {view.on ? "Turn updates off" : "Turn updates on"}
+            </button>
+          </p>
+        </>
+      )}
+    </section>
   );
 }
 

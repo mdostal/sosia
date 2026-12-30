@@ -27,6 +27,7 @@ import { forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
+import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { countWaiting, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
@@ -1210,6 +1211,67 @@ function backupError(error: unknown): AppError {
   return new AppError(400, "bad_request", words);
 }
 
+function updateSay(found: Look | { looked: false; why: "unreachable" }, version: string): { looked: boolean; why?: string; upToDate?: boolean; version: string; say: string; offer?: { version: string; kind: string; summary: string; changes: string[]; breaks: { plain: string }[] } } {
+  if (!found.looked && found.why === "unreachable") return { looked: false, why: "unreachable", version, say: "Can't reach releases." };
+  if (!found.looked) return { looked: false, why: found.why, version, say: found.why === "off" ? "Updates are off." : "No update key yet." };
+  if (found.upToDate) return { looked: true, upToDate: true, version, say: `Sosia ${version} is up to date.` };
+  const { manifest: _signed, ...offer } = found.offer;
+  return { looked: true, upToDate: false, version, say: offer.kind === "breaking" ? `Sosia ${offer.version} changes how things work.` : `Sosia ${offer.version} is out.`, offer: { version: offer.version, kind: offer.kind, summary: offer.summary, changes: offer.changes, breaks: offer.breaks.map((b) => ({ plain: b.plain })) } };
+}
+
+/** One startup check per installed copy. Settings observes the same operation,
+ * including its result, and may approve only the pending signed offer. */
+function desktopUpdates(opts: ServerOptions) {
+  const current = opts.updates?.current ?? process.env.SOSIA_PACKAGE;
+  const kind = packageKindOf(current, process.env.SOSIA_PACKAGE_KIND);
+  const address = opts.updates?.address ?? process.env.SOSIA_RELEASES ?? RELEASES;
+  const get: Get = opts.updates?.get ?? ((url) => fetch(url, { signal: AbortSignal.timeout(120_000) }));
+  let pending: Offer | undefined;
+  let result: Promise<object> | undefined;
+
+  async function check(approved?: Offer): Promise<object> {
+    const version = installedVersion();
+    const on = updatesOn(opts.home);
+    const base = { on, package: kind };
+    try {
+      const found: Look = approved && on ? { looked: true, upToDate: false, offer: approved }
+        : await lookForRelease({ installed: version, on, key: opts.updates?.key ?? readUpdateKey(), get, address });
+      const view = { ...base, ...updateSay(found, version) };
+      if (!found.looked || found.upToDate || !updatesOn(opts.home)) return view;
+      const outcome = await installRelease({
+        offer: found.offer, agreed: !!approved, kind, current, dataDir: opts.home, get, address,
+      });
+      if (outcome.waiting) pending = found.offer;
+      return { ...view, ...outcome };
+    } catch (error) {
+      if (error instanceof UpdateError && error.code === "unreachable") {
+        return { ...base, ...updateSay({ looked: false, why: "unreachable" }, version) };
+      }
+      return { ...base, version, say: "Sosia could not install this release." };
+    }
+  }
+
+  if (kind !== "none" && !process.env.SOSIA_UPDATE_PROBE) result = check();
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    if (req.method === "PUT") {
+      const body = await readJson(req, 200, "the update switch") as { on?: unknown } | null;
+      if (typeof body?.on !== "boolean") return fail(res, 400, "bad_request", "Say on, true or false.");
+      setUpdates(opts.home, body.on);
+      pending = undefined;
+      result = check();
+    } else if (req.method === "POST") {
+      const body = await readJson(req, 200, "whether you agree") as { agree?: unknown; version?: unknown } | null;
+      if (pending && body?.agree === true && body.version === pending.version) {
+        const approved = pending;
+        pending = undefined;
+        result = check(approved);
+      }
+    }
+    result ??= check();
+    return json(res, 200, await result);
+  };
+}
+
 /** POST /api/backup: a backup of the whole folder but the left-out list (backup.ts), kept in its backups folder and sent as a download. */
 async function backupRoute(res: ServerResponse, opts: ServerOptions): Promise<void> {
   let made: Awaited<ReturnType<typeof makeBackup>>;
@@ -1481,7 +1543,7 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
 
 const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening", "/api/theme"]);
 
-async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking, localName: string | null): Promise<void> {
+async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking, localName: string | null, updateRoute: ReturnType<typeof desktopUpdates>): Promise<void> {
   // While the owner looks at the made-up twin, every read and write goes to its folder.
   // Requests already in progress keep their original folder across a change.
   const current = ownOpts;
@@ -1556,6 +1618,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
     return json(res, 200, { twin: read.value, busy, ...extra }, read.importedAt ? { "Sosia-Imported-At": read.importedAt } : {});
   }
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
+  if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res);
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
   if (pathname === "/api/model" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
@@ -1606,6 +1669,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
 }
 
 export interface ServerOptions {
+  /** Signed release source for desktop integration tests. */
+  updates?: { current: string; key: NonNullable<ReturnType<typeof readUpdateKey>>; get: Get; address: string };
   desktop?: ReturnType<typeof installed>;
   home: string;
   session: Session;
@@ -1666,8 +1731,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   // A twin stopped while it was being made leaves files beside twin.db; they go before anything is read.
   if (opts.home === initial) clearHalfMade(opts.home);
   const looking: Looking = { demo, on: false };
+  const updateRoute = desktopUpdates(opts);
   const server = http.createServer((req, res) => {
-    handle(req, res, opts, port, looking, activeName).catch((error: unknown) => {
+    handle(req, res, opts, port, looking, activeName, updateRoute).catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
       if (isBusy(error)) return fail(res, 409, "busy", new BusyError(null).message);
