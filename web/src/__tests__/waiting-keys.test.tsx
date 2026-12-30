@@ -48,24 +48,24 @@ describe("keys on Waiting", () => {
     render(<Waiting onSessionEnded={() => {}} />);
     await opened();
     expect(screen.getByText(/^Keys:/)).toBeTruthy();
-    const yes = within(item("Wheel truing")).getByRole("button", { name: "Yes" });
+    const yes = within(item("Wheel truing")).getByRole("button", { name: "Yes, Wheel truing" });
     expect(yes.getAttribute("aria-keyshortcuts")).toBe("y");
     expect(within(yes).getByText("Y").getAttribute("aria-hidden")).toBe("true");
-    expect(within(item("Wheel truing")).getByRole("button", { name: "No" }).getAttribute("aria-keyshortcuts")).toBe("n");
-    expect(within(item("Wheel truing")).getByRole("button", { name: "Change it first" }).getAttribute("aria-keyshortcuts")).toBe("c");
+    expect(within(item("Wheel truing")).getByRole("button", { name: "No, Wheel truing" }).getAttribute("aria-keyshortcuts")).toBe("n");
+    expect(within(item("Wheel truing")).getByRole("button", { name: "Change it first, Wheel truing" }).getAttribute("aria-keyshortcuts")).toBe("c");
   });
 
   it("says yes and no with Y and N, and goes on to the next one after each", async () => {
     const { calls } = serve();
     render(<Waiting onSessionEnded={() => {}} />);
     await opened();
-    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes, Wheel truing" }).focus();
     await userEvent.keyboard("y");
     expect(await within(item("Wheel truing")).findByText(/on your record now/)).toBeTruthy();
-    expect(within(item("Rim taping")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    expect(within(item("Rim taping")).getByRole("button", { name: "Yes, Rim taping" })).toBe(document.activeElement);
     await userEvent.keyboard("n");
     expect(await within(item("Rim taping")).findByText(/will not be suggested again/)).toBeTruthy();
-    expect(within(item("Spoke lacing")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    expect(within(item("Spoke lacing")).getByRole("button", { name: "Yes, Spoke lacing" })).toBe(document.activeElement);
     const sent = calls.filter((call) => call.url.pathname.startsWith("/api/suggestions/")).map((call) => [call.url.pathname, JSON.parse(String(call.init.body)).id]);
     expect(sent).toEqual([
       ["/api/suggestions/accept", 5],
@@ -77,27 +77,27 @@ describe("keys on Waiting", () => {
     const { calls } = serve();
     render(<Waiting onSessionEnded={() => {}} />);
     await opened();
-    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes, Wheel truing" }).focus();
     await userEvent.keyboard("j");
-    expect(within(item("Rim taping")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    expect(within(item("Rim taping")).getByRole("button", { name: "Yes, Rim taping" })).toBe(document.activeElement);
     await userEvent.keyboard("{ArrowDown}");
-    expect(within(item("Spoke lacing")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    expect(within(item("Spoke lacing")).getByRole("button", { name: "Yes, Spoke lacing" })).toBe(document.activeElement);
     await userEvent.keyboard("kk");
-    expect(within(item("Wheel truing")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    expect(within(item("Wheel truing")).getByRole("button", { name: "Yes, Wheel truing" })).toBe(document.activeElement);
     expect(calls.some((call) => call.url.pathname.startsWith("/api/suggestions/"))).toBe(false);
     await userEvent.keyboard("y");
     await within(item("Wheel truing")).findByText(/on your record now/);
     await userEvent.keyboard("k");
-    expect(within(item("Wheel truing")).getByRole("button", { name: "Take it back" })).toBe(document.activeElement);
+    expect(within(item("Wheel truing")).getByRole("button", { name: "Take it back, Wheel truing" })).toBe(document.activeElement);
     await userEvent.keyboard("u");
-    expect(await within(item("Wheel truing")).findByRole("button", { name: "Yes" })).toBeTruthy();
+    expect(await within(item("Wheel truing")).findByRole("button", { name: "Yes, Wheel truing" })).toBeTruthy();
   });
 
   it("opens Change it first with C, and letters typed there stay in the field", async () => {
     const { calls } = serve();
     render(<Waiting onSessionEnded={() => {}} />);
     await opened();
-    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes, Wheel truing" }).focus();
     await userEvent.keyboard("c");
     const name = within(item("Wheel truing")).getByLabelText("Name");
     expect(name).toBe(document.activeElement);
@@ -110,7 +110,7 @@ describe("keys on Waiting", () => {
     const { calls } = serve();
     render(<Waiting onSessionEnded={() => {}} />);
     await opened();
-    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes, Wheel truing" }).focus();
     await userEvent.keyboard("{Control>}y{/Control}{Meta>}n{/Meta}");
     expect(calls.some((call) => call.url.pathname.startsWith("/api/suggestions/"))).toBe(false);
   });
@@ -119,12 +119,12 @@ describe("keys on Waiting", () => {
     const { calls } = serve();
     render(<Waiting onSessionEnded={() => {}} />);
     await opened();
-    const yes = within(item("Wheel truing")).getByRole("button", { name: "Yes" });
+    const yes = within(item("Wheel truing")).getByRole("button", { name: "Yes, Wheel truing" });
     yes.focus();
     // A held key: the first keydown, then repeats.
     await userEvent.keyboard("y");
     await within(item("Wheel truing")).findByText(/on your record now/);
-    const next = within(item("Rim taping")).getByRole("button", { name: "Yes" });
+    const next = within(item("Rim taping")).getByRole("button", { name: "Yes, Rim taping" });
     expect(next).toBe(document.activeElement);
     expect(fireEvent.keyDown(next, { key: "Enter", repeat: true })).toBe(false);
     for (const key of ["y", "n", "c"]) fireEvent.keyDown(next, { key, repeat: true });
@@ -132,7 +132,7 @@ describe("keys on Waiting", () => {
     for (const key of ["Tab", "PageDown", "PageUp", " "]) expect(fireEvent.keyDown(next, { key, repeat: true })).toBe(true);
     expect(within(item("Rim taping")).queryByLabelText("Name")).toBeNull();
     fireEvent.keyDown(next, { key: "j", repeat: true });
-    expect(within(item("Spoke lacing")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    expect(within(item("Spoke lacing")).getByRole("button", { name: "Yes, Spoke lacing" })).toBe(document.activeElement);
     const sent = calls.filter((call) => call.url.pathname.startsWith("/api/suggestions/")).map((call) => call.url.pathname);
     expect(sent).toEqual(["/api/suggestions/accept"]);
   });
@@ -141,7 +141,7 @@ describe("keys on Waiting", () => {
     const { calls } = serve();
     render(<Waiting onSessionEnded={() => {}} />);
     await opened();
-    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes, Wheel truing" }).focus();
     // React reports an error thrown in a handler on window, not to the caller.
     const errors: unknown[] = [];
     const caught = (event: ErrorEvent) => {
@@ -167,13 +167,13 @@ describe("keys on Waiting", () => {
     });
     render(<Waiting onSessionEnded={() => {}} />);
     await screen.findByRole("heading", { level: 1, name: "2 things wait for your yes" });
-    const yes = within(item("Saddle stitching")).getByRole("button", { name: "Yes" });
+    const yes = within(item("Saddle stitching")).getByRole("button", { name: "Yes, Saddle stitching" });
     expect(yes.getAttribute("aria-keyshortcuts")).toBe("y");
-    expect(within(item("Saddle stitching")).getByRole("button", { name: "No" }).getAttribute("aria-keyshortcuts")).toBe("n");
+    expect(within(item("Saddle stitching")).getByRole("button", { name: "No, Saddle stitching" }).getAttribute("aria-keyshortcuts")).toBe("n");
     yes.focus();
     await userEvent.keyboard("y");
     expect(await within(item("Saddle stitching")).findByText(/on your record now/)).toBeTruthy();
-    const next = within(item("Rim taping")).getByRole("button", { name: "Yes" });
+    const next = within(item("Rim taping")).getByRole("button", { name: "Yes, Rim taping" });
     expect(next).toBe(document.activeElement);
     // The rest of a held Y, or a held Enter, lands on the next fact and decides nothing there.
     for (const key of ["y", "y", "n"]) fireEvent.keyDown(next, { key, repeat: true });
@@ -189,7 +189,7 @@ describe("keys on Waiting", () => {
     render(<Waiting onSessionEnded={() => {}} />);
     await opened();
     expect(screen.queryByText(/^Keys:/)).toBeNull();
-    expect(screen.queryAllByRole("button", { name: "Yes" })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: /^Yes\b/ })).toHaveLength(0);
   });
 });
 
@@ -219,9 +219,9 @@ describe("rows on Waiting", () => {
     serve();
     render(<Waiting onSessionEnded={() => {}} />);
     await opened();
-    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes, Wheel truing" }).focus();
     await userEvent.keyboard("y");
     expect(await within(item("Wheel truing")).findByText(/on your record now/)).toBeTruthy();
-    expect(within(item("Rim taping")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    expect(within(item("Rim taping")).getByRole("button", { name: "Yes, Rim taping" })).toBe(document.activeElement);
   });
 });

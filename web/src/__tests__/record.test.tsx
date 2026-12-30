@@ -642,15 +642,17 @@ describe("what waits", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "2 things wait for your yes" })).toBeTruthy();
     const first = screen.getByRole("listitem", { name: "Saddle stitching" });
     const second = screen.getByRole("listitem", { name: "Rim taping" });
-    expect(within(first).getByRole("button", { name: "Where it comes from" })).toBeTruthy();
-    await userEvent.click(within(first).getByRole("button", { name: /^Yes/ }));
+    expect(within(first).getByRole("button", { name: "Where it comes from, Saddle stitching" })).toBeTruthy();
+    await userEvent.click(within(first).getByRole("button", { name: "Yes, Saddle stitching" }));
     expect(await within(first).findByText(/on your record now/)).toBeTruthy();
     expect(within(first).getByRole("link", { name: "See it on the record" }).getAttribute("href")).toBe("#/record?open=sosia%3Afact%2F2");
     expect(JSON.parse(String(calls.find((call) => call.url.pathname === "/api/facts/yes")?.init.body))).toEqual({ id: 2 });
-    expect(document.activeElement).toBe(within(second).getByRole("button", { name: /^Yes/ }));
+    expect(document.activeElement).toBe(within(second).getByRole("button", { name: "Yes, Rim taping" }));
     expect(screen.getByRole("heading", { level: 1, name: "One thing waits for your yes" })).toBeTruthy();
+    expect(said()).toBe("Yes, Saddle stitching. It is on your record now. One thing waits for your yes.");
     await userEvent.keyboard("{Tab}{Enter}");
     expect(await within(second).findByText(/will not come back/)).toBeTruthy();
+    expect(said()).toBe("No, Rim taping. It is off your record and will not come back. Nothing waits for your yes.");
     expect(JSON.parse(String(calls.find((call) => call.url.pathname === "/api/facts/no")?.init.body))).toEqual({ id: 4 });
     expect(within(second).queryByRole("button")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Nothing waits for your yes" })).toBeTruthy();
@@ -666,8 +668,8 @@ describe("what waits", () => {
     );
     render(<Waiting onSessionEnded={() => {}} />);
     const card = await screen.findByRole("listitem", { name: "Saddle stitching" });
-    for (const word of [/^yes$/i, /^no$/i]) expect(within(card).queryByRole("button", { name: word })).toBeNull();
-    expect(within(card).getByRole("button", { name: "Where it comes from" })).toBeTruthy();
+    for (const word of [/^yes\b/i, /^no\b/i]) expect(within(card).queryByRole("button", { name: word })).toBeNull();
+    expect(within(card).getByRole("button", { name: "Where it comes from, Saddle stitching" })).toBeTruthy();
   });
 
   it("puts a suggestion beside its words and opens its source", async () => {
@@ -733,8 +735,9 @@ describe("what waits", () => {
     const card = await screen.findByRole("listitem", { name: "Wheel truing" });
     expect(card.textContent).toMatch(/From workshop-notes\.txt, line 1/);
     expect(card.textContent).not.toMatch(/sosia:document/);
-    expect(within(card).queryByRole("button", { name: "Where it comes from" })).toBeNull();
-    await userEvent.click(within(card).getByRole("button", { name: "workshop-notes.txt, line 1" }));
+    expect(within(card).queryByRole("button", { name: /^Where it comes from/ })).toBeNull();
+    // The name starts with the words shown, then says which item it is the source of.
+    await userEvent.click(within(card).getByRole("button", { name: "workshop-notes.txt, line 1, where Wheel truing comes from" }));
     await screen.findByRole("complementary", { name: "Source" });
     expect(calls.some((c) => c.url.pathname === "/api/open" && c.url.searchParams.get("link") === "sosia:document/3#line=1")).toBe(true);
   });
