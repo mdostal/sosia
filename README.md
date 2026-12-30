@@ -6,7 +6,7 @@ Sosia keeps what one person has done, knows and said, with the source behind eve
 
 The name is Latin, from the double in Plautus' *Amphitryon*. In Italian a *sosia* is still somebody's exact look-alike. It is a working name.
 
-It is a product of its own, for one person: one install, one owner, one twin. It is an app you download and talk to, with Home, Talk, Timeline, Record, Map, Add, Waiting, How you sound and Settings. A command line and a door for agents are there too. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
+It is a product of its own, for one person: one install, one owner, one twin. It is an app you talk to, with Home, Talk, Timeline, Record, Map, Add, Waiting, How you sound and Settings. A command line and a door for agents are there too. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
 
 ## Status
 
@@ -14,20 +14,27 @@ Early, and not ready for anybody's real life yet. Version 0.1 reads. It copies t
 
 ## Download
 
-Sosia for Linux (AppImage, .deb) and macOS (.app) is on the [releases page](https://github.com/mdostal/sosia/releases), with Node inside. It is not signed with a paid account, so your computer warns once: [docs/install.md](docs/install.md) says what the warning looks like and how to open Sosia anyway. The twin stays in its own folder, outside the app, through every update and uninstall. Windows comes later.
+**Desktop downloads are pending.** The first release signed with Sosia's update key will appear on [GitHub Releases](https://github.com/mdostal/sosia/releases). Until then, [try Sosia from source](#try-it). The [installation guide](docs/install.md) covers the planned Linux and macOS packages.
 
 ## Try it
 
-Needs Node 24 or newer and git. The command line needs no build step; the window does (below).
+With Git and Node.js 24 or newer, you can try a made-up twin in a temporary folder.
 
 ```sh
-git clone https://github.com/mdostal/sosia.git
+git clone --branch dev https://github.com/mdostal/sosia.git
 cd sosia
 npm ci
-npm test
+demo=$(mktemp -d)
+node src/cli.ts demo --home "$demo"
+node src/cli.ts status --home "$demo"
 ```
 
-The tests make up their own people and twins in temporary folders. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest: running every check, how the work is planned and how to send a change.
+To explore the same twin in your browser, run these commands in the same terminal. Press Ctrl-C to stop the server.
+
+```sh
+npm run build:web
+node src/cli.ts app --home "$demo"
+```
 
 ## Use
 
@@ -274,7 +281,9 @@ This is not a wall. A program you run on this computer can read `twin.db` itself
 
 `sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again.
 
-At startup the desktop app checks for updates. It tries an easy release automatically with a private snapshot of your data. Only a successful start replaces the AppImage or macOS app. If it fails, your app and data stay in place. Settings shows the result. Reopen Sosia to use the new version. A breaking release waits until you agree in Settings. A .deb cannot replace itself without an administrator, so Settings shows the version and how to install it. If the release page cannot be reached (this repository is private, so an installed copy gets a 404 until it is public), Settings says "Can't reach releases", not that you are up to date. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
+At startup the desktop app checks for updates. It tries an easy release automatically with a private snapshot of your data. Only a successful start replaces the AppImage or macOS app. If it fails, your app and data stay in place. Settings shows the result. Reopen Sosia to use the new version. A breaking release waits until you agree in Settings. A .deb cannot replace itself without an administrator, so Settings shows the version and how to install it.
+
+The repository is public. Until the first signed release is published, GitHub returns HTTP 404 when Sosia requests the latest release manifest. Settings shows "Can't reach releases" because Sosia cannot check whether you are up to date. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
 
 ## What it promises
 

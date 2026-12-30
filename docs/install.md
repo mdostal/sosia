@@ -1,6 +1,10 @@
 # Installing Sosia
 
-Sosia comes as a download for Linux and macOS, on the [releases page](https://github.com/mdostal/sosia/releases). It holds everything it needs, Node included: you install nothing else.
+**Desktop downloads are pending.** [Try Sosia from source](../README.md#try-it) with Git and Node.js 24 or newer. The walkthrough uses a made-up twin and lets you open it in your browser.
+
+## When downloads are available
+
+The first release signed with Sosia's update key will appear on [GitHub Releases](https://github.com/mdostal/sosia/releases). The Linux and macOS packages will include Node. The instructions below apply to those packages.
 
 The app is **not signed** with a paid developer account. Your computer cannot tell who made it, so it warns you the first time. That warning is expected; this page says what it looks like and how to open Sosia anyway. If you would rather not, you can build it yourself from this repo (`scripts/package`, see [CONTRIBUTING.md](../CONTRIBUTING.md#making-a-release)).
 
