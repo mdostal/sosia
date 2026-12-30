@@ -4,7 +4,7 @@
 // Words go one by one, the one in the middle first, then by how often they come up,
 // along a spiral from the middle. Each takes the first place where its box touches no
 // other box. Text is sized from an estimate of its width that errs wide, so a pill is
-// never narrower than its word.
+// never narrower than its word. Boxes keep a gap wide enough to press a line in it.
 
 export interface Word {
   id: string;
@@ -42,7 +42,11 @@ export const WIDE = 860;
 export const NARROW = 360;
 export const WIDE_FROM = 700;
 
-const GAP = 6;
+/**
+ * The room between two words' boxes. A line is drawn under the words, so this gap is
+ * where the mouse can pick it: at least 24 px along every line (PANT-4062).
+ */
+export const GAP = 24;
 const MARGIN = 8;
 const PAD_X = 14;
 
