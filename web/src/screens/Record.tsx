@@ -24,7 +24,7 @@ type ViewId = (typeof VIEWS)[number]["id"];
 
 /** Every kind of fact the graph holds without a tab of its own: the Other tab browses them all (PANT-4042). */
 const OTHER_KINDS = ["client", "domain", "deployment", "outcome", "education", "coursework", "concept", "methodology", "certification", "milestone"] as const;
-const KIND_WORDS: Record<string, string> = { coursework: "Coursework", certification: "Certification", methodology: "Way of working" };
+const KIND_WORDS: Record<string, string> = { methodology: "Way of working" };
 
 const KINDS = [
   { value: "", label: "Everything" },

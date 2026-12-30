@@ -1118,6 +1118,39 @@ describe("the record's tables (PANT-4405)", () => {
     expect(location.hash).toBe("#/record");
   });
 
+  it("browses employers, and every other kind of fact, without a search (PANT-4042)", async () => {
+    const shop = fact(21, "Bramble Frames", { kind: "employer", proof: 1, proofMeans: "on a profile or in a document", answer: "not proven yet", fresh: fresh(null) });
+    const course = fact(22, "Frame building course", { kind: "education", proof: 0, proofMeans: "only mentioned", answer: "not proven yet", fresh: fresh(null) });
+    const way = fact(23, "Lean shop floor", { kind: "methodology", proof: 2, proofMeans: "you said it", answer: "not proven yet", fresh: fresh(null) });
+    const { calls } = fakeServer(
+      opens({
+        "/api/facts": (url) => {
+          const kind = url.searchParams.get("kind") ?? "";
+          if (kind === "employer") return page([shop]);
+          if (kind.includes(",")) return page([course, way]);
+          return page(kind === "skill" ? SKILLS : []);
+        },
+      }),
+    );
+    history.replaceState(null, "", `/${recordHref({})}`);
+    render(<App />);
+    await skills();
+    await userEvent.click(screen.getByRole("button", { name: "Employers" }));
+    expect(names(await screen.findByRole("table", { name: "Employers" }))).toEqual(["Bramble Frames"]);
+    expect(location.hash).toBe("#/record?view=employers");
+    await userEvent.click(screen.getByRole("button", { name: "Other" }));
+    const other = await screen.findByRole("table", { name: "Other facts" });
+    expect(names(other)).toEqual(["Frame building course", "Lean shop floor"]);
+    expect(within(other).getByText("Education")).toBeTruthy();
+    expect(within(other).getByText("Way of working")).toBeTruthy();
+    // Other asks for every kind no tab of its own shows, in one list.
+    const asked = calls.filter((c) => c.url.pathname === "/api/facts" && c.url.searchParams.get("kind")?.includes(",")).map((c) => c.url.searchParams.get("kind")!.split(","));
+    expect(asked[0]).not.toContain("skill");
+    expect(asked[0]).not.toContain("employer");
+    expect(asked[0]).toContain("client");
+    expect(asked[0]).toContain("certification");
+  });
+
   it("says when nothing waits for a yes, and the filter can be turned off", async () => {
     fakeServer(opens({ "/api/facts": page([SKILLS[0]]) }));
     history.replaceState(null, "", `/${recordHref({ only: "not-yet" })}`);
