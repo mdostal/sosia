@@ -12,6 +12,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { lessMotion, Opening } from "../parts/Opening.tsx";
 import { ApiError, backUp, get, restore, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer, type VoiceStyle } from "../api.ts";
 import { ToneRules } from "../parts/ToneRules.tsx";
+import { switchTheme, type Theme } from "../theme.ts";
 
 type Picked = "ollama" | "claude" | "heimdall" | "own" | null;
 type Own = Exclude<Provider, "ollama" | "claude" | "heimdall">;
@@ -150,6 +151,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
       </section>
       <YourSides />
       <CardsShown />
+      <LightAndDark onSessionEnded={onSessionEnded} />
       <section aria-labelledby="who-may-see">
         <h2 id="who-may-see">Who may see it</h2>
         <small className="soft">What a neighbour, an agent or anybody but you may see. New pieces are private.</small>
@@ -414,6 +416,52 @@ function CardsShown() {
         ))}
       </div>
       {said && <p role="status">{said}</p>}
+    </section>
+  );
+}
+
+const THEMES: { theme: Theme; title: string; says: string }[] = [
+  { theme: "system", title: "System", says: "Light or dark as this computer is." },
+  { theme: "light", title: "Light", says: "Always light." },
+  { theme: "dark", title: "Dark", says: "Always dark." },
+];
+
+/** Light or dark (PANT-4406), kept in the twin's folder. A change is drawn over the page (`theme-switch` in motion.yaml). */
+function LightAndDark({ onSessionEnded }: { onSessionEnded: () => void }) {
+  const [theme, setTheme] = useState<Theme | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    get<{ theme: Theme }>("/api/theme")
+      .then((found) => live && setTheme(found.theme))
+      .catch(() => live && setTheme("system"));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!theme) return null;
+  const choose = async (next: Theme) => {
+    if (next === theme) return;
+    try {
+      const saved = await send<{ theme: Theme }>("PUT", "/api/theme", { theme: next });
+      setTheme(saved.theme);
+      switchTheme(saved.theme);
+      setSaid(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      setSaid(error instanceof ApiError ? error.message : "It could not be saved. Try again.");
+    }
+  };
+  return (
+    <section aria-labelledby="light-and-dark">
+      <h2 id="light-and-dark">Light and dark</h2>
+      <small className="soft">Kept with your twin, so it stays the same at every start.</small>
+      <div className="options" role="group" aria-labelledby="light-and-dark">
+        {THEMES.map((o) => (
+          <Option key={o.theme} title={o.title} says={o.says} pressed={theme === o.theme} inUse={theme === o.theme} onPress={() => void choose(o.theme)} />
+        ))}
+      </div>
+      {said && <p role="alert">{said}</p>}
     </section>
   );
 }
