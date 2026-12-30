@@ -1,7 +1,7 @@
 id: vt-06-three-ways
 epic: voice-training
 title: Three ways to answer, Mix it up, and what the twin learned
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 repo: sosia

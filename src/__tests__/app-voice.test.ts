@@ -160,6 +160,34 @@ describe("the cards in the window", () => {
     expect(fs.existsSync(voicePath(where))).toBe(false);
   });
 
+  it("keeps how cards are shown, deals the next round that way, and takes yes or no for one version", async () => {
+    const send = await begin(home("here"));
+    expect((await send("GET", "/api/voice/style")).json()).toEqual({ style: "hand" });
+    expect((await send("PUT", "/api/voice/style", { style: "sideways" })).status).toBe(400);
+    expect((await send("PUT", "/api/voice/style", { style: "one" })).json()).toEqual({ style: "one" });
+    expect((await send("GET", "/api/voice/style")).json()).toEqual({ style: "one" });
+    const round = (await send("POST", "/api/voice/round")).json();
+    expect(round.way).toBe("one");
+    const first = round.hand[0] as { card: number; half: number };
+    expect([0, 1]).toContain(first.half);
+    // A whole answer is not one for a round of single versions.
+    expect((await send("POST", "/api/voice/answer", { card: first.card, answer: "first" })).status).toBe(400);
+    const yes = await send("POST", "/api/voice/answer", { card: first.card, half: first.half, answer: "yes" });
+    expect(yes.status).toBe(200);
+    expect(namesAVoice(yes.text)).toBe(false);
+    const change = await send("POST", "/api/voice/change", { card: first.card, half: first.half, answer: "no" });
+    expect(change.json().answered[0].answer).toBe("neither");
+  });
+
+  it("makes no voice.db to keep a style before a deck came in", async () => {
+    const where = path.join(dir, "bare");
+    makeDemo({ home: where });
+    const send = await begin(where);
+    expect((await send("GET", "/api/voice/style")).json()).toEqual({ style: "hand" });
+    expect((await send("PUT", "/api/voice/style", { style: "mix" })).status).toBe(409);
+    expect(fs.existsSync(voicePath(where))).toBe(false);
+  });
+
   it("says how many cards wait before the first round, so the menu can offer them", async () => {
     const send = await begin(home("here"));
     expect((await send("GET", "/api/voice/round")).json()).toEqual({ round: null, waiting: 12 });

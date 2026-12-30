@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { lessMotion, Opening } from "../parts/Opening.tsx";
-import { ApiError, backUp, get, restore, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer } from "../api.ts";
+import { ApiError, backUp, get, restore, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer, type VoiceStyle } from "../api.ts";
 import { ToneRules } from "../parts/ToneRules.tsx";
 
 type Picked = "ollama" | "claude" | "heimdall" | "own" | null;
@@ -150,6 +150,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} stopped={inUse("ollama") && !ollama.running} ended={ended} />}
       </section>
       <YourSides />
+      <CardsShown />
       <section aria-labelledby="who-may-see">
         <h2 id="who-may-see">Who may see it</h2>
         <small className="soft">What a neighbour, an agent or anybody but you may see. New pieces are private.</small>
@@ -363,6 +364,57 @@ function YourSides() {
           Change your sides
         </a>
       </p>
+    </section>
+  );
+}
+
+const STYLES: { style: VoiceStyle; title: string; says: string }[] = [
+  { style: "hand", title: "Hand of cards", says: "Two cards in your hand. Keep the one that is you." },
+  { style: "both", title: "Both on one card", says: "Both versions on one card. Throw away the one less like you." },
+  { style: "one", title: "One card yes or no", says: "One version at a time. Say whether it sounds like you." },
+  { style: "mix", title: "Mix it up", says: "A different way each round." },
+];
+
+/** How cards are shown (vt-06). Only there when there are cards; a change counts from the next round. */
+function CardsShown() {
+  const [style, setStyle] = useState<VoiceStyle | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const [now, earlier] = await Promise.all([
+        get<{ round: unknown; waiting: number }>("/api/voice/round"),
+        get<{ items: unknown[] }>("/api/voice/earlier"),
+      ]);
+      if (now.round === null && now.waiting === 0 && earlier.items.length === 0) return;
+      const found = await get<{ style: VoiceStyle }>("/api/voice/style");
+      if (live) setStyle(found.style);
+    })().catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!style) return null;
+  const choose = async (next: VoiceStyle) => {
+    if (next === style) return;
+    try {
+      const saved = await send<{ style: VoiceStyle }>("PUT", "/api/voice/style", { style: next });
+      setStyle(saved.style);
+      setSaid("Saved. It counts from the next round.");
+    } catch (error) {
+      setSaid(error instanceof ApiError ? error.message : "It could not be saved. Try again.");
+    }
+  };
+  return (
+    <section aria-labelledby="cards-shown">
+      <h2 id="cards-shown">How cards are shown</h2>
+      <small className="soft">For the cards about how you sound. A round in progress keeps its way.</small>
+      <div className="options" role="group" aria-labelledby="cards-shown">
+        {STYLES.map((o) => (
+          <Option key={o.style} title={o.title} says={o.says} pressed={style === o.style} inUse={style === o.style} onPress={() => void choose(o.style)} />
+        ))}
+      </div>
+      {said && <p role="status">{said}</p>}
     </section>
   );
 }

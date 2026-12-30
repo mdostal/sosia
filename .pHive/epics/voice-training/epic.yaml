@@ -60,7 +60,7 @@ stories:
   slice: 1b
   depends_on:
   - vt-05
-  status: pending
+  status: done
 - id: vt-07
   title: Say what is yours, by piece and by years
   slice: '2'

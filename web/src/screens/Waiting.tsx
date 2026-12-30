@@ -18,8 +18,8 @@ type Opener = (link: string, button: HTMLButtonElement) => void;
 
 const LIMIT = 100;
 const LEVELS: Level[] = ["entry", "intermediate", "advanced", "expert"];
-/** The links the source panel opens. A document or an address is shown as it is. */
-const OPENS = /^sosia:(fact|evidence|recording)\/\d+/;
+/** The links the source panel opens: a document opens at its line. An address is shown as it is. */
+const OPENS = /^sosia:(fact|evidence|recording|document)\/\d+/;
 
 function title(loaded: Loaded, left: number): string {
   if (loaded.state !== "ready") return "Waiting for your yes";
@@ -300,7 +300,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   );
 }
 
-/** Where a suggestion or a side comes from: a twin link opens in the source panel; a document or an address is shown as it is. */
+/** Where a suggestion or a side comes from: a twin link, a document included, opens in the source panel; an address is shown as it is. */
 function Source({ from, onOpen }: { from: string | null; onOpen: Opener }) {
   if (!from) return null;
   if (OPENS.test(from))
