@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, type FactRow, type Page, type Status, type VoiceRound } from "../api.ts";
 import { Mark } from "../parts/Marks.tsx";
+import { ModelStopped } from "../parts/ModelStopped.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { FirstRun } from "./FirstRun.tsx";
@@ -62,6 +63,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
   return (
     <>
       <h1>Your twin</h1>
+      {loaded.state === "ready" && <ModelStopped />}
       {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
       {loaded.state === "newer" && <State kind="newer_format" />}
       {loaded.state === "failed" && (

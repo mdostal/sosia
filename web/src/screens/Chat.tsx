@@ -13,6 +13,7 @@ import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptC
 import { timelineHref } from "../route.ts";
 import { Claim, hasWords, plainWords, sentences, Words } from "../parts/Claim.tsx";
 import { DraftCheck, PasteDraft } from "../parts/DraftCheck.tsx";
+import { ModelStopped } from "../parts/ModelStopped.tsx";
 import { Review } from "../parts/Review.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 
@@ -57,6 +58,8 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [kept, setKept] = useState<ChatSummary[] | null>(null);
   const [keptProblem, setKeptProblem] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
+  /** How many answers have ended: after each one, whether the model runs is asked again. */
+  const [ended, setEnded] = useState(0);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -143,6 +146,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
     } finally {
       stopper.current = null;
       setBusy(false);
+      setEnded((n) => n + 1);
       loadKept();
     }
     setAnnounce(spoken(turn));
@@ -226,6 +230,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       {(model.state === "set" || model.state === "unknown") && (
         <div className="talk mo-appear">
           {model.state === "unknown" && <p className="soft">Sosia could not read which model is chosen. You can still ask.</p>}
+          <ModelStopped again={ended} />
           <Kept chats={kept} problem={keptProblem} current={current} busy={busy} onGoOn={goOn} onDelete={remove} onNew={fresh} />
           {sides.length > 0 && (
             <p className="talk-side">
