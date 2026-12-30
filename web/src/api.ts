@@ -557,7 +557,7 @@ export interface SeenView {
 }
 
 /** What a neighbour may ask for (src/neighbours.ts). */
-export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "suggest";
+export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "suggest" | "draft";
 
 /** A program that may ask the twin through sosia mcp --as (ap-07). The token is never in here. */
 export interface Neighbour {
