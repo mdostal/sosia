@@ -242,7 +242,7 @@ describe("local names", () => {
     expect(entry.url).toBe(`http://127.0.0.1:${server.port}`);
     expect(entry.pid).toBe(process.pid);
     expect(entry.health).toBe("/healthz");
-    expect(entry.connect).toBeNull();
+    expect(entry.connect).toBe("/connect");
     expect(typeof entry.id).toBe("string");
     expect(typeof entry.started_at).toBe("string");
   });
@@ -263,7 +263,7 @@ describe("local names", () => {
       schema: 1,
       id: "00000000-0000-4000-8000-000000000000",
       name: "sosia",
-      version: "0.5.0",
+      version: "0.6.0",
       url: "http://127.0.0.1:49999",
       pid: 999999999,
       health: "/healthz",

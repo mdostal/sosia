@@ -29,6 +29,7 @@ import { forModel, type SideOf } from "./model/for-model.ts";
 import { open, prove, status } from "./twin.ts";
 import { ChangeSchema, suggest } from "./record.ts";
 import { BusyError } from "./lock.ts";
+import { installedVersion } from "./app/update.ts";
 import { hardlyShown, othersHardlyShown, readHardlyShown } from "./hardly-shown.ts";
 
 const SIDE_GONE = "The owner gave this program a side of their life that is no longer there. Ask the owner to choose one again under Neighbours in Sosia's settings. Nothing was read.";
@@ -40,8 +41,11 @@ Use twin_find to locate relevant facts, evidence or recordings, then twin_open t
 Use twin_suggest or twin_suggest_test only when offered and permitted. Suggestions wait for the owner's yes and are not facts yet. Never claim to have written or approved a change. Respect the returned side, tone and rules.
 When a piece is held or unavailable, say it cannot be used now, without inferring that it does not exist. When locked or busy, wait and retry later; do not bypass the lock. When access is refused or a side is gone, ask the owner to review Neighbours in Settings. Never request the owner's key or another neighbour's token.`;
 
-function guidedServer(): McpServer {
-  const server = new McpServer({ name: "sosia", version: "0.5.0" }, { instructions: CALLER_GUIDE });
+/** A server with the guide for callers. The owner's own chat has its instructions already and gets none. */
+function guidedServer(guide = true): McpServer {
+  const about = { name: "sosia", version: installedVersion() };
+  if (!guide) return new McpServer(about);
+  const server = new McpServer(about, { instructions: CALLER_GUIDE });
   server.registerResource("caller-guide", "sosia://guide/callers", { mimeType: "text/plain", description: "How to ask the twin and use its answers" }, (uri) => ({
     contents: [{ uri: uri.href, mimeType: "text/plain", text: CALLER_GUIDE }],
   }));
@@ -72,7 +76,7 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
   if (opts.forOthers) return othersServer(home, nameless(home));
   // Once the owner turns names on, a caller with neither a name nor the owner's token is somebody else (ap-07).
   const ownerOr = <T>(ask: OthersQuestion, work: () => Promise<T>) => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? gated(home, nameless(home), ask) : work());
-  const server = guidedServer();
+  const server = guidedServer(!opts.readsOnly);
   // Opened per call, so an import that swaps the file is seen at once.
   const answer = async (read: (db: ReturnType<typeof openTwin>, side?: SideOf) => unknown) => {
     const db = openTwin(home);
@@ -261,8 +265,8 @@ const nameless =
   () => (namesOn(home) ? { shape: publicOnly, words: false } : { shape: (answer) => answer, words: true });
 
 /** The neighbour asking, when its name, token and switch are good and the owner lets it do `read`; else what to tell it. */
-function letIn(home: string, name: string, token: string | undefined, read: Read): { error: string } | Neighbour {
-  const caller = whoAsks(home, name, token);
+function letIn(home: string, name: string, token: string | undefined, read: Read, appId?: string): { error: string } | Neighbour {
+  const caller = whoAsks(home, name, token, appId);
   if (!caller.ok) {
     if (caller.neighbour) noteAsked(home, caller.neighbour.id, `${read}: switched off, nothing was read`);
     return { error: caller.say };
@@ -276,9 +280,9 @@ function letIn(home: string, name: string, token: string | undefined, read: Read
 }
 
 /** The four tools for one neighbour, checked on every call: its name and token, its switch, what it may read (ap-07) and its side (so-13). */
-function neighbourGate(home: string, name: string, token: string | undefined): Gate {
+function neighbourGate(home: string, name: string, token: string | undefined, appId?: string): Gate {
   return (read) => {
-    const neighbour = letIn(home, name, token, read);
+    const neighbour = letIn(home, name, token, read, appId);
     if ("error" in neighbour) return neighbour;
     noteAsked(home, neighbour.id, `${read}: answered`);
     return {
@@ -287,6 +291,12 @@ function neighbourGate(home: string, name: string, token: string | undefined): G
       ...(neighbour.side !== null && { side: neighbour.side }),
     };
   };
+}
+
+/** The HTTP adapter uses exactly the neighbour path, including holds, sides and word limits. */
+export async function readForApp(home: string, name: string, token: string, appId: string, ask: OthersQuestion): Promise<Reply> {
+  const result = await gated(home, neighbourGate(home, name, token, appId), ask);
+  return JSON.parse(result.content[0]!.text);
 }
 
 /** A test result's address: somewhere outside the twin, so the evidence it becomes links back to the test. */
