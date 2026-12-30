@@ -90,6 +90,8 @@ test("with less motion the film is not played and the logo stands there", async 
 });
 
 test("the film ends at once on a press, and plays again from Settings", async ({ page, serve }) => {
+  // The whole first run and then Settings in one test: on a busy computer that takes more than 30 s (PANT-4300).
+  test.slow();
   await openWindow(page, await serve("first"));
   const film = await filmStarts(page);
   await film.click({ position: { x: 20, y: 20 } });
@@ -98,9 +100,12 @@ test("the film ends at once on a press, and plays again from Settings", async ({
   await page.getByRole("button", { name: "Make my twin" }).click();
   await twinMade(page);
   await page.goto(new URL("#/settings", page.url()).toString());
-  await page.getByRole("button", { name: "Play the opening again" }).click();
+  // Settings shows the button once it has asked the server what is on this computer, which is slow on a busy one.
+  const again = page.getByRole("button", { name: "Play the opening again" });
+  await expect(again).toBeVisible({ timeout: 20_000 });
+  await again.click();
   await expect(film).toBeVisible();
   await page.keyboard.press("x");
   await expect(film).toBeHidden();
-  await expect(page.getByRole("button", { name: "Play the opening again" })).toBeFocused();
+  await expect(again).toBeFocused();
 });
