@@ -15,6 +15,8 @@ export interface Passage {
   date: string | null;
   /** Who said it: the owner, another speaker in a recording, or a document (a fact, a profile, a repository). */
   who: "owner" | "other" | "document";
+  /** Where a fact or a piece of evidence came from, in words ("the twin's own entry", "LinkedIn", "a repository"). */
+  from?: string;
 }
 
 type ProveResult = ReturnType<typeof prove>;
@@ -74,38 +76,58 @@ export const NOT_ON_FILE = "Your twin has yet to learn this. You can add it now.
 
 const OWNER_KINDS = new Set(["answer", "owner"]);
 
+/** A fact in words: what it is, whether the owner said yes to it, and since when. */
+const STANDS: Readonly<Record<string, string>> = { owner_confirmed: "confirmed by the owner", proposed: "not confirmed by the owner yet", inferred: "not confirmed by the owner yet" };
+const factText = (title: string, standing: string, since: string | null, summary: string | null): string =>
+  `${title} (${STANDS[standing] ?? standing}${since ? `, since ${since}` : ""})${summary ? `: ${summary}` : ""}`;
+/**
+ * Only a recording was said on its date. A fact's date is when it began, which
+ * its words say; a piece of evidence has only the date it was added to the
+ * twin, which a model would take for the day it was said or written.
+ */
+const dateOf = (kind: Hit["kind"], date: string | null): string | null => (kind === "recording" ? date : null);
+const FROM: Readonly<Record<string, string>> = { linkedin: "LinkedIn", document: "a document", answer: "the owner's own answer", owner: "the owner's own words", site: "a website", repo: "a repository", test: "a passed test" };
+const fromOf = (sourceKind: string): { from: string } => ({ from: FROM[sourceKind] ?? sourceKind });
+/** A fact is the twin's own entry, not a document that says so. */
+const ENTRY = { who: "document", from: "the twin's own entry" } as const;
+/** At most this many facts linked to one that is opened. */
+const LINKED_AT_MOST = 20;
+
 function fromHit(hit: Hit): Passage {
   // Only the owner's own turns are in the word index, so a recording hit is the owner speaking.
   const who = hit.kind === "recording" ? "owner" : hit.kind === "evidence" && OWNER_KINDS.has(hit.standing) ? "owner" : "document";
-  const text = hit.kind === "fact" ? `${hit.title} (${hit.standing})${hit.text ? `: ${hit.text}` : ""}` : hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text;
-  return { link: hit.link, text, date: hit.date, who };
+  const text = hit.kind === "fact" ? factText(hit.title, hit.standing, hit.date, hit.text) : hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text;
+  return { link: hit.link, text, date: dateOf(hit.kind, hit.date), who, ...(hit.kind === "evidence" ? fromOf(hit.standing) : hit.kind === "fact" ? { from: ENTRY.from } : {}) };
 }
 
 interface EvidenceLike {
   id: number;
   sourceKind: string;
   passage: string;
-  createdAt: string;
 }
-const fromEvidence = (item: EvidenceLike): Passage => ({ link: `sosia:evidence/${item.id}`, text: item.passage, date: item.createdAt, who: OWNER_KINDS.has(item.sourceKind) ? "owner" : "document" });
+const fromEvidence = (item: EvidenceLike): Passage => ({ link: `sosia:evidence/${item.id}`, text: item.passage, date: null, who: OWNER_KINDS.has(item.sourceKind) ? "owner" : "document", ...fromOf(item.sourceKind) });
 
 function openPassages(result: OpenResult): Passage[] {
   if (!result) return [];
   if ("fact" in result && result.fact) {
+    // A withdrawn fact backs nothing, so there is nothing in it to quote.
+    if (result.withdrawn) return [];
     const { node, evidence, versions, edges } = result.fact;
-    const state = result.withdrawn ? "withdrawn" : node.confirmationState;
-    const passages: Passage[] = [{ link: result.link, text: `${node.kind}: ${node.name} (${state})${node.summary ? `: ${node.summary}` : ""}`, date: node.validFrom, who: "document" }];
+    const passages: Passage[] = [{ link: result.link, text: factText(`${node.kind}: ${node.name}`, node.confirmationState, node.validFrom, node.summary), date: null, ...ENTRY }];
     const items = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];
     const seen = new Set<number>();
     for (const item of items) if (!seen.has(item.id) && seen.add(item.id)) passages.push(fromEvidence(item));
+    // The facts it is linked to, each under its own link, so a side leaves out what is not in it.
+    const linked = new Map(edges.filter((edge) => !edge.other.withdrawn).map((edge) => [edge.other.id, edge]));
+    for (const edge of [...linked.values()].slice(0, LINKED_AT_MOST)) passages.push({ link: `sosia:fact/${edge.other.id}`, text: `Linked (${edge.relation.replaceAll("_", " ")}): ${edge.other.kind}: ${edge.other.name}`, date: null, ...ENTRY });
     return passages;
   }
   if (result.held) return [];
   // A document is not true until the owner says yes to something in it; only that evidence is given.
   if ("lines" in result) return [];
   if ("evidence" in result) {
-    const row = result.evidence as { id: number; source_kind: string; passage: string; created_at: string } | null;
-    return row ? [fromEvidence({ id: row.id, sourceKind: row.source_kind, passage: row.passage, createdAt: row.created_at })] : [];
+    const row = result.evidence as { id: number; source_kind: string; passage: string } | null;
+    return row ? [fromEvidence({ id: row.id, sourceKind: row.source_kind, passage: row.passage })] : [];
   }
   if ("turns" in result) {
     return result.turns.map((turn) => ({
@@ -118,10 +140,23 @@ function openPassages(result: OpenResult): Passage[] {
   return [];
 }
 
+/** prove()'s separate values in words, so a sentence about a level or a proof has a passage to point at. */
+function provenText(result: Exclude<ProveResult, { answer: "unknown" | "withdrawn" }>): string {
+  const { rusty, daysSince } = result.fresh;
+  const used = daysSince === null ? "when it was last used is not on file" : `last used ${daysSince} days ago`;
+  return [
+    `skill: ${result.skill} (${result.answer})`,
+    result.level ? `Level: ${result.level}` : "No level on file",
+    `Proof ${result.proof} of 3: ${result.proofMeans}`,
+    `Freshness: ${used}${rusty === null ? "" : rusty ? ", rusty" : ", not rusty"}`,
+    result.confirmed ? "Confirmed by the owner" : "Not confirmed by the owner yet",
+  ].join(". ");
+}
+
 function provePart(result: ProveResult): ForModel {
   const mentions = result.mentions.map(fromHit);
   if (result.answer === "unknown") return { answer: { skill: result.skill, answer: "unknown", say: NOT_ON_FILE }, passages: mentions };
-  if (result.answer === "withdrawn") return { answer: { skill: result.skill, link: result.link, answer: "withdrawn", level: null, proof: 0, proofMeans: result.proofMeans, confirmed: false, say: NOT_ON_FILE }, passages: mentions };
+  if (result.answer === "withdrawn") return { answer: { skill: result.skill, answer: "withdrawn", level: null, proof: 0, proofMeans: result.proofMeans, confirmed: false, say: NOT_ON_FILE }, passages: mentions };
   const answer: ProveAnswer = {
     skill: result.skill,
     link: result.link,
@@ -134,8 +169,9 @@ function provePart(result: ProveResult): ForModel {
     evidence: result.evidence.map((item) => ({ link: item.link, from: item.from, stance: item.stance, counts: item.counts })),
     held: result.held,
   };
-  const evidence = result.evidence.map((item): Passage => ({ link: item.link, text: item.says, date: null, who: OWNER_KINDS.has(item.from) ? "owner" : "document" }));
-  return { answer, passages: [...evidence, ...mentions] };
+  const evidence = result.evidence.map((item): Passage => ({ link: item.link, text: item.says, date: null, who: OWNER_KINDS.has(item.from) ? "owner" : "document", ...fromOf(item.from) }));
+  const fact: Passage = { link: result.link, text: provenText(result), date: null, ...ENTRY };
+  return { answer, passages: [fact, ...evidence, ...mentions] };
 }
 
 const STATUS_KEYS = ["skills", "skillsWithLevel", "facts", "factsConfirmed", "factsDenied", "evidence", "ownPassages", "heldEvidence", "held", "mode", "importedAt"] as const;
