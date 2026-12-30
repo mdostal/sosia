@@ -462,6 +462,14 @@ select {
   flex: 1 1 240px;
 }
 
+/* "Only" and its select wrap as one, never apart. */
+.find-kind {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .find-kind-label {
   font-size: var(--text-sm);
   color: var(--soft);
@@ -513,6 +521,31 @@ select {
 .table thead th {
   color: var(--soft);
   font-weight: var(--weight-medium);
+}
+
+.table-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.sort-button {
+  font: inherit;
+  min-height: var(--min-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: inherit;
+  text-align: left;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
+.table thead th[aria-sort] .sort-button {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
 }
 
 .cell-button {
