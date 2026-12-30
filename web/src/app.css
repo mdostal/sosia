@@ -393,6 +393,10 @@ select {
   border-bottom: 1px solid var(--line);
 }
 
+.missing + p {
+  margin-top: var(--space-4);
+}
+
 .waiting li + li {
   margin-top: var(--space-2);
 }
