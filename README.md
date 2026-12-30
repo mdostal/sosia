@@ -164,6 +164,21 @@ Below that, **your own key** for Anthropic, OpenAI or Google, or any address tha
 
 Nothing is sent to any model until you choose it. When you choose an online one, the settings say in one sentence what will be sent to that company: what the twin finds for your question, never what you held back. The key is kept in `model.json` beside the twin, readable by you only, and never shown again, logged or put in an error. Choosing another company or address drops the old key. **Try it** asks the model for one word and says plainly if the key is wrong, the network is down, there were too many requests or the local model is off. Through Heimdall it also says which model answered.
 
+**Where your data goes.** Settings draws this too, with the model you chose:
+
+```mermaid
+flowchart LR
+  subgraph here["On this computer"]
+    twin["Your twin: records, documents, recordings"]
+    kept["Your chats and your own writing"]
+    key["The model key, readable by you only"]
+  end
+  model["The model you chose: on this computer (Ollama, a local address) or at a company (your claude command, your own key, or one of your plans through Heimdall)"]
+  others["Neighbours and agents"]
+  here -- "When you ask, check a draft or press Read it for me: what the twin finds, or that draft or document. Held pieces never." --> model
+  here -- "Only what you said they may see. New pieces are private." --> others
+```
+
 ### Talking to the twin
 
 Once a model is chosen, **Talk** in the window asks your twin a question. The answer appears as it comes, marked "Not checked yet" until it is done; a screen reader hears it once, when it is finished, never word by word. **Stop** ends it and keeps what came.

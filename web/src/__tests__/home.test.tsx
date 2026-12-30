@@ -24,6 +24,25 @@ describe("home", () => {
     expect(new Headers(calls[0]!.init.headers).get("Authorization")).toBe("Bearer test-key");
   });
 
+  it("says in one line, with a way to Settings, that answers wait while the chosen model is not running (PANT-4402)", async () => {
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model/state": { body: { chosen: true, running: false } } });
+    render(<Home onSessionEnded={() => {}} />);
+    const line = await screen.findByText("Your model is not running, so answers wait.", { exact: false });
+    expect(within(line).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings");
+  });
+
+  it("says nothing about the model while it runs, or when none is chosen (PANT-4402)", async () => {
+    for (const state of [{ chosen: true, running: true }, { chosen: false, running: null }]) {
+      const { calls } = fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model/state": { body: state } });
+      const { unmount } = render(<Home onSessionEnded={() => {}} />);
+      await screen.findByRole("list", { name: "In your twin" });
+      await vi.waitFor(() => expect(calls.some((c) => c.url.pathname === "/api/model/state")).toBe(true));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(screen.queryByText("Your model is not running", { exact: false })).toBeNull();
+      unmount();
+    }
+  });
+
   it("says what is missing: facts without a yes, skills without a level, what is held", async () => {
     fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts() });
     render(<Home onSessionEnded={() => {}} />);
@@ -31,6 +50,8 @@ describe("home", () => {
     expect(missing.textContent).toMatch(/4\s*facts wait for your yes/);
     expect(missing.textContent).toMatch(/2\s*skills have no level yet/);
     expect(missing.textContent).toMatch(/4\s*pieces are held/);
+    // Waiting is under More on a phone; Home takes you there in one tap.
+    expect(screen.getByRole("link", { name: "See everything that waits for your yes" }).getAttribute("href")).toBe("#/waiting");
     // Unknown is never "no".
     expect(document.body.textContent).not.toMatch(/\bno skills\b/i);
   });
@@ -40,6 +61,7 @@ describe("home", () => {
     render(<Home onSessionEnded={() => {}} />);
     const missing = await screen.findByRole("list", { name: "What is missing" });
     expect(missing.textContent).toMatch(/Nothing waits for you/);
+    expect(screen.queryByRole("link", { name: "See everything that waits for your yes" })).toBeNull();
   });
 
   it("offers a question to try, which opens Talk with it in the box", async () => {

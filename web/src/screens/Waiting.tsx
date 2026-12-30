@@ -10,6 +10,7 @@ import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { Tabs } from "../parts/Tabs.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
 
 type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
@@ -257,13 +258,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       {loaded.state === "ready" && (
         <div className="waiting-page mo-appear">
           {mirror && <State kind="mirror" />}
-          <div className="views" role="group" aria-label="Show as">
-            {VIEWS.map((item) => (
-              <button key={item.id} type="button" className="view mo-press" aria-pressed={item.id === view} onClick={() => show(item.id)}>
-                {item.label}
-              </button>
-            ))}
-          </div>
+          <Tabs label="Show as" tabs={VIEWS} on={view} onPick={show} />
           {!mirror && (
             <p className="soft keys">
               Keys: <Key k="j" /> and <Key k="k" /> move · <Key k="y" /> yes · <Key k="n" /> no · <Key k="c" /> change it first · <Key k="u" /> take it back

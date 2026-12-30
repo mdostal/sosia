@@ -9,7 +9,7 @@ const tokens = fs.readFileSync(path.join(src, "tokens.css"), "utf8");
 const app = fs.readFileSync(path.join(src, "app.css"), "utf8");
 
 /** Each card that opens something when pressed, by the rule that draws its outline. */
-const OPENERS = [".home .homecard", ".row-button", ".view"];
+const OPENERS = [".home .homecard", ".row-button", ".tab"];
 
 function block(head: string): Record<string, string> {
   const at = tokens.indexOf(`${head} {`);

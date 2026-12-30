@@ -127,3 +127,21 @@ export async function lookHere(opts: LookOptions = {}): Promise<FoundHere> {
   ]);
   return { ollama, heimdall, claude };
 }
+
+/**
+ * Whether the chosen model runs, asking only that one and never with a
+ * question: Ollama for its list, Heimdall for its health. false only when it
+ * is a model on this computer that did not answer; null for every other kind,
+ * which cannot be asked without a call (unknown is never "no").
+ */
+export async function chosenRuns(setting: { provider: string; address?: string }, opts: LookOptions = {}): Promise<boolean | null> {
+  if (setting.provider === "ollama") {
+    const address = (setting.address ?? opts.ollamaAddress ?? OLLAMA_ADDRESS).replace(/\/+$/, "");
+    return (await lookForOllama(address, opts)).running;
+  }
+  if (setting.provider === "heimdall") {
+    const address = (opts.heimdallAddress ?? HEIMDALL_ADDRESS).replace(/\/+$/, "");
+    return (await lookForHeimdall(address, opts)).running;
+  }
+  return null;
+}
