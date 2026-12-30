@@ -8,7 +8,11 @@ Pictures of each warning are still to come; until then the words below are the o
 
 ## Your twin stays where it is
 
-The app keeps your twin in the same folder as the command line: `$SOSIA_HOME` if you set it, else `~/.local/share/sosia` (or `$XDG_DATA_HOME/sosia`). Nothing of it is inside the app. Installing, updating or removing the app never touches that folder; to remove the twin too, delete the folder yourself, after a backup.
+By default the app uses the same folder as the command line, `$SOSIA_HOME` if you set it, else `~/.local/share/sosia` (or `$XDG_DATA_HOME/sosia`). Nothing of it is inside the app. Installing, updating or removing the app never touches that folder; to remove the twin too, delete the folder yourself, after a backup.
+
+Already have a twin? Choose **Use a twin on this computer** at first run, or **Settings → On this computer → Change folder** later. Pick the folder containing `twin.db`. Sosia opens it in place and remembers the path outside your twin. It never combines the folders. Use a twin from the same database version. If the saved folder is unavailable at startup, Sosia falls back to the default folder. An explicit `SOSIA_HOME` always wins.
+
+**Start at login** and **Keep running when the window is closed** both start off. With the second on, use the Sosia icon in the tray or menu bar to **Open** the window or **Quit** the app. The switch only appears when the system supports the icon. Opening Sosia again also brings the window back.
 
 ## Linux
 
@@ -17,6 +21,8 @@ Two files, pick one:
 - **`Sosia_<version>_amd64.AppImage`** runs from anywhere, with no install.
   1. Make it runnable: right-click it, **Properties → Permissions → Allow executing file as program**, or in a terminal `chmod +x Sosia_*.AppImage`.
   2. Double-click it, or run `./Sosia_*.AppImage`.
+
+  3. To add the icon, choose **Settings → On this computer → Add to app menu**. Choose **Remove from app menu** there to undo it. Keep the AppImage where it is while the menu entry or start at login is on.
 
   If it says **"AppImages require FUSE to run"**, install FUSE 2 (`sudo apt install libfuse2`, called `libfuse2t64` on Ubuntu 24.04 and later), or run it without: `./Sosia_*.AppImage --appimage-extract-and-run`.
 
@@ -44,6 +50,6 @@ xattr -dr com.apple.quarantine /Applications/Sosia.app
 
 ## What happens on first start
 
-A window opens with **First run**: Sosia asks the name your documents use, or lets you look around a made-up twin first. The window talks only to the Sosia program on your own computer, at an address only it can use. When you close the window, that program stops too.
+A window opens with **First run**: Sosia asks the name your documents use, or lets you look around a made-up twin first. The window talks only to the Sosia program on your own computer, at an address only it can use. By default, closing the window stops that program too.
 
 Windows comes later.

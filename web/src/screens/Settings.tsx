@@ -8,6 +8,7 @@
 // in to the claude command themselves, Sosia can start that command (ap-24);
 // it only asks whether it is signed in, and never sees how.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Desktop } from "../parts/Desktop.tsx";
 
 import { DataFlow } from "../parts/DataFlow.tsx";
 import { lessMotion, Opening } from "../parts/Opening.tsx";
@@ -148,6 +149,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
       <YourSides />
       <CardsShown />
       <LightAndDark onSessionEnded={onSessionEnded} />
+      <Desktop />
       <section aria-labelledby="who-may-see">
         <h2 id="who-may-see">Who may see it</h2>
         <small className="soft">What a neighbour, an agent or anybody but you may see. New pieces are private.</small>

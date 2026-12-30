@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { Session } from "../../src/app/launch.ts";
 import { startServer } from "../../src/app/server.ts";
+import { installed } from "../../src/app/installed.ts";
 import { makeDemo } from "../../src/demo.ts";
 import type { Engine } from "../../src/model/chat.ts";
 import { saveModel } from "../../src/model/config.ts";
@@ -26,7 +27,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -208,7 +209,18 @@ if (scenario !== "first" && scenario !== "journey") markOpeningSeen(home);
 const session = new Session();
 const files = fileURLToPath(new URL("../dist/", import.meta.url));
 // Never the real claude command either: a path where nothing is.
-const server = await startServer({ home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
+let desktop;
+if (scenario === "desktop") {
+  const chosen = path.join(demoParent, "Robin");
+  createTwin(twinDbPath(chosen), "own").close();
+  let invalid = true;
+  desktop = installed({ HOME: demoParent, SOSIA_CONFIG: path.join(demoParent, "config"), SOSIA_EXEC: "/example/Sosia", SOSIA_TRAY: "1" }, "linux", async () => {
+    if (!invalid) return chosen;
+    invalid = false;
+    return home;
+  });
+}
+const server = await startServer({ desktop, home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
 process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(readerAddress ? { readerAddress } : {}) })}\n`);
 
 const stop = async () => {
