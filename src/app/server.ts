@@ -27,6 +27,7 @@ import { forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
+import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
@@ -1292,11 +1293,14 @@ interface Looking {
 }
 
 const NameInput = z.object({ name: z.string().max(400) });
+const ThemeInput = z.object({ theme: z.enum(THEMES) });
 
 /**
  * First run (story ap-02). POST /api/twin makes the owner's twin from a name;
  * POST /api/demo looks at the made-up twin, DELETE /api/demo leaves it and
- * deletes its folder; POST /api/opening says the opening film was seen.
+ * deletes its folder; POST /api/opening says the opening film was seen;
+ * GET, PUT /api/theme {theme: system | light | dark} is the window's light or dark (theme.ts).
+ * All are the owner's own, also while the made-up twin is looked at.
  * Undefined when the route is none of these.
  */
 async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, looking: Looking, pathname: string): Promise<void | undefined> {
@@ -1339,6 +1343,12 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
   if (pathname === "/api/opening" && req.method === "POST") {
     markOpeningSeen(own);
     return json(res, 200, { opening: "seen" });
+  }
+  if (pathname === "/api/theme" && req.method === "GET") return json(res, 200, { theme: themeOf(own) });
+  if (pathname === "/api/theme" && req.method === "PUT") {
+    const parsed = ThemeInput.safeParse(await readJson(req, 1024, "a theme"));
+    if (!parsed.success) throw badRequest("Choose system, light or dark.");
+    return json(res, 200, { theme: setTheme(own, parsed.data.theme) });
   }
   return undefined;
 }
@@ -1450,7 +1460,7 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   }
 }
 
-const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening"]);
+const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening", "/api/theme"]);
 
 async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking): Promise<void> {
   // While the owner looks at the made-up twin, every read and write goes to its folder.
