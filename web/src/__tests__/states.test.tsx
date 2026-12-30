@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { State } from "../parts/State.tsx";
 import { STATES, type StateKind } from "../parts/states.ts";
 
-const KINDS: StateKind[] = ["no_twin", "empty", "nothing_found", "import_running", "import_done", "session_ended", "no_model", "wrong_key", "model_not_running", "newer_format", "offline", "too_many", "held", "mirror"];
+const KINDS: StateKind[] = ["no_twin", "empty", "nothing_found", "import_running", "import_done", "session_ended", "code_needed", "code_used", "no_model", "wrong_key", "model_not_running", "newer_format", "offline", "too_many", "held", "mirror"];
 
 describe("the shared states", () => {
   it("has every state ap-01 drew", () => {
