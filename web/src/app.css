@@ -378,6 +378,22 @@ select {
   gap: var(--space-1);
 }
 
+/* A count opens the record of what it counts (PANT-4401): it opens something, so its outline is edge, not line. */
+a.count-card {
+  height: 100%;
+  box-sizing: border-box;
+  border-color: var(--edge);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.count-go {
+  margin-top: auto;
+  padding-top: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
 .count-card .big strong {
   display: block;
   font-family: var(--font-heading);
@@ -409,6 +425,43 @@ select {
 
 .waiting li + li {
   margin-top: var(--space-2);
+}
+
+/* One thing that waits on Home: what it is, then its Yes and No beside it, or under it on a narrow screen. */
+.home-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.home-ask > .row-button,
+.home-ask > .row-text {
+  flex: 1 1 16rem;
+  width: auto;
+}
+
+.home-ask > .ask-buttons {
+  margin-top: 0;
+}
+
+.home-ask > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* Links in a sentence on Home still get a full tap target. */
+.home-go {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+}
+
+.row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-4);
 }
 
 .row-button {

@@ -1,20 +1,28 @@
 // Home: what is in the twin, and what is missing.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, type FactRow, type ModelAnswer, type Page, type Status, type VoiceRound } from "../api.ts";
+import { ApiError, get, send, type Accepted, type FactRow, type ModelAnswer, type Page, type Status, type VoiceRound, type WaitingRow } from "../api.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { ModelStopped } from "../parts/ModelStopped.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
-import { askHref } from "../route.ts";
+import { heldSays } from "../parts/Turns.tsx";
+import { askHref, openHref, recordHref } from "../route.ts";
 import { FirstRun } from "./FirstRun.tsx";
+import { decides, failure, nameOf, OPENS } from "./Waiting.tsx";
 
 type Loaded =
   | { state: "loading" }
   | { state: "none"; film: boolean }
   | { state: "newer" }
   | { state: "failed" }
-  | { state: "ready"; twin: Status; waiting: FactRow[]; made?: boolean };
+  | { state: "ready"; twin: Status; waiting: Waits; made?: boolean };
+
+/** What Home lists of what waits: suggestions (Waiting's order) and facts. */
+type Waits = { suggestions: WaitingRow[]; facts: FactRow[] };
+const NONE_WAIT: Waits = { suggestions: [], facts: [] };
+/** How many things Home's list shows; the rest are a link away. */
+const SHORT = 5;
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
@@ -38,8 +46,12 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
     (async () => {
       const { twin, opening } = await get<Said>("/api/status");
       if (!twin) return live && setLoaded({ state: "none", film: opening === "new" });
-      const waiting = twin.facts > twin.factsConfirmed + twin.factsDenied ? (await get<Page<FactRow>>("/api/facts", { waiting: 1, limit: 5 })).items : [];
-      if (live) setLoaded({ state: "ready", twin, waiting });
+      // Every waiting suggestion is read, so the ones ready to decide come first whatever their place (PANT-4401).
+      const [facts, suggestions] = await Promise.all([
+        twin.facts > twin.factsConfirmed + twin.factsDenied ? get<Page<FactRow>>("/api/facts", { waiting: 1, limit: SHORT }).then((page) => page.items) : [],
+        twin.suggestionsWaiting > 0 ? get<Page<WaitingRow>>("/api/waiting", { limit: 100 }).then((page) => page.items) : [],
+      ]);
+      if (live) setLoaded({ state: "ready", twin, waiting: { facts, suggestions } });
     })().catch((error: unknown) => {
       if (!live) return;
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -58,7 +70,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
   }, []);
 
   if (loaded.state === "none") {
-    return <FirstRun film={loaded.film} onMade={(twin) => setLoaded({ state: "ready", twin, waiting: [], made: true })} onLooking={onChanged} onSessionEnded={onSessionEnded} />;
+    return <FirstRun film={loaded.film} onMade={(twin) => setLoaded({ state: "ready", twin, waiting: NONE_WAIT, made: true })} onLooking={onChanged} onSessionEnded={onSessionEnded} />;
   }
 
   return (
@@ -77,6 +89,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
           twin={loaded.twin}
           waiting={loaded.waiting}
           made={loaded.made ?? false}
+          onSessionEnded={onSessionEnded}
           onOpen={(link, button) => {
             opener.current = button;
             setOpen(link);
@@ -88,7 +101,13 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
   );
 }
 
-function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow[]; made: boolean; onOpen: (link: string, button: HTMLButtonElement) => void }) {
+type Opener = (link: string, button: HTMLButtonElement) => void;
+
+function Ready({ twin: first, waiting, made, onOpen, onSessionEnded }: { twin: Status; waiting: Waits; made: boolean; onOpen: Opener; onSessionEnded: () => void }) {
+  // A yes or a no said here changes the counts: they are read again after each one.
+  const [twin, setTwin] = useState(first);
+  // What Home's list counts against: the one count of what waits when it opened (PANT-4039).
+  const [waits] = useState(first.facts - first.factsConfirmed - first.factsDenied + first.suggestionsWaiting);
   if (twin.facts === 0 && twin.evidence === 0 && twin.ownPassages === 0) {
     // Just made: the twin comes to the door once (`first-run` in motion.yaml), with a small 1.
     if (made) {
@@ -137,10 +156,11 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
       <section aria-labelledby="in-it">
         <h2 id="in-it">In it</h2>
         <ul className="counts" aria-label="In your twin">
-          <Count n={twin.facts} one="fact" many="facts" sub={`${twin.factsConfirmed.toLocaleString("en")} confirmed by you`} />
-          <Count n={twin.skills} one="skill" many="skills" sub={`${twin.skillsWithLevel.toLocaleString("en")} with a level`} />
-          <Count n={twin.evidence} one="piece of evidence" many="pieces of evidence" />
-          <Count n={twin.ownPassages} one="passage in your own words" many="passages in your own words" />
+          <Count n={twin.facts} one="fact" many="facts" sub={`${twin.factsConfirmed.toLocaleString("en")} confirmed by you`} href={recordHref({ view: "facts" })} />
+          <Count n={twin.skills} one="skill" many="skills" sub={`${twin.skillsWithLevel.toLocaleString("en")} with a level`} href={recordHref({})} />
+          <Count n={twin.evidence} one="piece of evidence" many="pieces of evidence" href={recordHref({ view: "evidence" })} />
+          {/* The passages in your own words are your turns in the recordings. */}
+          <Count n={twin.ownPassages} one="passage in your own words" many="passages in your own words" href={recordHref({ view: "recordings" })} />
         </ul>
       </section>
       <section aria-labelledby="missing">
@@ -187,34 +207,182 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
             </a>
           </p>
         )}
-        {waiting.length > 0 && (
-          <>
-            <h3 id="waiting">Facts waiting for your yes</h3>
-            <ul className="waiting" aria-labelledby="waiting">
-              {waiting.map((fact) => (
-                <li key={fact.link}>
-                  <button type="button" className="row-button mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
-                    <span className="fact-name">{fact.name}</span>
-                    <span className="soft">
-                      {fact.kind}
-                      {fact.level ? `, ${fact.level}` : ", level not set"}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            {toConfirm > waiting.length && (
-              <p>
-                <a className="mo-link" href="#/waiting">
-                  and {(toConfirm - waiting.length).toLocaleString("en")} more {plural(toConfirm - waiting.length, "fact", "facts")} in Waiting
-                </a>
-              </p>
-            )}
-          </>
-        )}
+        <Asks waiting={waiting} total={waits} mirror={twin.mode === "mirror"} onOpen={onOpen} onSessionEnded={onSessionEnded} onDecided={() => get<{ twin: Status | null }>("/api/status").then(({ twin: now }) => now && setTwin(now), () => undefined)} />
       </section>
     </div>
   );
+}
+
+/** One thing that waits: a suggestion or a fact. Its key is its link. */
+type Ask = { type: "suggestion"; row: WaitingRow } | { type: "fact"; fact: FactRow };
+/** A yes or a no said on Home. A yes to a suggestion keeps the fact it wrote, for the record's link. */
+type Answer = { what: "yes"; fact: string } | { what: "no" };
+
+const keyOf = (ask: Ask): string => (ask.type === "fact" ? ask.fact.link : ask.row.link);
+/** Ready: one Yes or one No decides it, as in Waiting. A dispute wants a side picked, there. */
+const ready = (ask: Ask): boolean => ask.type === "fact" || (decides(ask.row) && ask.row.against.length === 0);
+/** Why a thing that is not ready only waits. */
+function why(row: WaitingRow): string {
+  if (row.held) return heldSays(row.held);
+  if (row.type === "proposal") return "Came with the import. Look at it with the rest.";
+  if (row.against.length > 0) return "Two sources disagree. Pick the right one with the rest.";
+  return "Look at it with the rest.";
+}
+
+/**
+ * What waits for your yes, the ones ready to decide first, each with its Yes and No (PANT-4401).
+ * `total` is the one count of what waits (PANT-4039); the list shows `SHORT` of it and links to the rest.
+ */
+function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { waiting: Waits; total: number; mirror: boolean; onOpen: Opener; onDecided: () => void; onSessionEnded: () => void }) {
+  const [said, setSaid] = useState<Record<string, Answer>>({});
+  const [working, setWorking] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
+  const [news, setNews] = useState("");
+  const [focusOn, setFocusOn] = useState<string | "top" | null>(null);
+  const top = useRef<HTMLHeadingElement>(null);
+
+  const all: Ask[] = [...waiting.suggestions.map((row): Ask => ({ type: "suggestion", row })), ...waiting.facts.map((fact): Ask => ({ type: "fact", fact }))];
+  const asks = [...all.filter(ready), ...all.filter((ask) => !ready(ask))].slice(0, SHORT);
+  // Counted against the total Home opened with: what is decided here stays in the list with its answer.
+  const more = total - asks.length;
+
+  // After a decision the keyboard goes on to the next one ready to decide.
+  useEffect(() => {
+    if (focusOn === null) return;
+    if (focusOn === "top") top.current?.focus();
+    else document.querySelector<HTMLElement>(`[data-home-ask="${CSS.escape(focusOn)}"] [data-first]`)?.focus();
+    setFocusOn(null);
+  }, [focusOn]);
+
+  async function decide(ask: Ask, what: "yes" | "no") {
+    const key = keyOf(ask);
+    setWorking(key);
+    setFailed(null);
+    try {
+      let done: Answer = { what: "no" };
+      if (ask.type === "fact") {
+        await send("POST", `/api/facts/${what}`, { id: Number(ask.fact.link.slice("sosia:fact/".length)) });
+        if (what === "yes") done = { what: "yes", fact: ask.fact.link };
+      } else if (what === "yes") done = { what: "yes", fact: (await send<Accepted>("POST", "/api/suggestions/accept", { id: ask.row.id })).fact };
+      else await send("POST", "/api/suggestions/refuse", { id: ask.row.id });
+      const now = { ...said, [key]: done };
+      setSaid(now);
+      const name = ask.type === "fact" ? ask.fact.name : nameOf(ask.row);
+      setNews(what === "yes" ? `Yes, ${name}. It is on your record now.` : `No, ${name}. ${ask.type === "fact" ? "It is off your record and will not come back." : "It will not be suggested again."}`);
+      const at = asks.indexOf(ask);
+      const next = asks.filter((other) => ready(other) && !now[keyOf(other)]);
+      const after = next.find((other) => asks.indexOf(other) > at) ?? next[0];
+      setFocusOn(after ? keyOf(after) : "top");
+      onDecided();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      const code = error instanceof ApiError ? error.code : "";
+      setFailed({ key, message: code === "not_found" && ask.type === "fact" ? "This fact is no longer in the twin. Nothing was changed." : failure(error) });
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  if (asks.length === 0) return null;
+  return (
+    <>
+      <h3 id="waiting" ref={top} tabIndex={-1}>
+        Waiting for your yes
+      </h3>
+      <p role="status" className="visually-hidden">
+        {news}
+      </p>
+      <ul className="waiting" aria-labelledby="waiting">
+        {asks.map((ask) => {
+          const key = keyOf(ask);
+          const done = said[key];
+          const name = ask.type === "fact" ? ask.fact.name : nameOf(ask.row);
+          const canDecide = !mirror && ready(ask) && !done;
+          return (
+            <li key={key} className="home-ask" data-home-ask={key}>
+              <What ask={ask} name={name} onOpen={onOpen} />
+              {done?.what === "yes" && (
+                <p className="mo-appear">
+                  <Mark tone="ok" /> Yes. It is on your record now.{" "}
+                  <a className="mo-link home-go" href={openHref(done.fact)}>
+                    See it on the record
+                  </a>
+                </p>
+              )}
+              {done?.what === "no" && (
+                <p className="mo-appear">
+                  <Mark tone="no" /> No. {ask.type === "fact" ? "It is off your record and will not come back." : "It will not be suggested again."}
+                </p>
+              )}
+              {failed?.key === key && (
+                <p role="alert" className="mo-appear">
+                  {failed.message}
+                </p>
+              )}
+              {canDecide && (
+                <div className="ask-buttons">
+                  <button type="button" className="btn btn-yes mo-press" data-first disabled={working !== null} aria-label={`Yes, ${name}`} onClick={() => decide(ask, "yes")}>
+                    Yes
+                  </button>
+                  <button type="button" className="btn mo-press" disabled={working !== null} aria-label={`No, ${name}`} onClick={() => decide(ask, "no")}>
+                    No
+                  </button>
+                </div>
+              )}
+              {!ready(ask) && ask.type === "suggestion" && (
+                <p className="soft">
+                  {why(ask.row)}{" "}
+                  <a className="mo-link home-go" href="#/waiting">
+                    Look at it
+                  </a>
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {more > 0 && (
+        <p>
+          <a className="mo-link home-go" href="#/waiting">
+            and {more.toLocaleString("en")} more {plural(more, "waits", "wait")} for your yes
+          </a>
+        </p>
+      )}
+    </>
+  );
+}
+
+/** What waits, and where it comes from: the name opens its source when the source is in the twin. */
+function What({ ask, name, onOpen }: { ask: Ask; name: string; onOpen: Opener }) {
+  if (ask.type === "fact") {
+    const { fact } = ask;
+    return (
+      <button type="button" className="row-button mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
+        <span className="fact-name">{name}</span>
+        <span className="soft">
+          {fact.kind}
+          {fact.level ? `, ${fact.level}` : ", level not set"}
+        </span>
+      </button>
+    );
+  }
+  const { row } = ask;
+  const says = (
+    <>
+      <span className="fact-name">{name}</span>
+      <span className="soft">
+        {row.type === "proposal" ? "Came with the import" : "Suggested"} · {row.kind}
+        {row.fromName ? ` · from ${row.fromName}` : ""}
+      </span>
+    </>
+  );
+  if (row.from && OPENS.test(row.from) && !row.held)
+    return (
+      <button type="button" className="row-button mo-press" onClick={(e) => onOpen(row.from!, e.currentTarget)}>
+        {says}
+      </button>
+    );
+  return <div className="row-text">{says}</div>;
 }
 
 /** The question Home offers to try (PANT-4409): it opens Talk with the question in the box, not sent. */
@@ -313,13 +481,19 @@ function HowYouSoundCard() {
   );
 }
 
-function Count({ n, one, many, sub }: { n: number; one: string; many: string; sub?: string }) {
+/** One count, and the record of what it counts one press away (PANT-4401). */
+function Count({ n, one, many, sub, href }: { n: number; one: string; many: string; sub?: string; href: string }) {
   return (
-    <li className="count-card">
-      <span className="big">
-        <strong>{n.toLocaleString("en")}</strong> {plural(n, one, many)}
-      </span>
-      {sub && <span className="soft">{sub}</span>}
+    <li>
+      <a className="count-card mo-press" href={href}>
+        <span className="big">
+          <strong>{n.toLocaleString("en")}</strong> {plural(n, one, many)}
+        </span>
+        {sub && <span className="soft">{sub}</span>}
+        <span className="count-go">
+          {plural(n, "See it", "See them")} <span aria-hidden="true">→</span>
+        </span>
+      </a>
     </li>
   );
 }

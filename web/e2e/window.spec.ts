@@ -182,7 +182,8 @@ test("390 wide: nothing cut off, controls 44 px high, text 13 px or more", async
 test("record text that looks like HTML stays text", async ({ page, serve }) => {
   await openWindow(page, await serve("html"));
   await counts(page);
-  const item = page.getByRole("button", { name: /Brazing/ });
+  // Anchored: the Yes and No beside it name Brazing too (PANT-4401).
+  const item = page.getByRole("button", { name: /^(?!Yes, |No, ).*Brazing/ });
   await expect(item).toContainText('<img src=x onerror="window.__pwned=1">Brazing');
   await item.click();
   const source = page.getByRole("complementary", { name: "Source" });
