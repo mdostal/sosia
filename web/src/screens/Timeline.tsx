@@ -5,8 +5,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, type FactRow, type Moment, type Opened, type Page, type Status, type Theme } from "../api.ts";
+import { usePhone } from "../parts/Frame.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { Tabs } from "../parts/Tabs.tsx";
 import { heldSays } from "../parts/Turns.tsx";
 
 type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status; themes: Theme[]; did: FactRow[] };
@@ -64,6 +66,7 @@ const longDay = (iso: string) => {
   if (w.known === 2) return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 };
+const rangeOf = (fact: FactRow) => `from ${longDay(fact.validFrom!)}${fact.validTo ? ` to ${longDay(fact.validTo)}` : "; the end is not on file"}`;
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const sourceSays = (m: Moment) => (m.source.startsWith("sosia:recording/") ? "a recording" : m.source);
 
@@ -98,6 +101,10 @@ function windowOf(scale: Scale, focus: number, first: number, last: number): Win
   const periods = Array.from({ length: days }, (_, i) => ({ label: String(i + 1), start: Date.UTC(y, mo, i + 1), end: Date.UTC(y, mo, i + 2) }));
   return { label: `${MONTHS[mo]} ${y}`, periods, start: periods[0]!.start, end: periods.at(-1)!.end, needs: 3 };
 }
+
+/** A period's full name: "2023", "March 2023", "12 March 2023". */
+const periodName = (scale: Scale, win: Window, i: number) =>
+  scale === "years" ? win.periods[i]!.label : scale === "months" ? `${MONTHS[i]} ${win.label}` : `${win.periods[i]!.label} ${win.label}`;
 
 /** Moves the window one step earlier or later. */
 function step(scale: Scale, focus: number, by: number): number {
@@ -358,6 +365,10 @@ interface ChartProps {
 function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep, onTheme, onPick }: ChartProps) {
   const stretch = useRef<SVGGElement>(null);
   const svg = useRef<SVGSVGElement>(null);
+  // A phone gets the same years as a list, newest first, as the map does; the chart is one press away.
+  const phone = usePhone();
+  const [chosen, setChosen] = useState<"chart" | "list" | null>(null);
+  const view = chosen ?? (phone ? "list" : "chart");
   const x = (t: number) => LEFT + ((Math.min(Math.max(t, win.start), win.end) - win.start) / (win.end - win.start)) * (RIGHT - LEFT);
   const inWin = (t: number) => t >= win.start && t < win.end;
 
@@ -411,14 +422,17 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
 
   return (
     <>
+      <Tabs
+        label="Show"
+        tabs={[
+          { id: "chart", label: "Chart" },
+          { id: "list", label: "List" },
+        ]}
+        on={view}
+        onPick={setChosen}
+      />
       <div className="tl-tools">
-        <div className="tl-tabs" role="group" aria-label="How close">
-          {SCALES.map((s) => (
-            <button key={s.id} type="button" className="tl-tab mo-press" aria-pressed={s.id === scale} onClick={() => onScale(s.id)}>
-              {s.label}
-            </button>
-          ))}
-        </div>
+        <Tabs label="How close" tabs={SCALES} on={scale} onPick={onScale} />
         <p className="tl-window">{win.label}</p>
         {scale !== "years" && (
           <div className="tl-steps">
@@ -431,6 +445,10 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
           </div>
         )}
       </div>
+      {view === "list" ? (
+        <PeriodList ribbons={ribbons} bars={bars} win={win} scale={scale} units={units} theme={theme} picked={picked} onTheme={onTheme} onPick={onPick} />
+      ) : (
+      <>
       <div className="tl-scroll">
         <svg ref={svg} className="tl-chart" viewBox={`0 0 ${W} ${height}`} role="group" aria-label={label}>
           <defs>
@@ -456,7 +474,7 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
             const x2 = bar.end === null ? RIGHT : x(bar.end);
             const y = barsTop + bar.lane * LANE;
             const id = `tl-bar-${bar.fact.link.replace(/\W/g, "-")}`;
-            const range = `from ${longDay(bar.fact.validFrom!)}${bar.fact.validTo ? ` to ${longDay(bar.fact.validTo)}` : "; the end is not on file"}`;
+            const range = rangeOf(bar.fact);
             return (
               <g key={bar.fact.link} className={bar.end === null ? "tl-bar tl-open" : "tl-bar"}>
                 <title>{`${bar.fact.name}, ${range}`}</title>
@@ -545,7 +563,7 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
           <tbody>
             {win.periods.map((p, i) => (
               <tr key={p.start}>
-                <th scope="row">{scale === "years" ? p.label : scale === "months" ? `${MONTHS[i]} ${win.label}` : `${p.label} ${win.label}`}</th>
+                <th scope="row">{periodName(scale, win, i)}</th>
                 <td>
                   {bars
                     .filter((b) => b.start < p.end && (b.end === null || b.end > p.start))
@@ -560,6 +578,111 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
           </tbody>
         </table>
       </div>
+      </>
+      )}
+    </>
+  );
+}
+
+interface PeriodListProps {
+  ribbons: Theme[];
+  bars: Bar[];
+  win: Window;
+  scale: Scale;
+  units: string;
+  theme: string | null;
+  picked: Pick | null;
+  onTheme: (link: string) => void;
+  onPick: (p: Pick, date: string | null) => void;
+}
+
+/** The chart's periods as a list, newest first: what the owner did, then what came up and its moments. */
+function PeriodList({ ribbons, bars, win, scale, units, theme, picked, onTheme, onPick }: PeriodListProps) {
+  const [open, setOpen] = useState<string | null>(null);
+  const periods = win.periods.map((p, i) => {
+    const did = bars.filter((b) => b.start < p.end && (b.end === null || b.end > p.start));
+    const came = ribbons
+      .map((t) => ({ theme: t, moments: t.moments.filter((m) => m.date !== null && when(m.date)!.known >= win.needs && when(m.date)!.t >= p.start && when(m.date)!.t < p.end) }))
+      .filter((c) => c.moments.length > 0);
+    return { period: p, name: periodName(scale, win, i), did, came };
+  });
+  const filled = periods.filter((p) => p.did.length > 0 || p.came.length > 0).reverse();
+  const empty = periods.length - filled.length;
+  const unit = scale === "years" ? ["year", "years"] : scale === "months" ? ["month", "months"] : ["day", "days"];
+
+  return (
+    <>
+      {filled.length === 0 ? (
+        <p>Nothing on file has a date in {win.label}.</p>
+      ) : (
+        <ol className="tl-list" aria-label={`${units}, newest first`}>
+          {filled.map(({ period, name, did, came }) => (
+            <li key={period.start}>
+              <h2 className="tl-list-when">{name}</h2>
+              {did.length > 0 && (
+                <>
+                  <h3 className="tl-list-lab">What you did</h3>
+                  <ul className="tl-list-did">
+                    {did.map((b) => (
+                      <li key={b.fact.link} className={b.end === null ? "tl-open" : undefined}>
+                        <span className="fact-name">{b.fact.name}</span> <span className="soft">{rangeOf(b.fact)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {came.length > 0 && (
+                <>
+                  <h3 className="tl-list-lab">What came up</h3>
+                  <ul className="tl-list-came">
+                    {came.map(({ theme: t, moments }) => {
+                      const key = `${period.start}|${t.link}`;
+                      const expanded = open === key || (open === null && picked !== null && picked.theme === t.link && moments.some((m) => m.link === picked.link));
+                      return (
+                        <li key={t.link}>
+                          <button
+                            type="button"
+                            className={t.link === theme ? "row-button mo-press is-picked" : "row-button mo-press"}
+                            aria-expanded={expanded}
+                            onClick={() => {
+                              setOpen(expanded ? "" : key);
+                              onTheme(t.link);
+                            }}
+                          >
+                            <span className="fact-name">{t.name}</span>
+                            <span>{plural(moments.length, "moment", "moments")}</span>
+                          </button>
+                          {expanded && (
+                            <ul className="tl-list-moments">
+                              {moments.map((m) => (
+                                <li key={m.link}>
+                                  <button
+                                    type="button"
+                                    className="text-button"
+                                    aria-pressed={picked?.theme === t.link && picked.link === m.link}
+                                    onClick={() => onPick({ theme: t.link, link: m.link }, m.date)}
+                                  >
+                                    {`${longDay(m.date!)}, ${sourceSays(m)}`}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      {filled.length > 0 && empty > 0 && (
+        <p className="soft">
+          {plural(empty, unit[0]!, unit[1]!)} of {win.label} {empty === 1 ? "has" : "have"} nothing on file, so {empty === 1 ? "it is" : "they are"} not listed.
+        </p>
+      )}
     </>
   );
 }

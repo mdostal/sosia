@@ -264,6 +264,7 @@ describe("what waits for a yes", () => {
           label: "Laser cutting",
           date: "2026-06-01T09:00:00.000Z",
           from: expect.stringMatching(/^sosia:recording\/\d+$/),
+          fromName: null,
           held: null,
           passage: null,
           place: null,
@@ -287,9 +288,25 @@ describe("what waits for a yes", () => {
         ["suggestion", "Not Terraform"],
         ["proposal", "Laser cutting"],
       ]);
-      expect(rows[0]).toMatchObject({ link: expect.stringMatching(/^sosia:suggestion\/\d+$/), from: expect.stringMatching(/^sosia:document\/\d+$/), passage: "I braze bike frames.", place: "line 1", change: { do: "fact", name: "Brazing" }, against: [] });
+      expect(rows[0]).toMatchObject({ link: expect.stringMatching(/^sosia:suggestion\/\d+$/), from: expect.stringMatching(/^sosia:document\/\d+$/), fromName: "notes.txt", passage: "I braze bike frames.", place: "line 1", change: { do: "fact", name: "Brazing" }, against: [] });
       for (const limit of [1, 2, 3]) expect(all((after) => listWaiting(db, { limit, ...(after && { after }) })).items).toEqual(rows);
       expect(() => listWaiting(db, { after: "x1" })).toThrow();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("names a document source by its file and line, and nothing else by a name", () => {
+    const db = demo("own", (home) => {
+      const doc = addDocument(home, { name: "workshop-notes.txt", text: "Sanded the deck.\nI weld steel gates." }).link;
+      suggest(home, { source: `${doc}#line=2`, change: { do: "fact", kind: "skill", name: "Welding" }, passage: "I weld steel gates.", place: "line 2" });
+      suggest(home, { source: "https://notes.example/w", change: { do: "fact", kind: "skill", name: "Sanding" }, passage: "Sanded it." });
+    });
+    try {
+      const rows = listWaiting(db).items;
+      expect(rows.find((row) => row.label === "Welding")).toMatchObject({ from: expect.stringMatching(/^sosia:document\/\d+#line=2$/), fromName: "workshop-notes.txt, line 2" });
+      expect(rows.find((row) => row.label === "Sanding")).toMatchObject({ from: "https://notes.example/w", fromName: null });
+      expect(rows.find((row) => row.type === "proposal")!.fromName).toBeNull();
     } finally {
       db.close();
     }

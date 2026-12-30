@@ -2,10 +2,19 @@
 
 ## Unreleased
 
+- On the Map, the outline now says only how strong the evidence is: solid when you said it or there is something to show, dashed when it is weaker. Your yes has its own tick on the word, so a skill you confirmed no longer looks unconfirmed. The legend names both.
+- Waiting: a fact that waits for your yes now has Yes and No, like a suggested skill. Yes puts it on your record as it stands; No takes it off, and it does not come back with the next import. Before, the window could only open where it came from.
+- Settings has Light and dark: System, Light or Dark. The choice is kept with your twin, so the window looks the same at every start.
+- Cards you can open, such as Home's waiting rows and the Record and Map tabs, now have an outline you can see in both themes.
+- Settings draws where your twin's data goes: what stays on this computer, what a question sends to the model you chose, and what neighbours and agents may see. The README has the same picture.
+- One tab look everywhere: Record's views, the Timeline's views and scales, the Map's views and Settings' choice of model, how cards are shown and light and dark all use it.
+- Add's "Choose files" and Settings' "Restore from a backup file" are drawn as buttons, over the browser's own file input, which still takes the keyboard and the screen reader.
 - Public copy: Settings has "Make a public copy". It writes a new file with only the pieces you marked public, their words, the skills they prove, what you offer and how to reach you, for a website to read. You see what goes, what stays out, what changed since your last copy and any other person a piece names, and nothing is written until you say yes. Sosia sends it nowhere. `sosia public` does the same.
 - Talk understands "the first", "the second" and "the last" in a level answer, in the order the question named the skills, so the window's own example "the first expert, the rest basic" reads back right. A level said for something Sosia cannot place now keeps waiting, and "the rest" no longer covers it.
 - Forgetting a source or taking a piece back says which public copies must be replaced.
-- On Waiting, every button now says which item it decides to a screen reader ("Yes, Spoke lacing"). After each decision a polite line says what became of it and how many still wait, and the place the words stand on ("line 1") is larger.
+- Waiting names a suggestion's document by its file and line ("From workshop-notes.txt, line 1"), and the name opens the passage.
+- Record's tables sort: press Level, Proof, Last used or Your yes to put the most first, and again to turn it round. What is not on file stays last either way. "Only not yet" shows just what still waits for your yes. The view, the sort and the filter are kept in the address, so a reload keeps them. "Only" stays beside its select on a phone.
+- On Waiting, every button now says which item it decides to a screen reader ("Yes, Spoke lacing"), facts that wait and named documents included. After each decision a polite line says what became of it and how many still wait, and the place the words stand on ("line 1") is larger.
 
 ## 0.4.0: sides and drafts
 

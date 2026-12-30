@@ -27,8 +27,9 @@ import { forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
+import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
-import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
@@ -45,7 +46,7 @@ import { claudeClient, type ClaudeCommand } from "../model/claude-here.ts";
 import { explain, heimdallMessage, ModelError, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
 import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
-import { lookHere } from "../model/on-this-computer.ts";
+import { chosenRuns, lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, HALF_ANSWERS, HALF_CHANGES, keepTyping, MAX_WORDS, roundNow, setStyle, startRound, STYLES, styleOf, undoStep } from "../voice/cards.ts";
 import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
@@ -328,6 +329,12 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
       if (error instanceof ModelSettingError) return fail(res, 400, "bad_request", error.message);
       throw error;
     }
+  }
+  // Whether the chosen model runs (PANT-4402): cheap enough for Home and Talk to ask each time, never a question to it.
+  if (pathname === "/api/model/state" && req.method === "GET") {
+    const { setting } = savedModel(opts.home);
+    const running = setting ? await chosenRuns(setting, { ...(opts.ollamaAddress ? { ollamaAddress: opts.ollamaAddress } : {}), ...(opts.heimdallAddress ? { heimdallAddress: opts.heimdallAddress } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) }) : null;
+    return json(res, 200, { chosen: Boolean(setting), running });
   }
   if (pathname === "/api/model/try" && req.method === "POST") {
     const { setting, problem } = savedModel(opts.home);
@@ -884,6 +891,29 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
   }
 }
 
+const FactDecision = z.object({ id: z.number().int().positive() }).strict();
+
+/**
+ * POST /api/facts/{yes,no} (PANT-4410): the owner's yes or no to one fact that
+ * waits, through record.ts only. A yes confirms it as it stands; a no
+ * withdraws it, and it never comes back. A mirror is never written to.
+ */
+async function factsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const which = pathname.slice("/api/facts/".length);
+  if (req.method !== "POST" || (which !== "yes" && which !== "no")) return fail(res, 404, "not_found", "Nothing is here.");
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const parsed = FactDecision.safeParse(await readJson(req, 4096, "a decision"));
+  if (!parsed.success) return fail(res, 400, "bad_request", "That is not a decision on one fact.");
+  const { id } = parsed.data;
+  try {
+    if (which === "yes") return json(res, 200, { id, state: "yes", fact: sayYesToFact(opts.home, id).link });
+    sayNoToFact(opts.home, id);
+    return json(res, 200, { id, state: "no" });
+  } catch (error) {
+    throw decisionError(error);
+  }
+}
+
 const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.number().int().min(0).max(10_000).optional(), yes: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict();
 
 /**
@@ -1269,11 +1299,14 @@ interface Looking {
 }
 
 const NameInput = z.object({ name: z.string().max(400) });
+const ThemeInput = z.object({ theme: z.enum(THEMES) });
 
 /**
  * First run (story ap-02). POST /api/twin makes the owner's twin from a name;
  * POST /api/demo looks at the made-up twin, DELETE /api/demo leaves it and
- * deletes its folder; POST /api/opening says the opening film was seen.
+ * deletes its folder; POST /api/opening says the opening film was seen;
+ * GET, PUT /api/theme {theme: system | light | dark} is the window's light or dark (theme.ts).
+ * All are the owner's own, also while the made-up twin is looked at.
  * Undefined when the route is none of these.
  */
 async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, looking: Looking, pathname: string): Promise<void | undefined> {
@@ -1316,6 +1349,12 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
   if (pathname === "/api/opening" && req.method === "POST") {
     markOpeningSeen(own);
     return json(res, 200, { opening: "seen" });
+  }
+  if (pathname === "/api/theme" && req.method === "GET") return json(res, 200, { theme: themeOf(own) });
+  if (pathname === "/api/theme" && req.method === "PUT") {
+    const parsed = ThemeInput.safeParse(await readJson(req, 1024, "a theme"));
+    if (!parsed.success) throw badRequest("Choose system, light or dark.");
+    return json(res, 200, { theme: setTheme(own, parsed.data.theme) });
   }
   return undefined;
 }
@@ -1427,7 +1466,7 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   }
 }
 
-const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening"]);
+const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening", "/api/theme"]);
 
 async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking): Promise<void> {
   // While the owner looks at the made-up twin, every read and write goes to its folder.
@@ -1473,7 +1512,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
-  if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
+  if (pathname === "/api/model" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
@@ -1484,6 +1523,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
+  if (pathname === "/api/facts/yes" || pathname === "/api/facts/no") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync") return intakeRoute(req, res, opts, pathname);

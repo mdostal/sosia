@@ -93,7 +93,7 @@ node src/cli.ts app      # or with --home <folder>
 
 ![The record in the window, with the made-up demo person: skills with their level, proof, last use and the owner's yes, and one source open beside them](docs/pictures/record.png)
 
-The window shows everything on file: skills with their level, proof, last use and your yes side by side, roles, projects, evidence, recordings and what is held, with search. Any `sosia:` link opens in one source panel, a recording at the turn it names. A held piece shows why it is held, and its words only when you ask. "Timeline" draws your roles, projects and study by year and, below them, how often your five most frequent themes came up; pick a moment to read its words and open its source. A date not on file is never guessed. "Waiting" lists what waits for your yes, and you decide it there (below). "Map" draws your skills as words, bigger when they come up more, joined by thicker lines when they meet more often, solid when proven and dashed when not yet; pick a word or a line to see why, drag back in time, or read the same in its list. Under it, "Strong, but hardly shown" lists strong skills your LinkedIn export, website or resume leave out, with their proof and where they are missing (with none of those on file it says it cannot know yet), and "You talk about this often" lists words from at least 5 of your sources that are not on file as a skill: suggest one and it waits for your yes, or refuse it and it stays away. GigRadar can read both lists through `sosia mcp`; it makes the profiles. In a mirror, each screen says GigRadar owns the twin. The picture comes from the demo twin: `SOSIA_PICTURES=1 npx playwright test -g "README picture"` in `web/`.
+The window shows everything on file: skills with their level, proof, last use and your yes side by side, roles, projects, evidence, recordings and what is held, with search. Any `sosia:` link opens in one source panel, a recording at the turn it names. A held piece shows why it is held, and its words only when you ask. "Timeline" draws your roles, projects and study by year and, below them, how often your five most frequent themes came up; pick a moment to read its words and open its source. A date not on file is never guessed. "Waiting" lists what waits for your yes, and you decide it there (below). "Map" draws your skills as words, bigger when they come up more, joined by thicker lines when they meet more often, with a solid outline when you said it or there is something to show and a dashed one when the evidence is weaker, and a tick when you said yes; pick a word or a line to see why, drag back in time, or read the same in its list. Under it, "Strong, but hardly shown" lists strong skills your LinkedIn export, website or resume leave out, with their proof and where they are missing (with none of those on file it says it cannot know yet), and "You talk about this often" lists words from at least 5 of your sources that are not on file as a skill: suggest one and it waits for your yes, or refuse it and it stays away. GigRadar can read both lists through `sosia mcp`; it makes the profiles. In a mirror, each screen says GigRadar owns the twin. The picture comes from the demo twin: `SOSIA_PICTURES=1 npx playwright test -g "README picture"` in `web/`.
 
 `sosia app` starts a server on this computer only (127.0.0.1, a port the system picks) and opens the window in your browser. It also prints a code: if no window opened, go to the address it shows and type the code. Each code works once, and a new start makes new ones. Ctrl-C stops it. Without a twin it still starts and says so. The window is built from `web/` (React and Vite) into plain files the server hands out; it loads nothing from anywhere else. Without `npm run build:web` the server still answers the same reads as the command line. To see it with the made-up person: `node src/cli.ts demo --home /tmp/sosia-demo`, then `node src/cli.ts app --home /tmp/sosia-demo`. `npm test -w web` runs the window's own tests and `npm run e2e -w web` drives it in a browser (Playwright's Chromium: `npx playwright install chromium` once). Set `SOSIA_BROWSER` to the browser to use, or to `none` to open nothing.
 
@@ -161,6 +161,21 @@ Talking to your twin needs a language model; search and your records work withou
 Below that, **your own key** for Anthropic, OpenAI or Google, or any address that speaks OpenAI's format (with a key if it needs one). An address on another computer must use https. Sosia never shows a sign-in for Claude or ChatGPT and never reads another program's sign-in.
 
 Nothing is sent to any model until you choose it. When you choose an online one, the settings say in one sentence what will be sent to that company: what the twin finds for your question, never what you held back. The key is kept in `model.json` beside the twin, readable by you only, and never shown again, logged or put in an error. Choosing another company or address drops the old key. **Try it** asks the model for one word and says plainly if the key is wrong, the network is down, there were too many requests or the local model is off. Through Heimdall it also says which model answered.
+
+**Where your data goes.** Settings draws this too, with the model you chose:
+
+```mermaid
+flowchart LR
+  subgraph here["On this computer"]
+    twin["Your twin: records, documents, recordings"]
+    kept["Your chats and your own writing"]
+    key["The model key, readable by you only"]
+  end
+  model["The model you chose: on this computer (Ollama, a local address) or at a company (your claude command, your own key, or one of your plans through Heimdall)"]
+  others["Neighbours and agents"]
+  here -- "When you ask, check a draft or press Read it for me: what the twin finds, or that draft or document. Held pieces never." --> model
+  here -- "Only what you said they may see. New pieces are private." --> others
+```
 
 ### Talking to the twin
 
