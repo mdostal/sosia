@@ -475,14 +475,15 @@ select {
   color: var(--soft);
 }
 
-.views {
+/* One tab look everywhere (parts/Tabs.tsx): which view or part shows. */
+.tabs {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-4);
 }
 
-.view {
+.tab {
   font: inherit;
   font-size: var(--text-sm);
   min-height: var(--min-target);
@@ -494,9 +495,44 @@ select {
   cursor: pointer;
 }
 
-.view[aria-pressed="true"] {
+.tab[aria-pressed="true"] {
   border: 2px solid var(--ink);
+  padding: 0 calc(var(--space-4) - 1px);
   font-weight: var(--weight-bold);
+}
+
+/* Tabs that carry a line of explanation stack, each as wide as the column. */
+.tabs-tall {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.tabs-tall .tab {
+  display: block;
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-large);
+  font-size: inherit;
+  text-align: left;
+}
+
+.tabs-tall .tab[aria-pressed="true"] {
+  padding: calc(var(--space-3) - 1px) calc(var(--space-4) - 1px);
+  font-weight: inherit;
+}
+
+.tabs-tall .tab > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.tabs-tall .tab small {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--soft);
 }
 
 .table-wrap {
@@ -697,26 +733,8 @@ select {
   margin-bottom: var(--space-3);
 }
 
-.tl-tabs {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.tl-tab {
-  font: inherit;
-  min-height: var(--min-target);
-  padding: 0 var(--space-3);
-  border: 0;
-  background: none;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.tl-tab[aria-pressed="true"] {
-  font-weight: var(--weight-bold);
-  text-decoration: underline;
-  text-decoration-thickness: 3px;
-  text-underline-offset: 6px;
+.tl-tools .tabs {
+  margin-bottom: 0;
 }
 
 .tl-window {

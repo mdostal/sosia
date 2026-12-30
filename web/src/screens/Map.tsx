@@ -11,6 +11,7 @@ import { fontSize, layout, MAX_WORDS, NARROW, pill, WIDE, WIDE_FROM, type Layout
 import { Mark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { Tabs } from "../parts/Tabs.tsx";
 import { day } from "../parts/Turns.tsx";
 import { openHref } from "../route.ts";
 
@@ -228,14 +229,15 @@ function Drawn({ today, then, until, onUntil, view, onView, picked, onPick, cent
 
   return (
     <>
-      <div className="views" role="group" aria-label="Show">
-        <button type="button" className="view mo-press" aria-pressed={view === "map"} onClick={() => onView("map")}>
-          Map
-        </button>
-        <button type="button" className="view mo-press" aria-pressed={view === "list"} onClick={() => onView("list")}>
-          List
-        </button>
-      </div>
+      <Tabs
+        label="Show"
+        tabs={[
+          { id: "map", label: "Map" },
+          { id: "list", label: "List" },
+        ]}
+        on={view}
+        onPick={onView}
+      />
       <p className="map-key">
         <span>Bigger: comes up more</span> <span>Thicker line: they meet more often</span> <span>Solid outline: proven. Dashed: not yet</span>
         {hidden.size > 0 && <span> Thick ink outline: strong, but hardly shown</span>}

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { lessMotion, Opening } from "../parts/Opening.tsx";
 import { ApiError, backUp, get, restore, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer, type VoiceStyle } from "../api.ts";
+import { Tabs, type Tab } from "../parts/Tabs.tsx";
 import { ToneRules } from "../parts/ToneRules.tsx";
 
 type Picked = "ollama" | "claude" | "heimdall" | "own" | null;
@@ -99,6 +100,29 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
   // Offered only when it can carry a request. One already in use stays visible, so it can be changed.
   const showHeimdall = Boolean(heimdall?.offered) || pickedFor(model) === "heimdall";
   const inUse = (which: Picked) => pickedFor(model) === which;
+  const modelTabs: Array<Tab<NonNullable<Picked>>> = [
+    {
+      id: "ollama",
+      label: "Ollama",
+      hint: ollama.running
+        ? `Found, ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"}. Nothing leaves this computer.`
+        : "Not running on this computer. Free, and nothing leaves this computer.",
+    },
+    { id: "claude", label: "Your claude command", hint: claudeSays(claude) },
+    ...(showHeimdall
+      ? [
+          {
+            id: "heimdall" as const,
+            label: "Heimdall",
+            hint: heimdall?.offered
+              ? `Runs here and picks one of your plans that works${heimdall.available ? "" : "; none can answer right now"}. No provider key here.`
+              : "Does not answer on this computer right now.",
+          },
+        ]
+      : []),
+    { id: "own", label: "Your own key", hint: inUse("own") && model ? `${model.model}, ${model.to}` : "Anthropic, OpenAI, Google or another address" },
+  ];
+  for (const tab of modelTabs) if (inUse(tab.id)) tab.mark = <span className="chip ok">In use</span>;
 
   return (
     <div className="settings">
@@ -108,40 +132,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         <small className="soft">What the twin finds for a question is sent to the one you pick. Held pieces never are.</small>
         {answer.problem && <p role="alert">{answer.problem}</p>}
         {!model && <p className="todo">No model is chosen yet. Search and your records work without one; talking to your twin needs one.</p>}
-        <div className="options">
-          <Option
-            title="Ollama"
-            pressed={picked === "ollama"}
-            inUse={inUse("ollama")}
-            onPress={() => setPicked("ollama")}
-            says={
-              ollama.running
-                ? `Found, ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"}. Nothing leaves this computer.`
-                : "Not running on this computer. Free, and nothing leaves this computer."
-            }
-          />
-          <Option title="Your claude command" pressed={picked === "claude"} inUse={inUse("claude")} onPress={() => setPicked("claude")} says={claudeSays(claude)} />
-          {showHeimdall && (
-            <Option
-              title="Heimdall"
-              pressed={picked === "heimdall"}
-              inUse={inUse("heimdall")}
-              onPress={() => setPicked("heimdall")}
-              says={
-                heimdall?.offered
-                  ? `Runs here and picks one of your plans that works${heimdall.available ? "" : "; none can answer right now"}. No provider key here.`
-                  : "Does not answer on this computer right now."
-              }
-            />
-          )}
-          <Option
-            title="Your own key"
-            pressed={picked === "own"}
-            inUse={inUse("own")}
-            onPress={() => setPicked("own")}
-            says={inUse("own") && model ? `${model.model}, ${model.to}` : "Anthropic, OpenAI, Google or another address"}
-          />
-        </div>
+        <Tabs label="Who thinks with your twin" tabs={modelTabs} on={picked} onPick={setPicked} />
         {picked === "ollama" && <OllamaPart found={ollama} model={model} onSaved={saved} ended={ended} />}
         {picked === "claude" && <ClaudePart found={claude} model={model} onSaved={saved} ended={ended} />}
         {picked === "heimdall" && <HeimdallPart found={heimdall} model={model} onSaved={saved} ended={ended} />}
