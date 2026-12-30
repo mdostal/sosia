@@ -222,7 +222,7 @@ describe("the package check", () => {
     for (const bad of [".pHive/epics/x.yaml", "server/.pHive/brand.yaml", "server/src/__tests__/a.test.ts", "server/src/a.test.ts", "server/web/e2e/a.spec.ts", "server/.git/HEAD", "server/.env", "server/twin.db", "server/.claude/rules.md", "server/training/x.jsonl", "server/tsconfig.json"]) {
       expect(forbiddenPath(bad), bad).not.toBeNull();
     }
-    for (const good of ["server/src/cli.ts", "server/web/dist/index.html", "server/node_modules/zod/package.json", "binaries/node-x86_64-unknown-linux-gnu"]) {
+    for (const good of ["server/src/cli.ts", "server/web/dist/index.html", "server/node_modules/zod/package.json", "binaries/sosia-node-x86_64-unknown-linux-gnu"]) {
       expect(forbiddenPath(good), good).toBeNull();
     }
   });
@@ -261,7 +261,7 @@ describe("the desktop shell's settings (ap-08)", () => {
     expect(conf.bundle.macOS.signingIdentity).toBe("-");
     expect(conf.bundle.targets).toEqual(expect.arrayContaining(["appimage", "deb", "app"]));
     expect(conf.bundle.linux.deb.preInstallScript ?? conf.bundle.linux.deb.postInstallScript ?? conf.bundle.linux.deb.preRemoveScript ?? conf.bundle.linux.deb.postRemoveScript).toBeUndefined();
-    expect(conf.bundle.externalBin).toEqual(["binaries/node"]);
+    expect(conf.bundle.externalBin).toEqual(["binaries/sosia-node"]);
     expect(conf.version).toBe("../package.json"); // one version, the one scripts/release makes
   });
   it("never names the twin's folder and compiles in no path of the build machine", () => {

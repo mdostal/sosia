@@ -22,7 +22,9 @@ Two files, pick one:
 
 - **`Sosia_<version>_amd64.deb`** for Debian, Ubuntu and their relatives: `sudo apt install ./Sosia_*.deb`. The software centre may say the package is from an **unknown or third-party source**: that only means it is not from your distribution. Sosia then appears among your apps. `sudo apt remove sosia` removes it; it runs no scripts when it is installed or removed.
 
-The window needs WebKitGTK, which most desktops already have; the `.deb` asks for it by itself.
+The `.deb` brings the WebKitGTK it needs. The AppImage has it inside and uses your desktop's own graphics libraries. If it closes at once on a very small system, install them: `sudo apt install libegl1 libgles2 libwayland-client0`.
+
+Both are tried on clean Ubuntu 22.04 and 24.04 before a release (`scripts/package-try`).
 
 ## macOS
 

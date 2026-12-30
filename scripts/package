@@ -101,7 +101,7 @@ function check(file) {
     fail(`${path.basename(file)} holds what it must not (${findings.length})`);
   }
   if (!files.some((name) => name.endsWith(path.join("server", "src", "cli.ts")))) fail(`${path.basename(file)} has no server`);
-  if (!files.some((name) => /(^|[\\/])node(-[\w-]+)?$/.test(name))) fail(`${path.basename(file)} has no Node`);
+  if (!files.some((name) => /(^|[\\/])sosia-node(-[\w-]+)?$/.test(name))) fail(`${path.basename(file)} has no Node`);
   return tree;
 }
 

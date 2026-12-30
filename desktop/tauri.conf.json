@@ -19,7 +19,7 @@
     "category": "Productivity",
     "shortDescription": "A digital twin that can prove what it says",
     "license": "MIT",
-    "externalBin": ["binaries/node"],
+    "externalBin": ["binaries/sosia-node"],
     "resources": {
       "resources/server": "server"
     },

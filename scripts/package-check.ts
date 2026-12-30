@@ -131,7 +131,7 @@ function copyDependencies(root: string, dest: string): void {
 
 /**
  * Puts the server and Node where Tauri takes them from:
- * `<out>/resources/server` (bundle.resources) and `<out>/binaries/node-<triple>` (bundle.externalBin).
+ * `<out>/resources/server` (bundle.resources) and `<out>/binaries/sosia-node-<triple>` (bundle.externalBin).
  */
 export function stageServer(input: { root: string; out: string; node: string; requireWindow?: boolean; triple?: string }): { serverDir: string; node: string; files: string[] } {
   const root = path.resolve(input.root);
@@ -157,7 +157,7 @@ export function stageServer(input: { root: string; out: string; node: string; re
 
   const version = execFileSync(input.node, ["-p", "process.versions.node"], { encoding: "utf8" }).trim();
   if (Number(version.split(".")[0]) < 24) throw new Error(`the package needs Node 24 or newer inside; ${input.node} is ${version}`);
-  const node = path.join(binaries, `node-${input.triple ?? targetTriple()}`);
+  const node = path.join(binaries, `sosia-node-${input.triple ?? targetTriple()}`);
   fs.copyFileSync(fs.realpathSync(input.node), node);
   fs.chmodSync(node, 0o755);
   return { serverDir, node, files };

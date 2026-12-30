@@ -78,13 +78,13 @@ fn server_entry(resource_dir: Option<PathBuf>) -> Result<PathBuf, String> {
         .ok_or_else(|| "the package has no server (server/src/cli.ts); set SOSIA_ENTRY to run from a checkout".to_string())
 }
 
-/// Node 24: SOSIA_NODE, else the Node bundled next to this program, else `node` on PATH.
+/// Node 24: SOSIA_NODE, else the Node bundled (named sosia-node, so a .deb never takes /usr/bin/node) next to this program, else `node` on PATH.
 fn node_program() -> PathBuf {
     if let Some(node) = std::env::var_os("SOSIA_NODE").filter(|v| !v.is_empty()) {
         return PathBuf::from(node);
     }
     if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
-        let bundled = dir.join(if cfg!(windows) { "node.exe" } else { "node" });
+        let bundled = dir.join(if cfg!(windows) { "sosia-node.exe" } else { "sosia-node" });
         if bundled.is_file() {
             return bundled;
         }
