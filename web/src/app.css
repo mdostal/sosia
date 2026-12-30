@@ -311,6 +311,22 @@ select {
   margin-bottom: var(--space-10);
 }
 
+/* Five cards about how you sound (vt-06, voice-cards/v2.html homecard). */
+.home .homecard {
+  background: var(--lift);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-large);
+  padding: var(--space-6);
+}
+
+.homecard h2 {
+  margin-top: 0;
+}
+
+.homecard a.btn {
+  text-decoration: none;
+}
+
 .counts {
   list-style: none;
   margin: 0;

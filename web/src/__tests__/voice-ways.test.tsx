@@ -28,7 +28,7 @@ const open = (card: number, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 /** An answered card as the round lists it, so the place ("Card N of 5") follows. */
-const kept = (c: ReturnType<typeof open>) => ({ ...c, answer: c.half === undefined ? "first" : "second", words: null, round: 1, at: "2026-12-01T10:00:00Z", changed: 0 });
+const kept = (c: ReturnType<typeof open> & { half?: number }) => ({ ...c, answer: c.half === undefined ? "first" : "second", words: null, round: 1, at: "2026-12-01T10:00:00Z", changed: 0 });
 const both = (answered: number, extra: Record<string, unknown> = {}) => ({
   round: 1,
   way: "both",
