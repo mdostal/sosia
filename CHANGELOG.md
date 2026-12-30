@@ -1,5 +1,9 @@
 # What changed
 
+## Unreleased
+
+- Home's empty twin points to Add in the window for your own writing.
+
 ## 0.7.0: on your own network
 
 Every program and device on your own network can reach your twin, as far as you let it, at an address of its own.
