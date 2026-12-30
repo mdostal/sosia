@@ -58,7 +58,8 @@ import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "..
 import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
 import { dropSiteLink, fetchWaiting, readSiteLink, removeWaiting, saveSiteLink, SiteFetchError, SiteLinkError, SiteLinkInput, viewOfLink } from "../site-link.ts";
 import { checkKey, checkPlace } from "./guard.ts";
-import type { Session } from "./launch.ts";
+import type { installed } from "./installed.ts";
+import { Session } from "./launch.ts";
 
 export const ADDRESS = "127.0.0.1";
 /** The built window (ap-16). Until it exists, a page of the server's own. */
@@ -1481,6 +1482,9 @@ const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening", "/api/theme
 
 async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking): Promise<void> {
   // While the owner looks at the made-up twin, every read and write goes to its folder.
+  // Requests already in progress keep their original folder across a change.
+  const current = ownOpts;
+  ownOpts = { ...current };
   const opts = looking.on ? { ...ownOpts, home: looking.demo } : ownOpts;
   const refused = checkPlace(req, port);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
@@ -1497,6 +1501,32 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   const noKey = checkKey(req, opts.session.key);
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
   const holder = lockHolder(opts.home);
+  const desktop = opts.desktop;
+  if (desktop && !looking.on && pathname.startsWith("/api/desktop")) {
+    const view = () => ({ home: opts.home, ...desktop.view() });
+    if (pathname === "/api/desktop" && req.method === "GET") return json(res, 200, view());
+    if (pathname === "/api/desktop/pick" && req.method === "POST") {
+      try {
+        const home = await desktop.pick(looking.demo);
+        if (!home) return json(res, 200, {});
+        current.home = home;
+        current.session = new Session();
+        looking.on = false;
+        return json(res, 200, { key: current.session.key });
+      } catch {
+        return fail(res, 400, "bad_request", "Sosia couldn’t open a twin here. Choose a folder with a twin.db from this version of Sosia.");
+      }
+    }
+    const change = /^\/api\/desktop\/(menu|login|background)$/.exec(pathname);
+    if (change && (req.method === "PUT" || req.method === "DELETE")) {
+      try {
+        desktop.set(change[1] as "menu" | "login" | "background", req.method === "PUT");
+        return json(res, 200, view());
+      } catch {
+        return fail(res, 400, "bad_request", "Sosia couldn’t change this setting. Check your permissions and try again.");
+      }
+    }
+  }
   if (FIRST_RUN.has(pathname)) {
     if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
     if ((await firstRunRoute(req, res, ownOpts, looking, pathname)) === undefined && !res.headersSent) return fail(res, 404, "not_found", "Nothing is here.");
@@ -1573,6 +1603,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
 }
 
 export interface ServerOptions {
+  desktop?: ReturnType<typeof installed>;
   home: string;
   session: Session;
   /** The window's built files; WINDOW_FILES by default. */
@@ -1607,12 +1638,14 @@ export interface AppServer {
 export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let port = 0;
   const demo = path.resolve(opts.demoHome ?? demoHome());
+  const initial = opts.home;
+  opts = { ...opts, home: opts.desktop?.resolve(initial, demo) ?? initial };
   const own = path.resolve(opts.home);
   // Reject a nested configuration. Resolve links only on demo operations so a
   // broken or redirected demo never prevents opening an existing owner.
   if (demo === own || demo.startsWith(own + path.sep)) throw new Error("The made-up twin needs a folder of its own, outside the twin's.");
   // A twin stopped while it was being made leaves files beside twin.db; they go before anything is read.
-  clearHalfMade(opts.home);
+  if (opts.home === initial) clearHalfMade(opts.home);
   const looking: Looking = { demo, on: false };
   const server = http.createServer((req, res) => {
     handle(req, res, opts, port, looking).catch((error: unknown) => {
