@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -13,7 +14,8 @@ import { makeDemo } from "../demo.ts";
 import { forget, ForgottenError, whatGoes } from "../forget.ts";
 import { openTwin, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
-import { accept, addFile, addText, addTranscript, listSuggestions, suggestFromLines } from "../record.ts";
+import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
+import { accept, addFile, addText, addTranscript, listSuggestions, sayYesToFact, suggestFromLines } from "../record.ts";
 import { find, prove } from "../twin.ts";
 import { addWriting, listWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { gigradarDb, HELD_TURN, OWNER } from "./held-fixture.ts";
@@ -111,6 +113,45 @@ describe("a skill whose only proof is forgotten", () => {
     expect(read(home, (db) => find(db, "raku"))).toEqual([]);
     // The owner's yes went with it: nothing is left that could prove it.
     expect(read(home, (db) => db.prepare("SELECT count(*) AS n FROM career_evidence WHERE source LIKE 'sosia:suggestion/%' OR passage LIKE '%raku%'").get())).toEqual({ n: 0 });
+  });
+});
+
+describe("a yes said to a waiting fact itself (PANT-4410)", () => {
+  /** A fact that waits, its evidence read from the given documents, then the owner's yes to the fact. */
+  async function saidYes(home: string, sources: Array<[string, string]>): Promise<number> {
+    const db = new DatabaseSync(twinDbPath(home));
+    const id = (() => {
+      const node = upsertCareerNode({ kind: "skill", name: "Lug brazing" }, { db, now: NOW });
+      for (const [source, passage] of sources) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `${source}#L2`, passage }, { db, now: NOW });
+      return node.id;
+    })();
+    db.close();
+    sayYesToFact(home, id, { now: NOW });
+    return id;
+  }
+  const state = (home: string, id: number) =>
+    read(home, (db) => ({
+      node: db.prepare("SELECT confirmation_state AS state FROM career_nodes WHERE id = ?").get(id) as { state: string } | undefined,
+      yes: db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ?").get(id) !== undefined,
+      owner: (db.prepare("SELECT count(*) AS n FROM career_evidence WHERE target = ? AND source_kind = 'owner'").get(`node:${id}`) as { n: number }).n,
+    }));
+
+  it("goes with the fact's only source", async () => {
+    const home = twin();
+    const doc = addText(home, { name: "frame notes", text: "Frame notes\nBrazed lugs for a touring frame." });
+    const id = await saidYes(home, [[doc.link, "Brazed lugs for a touring frame."]]);
+    expect(state(home, id)).toMatchObject({ node: { state: "owner_confirmed" }, yes: true, owner: 1 });
+    forget(home, doc.link, { now: NOW });
+    expect(state(home, id)).toEqual({ node: undefined, yes: false, owner: 0 });
+  });
+
+  it("goes when one of its sources goes; the fact stays, no longer confirmed", async () => {
+    const home = twin();
+    const one = addText(home, { name: "frame notes", text: "Frame notes\nBrazed lugs for a touring frame." });
+    const two = addText(home, { name: "shop log", text: "Shop log\nBrazed lugs again, a randonneur this time." });
+    const id = await saidYes(home, [[one.link, "Brazed lugs for a touring frame."], [two.link, "Brazed lugs again, a randonneur this time."]]);
+    forget(home, one.link, { now: NOW });
+    expect(state(home, id)).toEqual({ node: { state: "inferred" }, yes: false, owner: 0 });
   });
 });
 

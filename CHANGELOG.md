@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Waiting: a fact that waits for your yes now has Yes and No, like a suggested skill. Yes puts it on your record as it stands; No takes it off, and it does not come back with the next import. Before, the window could only open where it came from.
 - Settings has Light and dark: System, Light or Dark. The choice is kept with your twin, so the window looks the same at every start.
 - Cards you can open, such as Home's waiting rows and the Record and Map tabs, now have an outline you can see in both themes.
 - Public copy: Settings has "Make a public copy". It writes a new file with only the pieces you marked public, their words, the skills they prove, what you offer and how to reach you, for a website to read. You see what goes, what stays out, what changed since your last copy and any other person a piece names, and nothing is written until you say yes. Sosia sends it nowhere. `sosia public` does the same.
