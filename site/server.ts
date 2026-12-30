@@ -6,9 +6,10 @@
 //
 //   node site/server.ts <folder>
 //
-// <folder> holds site.json (see docs/public.md) and site.db. Until story
-// ap-32 has tried to break it and the owner says yes, it listens on this
-// computer only (127.0.0.1).
+// <folder> holds site.json (see docs/public.md) and site.db. It listens on
+// this computer only (127.0.0.1) unless site.json says "public": true, and
+// then only with a passed attack run (story ap-32, scripts/attack-public)
+// for this version of Sosia and this code; without one it refuses to start.
 import { timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -34,11 +35,14 @@ import {
   type PublicAnswer,
   type PublicEngine,
 } from "../src/ask-public.ts";
+import { attackRunPlaces, attackRunProblem, codePrint, sosiaVersion } from "../src/attack/record.ts";
 import { checkModelAddress, PROVIDERS, type ModelSetting } from "../src/model/config.ts";
 import { SiteStore } from "./store.ts";
 
 export const SITE_FILE = "site.json";
 export const SITE_ADDRESS = "127.0.0.1";
+/** Where a public site listens, once a passed attack run lets it. */
+export const PUBLIC_ADDRESS = "0.0.0.0";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOKENS = path.join(HERE, "..", "web", "src", "tokens.css");
 const STATIC: Readonly<Record<string, { file: string; type: string }>> = {
@@ -69,11 +73,15 @@ export const SiteConfig = z
     limits: LimitsInput.optional(),
     port: z.number().int().min(0).max(65535).optional(),
     frameAncestors: z.array(ORIGIN).max(10).optional(),
+    /** Listen for everybody, not only this computer. Needs a passed attack run. */
+    public: z.boolean().optional(),
   })
   .strict();
 export type SiteConfig = z.infer<typeof SiteConfig>;
 
 export class SiteConfigError extends Error {}
+/** A public site without a passed attack run for this version and code. */
+export class AttackRunError extends Error {}
 
 /** Reads <folder>/site.json. The model key may come from SOSIA_SITE_MODEL_KEY instead of the file. */
 export function readSiteConfig(folder: string, env: NodeJS.ProcessEnv = process.env): SiteConfig {
@@ -98,10 +106,14 @@ export interface SiteOptions {
   engine?: PublicEngine;
   now?: () => Date;
   port?: number;
+  /** Where to look for the attack run. Default: <folder>/attack-public.json, then release/attack-public/<version>.json. */
+  attackRuns?: string[];
 }
 
 export interface Site {
   url: string;
+  /** True when it listens for everybody. */
+  public: boolean;
   server: Server;
   store: SiteStore;
   close(): Promise<void>;
@@ -214,6 +226,12 @@ export async function startSite(opts: SiteOptions): Promise<Site> {
   const { config } = opts;
   const problem = siteProblem(config);
   if (problem) throw new SiteModelError(problem);
+  const open = config.public === true;
+  if (open) {
+    const version = sosiaVersion();
+    const why = attackRunProblem(opts.attackRuns ?? attackRunPlaces(opts.folder, version), { version, code: codePrint() });
+    if (why) throw new AttackRunError(why);
+  }
   const copy = openPublicCopy(config.copy);
   const engine = opts.engine ?? publicEngineFor(config.model as ModelSetting);
   const limits: Limits = { ...DEFAULT_LIMITS, ...config.limits };
@@ -305,11 +323,12 @@ export async function startSite(opts: SiteOptions): Promise<Site> {
   server.requestTimeout = 120_000;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(opts.port ?? config.port ?? 0, SITE_ADDRESS, () => resolve());
+    server.listen(opts.port ?? config.port ?? 0, open ? PUBLIC_ADDRESS : SITE_ADDRESS, () => resolve());
   });
   const port = (server.address() as { port: number }).port;
   return {
     url: `http://${SITE_ADDRESS}:${port}`,
+    public: open,
     server,
     store,
     close: () =>
@@ -335,7 +354,7 @@ async function main(argv: string[]): Promise<number> {
   try {
     const config = readSiteConfig(path.resolve(folder));
     const site = await startSite({ folder: path.resolve(folder), config });
-    process.stdout.write(`Ask my twin is at ${site.url} (this computer only).\n`);
+    process.stdout.write(`Ask my twin is at ${site.url}${site.public ? `, and for everybody on port ${new URL(site.url).port}` : " (this computer only)"}.\n`);
     const stop = (): void => void site.close().then(() => process.exit(0));
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
