@@ -435,12 +435,25 @@ select {
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(440px, 100vw);
+  width: var(--source-w);
   overflow-y: auto;
   background: var(--lift);
   border-left: 3px solid var(--source);
   padding: var(--space-6);
   z-index: 5;
+}
+
+:root {
+  --source-w: min(440px, 100vw);
+}
+
+/* A wide window: the page makes room for the open source, so the table's columns stand beside it, not under it.
+   Narrower, the source lies over the page as before. */
+@media (min-width: 1100px) {
+  main:has(.source) {
+    max-width: calc(980px + var(--source-w));
+    padding-right: calc(var(--source-w) + var(--space-6));
+  }
 }
 
 .source-head {

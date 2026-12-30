@@ -249,6 +249,23 @@ test("a sort and the not-yet filter outlive a reload (PANT-4405)", async ({ page
   for (const yes of await skills.locator("tbody tr td:last-child").allTextContents()) expect(yes).toBe("Not yet");
 });
 
+test("1280 wide: an open source leaves the skill table's columns in view (PANT-4043)", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openWindow(page, await serve("demo"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  const skills = page.getByRole("table", { name: "Skills" });
+  await skills.locator("tbody").getByRole("button").first().click();
+  await expect(source(page)).toBeVisible();
+  await still(page);
+  const panel = (await source(page).boundingBox())!;
+  for (const name of ["Level", "Proof", "Last used", "Your yes"]) {
+    const head = (await skills.getByRole("columnheader", { name }).boundingBox())!;
+    expect(head.x + head.width, name).toBeLessThanOrEqual(panel.x);
+  }
+  expect(await page.evaluate(() => document.querySelector(".table-wrap")!.scrollWidth <= document.querySelector(".table-wrap")!.clientWidth)).toBe(true);
+});
+
 // The README's picture, from the made-up demo twin: SOSIA_PICTURES=1 npx playwright test -g "README picture".
 test("README picture of the record", async ({ page, serve }) => {
   test.skip(!process.env.SOSIA_PICTURES, "only when SOSIA_PICTURES is set");
