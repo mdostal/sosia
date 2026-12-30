@@ -1,5 +1,9 @@
 # What changed
 
+## Unreleased
+
+- Home's empty twin points to Add in the window for your own writing.
+
 ## 0.6.0: an app you download
 
 The first download. Sosia is an app of its own for Linux and macOS, with everything it needs inside, and it keeps itself up to date.
