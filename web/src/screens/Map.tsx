@@ -31,6 +31,8 @@ const weightOf = (theme: Theme): number => theme.moments.length;
 const proven = (theme: Theme): boolean => theme.answer === "proven";
 /** The outline shows how strong the evidence is, nothing else: the owner's yes has its own tick. */
 const strongEvidence = (theme: Theme): boolean => theme.proof >= 2;
+/** The outline in words, for the label: which outline, and the proof it stands for. Never "strong", which is isStrong(). */
+const outlineSays = (theme: Theme): string => `${strongEvidence(theme) ? "solid" : "dashed"} outline: ${PROOF_SAYS[theme.proof].toLowerCase()}`;
 const lineKey = (c: Connection): string => `${c.a.link} ${c.b.link}`;
 const together = (c: Connection): number => c.reasons.filter((r) => r.why !== "edge" && r.why !== "close in meaning").length;
 const year = (iso: string | null): string | null => (iso ? iso.slice(0, 4) : null);
@@ -421,7 +423,7 @@ function Word({ p, theme, hidden, heaviest, width, past, picked, back, onPick }:
   const w = past ? Math.min(p.w, then.w) : p.w;
   const h = past ? Math.min(p.h, then.h) : p.h;
   const cls = ["map-word", strongEvidence(theme) ? "solid" : "dashed", theme.confirmed ? "confirmed" : "", theme.strong ? "strong" : "", hidden ? "hidden" : "", picked ? "picked" : "", back ? "back" : "", p.bold ? "bold" : ""].filter(Boolean).join(" ");
-  const label = `${theme.name}: ${plural(weightOf(theme), "moment")}, ${proven(theme) ? "proven" : "not proven yet"}${theme.confirmed ? ", you said yes" : ""}${theme.strong ? ", strong" : ""}${hidden ? ", hardly shown" : ""}`;
+  const label = `${theme.name}: ${plural(weightOf(theme), "moment")}, ${proven(theme) ? "proven" : "not proven yet"}, ${outlineSays(theme)}${theme.confirmed ? ", you said yes" : ""}${theme.strong ? ", strong" : ""}${hidden ? ", hardly shown" : ""}`;
   return (
     <g className={cls} role="button" tabIndex={0} aria-pressed={picked} aria-label={label} data-word={theme.name} onClick={onPick} onKeyDown={(event) => pressed(event, onPick)}>
       <rect className="map-word-hit" x={p.box.x} y={p.box.y} width={p.box.w} height={p.box.h} />
@@ -624,6 +626,8 @@ function WordList({ themes, onMapCount, connections, past, onOpen }: { themes: T
                 <span className="fact-name">{theme.name}</span>
                 <span>
                   {plural(weightOf(theme), "moment")} · <Mark tone={proven(theme) ? "ok" : "ask"}>{proven(theme) ? "Proven" : "Not proven yet"}</Mark>
+                  {` · ${PROOF_SAYS[theme.proof]}`}
+                  {theme.confirmed ? " · You said yes" : ""}
                   {theme.strong ? " · Strong" : ""}
                 </span>
                 <span className="soft">{meets.length ? `Meets ${meets.map(({ c, other }) => `${other.name} (${joined(c)})`).join(", ")}` : "Meets nothing on file yet"}</span>
