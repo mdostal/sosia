@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `sosia --help` and `sosia -h` print the usage and exit 0, and `sosia <command> --help` prints that command's lines. Before, `--help` was an unknown option.
 - Record says when a skill is disputed. If its sources disagree, the Proof cell carries "Disputed" beside the proof, the same answer `sosia prove` gives, and the opened record says the sources disagree and marks the passage that says it is not so.
 - A fact you denied (Record says "Denied by you") no longer shows on Waiting or in Home's count of facts that wait for your yes. You have already answered it.
 - Record has an Employers tab, and an Other tab for every other kind of fact (clients, education, certifications, ways of working and the rest), each named in a Kind column. Before, an employer could only be found by searching.
