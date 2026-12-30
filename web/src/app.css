@@ -1064,6 +1064,7 @@ select {
   }
 
   .brand {
+    flex: none;
     flex-direction: row;
     align-items: center;
     margin: 0;
@@ -1078,6 +1079,7 @@ select {
     display: flex;
     flex-wrap: wrap;
     gap: 0 var(--space-2);
+    justify-content: flex-end;
     min-width: 0;
   }
 
@@ -1948,7 +1950,13 @@ textarea {
 }
 @media (min-width: 1061px) {
   .vc {
-    grid-template-columns: minmax(0, 600px) 290px;
+    grid-template-columns: minmax(0, 560px) 290px;
+    column-gap: var(--space-16, 64px);
+  }
+  /* Earlier answers is a rail of its own, clear of the card behind. */
+  .vc-earlier {
+    border-left: 1px solid var(--line);
+    padding-left: var(--space-6);
   }
 }
 .vc-main {
@@ -1975,8 +1983,9 @@ textarea {
   align-items: center;
   gap: var(--space-3);
   margin: 0;
-  color: var(--soft);
+  color: var(--ink);
   font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
 }
 .vc-dots {
   display: inline-flex;
@@ -1992,8 +2001,8 @@ textarea {
   background: var(--soft);
 }
 .vc-dot-now {
-  background: var(--you);
-  border-color: var(--you);
+  background: var(--ink);
+  border-color: var(--ink);
 }
 
 .vc-deck {
@@ -2115,6 +2124,8 @@ textarea {
 }
 .vc-msg {
   margin: var(--space-2) 0 var(--space-3);
+  padding: 0;
+  border-left: 0;
   font-family: var(--font-heading);
   font-size: var(--text-base);
   line-height: var(--leading-normal, 1.5);
@@ -2235,6 +2246,11 @@ textarea {
 .vc-quiet {
   min-height: 56px;
 }
+.vc-answers .btn.vc-quiet,
+.vc-answers .btn.vc-small {
+  border-width: 1px;
+  font-weight: var(--weight-regular, 400);
+}
 .btn.vc-small {
   min-height: 56px;
   font-weight: var(--weight-regular, 400);
@@ -2329,11 +2345,11 @@ textarea {
   margin-top: var(--space-3);
 }
 .vc-end {
-  padding: var(--space-6) 0;
+  padding: var(--space-2) 0;
 }
 .vc-end h2 {
   font-family: var(--font-heading);
-  font-size: var(--text-2xl);
+  font-size: var(--text-lg);
   margin: 0 0 var(--space-3);
 }
 .vc-end h2:focus {
@@ -2344,7 +2360,9 @@ textarea {
 }
 
 .vc-earlier h2 {
-  font-size: var(--text-lg);
+  font-family: var(--font-body, inherit);
+  font-size: var(--text-base);
+  font-weight: var(--weight-bold);
   margin: 0 0 var(--space-3);
 }
 .vc-list {
@@ -2352,13 +2370,13 @@ textarea {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--space-3);
+  gap: 0;
 }
 .vc-list li {
   display: grid;
   gap: 2px;
-  padding: var(--space-2) var(--space-3);
-  border-left: 3px solid var(--line);
+  padding: var(--space-3) var(--space-2);
+  border-top: 1px solid var(--line);
 }
 .vc-list li[aria-current] {
   border-left-color: var(--you);
