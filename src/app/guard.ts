@@ -16,6 +16,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { BlockList, isIPv6 } from "node:net";
 
+import { nameFromHost } from "./local-names.ts";
+
 const loopback = new BlockList();
 loopback.addSubnet("127.0.0.0", 8);
 loopback.addAddress("::1", "ipv6");
@@ -34,16 +36,19 @@ export function isLoopbackPeer(req: IncomingMessage): boolean {
 }
 
 /** Host and Origin, for every route. Null when the request may go on. */
-export function checkPlace(req: IncomingMessage, port: number): Refusal | null {
+export function checkPlace(req: IncomingMessage, port: number, localName?: string | null): Refusal | null {
   if (!isLoopbackPeer(req)) return forbidden("Only this computer may call Sosia.");
   const host = req.headers.host;
-  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return forbidden("Sosia answers only its own address.");
+  const ownName = Boolean(localName && nameFromHost(host) === localName);
+  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}` && !ownName) {
+    return forbidden("Sosia answers only its own address.");
+  }
   const origin = req.headers.origin;
   if (origin === undefined) {
     if (req.method === "GET") return null;
     return forbidden("Only the window may send this.");
   }
-  if (origin !== `http://${host}`) return forbidden("Only the window may send this.");
+  if (origin !== `http://${host!.toLowerCase()}`) return forbidden("Only the window may send this.");
   return null;
 }
 
