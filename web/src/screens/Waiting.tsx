@@ -51,6 +51,11 @@ function onKeys(event: KeyboardEvent<HTMLUListElement>) {
   if (!item) return;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   const step = key === "j" || key === "ArrowDown" ? 1 : key === "k" || key === "ArrowUp" ? -1 : 0;
+  // A held key moves, but never decides one item after another (ap-23): not a letter, not Enter.
+  if (event.repeat && !step) {
+    event.preventDefault();
+    return;
+  }
   if (step) {
     const items = [...event.currentTarget.querySelectorAll<HTMLElement>(":scope > li.ask")];
     const next = items[items.indexOf(item) + step];
@@ -60,7 +65,7 @@ function onKeys(event: KeyboardEvent<HTMLUListElement>) {
     }
     return;
   }
-  const button = item.querySelector<HTMLButtonElement>(`button[aria-keyshortcuts="${key}"]`);
+  const button = [...item.querySelectorAll<HTMLButtonElement>("button[aria-keyshortcuts]")].find((b) => b.getAttribute("aria-keyshortcuts") === key);
   if (button && !button.disabled) {
     event.preventDefault();
     button.click();

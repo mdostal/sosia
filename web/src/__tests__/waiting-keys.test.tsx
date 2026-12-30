@@ -1,5 +1,5 @@
 // Waiting as rows, and a key for each button (PANT-4398). All names are made up.
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -112,6 +112,46 @@ describe("keys on Waiting", () => {
     await opened();
     within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
     await userEvent.keyboard("{Control>}y{/Control}{Meta>}n{/Meta}");
+    expect(calls.some((call) => call.url.pathname.startsWith("/api/suggestions/"))).toBe(false);
+  });
+
+  it("never says yes or no to one after another while a key is held, but still moves", async () => {
+    const { calls } = serve();
+    render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    const yes = within(item("Wheel truing")).getByRole("button", { name: "Yes" });
+    yes.focus();
+    // A held key: the first keydown, then repeats.
+    await userEvent.keyboard("y");
+    await within(item("Wheel truing")).findByText(/on your record now/);
+    const next = within(item("Rim taping")).getByRole("button", { name: "Yes" });
+    expect(next).toBe(document.activeElement);
+    for (const key of ["y", "n", "c", "Enter"]) expect(fireEvent.keyDown(next, { key, repeat: true })).toBe(false);
+    expect(within(item("Rim taping")).queryByLabelText("Name")).toBeNull();
+    fireEvent.keyDown(next, { key: "j", repeat: true });
+    expect(within(item("Spoke lacing")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    const sent = calls.filter((call) => call.url.pathname.startsWith("/api/suggestions/")).map((call) => call.url.pathname);
+    expect(sent).toEqual(["/api/suggestions/accept"]);
+  });
+
+  it("takes any key, even a quote mark, without an error", async () => {
+    const { calls } = serve();
+    render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    // React reports an error thrown in a handler on window, not to the caller.
+    const errors: unknown[] = [];
+    const caught = (event: ErrorEvent) => {
+      errors.push(event.error);
+      event.preventDefault();
+    };
+    window.addEventListener("error", caught);
+    try {
+      for (const key of ['"', "\\", "]", "'"]) fireEvent.keyDown(document.activeElement!, { key });
+    } finally {
+      window.removeEventListener("error", caught);
+    }
+    expect(errors).toEqual([]);
     expect(calls.some((call) => call.url.pathname.startsWith("/api/suggestions/"))).toBe(false);
   });
 
