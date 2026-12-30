@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { get, getKey, start, takeCodeFromAddress, type Page } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
+import { applyTheme, type Theme } from "./theme.ts";
 import { Busy } from "./parts/Busy.tsx";
 import { CodeForm } from "./parts/CodeForm.tsx";
 import { Frame, type NavId } from "./parts/Frame.tsx";
@@ -44,6 +45,14 @@ export function App() {
       .then(() => setPhase("ready"))
       .catch(() => setPhase(getKey() ? "ready" : "ended"));
   }, []);
+
+  // Light or dark as chosen in Settings, kept in the twin's folder; until it is read, the computer's.
+  useEffect(() => {
+    if (phase !== "ready") return;
+    get<{ theme: Theme }>("/api/theme")
+      .then(({ theme }) => applyTheme(theme))
+      .catch(() => undefined);
+  }, [phase]);
 
   // The menu offers How you sound only when there are cards: a round dealt, or cards waiting.
   const [voice, setVoice] = useState(false);
