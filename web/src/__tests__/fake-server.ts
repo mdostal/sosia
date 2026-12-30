@@ -24,6 +24,7 @@ export const STATUS = {
   skillsWithLevel: 4,
   facts: 9,
   factsConfirmed: 5,
+  factsDenied: 0,
   evidence: 12,
   ownPassages: 7,
   heldEvidence: 1,
