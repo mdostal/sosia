@@ -83,29 +83,29 @@ try {
 const out = path.join(root, "release", version);
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
-  const packed = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", out]))[0].filename;
-  const bundle = path.join(root, "desktop", "target", "release", "bundle");
-  const packages = [];
-  const walk = (dir) => {
-    if (!fs.existsSync(dir)) return;
-    for (const name of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, name.name);
-      if (name.isDirectory() && name.name.endsWith(".app")) packages.push(full);
-      else if (name.isDirectory()) walk(full);
-      else if (/\.(AppImage|deb)$/.test(name.name)) packages.push(full);
-    }
-  };
-  walk(bundle);
-  const listed = [packed];
-  for (const file of packages) {
-    const name = path.basename(file).endsWith(".app") ? `${path.basename(file)}.tar` : path.basename(file);
-    const dest = path.join(out, name);
-    if (file.endsWith(".app")) execFileSync("tar", ["-cf", dest, "-C", path.dirname(file), path.basename(file)]);
-    else fs.copyFileSync(file, dest);
-    listed.push(name);
+const packed = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", out]))[0].filename;
+const bundle = path.join(root, "desktop", "target", "release", "bundle");
+const packages = [];
+const walk = (dir) => {
+  if (!fs.existsSync(dir)) return;
+  for (const name of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, name.name);
+    if (name.isDirectory() && name.name.endsWith(".app")) packages.push(full);
+    else if (name.isDirectory()) walk(full);
+    else if (/\.(AppImage|deb)$/.test(name.name)) packages.push(full);
   }
-  assertReleasePackages(listed);
-  const manifest = {
+};
+walk(bundle);
+const listed = [packed];
+for (const file of packages) {
+  const name = path.basename(file).endsWith(".app") ? `${path.basename(file)}.tar` : path.basename(file);
+  const dest = path.join(out, name);
+  if (file.endsWith(".app")) execFileSync("tar", ["-cf", dest, "-C", path.dirname(file), path.basename(file)]);
+  else fs.copyFileSync(file, dest);
+  listed.push(name);
+}
+assertReleasePackages(listed);
+const manifest = {
   schema: SCHEMA,
   product: PRODUCT,
   version,
@@ -118,7 +118,7 @@ fs.mkdirSync(out, { recursive: true });
   data_reversible: kind === "easy",
   checks: { gate: "passed", steps: ["verify"] },
   breaking_versions: breakingVersions,
-    files: listed.map((name) => fileEntry(name, fs.readFileSync(path.join(out, name)))),
+  files: listed.map((name) => fileEntry(name, fs.readFileSync(path.join(out, name)))),
 };
 const { bytes, signature } = signManifest(manifest, privateKey);
 fs.writeFileSync(path.join(out, MANIFEST), bytes);

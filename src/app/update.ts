@@ -211,7 +211,7 @@ export function packageFile(manifest: Manifest, kind: Exclude<PackageKind, "none
 /** A release the app can install names the AppImage, the .deb and the .app. */
 export function assertReleasePackages(names: string[]): void {
   for (const kind of ["appimage", "deb", "app"] as const) {
-    if (!names.some((name) => PACKAGE_NAME[kind].test(name))) throw new UpdateError("bad_manifest", "The release must list the AppImage, the .deb and the .app, each with its hash and size");
+    if (names.filter((name) => PACKAGE_NAME[kind].test(name)).length !== 1) throw new UpdateError("bad_manifest", "The release must list the AppImage, the .deb and the .app, each with its hash and size");
   }
 }
 
