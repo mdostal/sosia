@@ -17,6 +17,8 @@ import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, Meaning
 import { makeCopy, planCopy, setAbout } from "./public-copy.ts";
 import { switchBack, switchCheck, switchOver, switchState } from "./switch.ts";
 import { bears, named, open, prove, status } from "./twin.ts";
+import { addDeckFile, cardCounts } from "./voice/cards.ts";
+import { openVoice } from "./voice/store.ts";
 import { twinFormat, upgradeTwin } from "./upgrade.ts";
 import { installedVersion, look, readUpdateKey, setUpdates, updatesOn } from "./app/update.ts";
 
@@ -36,6 +38,8 @@ sosia writing status
 sosia writing list       every piece, with its link (sosia:writing/<n>), not its words
 sosia forget <link> [--yes]   says what goes with a document, recording or piece of writing; --yes removes it from
                          the record, the index, the files, the chats, the training set and this folder's backups, and keeps it out
+sosia voice cards add <file>   reads a deck of cards once (as training/voice.py cards writes it), prints counts only,
+                         and deletes the file once voice.db has it
 sosia public             what a public copy would hold, what stays out, the other people it names, and how each copy made stands
 sosia public write <print> [--to <file>]   writes the copy you said yes to, its print from "sosia public"; <home>/public.db by default.
                          It is only written: Sosia sends it nowhere. A website reads it; the twin stays on this computer
@@ -61,6 +65,21 @@ sosia mcp [--side ID | --for-others | --as NAME]   the twin for agents; --for-ot
                          (from the side you gave it, in its tone; with "suggest" it may suggest passed tests, for your yes)
 
 The twin lives in SOSIA_HOME, or in --home <folder>. The demo goes to its own folder, never SOSIA_HOME.`;
+
+/** `sosia voice cards add <file>`: counts only, never a word of a card. */
+function voice(home: string, args: readonly string[]): unknown {
+  const [what, action, file] = args;
+  if (what !== "cards" || action !== "add" || !file || args.length > 3) throw new Error(USAGE);
+  // voice.db lives beside a twin; a folder with none is not one, so nothing is made in it.
+  if (!fs.existsSync(twinDbPath(home))) throw new Error("There is no twin in that folder; nothing was added");
+  const db = openVoice(home);
+  try {
+    const added = addDeckFile(db, path.resolve(file));
+    return { ...added, now: cardCounts(db) };
+  } finally {
+    db.close();
+  }
+}
 
 async function writing(home: string, action: string | undefined, said: string | undefined, which: { kind?: string; reason?: string }): Promise<unknown> {
   if (action !== "add" && action !== "status" && action !== "list" && !(action === "say" && (said === "own" || said === "held"))) throw new Error(USAGE);
@@ -219,6 +238,7 @@ async function main(): Promise<unknown> {
   if (command === "repo") return repo(home, rest[0], rest[1], values.label);
   if (command === "check") return check(home, values.cases, values.save ?? false);
   if (command === "meaning") return meaning(home, rest[0], rest[1], values["token-file"]);
+  if (command === "voice") return voice(home, rest);
   if (command === "writing") return writing(home, rest[0], rest[1], { ...(values.kind ? { kind: values.kind } : {}), ...(values.reason ? { reason: values.reason } : {}) });
   if (command === "backup") {
     const made = await makeBackup({ home, ...(values.to ? { to: path.resolve(values.to) } : {}) });

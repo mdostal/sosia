@@ -170,6 +170,8 @@ What you type in a chat joins your writing (`writing.db`, kind `chat`) to teach 
 
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 
+`sosia voice cards add <deck file>` takes a deck of cards about how you sound (as `training/voice.py cards` writes it) into `voice.db` beside your twin, prints only how many cards came in, and deletes the file. Adding the same deck again adds nothing. The screen for the cards comes next (vt-04); behind it, you answer five cards at a time: which of two versions sounds like you, neither, later, or your own words. Every answer is kept the moment you give it, so closing the window loses nothing, and undo or a change never erases what was there. Which voice wrote which version is shown only when the five are done.
+
 ### The switch
 
 Until the switch, GigRadar owns your records and Sosia keeps a copy. When you call Sosia solid, it can own them:

@@ -204,7 +204,7 @@ Each answers a different question. Only the first two are the truth. The other t
 | **Files** | words the owner would edit: stories, positions, rules; documents the owner added, as they came | plain text; the original files (ap-09) | documents **built**, owner-edited files planned |
 | **Database** (`twin.db`) | counting, joining, dates, proof | facts, links between them, evidence, recordings, decisions | **built** |
 | **Index** | "where did I say that?" | short entries with a link | word search and search by meaning (Sosia's own Mnemosyne instance) **built** |
-| **Personal model** | sounding like the owner | a small add-on trained on the owner's own words | trial |
+| **Voice** (was "personal model") | sounding like the owner | a small add-on trained on the owner's own words; the cards that judge it in `voice.db` | trial; cards **built** (vt-01) |
 
 **An index says where, the record says what.** Anything sent, printed or decided is read from the record.
 
@@ -262,9 +262,9 @@ Through a Mnemosyne instance of Sosia's own on this computer (so-04), with `src/
 - **Sync by link.** `sosia meaning sync` saves a piece again when its text changed (the instance replaces the note under that link) and forgets a piece that went away, was held or withdrawn. What was sent is kept as link and hash, never text, in `<home>/meaning-sent.json`, outside `twin.db`, so a mirror stays untouched. Nothing here writes to `twin.db`.
 - **Setup.** `sosia meaning layers` prints the layer file; `mnemosyne install --home <folder> --local-only --layer-file <file>` makes the instance; `sosia meaning use <address> [--token-file <file>]` keeps its address in `<home>/meaning.json`; `sosia meaning status` says whether it answers; `sosia meaning off` goes back to words alone.
 
-### The personal model
+### The voice (was "the personal model")
 
-A small open model with an add-on (LoRA) trained on the owner's own words, on the owner's own machine.
+A **voice** is a small open model with an add-on (LoRA) trained on the owner's own words, on the owner's own machine.
 
 - **It gives voice, never facts.** It rewrites a draft whose facts and links are already fixed. A name, number or claim that is not in the draft fails the draft.
 - **Why it may work.** [StyleTunedLM](https://arxiv.org/html/2409.04574v1) found add-on training catches a writer's style better than prompting. [Panza](https://arxiv.org/html/2407.10994v4) reports a convincing imitation from 50 to 100 of a person's emails, all on local hardware. [Another study](https://arxiv.org/html/2509.14543v1) found that large models given only a few samples still struggle to imitate an individual.
@@ -281,6 +281,20 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
 - **One kind at a time.** Everyday mail first, then poems and stories, then letters to a partner, then posts an assistant helped with, each as its own run judged on the same kept-back conversations. A kind that bends the everyday voice stays a separate add-on.
 - **What it is measured against.** The same draft written by a large model with a few of the owner's samples. If the owner cannot tell which is better in a blind test, the trained model is dropped.
 - **What it may never do.** Leave the machine, train on other people's words or on held recordings, or be published. Forgetting a source means training again without it.
+
+### The cards *(built, vt-01)*
+
+`src/voice/store.ts`, `src/voice/cards.ts`. The owner judges voices by answering cards; the answers are lessons for the next training. They live in `voice.db` beside the twin: mode 0600, application id `SOSV`, its format in `user_version` (the number of steps in `VOICE_STEPS`; an older file is taken forward in one transaction, a newer one is refused with nothing changed), `secure_delete` on. It is made on first use, never for a read. The twin is never opened by the cards, so a mirror's `twin.db` is not touched.
+
+- **A deck comes in once.** `sosia voice cards add <file>` reads a deck as `training/voice.py cards` writes it (a list of `{id, to, about, plain, versions: [{voice, text}, {voice, text}], teaches}`), prints counts only, and deletes the file once the store has it. A card already there by its id is not added again. A deck that is not one Sosia reads is refused whole, the file kept, and the error names the card's number, never its words. A folder without a twin gets nothing.
+- **The order of the two versions** is drawn at random per card when it is added, and kept.
+- **A round** deals five cards, at most one of them a test card (one that does not teach). Where it stands is read again from its answer rows, so a window or a server that goes away opens the round at the next card.
+- **An answer is a new row**, written before the reply: `first`, `second`, `neither`, `later`, or a fix (`fixed`, with the owner's words). Undo adds a row that names the row it takes back (only in the latest round, at most 40 steps). Changing an earlier answer adds a row too. What counts for a card is its latest answer or change that was not taken back. Nothing is overwritten.
+- **Later** puts the card behind the next three, and counts for nobody. Later on the last card ends the round; the card waits for a later one.
+- **Words being typed** for a fix are kept per card as they are typed, and dropped when the fix is saved.
+- **Voices stay on the server** until the card's round has ended: no reply before then names a voice or says which card was a test. The end of a round gives the count per voice, with test cards apart.
+
+The window uses `GET` and `POST /api/voice/round`, `POST /api/voice/answer`, `/fix`, `/undo` and `/change`, `PUT /api/voice/typing` and `GET /api/voice/earlier`, behind the same key and lock check as every other route. A store written by a newer Sosia answers `newer_format`.
 
 ## The door
 
@@ -378,6 +392,8 @@ The owner token (`settings.owner_token` in `neighbours.db`, what the owner's own
 A backup is written beside its target as a part file, read back whole and checked, and only then renamed: a full disk or a crash leaves the last good backup as it was. A restore unpacks into a new folder beside the twin's, checks every hash and opens the twin, and only then swaps it in. A twin already there needs `replace`, and is moved aside to `<folder>.before-restore-<time>`, whole.
 
 While the swap runs, that folder holds `RESTORE-NOT-FINISHED.txt`, which says in plain words what it is; it is taken away when the swap is done, or when a failed swap is undone. If Sosia is killed in between, the file is still there, and the next start finds it (`backup.unfinishedRestores`): the command line says on stderr (never to `sosia mcp`'s caller), `/api/status` gives the folder's name in `restoreStopped`, and the window says the old twin is safe and where it is. Nothing is deleted; the owner restores again or moves the old files back.
+
+`voice.db` goes in like any other database. A restore checks it too: a voice store written by a newer Sosia is refused ("update Sosia first"), and any other fault in it is a damaged backup; either way nothing is changed.
 
 The window downloads a backup from `POST /api/backup` and restores one with `POST /api/restore` (the file as `application/octet-stream`, `?replace=1` to replace). Errors say what happened and never carry a path.
 

@@ -6,7 +6,9 @@
 // the twin, and only through src/record.ts. The owner's sides (so-17) are written to
 // choices.db beside it, which an import never touches. Chats are kept in
 // chats.db (chats.ts, ap-18), each with the links it sent to the model and the
-// side it is in; the owner's typed words go to writing.db.
+// side it is in; the owner's typed words go to writing.db. The cards about how
+// the owner sounds (vt-01) write voice.db only (src/voice/); which voice wrote
+// a version is not sent before its round has ended.
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
@@ -42,6 +44,8 @@ import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
+import { answerCard, ANSWERS, CardError, CHANGES, changeAnswer, earlierAnswers, fixCard, keepTyping, MAX_WORDS, roundNow, startRound, undoStep } from "../voice/cards.ts";
+import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
 import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
 import { chooseSide, isSource, letCross, pieceSideView, sideLimit, sidesView, sourcePieces, SOURCES } from "../sides.ts";
@@ -1155,6 +1159,98 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
   return undefined;
 }
 
+/** voice.db for one request, or null when it was never made and `make` is false. Errors name no path. */
+function voiceFor(home: string, make: boolean): DatabaseSync | null {
+  if (!make && !fs.existsSync(voicePath(home))) return null;
+  try {
+    return openVoice(home);
+  } catch (error) {
+    if (error instanceof VoiceStoreError) {
+      if (error.newer) throw new AppError(409, "newer_format", "Your cards were kept by a newer Sosia. Update Sosia to use them.");
+      throw new AppError(409, "bad_request", "The cards file in the twin's folder is not one Sosia wrote.");
+    }
+    throw error;
+  }
+}
+
+const cardId = z.number().int().positive();
+const VOICE_INPUT = {
+  answer: z.object({ card: cardId, answer: z.enum(ANSWERS) }),
+  fix: z.object({ card: cardId, words: z.string().max(MAX_WORDS) }),
+  typing: z.object({ card: cardId, words: z.string().max(MAX_WORDS) }),
+  change: z.object({ card: cardId, answer: z.enum(CHANGES), words: z.string().max(MAX_WORDS).nullable().optional() }),
+};
+const VOICE_BODY = 2 * MAX_WORDS * 4 + 1024;
+
+/**
+ * The cards about how the owner sounds (story vt-01). They write voice.db
+ * only; the twin is never opened. Every answer is stored before the reply.
+ * - GET /api/voice/round: the latest round where it was left ({round: null} before the first).
+ * - POST /api/voice/round: deals the next five when the latest round has ended.
+ * - POST /api/voice/answer {card, answer: first | second | neither | later}
+ * - POST /api/voice/fix {card, words}: the owner's own words are the answer.
+ * - PUT /api/voice/typing {card, words}: the words of a fix while they are typed.
+ * - POST /api/voice/undo: takes back the latest step.
+ * - POST /api/voice/change {card, answer, words?}: changes an earlier answer.
+ * - GET /api/voice/earlier: earlier answers, the latest first.
+ * Voices and test cards are named only for rounds that have ended.
+ */
+async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const where = `${req.method} ${pathname}`;
+  const body = async <T extends z.ZodType>(schema: T): Promise<z.infer<T>> => {
+    const parsed = schema.safeParse(await readJson(req, VOICE_BODY, "an answer"));
+    if (!parsed.success) throw badRequest();
+    return parsed.data;
+  };
+  const known = new Set(["GET /api/voice/round", "POST /api/voice/round", "POST /api/voice/answer", "POST /api/voice/fix", "PUT /api/voice/typing", "POST /api/voice/undo", "POST /api/voice/change", "GET /api/voice/earlier"]);
+  if (!known.has(where)) return fail(res, 404, "not_found", "Nothing is here.");
+  const input =
+    where === "POST /api/voice/answer" ? await body(VOICE_INPUT.answer)
+    : where === "POST /api/voice/fix" ? await body(VOICE_INPUT.fix)
+    : where === "PUT /api/voice/typing" ? await body(VOICE_INPUT.typing)
+    : where === "POST /api/voice/change" ? await body(VOICE_INPUT.change)
+    : null;
+  const reading = req.method === "GET";
+  // Nothing is made before a deck came in: with no voice.db there is no card to answer.
+  const db = voiceFor(opts.home, !reading && where !== "POST /api/voice/round");
+  if (!db) return json(res, 200, reading && where === "GET /api/voice/earlier" ? { items: [] } : { round: null, waiting: 0 });
+  try {
+    const none = () => ({ round: null, waiting: 0 });
+    switch (where) {
+      case "GET /api/voice/round":
+        return json(res, 200, roundNow(db) ?? none());
+      case "POST /api/voice/round":
+        return json(res, 200, startRound(db) ?? none());
+      case "GET /api/voice/earlier":
+        return json(res, 200, { items: earlierAnswers(db) });
+      case "POST /api/voice/undo":
+        return json(res, 200, undoStep(db));
+      case "POST /api/voice/answer": {
+        const { card, answer } = input as z.infer<typeof VOICE_INPUT.answer>;
+        return json(res, 200, answerCard(db, card, answer));
+      }
+      case "POST /api/voice/fix": {
+        const { card, words } = input as z.infer<typeof VOICE_INPUT.fix>;
+        return json(res, 200, fixCard(db, card, words));
+      }
+      case "PUT /api/voice/typing": {
+        const { card, words } = input as z.infer<typeof VOICE_INPUT.typing>;
+        keepTyping(db, card, words);
+        return json(res, 200, { kept: words.length > 0 });
+      }
+      default: {
+        const { card, answer, words } = input as z.infer<typeof VOICE_INPUT.change>;
+        return json(res, 200, changeAnswer(db, card, answer, words ?? null));
+      }
+    }
+  } catch (error) {
+    if (error instanceof CardError) throw error.kind === "not_found" ? notFound(error.message) : new AppError(error.kind === "bad" ? 400 : 409, "bad_request", error.message);
+    throw error;
+  } finally {
+    db.close();
+  }
+}
+
 const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening"]);
 
 async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking): Promise<void> {
@@ -1203,6 +1299,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
   if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
+  if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);

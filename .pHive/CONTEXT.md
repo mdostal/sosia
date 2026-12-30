@@ -24,7 +24,16 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Held** — kept out of search or training until the owner decides.
 - **Suggest** — planned: another program offers a fact and the owner says yes or no.
 - **Writing states** — `own`, `ask`, `held`, `left out`: whether a piece of the owner's writing may train the voice model.
-- **Personal model** — a small model trained on the owner's words. It gives voice, never facts.
+- **Voice** — one trained add-on (a small model trained on the owner's words); it replaces "personal model". It gives voice, never facts. The 0 to 1 number in `src/check.ts` is the **voice score**.
+- **Recipe** — which writing a voice learns from: years, kinds, sources.
+- **Card** — one plain draft and two rewrites of it by two voices, in random order. The owner answers first, second, neither or later, or writes a fix. Kept in `voice.db`.
+- **Round** — five cards dealt together. Which voice wrote which version is said only once the round has ended.
+- **Pick** — an answer that prefers one version. ("Choices" keeps its old meaning, `choices.db`.)
+- **Fix** — the owner's own words for a card instead of either version.
+- **Lesson** — anything the next training learns from: a fix or a pick. They are counted apart: "3 fixes and 40 picks".
+- **Later** — puts a card back further in the deck. It counts for nobody.
+- **Test piece** — writing kept from training (`held_back` in `writing.db`); a test card is one that does not teach. "Held" stays the word for private.
+- **Writing kit / training kit** — the two downloads: one to use a voice, one to make one.
 - **The switch** — the day Sosia owns the records instead of GigRadar.
 - **The app** — the planned download: the owner's own twin with a chat and every record in view.
 - **Chat** — the owner talking to their twin through a model they chose. Kept in `chats.db`, on their computer.
@@ -48,8 +57,9 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - `src/import-gigradar.ts` — the only code that opens another program's database.
 - `src/recordings.ts` — turns, speakers and what is held.
 - `src/writing.ts` — the owner's writing, in its own `writing.db`.
+- `src/voice/store.ts`, `src/voice/cards.ts` — the cards, rounds and answers, in their own `voice.db`.
 - `src/graph/` — the career graph, shared with GigRadar until the switch.
-- `.pHive/epics/twin-of-its-own/`, `.pHive/epics/sosia-app/` — the plan.
+- `.pHive/epics/twin-of-its-own/`, `.pHive/epics/sosia-app/`, `.pHive/epics/voice-training/` — the plan.
 
 ## Conventions
 
