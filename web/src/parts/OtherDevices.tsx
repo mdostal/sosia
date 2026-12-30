@@ -187,6 +187,7 @@ export function OtherDevices() {
           <p>
             <QrCode value={view.address} label={`QR code for ${view.address}`} />
           </p>
+          <p className="soft">Does it not open there? In Tailscale on that device, turn on “Use Tailscale DNS settings”. The name only leads here with it.</p>
 
           <p>
             <button type="button" className="btn mo-press" disabled={busy} onClick={issueCode}>
