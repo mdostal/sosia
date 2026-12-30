@@ -246,3 +246,49 @@ describe("settings", () => {
     await vi.waitFor(() => expect(ended).toHaveBeenCalled());
   });
 });
+
+describe("settings: how cards are shown (vt-06)", () => {
+  const voice = (now: { round: unknown; waiting: number }, items: unknown[] = []) => {
+    let style = "hand";
+    return fakeServer({
+      "/api/model": { body: nothing },
+      "/api/voice/round": { body: now },
+      "/api/voice/earlier": { body: { items } },
+      "/api/voice/style": (_url, init): Reply => {
+        if (init.method === "PUT") style = (JSON.parse(String(init.body)) as { style: string }).style;
+        return { body: { style } };
+      },
+    });
+  };
+
+  it("offers four ways, hand of cards first and in use, and saves a new one for the next round", async () => {
+    const { calls } = voice({ round: null, waiting: 5 });
+    render(<Settings onSessionEnded={() => {}} />);
+    const group = await screen.findByRole("group", { name: "How cards are shown" });
+    const names = within(group).getAllByRole("button").map((b) => b.querySelector("b")!.textContent);
+    expect(names).toEqual(["Hand of cards", "Both on one card", "One card yes or no", "Mix it up"]);
+    expect(within(group).getByRole("button", { name: /Hand of cards/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(group).getByRole("button", { name: /Mix it up/ }).textContent).toMatch(/A different way each round/);
+    await userEvent.click(within(group).getByRole("button", { name: /Mix it up/ }));
+    const put = calls.find((c) => c.url.pathname === "/api/voice/style" && c.init.method === "PUT")!;
+    expect(JSON.parse(String(put.init.body))).toEqual({ style: "mix" });
+    expect(within(group).getByRole("button", { name: /Mix it up/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(group).getByRole("button", { name: /Hand of cards/ }).getAttribute("aria-pressed")).toBe("false");
+    expect((await screen.findByRole("status")).textContent).toMatch(/next round/);
+  });
+
+  it("is there after every card is answered, so the way can still change", async () => {
+    voice({ round: null, waiting: 0 }, [{ card: 1 }]);
+    render(<Settings onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("group", { name: "How cards are shown" })).toBeTruthy();
+  });
+
+  it("with no cards, says nothing about cards", async () => {
+    const { calls } = voice({ round: null, waiting: 0 });
+    render(<Settings onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { level: 2, name: "Who thinks with your twin" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("heading", { name: "How cards are shown" })).toBeNull();
+    expect(calls.some((c) => c.url.pathname === "/api/voice/style")).toBe(false);
+  });
+});
