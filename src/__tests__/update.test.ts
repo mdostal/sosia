@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { checkFile, describeCommits, fileEntry, look, newUpdateKey, PRODUCT, SCHEMA, setUpdates, signManifest, updatesOn, UpdateError, type Get, type Manifest } from "../app/update.ts";
+import { assertReleasePackages, checkFile, describeCommits, fileEntry, installRelease, look, newUpdateKey, packageFile, PRODUCT, SCHEMA, setUpdates, signManifest, updatesOn, UpdateError, type Get, type Manifest } from "../app/update.ts";
 
 const keys = newUpdateKey();
 const privateKey = createPrivateKey(keys.privatePem);
@@ -150,6 +150,92 @@ describe("the owner's switch", () => {
     expect(JSON.parse(fs.readFileSync(path.join(home, "settings.json"), "utf8"))).toEqual({ other: 1, updates: false });
     setUpdates(home, true);
     expect(updatesOn(home)).toBe(true);
+  });
+});
+
+describe("installing a release", () => {
+  let dir: string;
+  const app = () => path.join(dir, "Sosia.AppImage");
+  const data = () => path.join(dir, "data");
+  const image = Buffer.from("the good build\n");
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-install-"));
+    fs.writeFileSync(app(), "old build\n");
+    fs.mkdirSync(data());
+    fs.writeFileSync(path.join(data(), "note.txt"), "kept");
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const offerOf = async (files: Record<string, string | Buffer>, installed = "0.1.0") => {
+    const found = await look({ installed, on: true, key, get: page(files).get, address: ADDRESS });
+    if (!found.looked || found.upToDate) throw new Error("expected an offer");
+    return found.offer;
+  };
+
+  const withPackages = (over: Partial<Manifest> = {}, bytes = image) => {
+    const files = [fileEntry("Sosia-0.2.0.AppImage", bytes), fileEntry("sosia_0.2.0_amd64.deb", Buffer.from("deb")), fileEntry("Sosia-0.2.0.app.tar", Buffer.from("app"))];
+    return published(manifest({ version: "0.2.0", files, ...over }));
+  };
+
+  it("installs an easy release without being asked, and says so", async () => {
+    const files = { ...withPackages(), "Sosia-0.2.0.AppImage": image };
+    const outcome = await installRelease({ offer: await offerOf(files), agreed: false, kind: "appimage", current: app(), dataDir: data(), get: page(files).get, address: ADDRESS, start: async () => true });
+    expect(outcome).toMatchObject({ installed: true, say: "Sosia 0.2.0 is installed." });
+    expect(fs.readFileSync(app(), "utf8")).toBe("the good build\n");
+    expect(fs.readFileSync(path.join(data(), "note.txt"), "utf8")).toBe("kept");
+  });
+
+  it("puts the previous version and data back when the new one does not start", async () => {
+    const files = { ...withPackages(), "Sosia-0.2.0.AppImage": image };
+    const outcome = await installRelease({
+      offer: await offerOf(files),
+      agreed: false,
+      kind: "appimage",
+      current: app(),
+      dataDir: data(),
+      get: page(files).get,
+      address: ADDRESS,
+      start: async (file) => {
+        fs.writeFileSync(path.join(data(), "note.txt"), "wiped");
+        return fs.readFileSync(file, "utf8").includes("SOSIA_DESKTOP_READY");
+      },
+    });
+    expect(outcome).toMatchObject({ installed: false, returned: true });
+    expect(fs.readFileSync(app(), "utf8")).toBe("old build\n");
+    expect(fs.readFileSync(path.join(data(), "note.txt"), "utf8")).toBe("kept");
+  });
+
+  it("installs nothing breaking until the owner agrees", async () => {
+    const breaking = manifest({ kind: "breaking", breaks: [{ area: "behaviour", what: "feat!: format", plain: "Older versions cannot open the twin afterwards." }], files: [fileEntry("Sosia-0.2.0.AppImage", image), fileEntry("sosia_0.2.0_amd64.deb", Buffer.from("deb")), fileEntry("Sosia-0.2.0.app.tar", Buffer.from("app"))] });
+    const files = { ...published(breaking), "Sosia-0.2.0.AppImage": image };
+    const { get, requests } = page(files);
+    const waiting = await installRelease({ offer: await offerOf(files), agreed: false, kind: "appimage", current: app(), get, address: ADDRESS, start: async () => true });
+    expect(waiting.waiting).toBe(true);
+    expect(fs.readFileSync(app(), "utf8")).toBe("old build\n");
+    expect(requests.filter((r) => String(r[0]).endsWith(".AppImage"))).toEqual([]);
+    const agreed = await installRelease({ offer: await offerOf(files), agreed: true, kind: "appimage", current: app(), get, address: ADDRESS, start: async () => true });
+    expect(agreed.installed).toBe(true);
+  });
+
+  it("refuses a file that is not the one signed, and leaves the old one", async () => {
+    const files = { ...withPackages(), "Sosia-0.2.0.AppImage": Buffer.from("tampered build\n") };
+    await expect(installRelease({ offer: await offerOf(withPackages()), agreed: false, kind: "appimage", current: app(), get: page(files).get, address: ADDRESS, start: async () => true })).rejects.toMatchObject({ code: "tampered" });
+    expect(fs.readFileSync(app(), "utf8")).toBe("old build\n");
+  });
+
+  it("shows a .deb and how to install it, and does not replace it", async () => {
+    const files = { ...withPackages(), "Sosia-0.2.0.AppImage": image };
+    const outcome = await installRelease({ offer: await offerOf(files), agreed: true, kind: "deb", current: app(), get: page(files).get, address: ADDRESS, start: async () => true });
+    expect(outcome.installed).toBe(false);
+    expect(outcome.how).toMatch(/sudo apt install/);
+    expect(fs.readFileSync(app(), "utf8")).toBe("old build\n");
+  });
+
+  it("names the AppImage, the .deb and the .app", () => {
+    expect(() => assertReleasePackages(["sosia.tgz"])).toThrow(UpdateError);
+    expect(() => assertReleasePackages(["Sosia.AppImage", "sosia.deb", "Sosia.app.tar"])).not.toThrow();
+    expect(packageFile(manifest({ files: [fileEntry("Sosia.AppImage", image), fileEntry("sosia.deb", image), fileEntry("Sosia.app.tar", image)] }), "appimage").name).toBe("Sosia.AppImage");
   });
 });
 

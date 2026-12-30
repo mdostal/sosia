@@ -1,10 +1,11 @@
-// Looking for a new release and checking it. Installing one is ap-20.
+// Looking for a new release, checking it, and installing one the check accepted (ap-20).
 //
 // A release on GitHub carries release.json (the manifest, vulcan#64's
 // pantheon.release/v1) and release.json.sig, an Ed25519 signature over the
 // manifest's exact bytes made with our own update key. The manifest names
 // every file with its hash, so one signature covers them all. Looking sends
 // nothing but the address: no version, no twin, no header of ours.
+import { spawn } from "node:child_process";
 import { createHash, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -50,7 +51,7 @@ export interface Offer {
 export type Look = { looked: false; why: "off" | "no_update_key" } | { looked: true; upToDate: true; version: string } | { looked: true; upToDate: false; offer: Offer };
 
 /** Codes, never a path, a key or record text. */
-export type UpdateCode = "bad_signature" | "bad_manifest" | "other_product" | "not_checked" | "older" | "too_old" | "tampered" | "unreachable";
+export type UpdateCode = "bad_signature" | "bad_manifest" | "other_product" | "not_checked" | "older" | "too_old" | "tampered" | "unreachable" | "not_accepted";
 
 export class UpdateError extends Error {
   readonly code: UpdateCode;
@@ -192,6 +193,134 @@ export function setUpdates(home: string, on: boolean): void {
 export function signManifest(manifest: Manifest, privateKey: KeyObject): { bytes: Buffer; signature: string } {
   const bytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
   return { bytes, signature: `${sign(null, bytes, privateKey).toString("base64")}\n` };
+}
+
+export type PackageKind = "appimage" | "deb" | "app" | "none";
+
+const PACKAGE_NAME = { appimage: /\.AppImage$/, deb: /\.deb$/, app: /\.app(\.tar)?$/ } as const;
+
+/** The one package file of this kind the signed manifest names, or a refusal. */
+export function packageFile(manifest: Manifest, kind: Exclude<PackageKind, "none">): Manifest["files"][number] {
+  const found = manifest.files.filter((f) => PACKAGE_NAME[kind].test(f.name) && !f.name.includes("/") && !f.name.includes(".."));
+  if (found.length !== 1) throw new UpdateError("bad_manifest", "The release does not name one package of this kind");
+  return found[0]!;
+}
+
+/** A release the app can install names the AppImage, the .deb and the .app. */
+export function assertReleasePackages(names: string[]): void {
+  for (const kind of ["appimage", "deb", "app"] as const) {
+    if (!names.some((name) => PACKAGE_NAME[kind].test(name))) throw new UpdateError("bad_manifest", "The release must list the AppImage, the .deb and the .app, each with its hash and size");
+  }
+}
+
+export function packageKindOf(file: string | undefined, forced?: string): PackageKind {
+  if (forced === "deb") return "deb";
+  if (!file) return "none";
+  if (PACKAGE_NAME.appimage.test(file)) return "appimage";
+  if (PACKAGE_NAME.deb.test(file)) return "deb";
+  if (/\.app(\/|$)/.test(file) || file.endsWith(".app.tar")) return "app";
+  return "none";
+}
+
+export interface InstallOutcome {
+  installed: boolean;
+  returned?: boolean;
+  waiting?: boolean;
+  shown?: boolean;
+  version: string;
+  say: string;
+  how?: string;
+}
+
+const copyTree = (from: string, to: string) => {
+  fs.rmSync(to, { recursive: true, force: true });
+  fs.cpSync(from, to, { recursive: true });
+};
+
+/** Starts the new file and resolves true only when it prints that it is listening. */
+export function startListens(file: string, timeoutMs = 20_000): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn(file, ["--no-window"], { stdio: ["ignore", "pipe", "ignore"] });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolve(false);
+    }, timeoutMs);
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      child.kill("SIGTERM");
+      resolve(ok);
+    };
+    child.on("error", () => done(false));
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (chunk.toString().includes("SOSIA_DESKTOP_READY ")) done(true);
+    });
+    child.on("exit", () => done(false));
+  });
+}
+
+/**
+ * Installs a release look() already accepted. Easy ones go in without a question.
+ * A breaking one waits. A file that does not start puts the previous file and data back.
+ * A .deb cannot replace itself; the owner is shown the version and how to install it.
+ */
+export async function installRelease(options: {
+  offer: Offer;
+  agreed: boolean;
+  kind: PackageKind;
+  current?: string;
+  dataDir?: string;
+  get: Get;
+  address: string;
+  start?: (file: string) => Promise<boolean>;
+}): Promise<InstallOutcome> {
+  const { offer } = options;
+  if (offer.manifest.checks.gate !== "passed") throw new UpdateError("not_accepted", "This release was not accepted");
+  if (offer.kind === "breaking" && !options.agreed) {
+    return { installed: false, waiting: true, version: offer.version, say: `Sosia ${offer.version} changes how things work. Nothing is installed until you agree.` };
+  }
+  if (options.kind === "deb") {
+    const file = packageFile(offer.manifest, "deb");
+    return {
+      installed: false,
+      shown: true,
+      version: offer.version,
+      say: `Sosia ${offer.version} is out.`,
+      how: `A .deb cannot replace itself without an administrator. Download ${file.name} and install it with: sudo apt install ./${file.name}`,
+    };
+  }
+  if (options.kind === "none" || !options.current) {
+    return { installed: false, shown: true, version: offer.version, say: `Sosia ${offer.version} is out.`, how: "Download the new version from the releases page and open it in place of this one." };
+  }
+  const entry = packageFile(offer.manifest, options.kind);
+  const bytes = await download(options.get, options.address + entry.name);
+  checkFile(offer.manifest, entry.name, bytes);
+  const current = options.current;
+  const snapshot = `${current}.snapshot`;
+  const next = `${current}.new`;
+  fs.mkdirSync(snapshot, { recursive: true });
+  fs.cpSync(current, path.join(snapshot, "app"), { recursive: true });
+  if (options.dataDir && fs.existsSync(options.dataDir)) copyTree(options.dataDir, path.join(snapshot, "data"));
+  fs.writeFileSync(next, bytes);
+  fs.chmodSync(next, 0o755);
+  const start = options.start ?? startListens;
+  let ok = false;
+  try {
+    ok = await start(next);
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    fs.rmSync(next, { force: true });
+    if (options.dataDir && fs.existsSync(path.join(snapshot, "data"))) copyTree(path.join(snapshot, "data"), options.dataDir);
+    fs.cpSync(path.join(snapshot, "app"), current, { recursive: true });
+    return { installed: false, returned: true, version: offer.version, say: "The new version did not start. The previous version and your data are back." };
+  }
+  const previous = `${current}.previous`;
+  fs.rmSync(previous, { recursive: true, force: true });
+  fs.renameSync(current, previous);
+  fs.renameSync(next, current);
+  fs.chmodSync(current, 0o755);
+  return { installed: true, version: offer.version, say: `Sosia ${offer.version} is installed.` };
 }
 
 export function fileEntry(name: string, bytes: Uint8Array): Manifest["files"][number] {

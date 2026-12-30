@@ -105,6 +105,25 @@ fn open_log(dir: Option<PathBuf>) -> Result<fs::File, String> {
     options.open(dir.join(SERVER_LOG)).map_err(|e| format!("cannot open the server log: {e}"))
 }
 
+/// The file this copy is, so an update can replace it beside itself. A .deb cannot.
+fn package_env() -> Vec<(String, String)> {
+    if let Some(appimage) = std::env::var("APPIMAGE").ok().filter(|v| !v.is_empty()) {
+        return vec![("SOSIA_PACKAGE".into(), appimage)];
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let text = exe.to_string_lossy();
+        if let Some(app) = text.split(".app/").next() {
+            if text.contains(".app/") {
+                return vec![("SOSIA_PACKAGE".into(), format!("{app}.app"))];
+            }
+        }
+        if text.contains("/usr/") {
+            return vec![("SOSIA_PACKAGE_KIND".into(), "deb".into())];
+        }
+    }
+    Vec::new()
+}
+
 fn spawn_server(node: &Path, entry: &Path, log: fs::File) -> Result<Child, String> {
     let mut command = Command::new(node);
     command
@@ -113,6 +132,7 @@ fn spawn_server(node: &Path, entry: &Path, log: fs::File) -> Result<Child, Strin
         .env("SOSIA_DESKTOP", "1")
         .env("SOSIA_PARENT_PID", std::process::id().to_string())
         .env("SOSIA_BROWSER", "none")
+        .envs(package_env())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(log);
