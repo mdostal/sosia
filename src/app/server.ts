@@ -28,7 +28,7 @@ import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, o
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
-import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
+import { countWaiting, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
@@ -161,7 +161,8 @@ const QUERIES = {
   find: z.object({ q: z.string().trim().min(1).max(500), kind: z.enum(["fact", "evidence", "recording"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
   open: z.object({ link: z.string().trim().min(1).max(500) }),
   prove: z.object({ skill: z.string().trim().min(1).max(200) }),
-  facts: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), waiting: flag, text: z.string().max(200).optional(), after: cursor, limit }),
+  // kind=role, or kind=client,domain for several.
+  facts: z.object({ kind: z.string().max(300).transform((v) => v.split(",")).pipe(z.array(z.enum(CAREER_NODE_KINDS)).min(1)).optional(), waiting: flag, text: z.string().max(200).optional(), after: cursor, limit }),
   evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
   recordings: z.object({ held: flag, after: cursor, limit }),
   // Suggestions page as s<id>, then the import's proposals by their id.
@@ -795,9 +796,19 @@ async function chatRoute(req: IncomingMessage, res: ServerResponse, opts: Server
       return;
     }
     const limit = side && choices ? { side: { name: side.name, tone: side.tone }, limit: sideLimit(db, choices, side.id) } : {};
-    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit, ...(input.data.draft ? { draft: true } : {}) })) write(event.kind === "error" ? await heimdallElse(event, setting, opts) : event);
-    // The kept chat as it was, and what came now: its turns and the links sent in them.
-    saveChat(chats, { id: kept.id, said: [...kept.said, ...conversation.said.slice(said)], sent: [...kept.sent, ...conversation.sent.slice(sentBefore)], ...(kept.side !== undefined ? { side: kept.side } : {}) }, kept.said.length);
+    let answeredBy: string | null = null;
+    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit, ...(input.data.draft ? { draft: true } : {}) })) {
+      if (event.kind === "model") answeredBy = event.model;
+      write(event.kind === "error" ? await heimdallElse(event, setting, opts) : event);
+    }
+    // The kept chat as it was, and what came now: its turns, the links sent in them, who answered and where it went.
+    const view = viewOf(setting);
+    saveChat(
+      chats,
+      { id: kept.id, said: [...kept.said, ...conversation.said.slice(said)], sent: [...kept.sent, ...conversation.sent.slice(sentBefore)], ...(kept.side !== undefined ? { side: kept.side } : {}) },
+      kept.said.length,
+      { answeredBy, sentTo: { to: view.to, online: view.online, model: view.model } },
+    );
     const writing = openWriting(opts.home);
     try {
       addWriting(writing, { source: SOSIA_CHAT, id: `${kept.id}/${said}`, kind: "chat", writtenAt: new Date().toISOString().slice(0, 10), title: null, text, thread: kept.id, ...(pasted ? { pasted } : {}) });
@@ -1498,9 +1509,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
     // First run: whether the made-up twin is shown, and whether the opening film was ever played on this computer.
     const extra = { ...(stopped.length ? { restoreStopped: stopped } : {}), ...(looking.on ? { demo: true } : {}), ...(openingSeen(ownOpts.home) ? {} : { opening: "new" }) };
     if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
-    let read: ReturnType<typeof withTwin<ReturnType<typeof status>>>;
+    // The window counts what Waiting lists besides facts beside the twin's status; the door's status stays as it is.
+    const withWaiting = (db: DatabaseSync) => ({ ...status(db), suggestionsWaiting: countWaiting(db) });
+    let read: ReturnType<typeof withTwin<ReturnType<typeof withWaiting>>>;
     try {
-      read = withTwin(opts.home, status);
+      read = withTwin(opts.home, withWaiting);
     } catch (error) {
       // Mid-restore or mid-upgrade the twin may not open; the window still hears what runs.
       if (busy) return json(res, 200, { twin: null, busy, ...extra });

@@ -56,12 +56,65 @@ describe("home", () => {
     expect(document.body.textContent).not.toMatch(/\bno skills\b/i);
   });
 
+  it("names facts and suggestions apart, so its count adds up to Waiting's (PANT-4039)", async () => {
+    fakeServer({ "/api/status": { body: { twin: { ...STATUS, suggestionsWaiting: 1 } } }, "/api/facts": waitingFacts(), "/api/waiting": waitingFacts() });
+    render(<Home onSessionEnded={() => {}} />);
+    const missing = await screen.findByRole("list", { name: "What is missing" });
+    expect(missing.textContent).toMatch(/4\s*facts wait for your yes/);
+    expect(missing.textContent).toMatch(/1\s*suggestion waits for your yes/);
+  });
+
+  it("offers Waiting when only a suggestion waits", async () => {
+    fakeServer({ "/api/status": { body: { twin: { ...STATUS, factsConfirmed: 9, skillsWithLevel: 6, heldEvidence: 0, held: {}, suggestionsWaiting: 2 } } }, "/api/facts": waitingFacts(), "/api/waiting": waitingFacts() });
+    render(<Home onSessionEnded={() => {}} />);
+    const missing = await screen.findByRole("list", { name: "What is missing" });
+    expect(missing.textContent).toMatch(/2\s*suggestions wait for your yes/);
+    expect(missing.textContent).not.toMatch(/Nothing waits/);
+    expect(screen.getByRole("link", { name: "See everything that waits for your yes" }).getAttribute("href")).toBe("#/waiting");
+  });
+
+  it("says how many more facts wait than its short list shows, with a way to Waiting", async () => {
+    fakeServer({ "/api/status": { body: { twin: { ...STATUS, factsConfirmed: 3 } } }, "/api/facts": waitingFacts([1, 2, 3, 4, 5].map((id) => fact(id, `Made-up skill ${id}`))) });
+    render(<Home onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("list", { name: "Waiting for your yes" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    expect(screen.getByRole("link", { name: "and 1 more waits for your yes" }).getAttribute("href")).toBe("#/waiting");
+  });
+
+  it("says no more when its list shows every fact that waits", async () => {
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts([1, 2, 3, 4].map((id) => fact(id, `Made-up skill ${id}`))) });
+    render(<Home onSessionEnded={() => {}} />);
+    await screen.findByRole("list", { name: "Waiting for your yes" });
+    expect(screen.queryByRole("link", { name: /more waits? for your yes/ })).toBeNull();
+  });
+
+  it("opens the record of what each count counts (PANT-4401)", async () => {
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts() });
+    render(<Home onSessionEnded={() => {}} />);
+    const counts = await screen.findByRole("list", { name: "In your twin" });
+    const tiles = within(counts).getAllByRole("link");
+    expect(tiles.map((a) => a.getAttribute("href"))).toEqual(["#/record?view=facts", "#/record", "#/record?view=evidence", "#/record?view=recordings"]);
+    expect(tiles.map((a) => a.textContent)).toEqual([
+      "9 facts5 confirmed by youSee them →",
+      "6 skills4 with a levelSee them →",
+      "12 pieces of evidenceSee them →",
+      "7 passages in your own wordsSee them →",
+    ]);
+  });
+
   it("asks for nothing that is not missing", async () => {
     fakeServer({ "/api/status": { body: { twin: { ...STATUS, factsConfirmed: 9, skillsWithLevel: 6, heldEvidence: 0, held: {} } } }, "/api/facts": waitingFacts() });
     render(<Home onSessionEnded={() => {}} />);
     const missing = await screen.findByRole("list", { name: "What is missing" });
     expect(missing.textContent).toMatch(/Nothing waits for you/);
     expect(screen.queryByRole("link", { name: "See everything that waits for your yes" })).toBeNull();
+  });
+
+  it("does not count a fact the owner denied as waiting for a yes (PANT-4037)", async () => {
+    fakeServer({ "/api/status": { body: { twin: { ...STATUS, factsDenied: 1 } } }, "/api/facts": waitingFacts() });
+    render(<Home onSessionEnded={() => {}} />);
+    const missing = await screen.findByRole("list", { name: "What is missing" });
+    expect(missing.textContent).toMatch(/3\s*facts wait for your yes/);
   });
 
   it("offers a question to try, which opens Talk with it in the box", async () => {
@@ -144,13 +197,112 @@ describe("home", () => {
       "/api/open": { body: { link: "sosia:fact/3", visibility: "private", withdrawn: false, fact: { node: { id: 3, kind: "skill", name, summary: "<script>alert(1)</script>" }, evidence: [{ id: 40, sourceKind: "transcript", source: "circleback:7", passage: "<i>said</i> on a call", createdAt: "2026-10-01" }] } } },
     });
     render(<Home onSessionEnded={() => {}} />);
-    const open = await screen.findByRole("button", { name: new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) });
+    const open = await screen.findByRole("button", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) });
     await userEvent.click(open);
     const source = await screen.findByRole("complementary", { name: "Source" });
     expect(within(source).getByText(name)).toBeTruthy();
     expect(within(source).getByText("<i>said</i> on a call")).toBeTruthy();
     expect(document.querySelector("img[src='x'], b, script, i")).toBeNull();
     expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();
+  });
+});
+
+describe("home: what waits for your yes (PANT-4401)", () => {
+  const suggestion = (id: number, name: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    type: "suggestion",
+    link: `sosia:suggestion/${id}`,
+    kind: "skill",
+    label: name,
+    date: "2026-11-01",
+    from: "sosia:evidence/7",
+    fromName: null,
+    held: null,
+    passage: `Did ${name.toLowerCase()} for the club.`,
+    place: null,
+    change: { do: "fact", kind: "skill", name },
+    against: [],
+    ...extra,
+  });
+  const HELD = suggestion(1, "Held one", { label: null, held: "private", change: null, passage: null });
+  const PROPOSAL = suggestion(2, "Merge two names", { type: "proposal", change: null });
+  const DISPUTED = suggestion(3, "Wheel truing", { against: [{ link: "sosia:evidence/9", stance: "denies", says: "Never trued one.", held: null, suggestion: null, source: null, sourceName: null }] });
+  const READY = suggestion(4, "Spoke lacing");
+  const twin = (extra: Record<string, unknown> = {}) => ({ ...STATUS, factsConfirmed: 7, suggestionsWaiting: 4, ...extra });
+  const serve = (status: Record<string, unknown> = twin(), more: Record<string, unknown> = {}) =>
+    fakeServer({
+      "/api/status": { body: { twin: status } },
+      "/api/facts": waitingFacts([fact(10, "Brazing"), fact(11, "Lugged frames")]),
+      "/api/waiting": waitingFacts([HELD, PROPOSAL, DISPUTED, READY]),
+      ...more,
+    });
+  const rows = (list: HTMLElement) => within(list).getAllByRole("listitem");
+
+  it("lists the ones ready to decide first, each with its Yes and No, and the rest after", async () => {
+    serve();
+    render(<Home onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("list", { name: "Waiting for your yes" });
+    const items = rows(list);
+    expect(items.map((li) => li.querySelector(".fact-name")!.textContent)).toEqual(["Spoke lacing", "Brazing", "Lugged frames", "A suggestion from a held recording", "Merge two names"]);
+    for (const [i, name] of ["Spoke lacing", "Brazing", "Lugged frames"].entries()) {
+      expect(within(items[i]!).getByRole("button", { name: `Yes, ${name}` })).toBeTruthy();
+      expect(within(items[i]!).getByRole("button", { name: `No, ${name}` })).toBeTruthy();
+    }
+    for (const item of items.slice(3)) {
+      expect(within(item).queryByRole("button", { name: /^(Yes|No),/ })).toBeNull();
+      expect(within(item).getByRole("link", { name: "Look at it" }).getAttribute("href")).toBe("#/waiting");
+    }
+    expect(items[3]!.textContent).toMatch(/Held: private\./);
+    // Six wait in all (two facts, four suggestions); the dispute is the one the short list leaves out.
+    expect(screen.getByRole("link", { name: "and 1 more waits for your yes" }).getAttribute("href")).toBe("#/waiting");
+  });
+
+  it("says yes to a fact in one press, says so, reads the counts again and goes on to the next", async () => {
+    let confirmed = 7;
+    const { calls } = serve(undefined, {
+      "/api/status": () => ({ body: { twin: twin({ factsConfirmed: confirmed }) } }),
+      "/api/facts/yes": () => {
+        confirmed += 1;
+        return { body: { ok: true } };
+      },
+    });
+    render(<Home onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("list", { name: "Waiting for your yes" });
+    await userEvent.click(within(list).getByRole("button", { name: "Yes, Brazing" }));
+    const said = calls.find((c) => c.url.pathname === "/api/facts/yes")!;
+    expect(JSON.parse(String(said.init.body))).toEqual({ id: 10 });
+    const item = rows(list)[1]!;
+    expect(await within(item).findByText(/It is on your record now/)).toBeTruthy();
+    expect(within(item).getByRole("link", { name: "See it on the record" }).getAttribute("href")).toBe("#/record?open=sosia%3Afact%2F10");
+    expect(within(item).queryByRole("button", { name: "Yes, Brazing" })).toBeNull();
+    expect(document.activeElement).toBe(within(list).getByRole("button", { name: "Yes, Lugged frames" }));
+    await vi.waitFor(() => expect(screen.getByRole("list", { name: "What is missing" }).textContent).toMatch(/1\s*fact waits for your yes/));
+    expect(screen.getByRole("status").textContent).toBe("Yes, Brazing. It is on your record now.");
+  });
+
+  it("says no to a suggestion, and says it will not be suggested again", async () => {
+    const { calls } = serve(undefined, { "/api/suggestions/refuse": { body: { ok: true } } });
+    render(<Home onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("list", { name: "Waiting for your yes" });
+    await userEvent.click(within(list).getByRole("button", { name: "No, Spoke lacing" }));
+    expect(JSON.parse(String(calls.find((c) => c.url.pathname === "/api/suggestions/refuse")!.init.body))).toEqual({ id: 4 });
+    expect(await within(rows(list)[0]!).findByText(/It will not be suggested again/)).toBeTruthy();
+  });
+
+  it("says when a yes could not be saved, and changes nothing", async () => {
+    serve(undefined, { "/api/suggestions/accept": { status: 409, body: { error: { code: "busy", message: "x" } } } });
+    render(<Home onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("list", { name: "Waiting for your yes" });
+    await userEvent.click(within(list).getByRole("button", { name: "Yes, Spoke lacing" }));
+    expect((await within(rows(list)[0]!).findByRole("alert")).textContent).toMatch(/Nothing was changed/);
+    expect(within(rows(list)[0]!).getByRole("button", { name: "Yes, Spoke lacing" })).toBeTruthy();
+  });
+
+  it("on GigRadar's copy, lists what waits with no Yes or No", async () => {
+    serve(twin({ mode: "mirror" }));
+    render(<Home onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("list", { name: "Waiting for your yes" });
+    expect(within(list).queryAllByRole("button", { name: /^(Yes|No),/ })).toHaveLength(0);
   });
 });
 

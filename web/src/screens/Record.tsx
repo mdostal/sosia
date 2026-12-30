@@ -1,4 +1,4 @@
-// Everything on file: skills, roles, projects, evidence, recordings and what is held,
+// Everything on file: skills, roles, employers, projects, every other kind of fact, evidence, recordings and what is held,
 // with search. Read only: nothing here changes the twin. Unknown is "not on file", never "no".
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -13,12 +13,19 @@ import { recordHref, recordingHref, type RecordState } from "../route.ts";
 const VIEWS = [
   { id: "skills", label: "Skills" },
   { id: "roles", label: "Roles" },
+  { id: "employers", label: "Employers" },
   { id: "projects", label: "Projects" },
+  { id: "other", label: "Other" },
+  { id: "facts", label: "All facts" },
   { id: "evidence", label: "Evidence" },
   { id: "recordings", label: "Recordings" },
   { id: "held", label: "Held" },
 ] as const;
 type ViewId = (typeof VIEWS)[number]["id"];
+
+/** Every kind of fact the graph holds without a tab of its own: the Other tab browses them all (PANT-4042). */
+const OTHER_KINDS = ["client", "domain", "deployment", "outcome", "education", "coursework", "concept", "methodology", "certification", "milestone"] as const;
+const KIND_WORDS: Record<string, string> = { methodology: "Way of working" };
 
 const KINDS = [
   { value: "", label: "Everything" },
@@ -32,6 +39,7 @@ type Searched = { q: string; found: Found } | { q: string; failed: true } | null
 type OnOpen = (link: string, button: HTMLElement) => void;
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const kindWords = (kind: string): string => KIND_WORDS[kind] ?? upper(kind);
 /** prove()'s proof, in the record's short words. */
 const PROOF_WORDS: Record<FactRow["proof"], string> = { 0: "Only mentioned", 1: "On a profile or in a document", 2: "You said it", 3: "Something to show" };
 
@@ -263,7 +271,11 @@ type Tools = { sorted: Sorted; notYet: boolean; onSort: (sort: string | null) =>
 function View({ view, onOpen, failed, ...tools }: { view: ViewId; onOpen: OnOpen; failed: Failed } & Tools) {
   if (view === "skills") return <Skills onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "roles") return <Facts kind="role" label="Roles" onOpen={onOpen} failed={failed} {...tools} />;
+  if (view === "employers") return <Facts kind="employer" label="Employers" onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "projects") return <Facts kind="project" label="Projects" onOpen={onOpen} failed={failed} {...tools} />;
+  if (view === "other") return <Facts kind={OTHER_KINDS.join(",")} label="Other facts" showKind onOpen={onOpen} failed={failed} {...tools} />;
+  // Every fact of every kind: what Home's count of facts counts, so its tile opens here (PANT-4401).
+  if (view === "facts") return <Facts label="All facts" showKind onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "evidence") return <Evidence held={false} onOpen={onOpen} failed={failed} />;
   if (view === "recordings") return <Recordings held={undefined} failed={failed} />;
   return (
@@ -297,6 +309,19 @@ const lastUsed = (fact: FactRow): string => {
   const when = fact.lastPracticedAt ?? fact.validTo ?? "";
   return `${when}${fact.fresh.rusty ? ", rusty" : ""}`;
 };
+
+/** The proof, and beside it the word when sources disagree: prove() then answers "disputed", whatever the proof. */
+const ProofCell = ({ fact }: { fact: FactRow }) => (
+  <td data-label="Proof">
+    {PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}
+    {fact.answer === "disputed" && (
+      <>
+        {" "}
+        <Mark tone="ask">Disputed</Mark>
+      </>
+    )}
+  </td>
+);
 
 const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
   <th scope="row">
@@ -357,8 +382,8 @@ const NotYet = ({ notYet, onNotYet }: Pick<Tools, "notYet" | "onNotYet">) => (
   </div>
 );
 
-/** The facts of one kind, every page of them once a sort or the filter is on. */
-function useFacts(kind: string, { sorted, notYet }: Pick<Tools, "sorted" | "notYet">, failed: Failed) {
+/** The facts of one kind, or of every kind, every page of them once a sort or the filter is on. */
+function useFacts(kind: string | undefined, { sorted, notYet }: Pick<Tools, "sorted" | "notYet">, failed: Failed) {
   const { rows, more } = usePages<FactRow>("/api/facts", { kind }, failed, sorted !== null || notYet);
   return { rows, more, arranged: (items: FactRow[]) => arrange(items, sorted, notYet) };
 }
@@ -394,7 +419,7 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
                       <tr key={fact.link}>
                         <NameCell fact={fact} onOpen={onOpen} />
                         <td data-label="Level">{fact.level ? upper(fact.level) : "Not set"}</td>
-                        <td data-label="Proof">{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
+                        <ProofCell fact={fact} />
                         <td data-label="Last used">{lastUsed(fact)}</td>
                         <td data-label="Your yes">{yesOf(fact)}</td>
                       </tr>
@@ -412,7 +437,7 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
 
 const span = (fact: FactRow): string => (fact.validFrom || fact.validTo ? `${fact.validFrom ?? "?"} – ${fact.validTo ?? "now"}` : "Not on file");
 
-function Facts({ kind, label, onOpen, failed, ...tools }: { kind: string; label: string; onOpen: OnOpen; failed: Failed } & Tools) {
+function Facts({ kind, label, showKind = false, onOpen, failed, ...tools }: { kind?: string; label: string; showKind?: boolean; onOpen: OnOpen; failed: Failed } & Tools) {
   const { rows, more, arranged } = useFacts(kind, tools, failed);
   return (
     <Loading rows={rows} more={more}>
@@ -430,6 +455,7 @@ function Facts({ kind, label, onOpen, failed, ...tools }: { kind: string; label:
                   <thead>
                     <tr>
                       <th scope="col">Name</th>
+                      {showKind && <th scope="col">Kind</th>}
                       <th scope="col">When</th>
                       <SortHead id="proof" label="Proof" {...tools} />
                       <SortHead id="yes" label="Your yes" {...tools} />
@@ -439,8 +465,9 @@ function Facts({ kind, label, onOpen, failed, ...tools }: { kind: string; label:
                     {arranged(items).map((fact) => (
                       <tr key={fact.link}>
                         <NameCell fact={fact} onOpen={onOpen} />
+                        {showKind && <td data-label="Kind">{kindWords(fact.kind)}</td>}
                         <td data-label="When">{span(fact)}</td>
-                        <td data-label="Proof">{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
+                        <ProofCell fact={fact} />
                         <td data-label="Your yes">{yesOf(fact)}</td>
                       </tr>
                     ))}

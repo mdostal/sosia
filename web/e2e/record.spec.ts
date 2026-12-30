@@ -153,8 +153,8 @@ test("what waits for a yes is shown, and each fact has its own yes and no", asyn
   const count = await facts.count();
   expect(count).toBeGreaterThan(0);
   for (let i = 0; i < count; i++) {
-    await expect(facts.nth(i).getByRole("button", { name: "Yes", exact: true })).toHaveCount(1);
-    await expect(facts.nth(i).getByRole("button", { name: "No", exact: true })).toHaveCount(1);
+    await expect(facts.nth(i).getByRole("button", { name: /^Yes, / })).toHaveCount(1);
+    await expect(facts.nth(i).getByRole("button", { name: /^No, / })).toHaveCount(1);
   }
   for (const text of await page.getByRole("button").allTextContents()) expect(text).not.toMatch(/\ball\b|every/i);
   await page.getByRole("button", { name: "Where it comes from" }).first().click();
@@ -166,13 +166,13 @@ test("a fact that waits is said yes to, and another no, and the record shows bot
   await ready(page);
   await page.getByRole("link", { name: "Waiting" }).click();
   const yes = page.getByRole("listitem", { name: "TIG welding", exact: true });
-  await yes.getByRole("button", { name: "Yes", exact: true }).click();
+  await yes.getByRole("button", { name: "Yes, TIG welding", exact: true }).click();
   await expect(yes).toContainText("It is on your record now.");
-  await expect(yes.getByRole("button", { name: /^(Yes|No)$/ })).toHaveCount(0);
+  await expect(yes.getByRole("button", { name: /^(Yes|No), / })).toHaveCount(0);
   const no = page.getByRole("listitem", { name: "Kubernetes", exact: true });
-  await no.getByRole("button", { name: "No", exact: true }).click();
+  await no.getByRole("button", { name: "No, Kubernetes", exact: true }).click();
   await expect(no).toContainText("It is off your record and will not come back.");
-  await expect(no.getByRole("button", { name: /^(Yes|No|Where it comes from)$/ })).toHaveCount(0);
+  await expect(no.getByRole("button", { name: /^(Yes|No|Where it comes from), / })).toHaveCount(0);
   // Both stick: after a reload, neither waits any more.
   await page.reload();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/wait for your yes/);
@@ -247,6 +247,23 @@ test("a sort and the not-yet filter outlive a reload (PANT-4405)", async ({ page
   await expect(skills.getByRole("columnheader", { name: /Proof/ })).toHaveAttribute("aria-sort", "descending");
   await expect(page.getByRole("button", { name: "Only not yet" })).toHaveAttribute("aria-pressed", "true");
   for (const yes of await skills.locator("tbody tr td:last-child").allTextContents()) expect(yes).toBe("Not yet");
+});
+
+test("1280 wide: an open source leaves the skill table's columns in view (PANT-4043)", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openWindow(page, await serve("demo"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  const skills = page.getByRole("table", { name: "Skills" });
+  await skills.locator("tbody").getByRole("button").first().click();
+  await expect(source(page)).toBeVisible();
+  await still(page);
+  const panel = (await source(page).boundingBox())!;
+  for (const name of ["Level", "Proof", "Last used", "Your yes"]) {
+    const head = (await skills.getByRole("columnheader", { name }).boundingBox())!;
+    expect(head.x + head.width, name).toBeLessThanOrEqual(panel.x);
+  }
+  expect(await page.evaluate(() => document.querySelector(".table-wrap")!.scrollWidth <= document.querySelector(".table-wrap")!.clientWidth)).toBe(true);
 });
 
 // The README's picture, from the made-up demo twin: SOSIA_PICTURES=1 npx playwright test -g "README picture".

@@ -62,8 +62,15 @@ function missingTools() {
 function unpack(file) {
   const into = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-package-"));
   if (file.endsWith(".deb")) {
-    run("dpkg-deb", ["-x", file, path.join(into, "data")]);
-    run("dpkg-deb", ["-e", file, path.join(into, "control")]);
+    // A .deb is an ar archive of two tar files; ar and tar are there on every Linux that builds, dpkg only on Debian's.
+    run("ar", ["x", path.resolve(file)], { cwd: into });
+    for (const part of ["data", "control"]) {
+      const tar = fs.readdirSync(into).find((name) => name.startsWith(`${part}.tar`));
+      if (!tar) fail(`${path.basename(file)} has no ${part} part`);
+      fs.mkdirSync(path.join(into, part));
+      run("tar", ["-xf", tar, "-C", part], { cwd: into });
+      fs.rmSync(path.join(into, tar));
+    }
     for (const script of ["preinst", "postinst", "prerm", "postrm"])
       if (fs.existsSync(path.join(into, "control", script))) fail(`${path.basename(file)} has a ${script} script; installing and removing must not touch anything but the app`);
   } else if (file.endsWith(".AppImage")) {

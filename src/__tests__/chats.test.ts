@@ -53,6 +53,42 @@ describe("chats.db", () => {
     db.close();
   });
 
+  it("keeps who answered each model turn and where it was sent (PANT-4063)", () => {
+    const db = openChats(home);
+    const c = conversation("00000000-0000-4000-8000-000000000002", "First");
+    saveChat(db, c, 0, { answeredBy: "made-up-model", sentTo: { to: "Heimdall", online: true, model: "auto" } });
+    c.said.push({ by: "owner", text: "Second" }, { by: "model", text: "Sure." });
+    saveChat(db, c, 2, { answeredBy: null, sentTo: { to: "this computer", online: false, model: "made-up-llm" } });
+    const turns = readChat(db, c.id)!.turns;
+    expect(turns[0]).not.toHaveProperty("answeredBy");
+    expect(turns[0]).not.toHaveProperty("sentTo");
+    expect(turns[1]).toMatchObject({ answeredBy: "made-up-model", sentTo: { to: "Heimdall", online: true, model: "auto" } });
+    expect(turns[3]).toMatchObject({ sentTo: { to: "this computer", online: false, model: "made-up-llm" } });
+    expect(turns[3]).not.toHaveProperty("answeredBy");
+    db.close();
+  });
+
+  it("brings a format 1 store up to date, its old turns unknown, not guessed", () => {
+    const file = path.join(home, "chats.db");
+    const raw = new DatabaseSync(file);
+    raw.exec(`
+      PRAGMA application_id = ${CHATS_APPLICATION_ID}; PRAGMA user_version = 1;
+      CREATE TABLE chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, touched INTEGER NOT NULL UNIQUE, side INTEGER);
+      CREATE TABLE said (chat_id TEXT NOT NULL REFERENCES chats (id) ON DELETE CASCADE, n INTEGER NOT NULL, by TEXT NOT NULL CHECK (by IN ('owner', 'model')), text TEXT NOT NULL, pasted INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL, PRIMARY KEY (chat_id, n));
+      CREATE TABLE sent (chat_id TEXT NOT NULL REFERENCES chats (id) ON DELETE CASCADE, seq INTEGER NOT NULL, turn INTEGER NOT NULL, link TEXT NOT NULL, PRIMARY KEY (chat_id, seq));
+      INSERT INTO chats VALUES ('00000000-0000-4000-8000-000000000003', 'Old', '2026-01-01', '2026-01-01', 1, NULL);
+      INSERT INTO said VALUES ('00000000-0000-4000-8000-000000000003', 0, 'owner', 'Old', 0, '2026-01-01'), ('00000000-0000-4000-8000-000000000003', 1, 'model', 'Yes.', 0, '2026-01-01');
+    `);
+    raw.close();
+    const db = openChats(home);
+    expect(Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(2);
+    const old = readChat(db, "00000000-0000-4000-8000-000000000003")!.turns[1]!;
+    expect(old).not.toHaveProperty("answeredBy");
+    expect(old).not.toHaveProperty("sentTo");
+    db.close();
+    openChats(home).close();
+  });
+
   it("adds only the turns that came since it was saved", () => {
     const db = openChats(home);
     const c = conversation("00000000-0000-4000-8000-000000000001", "First");
