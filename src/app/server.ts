@@ -60,10 +60,22 @@ import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighbou
 import { dropSiteLink, fetchWaiting, readSiteLink, removeWaiting, saveSiteLink, SiteFetchError, SiteLinkError, SiteLinkInput, viewOfLink } from "../site-link.ts";
 import { appConnections } from "./connections.ts";
 import { installId } from "./connection-store.ts";
+import {
+  addDevice,
+  PairingManager,
+  readDevices,
+  removeDevice,
+  renameDevice,
+  setTailnetConfig,
+  tailnetAddress,
+  toPublicDevice,
+  verifyDeviceKey,
+} from "./devices.ts";
 import { checkKey, checkPlace } from "./guard.ts";
 import type { installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
+import { formatTailscaleCommand, inspectTailscale, runTailscaleServe, type TailscaleRunner } from "./tailscale.ts";
 
 export const ADDRESS = "127.0.0.1";
 /** The built window (ap-16). Until it exists, a page of the server's own. */
@@ -1545,13 +1557,37 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
 
 const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening", "/api/theme"]);
 
-async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking, localName: string | null, updateRoute: ReturnType<typeof desktopUpdates>): Promise<void> {
+async function devicesView(home: string, port: number, pairing: PairingManager, runner?: TailscaleRunner) {
+  const config = readDevices(home);
+  const tailscale = await inspectTailscale(port, config.servePort, runner);
+  return {
+    enabled: config.enabled,
+    address: tailnetAddress(config),
+    devices: config.devices.map(toPublicDevice),
+    pairing: pairing.active(),
+    tailscale,
+    commandOn: tailscale.state === "ready" ? formatTailscaleCommand(tailscale.commandOn) : null,
+    commandOff: tailscale.state === "ready" ? formatTailscaleCommand(tailscale.commandOff) : null,
+  };
+}
+
+async function handle(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ownOpts: ServerOptions,
+  port: number,
+  looking: Looking,
+  localName: string | null,
+  updateRoute: ReturnType<typeof desktopUpdates>,
+  pairing: PairingManager,
+): Promise<void> {
   // While the owner looks at the made-up twin, every read and write goes to its folder.
   // Requests already in progress keep their original folder across a change.
   const current = ownOpts;
   ownOpts = { ...current };
   const opts = looking.on ? { ...ownOpts, home: looking.demo } : ownOpts;
-  const refused = checkPlace(req, port, localName);
+  const devicesConfig = readDevices(ownOpts.home);
+  const refused = checkPlace(req, port, localName, devicesConfig);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
   let url: URL;
   try {
@@ -1570,8 +1606,58 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   const api = pathname === "/api" || pathname.startsWith("/api/");
   if (req.method === "GET" && !api) return serveWindowFile(res, opts.files ?? WINDOW_FILES, pathname);
   if (req.method === "POST" && pathname === "/api/start") return trade(req, res, opts.session, opts.onTraded);
-  const noKey = checkKey(req, opts.session.key);
+  if (req.method === "POST" && pathname === "/api/devices/pair") {
+    if (!devicesConfig.enabled) return fail(res, 403, "forbidden", "Pairing is not turned on.");
+    const raw = await readJson(req, 4096, "the pairing code");
+    const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    const code = typeof body.code === "string" ? body.code : "";
+    if (!pairing.redeem(code)) return fail(res, 403, "forbidden", "That pairing code is wrong, expired, or was used already.");
+    const added = addDevice(ownOpts.home, body.name);
+    return json(res, 201, added);
+  }
+  const noKey = checkKey(req, opts.session.key, (token) => Boolean(verifyDeviceKey(ownOpts.home, token)));
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
+  if (pathname === "/api/devices" && req.method === "GET") {
+    return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
+  }
+  if (pathname === "/api/devices/enable" && req.method === "POST") {
+    const config = readDevices(ownOpts.home);
+    const ts = await inspectTailscale(port, config.servePort, ownOpts.tailscale);
+    if (ts.state !== "ready") return fail(res, 400, "bad_request", ts.message);
+    const run = await runTailscaleServe(ts.commandOn, ownOpts.tailscale);
+    if (!run.ok) return fail(res, 502, "internal", run.message ?? "Tailscale could not start serve.");
+    setTailnetConfig(ownOpts.home, { enabled: true, port, servePort: ts.servePort, hostname: ts.hostname });
+    return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
+  }
+  if (pathname === "/api/devices/disable" && req.method === "POST") {
+    const config = readDevices(ownOpts.home);
+    if (config.servePort) {
+      await runTailscaleServe(["serve", `--https=${config.servePort}`, "off"], ownOpts.tailscale);
+    }
+    pairing.clear();
+    setTailnetConfig(ownOpts.home, { enabled: false });
+    return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
+  }
+  if (pathname === "/api/devices/code" && req.method === "POST") {
+    const config = readDevices(ownOpts.home);
+    if (!config.enabled) return fail(res, 409, "bad_request", "Turn on \"On my other devices\" first.");
+    return json(res, 200, pairing.issue());
+  }
+  const deviceMatch = /^\/api\/devices\/([^/]+)$/.exec(pathname);
+  if (deviceMatch) {
+    const id = decodeURIComponent(deviceMatch[1]!);
+    if (req.method === "PUT") {
+      const raw = await readJson(req, 4096, "the device name");
+      const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+      const updated = renameDevice(ownOpts.home, id, body.name);
+      if (!updated) return fail(res, 404, "not_found", "That device is not paired.");
+      return json(res, 200, { device: updated });
+    }
+    if (req.method === "DELETE") {
+      if (!removeDevice(ownOpts.home, id)) return fail(res, 404, "not_found", "That device is not paired.");
+      return json(res, 200, { removed: true });
+    }
+  }
   const holder = lockHolder(opts.home);
   const desktop = opts.desktop;
   if ((!desktop || looking.on) && pathname === "/api/desktop" && req.method === "GET") return json(res, 200, null);
@@ -1714,6 +1800,10 @@ export interface ServerOptions {
   /** Override the per-user local-names folder (tests and packaging). */
   localNamesDir?: string;
   links?: ReturnType<typeof appConnections>;
+  /** Override the tailscale CLI runner (tests). */
+  tailscale?: TailscaleRunner;
+  /** Override the pairing manager (tests). */
+  pairing?: PairingManager;
 }
 
 export interface AppServer {
@@ -1722,6 +1812,7 @@ export interface AppServer {
   url: string;
   localName: string | null;
   namedUrl: string | null;
+  tailnetUrl: string | null;
   close: () => Promise<void>;
 }
 
@@ -1748,8 +1839,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   if (opts.home === initial) clearHalfMade(opts.home);
   const looking: Looking = { demo, on: false };
   const updateRoute = desktopUpdates(opts);
+  const pairing = opts.pairing ?? new PairingManager();
   const server = http.createServer((req, res) => {
-    handle(req, res, opts, port, looking, activeName, updateRoute).catch((error: unknown) => {
+    handle(req, res, opts, port, looking, activeName, updateRoute, pairing).catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
       if (isBusy(error)) return fail(res, 409, "busy", new BusyError(null).message);
@@ -1757,10 +1849,25 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       fail(res, 500, "internal", "Something went wrong in Sosia.");
     });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, ADDRESS, () => resolve());
-  });
+  const savedDevices = readDevices(opts.home);
+  const listenOn = (wanted: number) =>
+    new Promise<void>((resolve, reject) => {
+      const onError = (err: Error) => reject(err);
+      server.once("error", onError);
+      server.listen(wanted, ADDRESS, () => {
+        server.off("error", onError);
+        resolve();
+      });
+    });
+  if (savedDevices.enabled && savedDevices.port) {
+    try {
+      await listenOn(savedDevices.port);
+    } catch {
+      await listenOn(0);
+    }
+  } else {
+    await listenOn(0);
+  }
   const address = server.address() as AddressInfo;
   port = address.port;
   const directOrigin = `http://${ADDRESS}:${port}`;
@@ -1799,6 +1906,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       if (!entry) return null;
       const addr = addressFor(entry, { dir: localNamesDir });
       return addr.named ? `${addr.url}/` : null;
+    },
+    get tailnetUrl(): string | null {
+      return tailnetAddress(readDevices(opts.home));
     },
     close: () =>
       new Promise<void>((resolve) => {

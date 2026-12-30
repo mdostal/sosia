@@ -96,12 +96,13 @@ export function opener(file: string, env: Record<string, string | undefined>, pl
 }
 
 /** Runs the app until it is stopped (Ctrl-C, SIGTERM, or the desktop shell going away). */
-export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; print?: (line: string) => void }): Promise<void> {
+export async function launch(input: { home: string; background?: boolean; env?: NodeJS.ProcessEnv; print?: (line: string) => void }): Promise<void> {
   const env = input.env ?? process.env;
   const print = input.print ?? ((line: string) => console.log(line));
   const session = new Session();
   let page: { file: string; remove: () => void } | null = null;
   const desktop = isDesktop(env);
+  const background = Boolean(input.background);
   const settings = desktop && env.SOSIA_CONFIG && env.SOSIA_EXEC && env.HOME ? installed(env) : undefined;
   const server = await startServer({
     desktop: settings,
@@ -115,6 +116,10 @@ export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; pri
   if (desktop) {
     // The shell reads this line from the pipe and opens its own window; see desktop.ts.
     process.stdout.write(`${readyLine(server.url, session.pageCode)}\n`);
+  } else if (background) {
+    const openUrl = server.namedUrl ?? server.url;
+    print(`Sosia is running in the background at ${openUrl}`);
+    if (server.tailnetUrl) print(`On your other devices: ${server.tailnetUrl}`);
   } else {
     const openUrl = server.namedUrl ?? server.url;
     page = writeStartPage(openUrl, session.pageCode);
