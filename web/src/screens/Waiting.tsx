@@ -38,6 +38,17 @@ const Key = ({ k }: { k: string }) => (
   </kbd>
 );
 
+/** A keyed button's word, seen, and which item it decides, heard: "Yes" reads as "Yes, Spoke lacing". Not an
+ *  aria-label, which would not match the key badge shown beside the word; the name still starts with the word. */
+const Said = ({ word, of }: { word: string; of: string }) => (
+  <>
+    <span aria-hidden="true">{word}</span>
+    <span className="visually-hidden">
+      {word}, {of}
+    </span>
+  </>
+);
+
 /** The focus goes to an item's first button, or to the item when it has none. */
 function land(item: HTMLElement) {
   (item.querySelector<HTMLElement>("[data-first]") ?? item.querySelector<HTMLElement>("button, a[href]") ?? item).focus();
@@ -346,16 +357,16 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     <div className="ask-buttons">
                       {!disputed && (
                         <>
-                          <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-label={`Yes, ${name}`} aria-keyshortcuts="y" onClick={() => yes(row)}>
-                            Yes <Key k="y" />
+                          <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-keyshortcuts="y" onClick={() => yes(row)}>
+                            <Said word="Yes" of={name} /> <Key k="y" />
                           </button>
-                          <button type="button" className="btn mo-press" disabled={busy} aria-label={`No, ${name}`} aria-keyshortcuts="n" onClick={() => no(row)}>
-                            No <Key k="n" />
+                          <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="n" onClick={() => no(row)}>
+                            <Said word="No" of={name} /> <Key k="n" />
                           </button>
                         </>
                       )}
-                      <button type="button" className="btn mo-press" disabled={busy} aria-label={`Change it first, ${name}`} aria-keyshortcuts="c" onClick={() => setEditing(row.id)}>
-                        Change it first <Key k="c" />
+                      <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="c" onClick={() => setEditing(row.id)}>
+                        <Said word="Change it first" of={name} /> <Key k="c" />
                       </button>
                     </div>
                   )}
@@ -372,8 +383,8 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                   )}
                   {canDecide && done?.state === "yes" && (
                     <div className="ask-buttons">
-                      <button type="button" className="btn mo-press" data-first disabled={busy} aria-label={`Take it back, ${name}`} aria-keyshortcuts="u" onClick={() => takeBack(row)}>
-                        Take it back <Key k="u" />
+                      <button type="button" className="btn mo-press" data-first disabled={busy} aria-keyshortcuts="u" onClick={() => takeBack(row)}>
+                        <Said word="Take it back" of={name} /> <Key k="u" />
                       </button>
                     </div>
                   )}
@@ -418,11 +429,11 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                   <div className="ask-buttons">
                     {!mirror && !done && (
                       <>
-                        <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-label={`Yes, ${fact.name}`} aria-keyshortcuts="y" onClick={() => decideFact(fact, "yes")}>
-                          Yes <Key k="y" />
+                        <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-keyshortcuts="y" onClick={() => decideFact(fact, "yes")}>
+                          <Said word="Yes" of={fact.name} /> <Key k="y" />
                         </button>
-                        <button type="button" className="btn mo-press" disabled={busy} aria-label={`No, ${fact.name}`} aria-keyshortcuts="n" onClick={() => decideFact(fact, "no")}>
-                          No <Key k="n" />
+                        <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="n" onClick={() => decideFact(fact, "no")}>
+                          <Said word="No" of={fact.name} /> <Key k="n" />
                         </button>
                       </>
                     )}

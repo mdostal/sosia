@@ -696,7 +696,7 @@ describe("what waits", () => {
   it("names the item on every button, so a list of buttons tells them apart", async () => {
     fakeServer(
       opens({
-        "/api/facts": page([]),
+        "/api/facts": page([SKILLS[1]]),
         "/api/waiting": page([
           suggestion(5, "Wheel truing", { from: "sosia:evidence/7" }),
           suggestion(6, "Rim taping", { from: "sosia:evidence/8" }),
@@ -704,10 +704,11 @@ describe("what waits", () => {
       }),
     );
     render(<Waiting onSessionEnded={() => {}} />);
-    await screen.findByRole("heading", { level: 1, name: "2 things wait for your yes" });
-    const list = screen.getByRole("list", { name: "Waiting for your yes" });
-    const names = within(list).getAllByRole("button").map((button) => button.getAttribute("aria-label"));
-    expect(names).toEqual([
+    await screen.findByRole("heading", { level: 1, name: "3 things wait for your yes" });
+    const buttons = waitingList().getAllByRole("button");
+    // What a screen reader hears: the aria-label, or the words it is not hidden from.
+    const heard = (button: HTMLElement) => button.getAttribute("aria-label") ?? shown(button);
+    expect(buttons.map(heard)).toEqual([
       "Where it comes from, Wheel truing",
       "Yes, Wheel truing",
       "No, Wheel truing",
@@ -716,10 +717,16 @@ describe("what waits", () => {
       "Yes, Rim taping",
       "No, Rim taping",
       "Change it first, Rim taping",
+      "Yes, Saddle stitching",
+      "No, Saddle stitching",
+      "Where it comes from, Saddle stitching",
     ]);
     // Each name starts with the words on the button (label in name).
-    for (const button of within(list).getAllByRole("button"))
-      expect(button.getAttribute("aria-label")!.startsWith(shown(button))).toBe(true);
+    for (const button of buttons) {
+      const copy = button.cloneNode(true) as HTMLElement;
+      for (const unseen of copy.querySelectorAll("kbd, .visually-hidden")) unseen.remove();
+      expect(heard(button).startsWith(copy.textContent!.trim())).toBe(true);
+    }
   });
 
   it("names a document source by its file and line, and that name opens it", async () => {
