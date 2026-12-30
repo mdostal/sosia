@@ -272,6 +272,7 @@ describe("installed desktop updates", () => {
     const session = new Session();
     const name = scenario === "deb" ? "Sosia.deb" : "Sosia.AppImage";
     const release = manifest({ version: "9.0.0", files: [fileEntry(name, Buffer.from(ready))],
+      summary: "Demo check.", changes: ["Demo check.", "Demo search is faster."],
       kind: scenario === "breaking" ? "breaking" : "easy", breaks: [{ area: "data", what: "format", plain: "New format" }] });
     const { get, requests } = page(scenario === "offline" ? {} : { ...published(release), [name]: ready });
     if (scenario === "off") setUpdates(home, false);
@@ -286,7 +287,10 @@ describe("installed desktop updates", () => {
         expect(requests.length).toBeGreaterThan(0);
         expect(await call()).toMatchObject({ installed: true, say: "Sosia 9.0.0 is installed." });
       } else if (scenario === "breaking") {
-        expect(await call()).toMatchObject({ waiting: true, offer: { version: "9.0.0" } });
+        expect(await call()).toMatchObject({ waiting: true, offer: {
+          version: "9.0.0", kind: "breaking", summary: "Demo check.",
+          changes: ["Demo check.", "Demo search is faster."], breaks: [{ plain: "New format" }],
+        } });
         expect(await call("8.0.0")).toMatchObject({ waiting: true });
         expect(fs.readFileSync(current, "utf8")).toBe("old");
         expect(await call("9.0.0")).toMatchObject({ installed: true });

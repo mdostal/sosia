@@ -105,6 +105,8 @@ describe("How you sound", () => {
       if (String(args[0]).includes("/answer")) await gate;
       return real(...args);
     });
+    // The screen puts the focus on the card when it opens; before that, it would take the focus back from the button.
+    await waitFor(() => expect(document.activeElement?.id).toBe("vc-card"));
     yes.focus();
     await userEvent.keyboard("{Enter}{Enter}");
     await act(async () => release());
