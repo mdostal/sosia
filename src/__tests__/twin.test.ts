@@ -140,6 +140,12 @@ describe("the door", () => {
     expect(prove(db, "Perl")).toMatchObject({ answer: "not proven yet", level: null, proof: 1, confirmed: false });
     expect(prove(db, "Terraform")).toMatchObject({ answer: "disputed" });
   });
+  it("opens a fact with the same answer prove() gives, so the window can say disputed (PANT-4038)", () => {
+    for (const skill of ["Terraform", "soldering", "Perl"]) {
+      const proved = prove(db, skill) as { link: string; answer: string };
+      expect(open(db, proved.link)).toMatchObject({ answer: proved.answer });
+    }
+  });
   it("says let me check, never no, when it does not know", () => {
     const answer = prove(db, "Welding");
     expect(answer).toMatchObject({ answer: "unknown" });
