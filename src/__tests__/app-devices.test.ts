@@ -65,6 +65,8 @@ function rawRequest(
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const req = http.request(
       {
+        // A restart closes the old connection; do not reuse its pooled socket.
+        agent: false,
         host: "127.0.0.1",
         port,
         method,
