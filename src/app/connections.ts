@@ -5,7 +5,7 @@ import fs from "node:fs";
 import type { IncomingHttpHeaders } from "node:http";
 import { z } from "zod";
 import { readForApp } from "../mcp.ts";
-import { changeNeighbour, whoAsks, type Read } from "../neighbours.ts";
+import { changeNeighbour, neighboursPath, whoAsks, type Read } from "../neighbours.ts";
 import { grant, incoming, pairs, revoke, save, store, type Pair, type Peer } from "./connection-store.ts";
 import { NAME_RE, pidAlive, readEntry, type LocalNameEntry } from "./local-names.ts";
 import { same } from "./guard.ts";
@@ -100,7 +100,7 @@ export function appConnections(dir: string, self: Peer) {
       const token = store(home, db => grant(db, ask.from, ask.remote, reads));
       return ok({ status: "granted", key: token, scopes: reads.map(scope) });
     }
-    if (!key || typeof caller !== "string") return refused();
+    if (!key || typeof caller !== "string" || !fs.existsSync(neighboursPath(home))) return refused();
     const neighbour = store(home, db => {
       const pair = pairs(db).find(p => p.id === caller);
       if (!pair) return null;
@@ -129,6 +129,7 @@ export function appConnections(dir: string, self: Peer) {
     address?: string;
     ask_id: string;
     poll_token: string;
+    collecting?: boolean;
     expires: number;
   }
   async function call(target: Peer, address: string | undefined, suffix: string, token?: string, body?: unknown) {
@@ -148,7 +149,10 @@ export function appConnections(dir: string, self: Peer) {
 
   async function collect(home: string, pending: Pending) {
     const { peer, address, ask_id, poll_token } = pending;
+    if (pending.collecting) return;
+    pending.collecting = true;
     const result = await call(peer, address, "/asks/" + ask_id, poll_token);
+    pending.collecting = false;
     if (!result || waiting.get(peer.id) !== pending) return;
     const answer = z.object({ status: z.enum(["pending", "denied", "granted"]), key: z.string().min(1).max(512).optional(),
       scopes: z.array(z.literal("twin.status")).length(1).optional() }).safeParse(result.body);
@@ -164,6 +168,32 @@ export function appConnections(dir: string, self: Peer) {
     });
   }
 
+  // Refresh only keys the owner chose to hold. Network I/O never holds
+  // the SQLite transaction. A late response cannot restore a deleted key.
+  async function checkHeld(home: string) {
+    const paused = new Set<string>();
+    if (!fs.existsSync(neighboursPath(home))) return paused;
+    const held = store(home, pairs);
+    await Promise.all(held.map(async pair => {
+      if (!pair.held || pair.held.paused) return;
+      const key = pair.held.key;
+      const reply = await call(pair, pair.held.address, "/check", key);
+      if (reply?.status === 401) {
+        store(home, db => {
+          const current = pairs(db).find(p => p.id === pair.id);
+          if (current?.held?.key === key) {
+            delete current.held;
+            save(db, current);
+          }
+        });
+      } else if (reply?.status === 200) {
+        const check = z.object({ paused: z.boolean(), scopes: z.array(z.string()) }).safeParse(reply.body);
+        if (check.success && (check.data.paused || !check.data.scopes.includes("twin.status"))) paused.add(pair.id);
+      }
+    }));
+    return paused;
+  }
+
   const action = z.object({
     action: z.enum(["allow", "deny", "connect", "pause", "disconnect", "use", "code"]),
     id: id.optional(), reads: z.array(z.enum(scopes)).optional(), paused: z.boolean().optional(),
@@ -175,8 +205,9 @@ export function appConnections(dir: string, self: Peer) {
     const unavailable = () => error(409, "unavailable");
     if (body === undefined) {
       await Promise.all(Array.from(waiting.values(), pending => collect(home, pending)));
+      const pausedThere = await checkHeld(home);
       const live = apps();
-      const connected = store(home, db => pairs(db).map(pair => {
+      const connected = !fs.existsSync(neighboursPath(home)) ? [] : store(home, db => pairs(db).map(pair => {
         const n = incoming(db, pair);
         const remote = !!(pair.remote || pair.held?.address);
         const app = remote ? undefined : live.get(pair.id);
@@ -187,6 +218,7 @@ export function appConnections(dir: string, self: Peer) {
         return {
           id: pair.id, name: app?.name ?? pair.name, remote,
           state: remote ? "Remote" : app ? "Running" : Date.now() - pair.seen >= 90 * 86400000 ? "Missing" : "Stopped",
+          pausedThere: pausedThere.has(pair.id),
           here: n?.reads ?? [], there: pair.held?.scopes ?? [],
           last: [n?.lastAskedAt, pair.held?.used].filter(Boolean).sort().at(-1) ?? null,
           paused: !!(n && !n.on || pair.held?.paused), pending: waiting.has(pair.id),

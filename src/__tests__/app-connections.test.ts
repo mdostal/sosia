@@ -134,3 +134,15 @@ it("keeps the install id and held secrets out of a portable backup", async () =>
   expect(bytes.includes(key)).toBe(false);
   expect(bytes.includes(a.entry.id)).toBe(false);
 });
+
+it("reflects the other owner's pause and forgets a revoked bearer", async () => {
+  const a = await app("finch"), b = await app("reed");
+  await a.owner({ action: "connect", id: b.entry.id });
+  const [ask] = (await b.owner()).asks;
+  await b.owner({ action: "allow", id: ask.id, reads: ["status"] });
+  expect((await a.owner()).connected).toHaveLength(1);
+  await b.owner({ action: "pause", id: a.entry.id, paused: true });
+  expect((await a.owner()).connected[0].pausedThere).toBe(true);
+  await b.owner({ action: "disconnect", id: a.entry.id });
+  expect((await a.owner()).connected).toEqual([]);
+});

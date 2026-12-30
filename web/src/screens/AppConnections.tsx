@@ -17,6 +17,7 @@ type Pair = {
   here: NeighbourRead[];
   there: string[];
   paused: boolean;
+  pausedThere: boolean;
   pending: boolean;
   last: string | null;
 };
@@ -50,6 +51,7 @@ function Request({ ask, labels, change }: { ask: Ask; labels: Labels; change: Ch
 
 export function AppConnections({ labels, reload, ended }: { labels: Labels; reload: () => void; ended: (e: unknown) => string }) {
   const [view, setView] = useState<View>();
+  const [count, setCount] = useState<{ id: string; value: number }>();
   const [message, setMessage] = useState("");
   const [failure, setFailure] = useState("");
   const [invite, setInvite] = useState<{ code: string; id: string; expires: number }>();
@@ -63,6 +65,7 @@ export function AppConnections({ labels, reload, ended }: { labels: Labels; relo
         const next = await get<View>(route);
         if (closed) return;
         setView(next);
+        setFailure(old => old.startsWith("Couldn’t refresh") ? "" : old);
         const grants = JSON.stringify(next.connected.map(p => [p.id, p.here, p.paused]));
         if (previous.current && grants !== previous.current) reload();
         previous.current = grants;
@@ -81,10 +84,11 @@ export function AppConnections({ labels, reload, ended }: { labels: Labels; relo
   const change: Change = async (action, data) => {
     setFailure("");
     setMessage("");
+    setCount(undefined);
     try {
       const result = await send<{ code?: string; id: string; expires: number; answer?: number }>("POST", route, { action, ...data });
       if (result.code) setInvite({ code: result.code, id: result.id, expires: result.expires });
-      if (result.answer !== undefined) setMessage("Skills in this twin: " + result.answer);
+      if (result.answer !== undefined) setCount({ id: String(data?.id), value: result.answer });
       if (action === "allow") setMessage("Allowed. The app can collect its key now.");
       if (action === "deny") setMessage("Request declined.");
       refresh(n => n + 1);
@@ -95,14 +99,18 @@ export function AppConnections({ labels, reload, ended }: { labels: Labels; relo
     <button className="btn mo-press" onClick={() => void change("connect", { id })}>Connect</button>;
   const row = (pair: Pair) => (
     <div className="pick" key={pair.id}>
-      <b>{pair.name}</b> · {pair.state} · {pair.paused ? "Paused" : pair.last ? "Last used " + new Date(pair.last).toLocaleString() : "Not used yet"}
+      <span><b>{pair.name}</b> · {pair.state} {pair.paused && "· Paused"} · {pair.last ? "Last used " + new Date(pair.last).toLocaleString() : "Not used yet"}</span>
       <p>Here · {labels.filter(l => pair.here.includes(l.read)).map(l => l.label).join(", ") || "No access"}</p>
       <p>There · {pair.there.length ? "Count skills" : "No access"}</p>
+      {pair.pausedThere && <span>Access paused or restricted by the other owner.</span>}
+      {count?.id === pair.id && <span role="status">Skills in this twin: {count.value}</span>}
+      <div>
       {pair.there.length > 0 ?
-        <button className="btn mo-press" disabled={pair.paused} onClick={() => void change("use", { id: pair.id })}>Count skills</button> :
+        <button className="btn mo-press" disabled={pair.paused || pair.pausedThere || pair.state === "Stopped" || pair.state === "Missing"} onClick={() => void change("use", { id: pair.id })}>Count skills</button> :
         pair.state === "Running" && connect(pair.id, pair.pending)}{" "}
       <button className="btn mo-press" onClick={() => void change("pause", { id: pair.id, paused: !pair.paused })}>{pair.paused ? "Resume" : "Pause"}</button>{" "}
       <button className="btn mo-press" onClick={() => void change("disconnect", { id: pair.id })}>Disconnect</button>
+      </div>
     </div>
   );
   return (
