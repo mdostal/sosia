@@ -2052,6 +2052,16 @@ textarea {
   border-color: var(--ink);
 }
 
+/* The file input is hidden but keeps focus; its label shows the ring instead. */
+.pick input:focus-visible + label {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.pick label {
+  white-space: nowrap;
+}
+
 .ways {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
