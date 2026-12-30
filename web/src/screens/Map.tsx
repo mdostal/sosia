@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, send, type Connection, type HardlyShown, type Reason, type Status, type Theme } from "../api.ts";
-import { fontSize, layout, MAX_WORDS, NARROW, pill, WIDE, WIDE_FROM, type Layout, type Placed } from "../parts/layout.ts";
+import { fontSize, GAP, layout, MAX_WORDS, NARROW, pill, WIDE, WIDE_FROM, type Layout, type Placed } from "../parts/layout.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
@@ -395,7 +395,8 @@ function WordMap({ onMap, counted, past, picked, onPick, centre, hidden }: WordM
                 onClick={pick}
                 onKeyDown={(event) => pressed(event, pick)}
               >
-                <line className="map-line-hit" x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={18} />
+                {/* As wide as the gap between words, so the stretch between them is a full target. */}
+                <line className="map-line-hit" x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={GAP} />
                 <line className="map-line-ink" x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={thick} />
               </g>
             );
