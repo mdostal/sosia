@@ -1,0 +1,158 @@
+// Waiting as rows, and a key for each button (PANT-4398). All names are made up.
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Waiting } from "../screens/Waiting.tsx";
+import { fakeServer, STATUS, type Routes } from "./fake-server.ts";
+
+beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
+afterEach(() => vi.unstubAllGlobals());
+
+const page = (items: unknown[]) => ({ body: { items, next: null } });
+const suggestion = (id: number, name: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  type: "suggestion",
+  link: `sosia:suggestion/${id}`,
+  kind: "skill",
+  label: name,
+  date: "2026-11-01",
+  from: "sosia:evidence/7",
+  held: null,
+  passage: `Did ${name.toLowerCase()} for the club.`,
+  place: null,
+  change: { do: "fact", kind: "skill", name },
+  against: [],
+  ...extra,
+});
+const THREE = [suggestion(5, "Wheel truing"), suggestion(6, "Rim taping"), suggestion(7, "Spoke lacing")];
+
+function serve(extra: Routes = {}, mode = "own") {
+  return fakeServer({
+    "/api/status": { body: { twin: { ...STATUS, mode } } },
+    "/api/facts": page([]),
+    "/api/waiting": page(THREE),
+    "/api/suggestions/accept": (url, init) => ({ body: { id: JSON.parse(String(init.body)).id, state: "yes", fact: "sosia:fact/1", refused: [] } }),
+    "/api/suggestions/refuse": (url, init) => ({ body: { id: JSON.parse(String(init.body)).id, state: "no" } }),
+    "/api/suggestions/take-back": (url, init) => ({ body: { id: JSON.parse(String(init.body)).id, state: "waiting" } }),
+    ...extra,
+  });
+}
+
+const item = (name: string) => screen.getByRole("listitem", { name });
+const opened = () => screen.findByRole("heading", { level: 1, name: "3 things wait for your yes" });
+
+describe("keys on Waiting", () => {
+  it("shows each button's key, and keeps the button's name", async () => {
+    serve();
+    render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    expect(screen.getByText(/^Keys:/)).toBeTruthy();
+    const yes = within(item("Wheel truing")).getByRole("button", { name: "Yes" });
+    expect(yes.getAttribute("aria-keyshortcuts")).toBe("y");
+    expect(within(yes).getByText("Y").getAttribute("aria-hidden")).toBe("true");
+    expect(within(item("Wheel truing")).getByRole("button", { name: "No" }).getAttribute("aria-keyshortcuts")).toBe("n");
+    expect(within(item("Wheel truing")).getByRole("button", { name: "Change it first" }).getAttribute("aria-keyshortcuts")).toBe("c");
+  });
+
+  it("says yes and no with Y and N, and goes on to the next one after each", async () => {
+    const { calls } = serve();
+    render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    await userEvent.keyboard("y");
+    expect(await within(item("Wheel truing")).findByText(/on your record now/)).toBeTruthy();
+    expect(within(item("Rim taping")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    await userEvent.keyboard("n");
+    expect(await within(item("Rim taping")).findByText(/will not be suggested again/)).toBeTruthy();
+    expect(within(item("Spoke lacing")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    const sent = calls.filter((call) => call.url.pathname.startsWith("/api/suggestions/")).map((call) => [call.url.pathname, JSON.parse(String(call.init.body)).id]);
+    expect(sent).toEqual([
+      ["/api/suggestions/accept", 5],
+      ["/api/suggestions/refuse", 6],
+    ]);
+  });
+
+  it("moves with J and K without deciding anything, and U takes a yes back", async () => {
+    const { calls } = serve();
+    render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    await userEvent.keyboard("j");
+    expect(within(item("Rim taping")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(within(item("Spoke lacing")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    await userEvent.keyboard("kk");
+    expect(within(item("Wheel truing")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+    expect(calls.some((call) => call.url.pathname.startsWith("/api/suggestions/"))).toBe(false);
+    await userEvent.keyboard("y");
+    await within(item("Wheel truing")).findByText(/on your record now/);
+    await userEvent.keyboard("k");
+    expect(within(item("Wheel truing")).getByRole("button", { name: "Take it back" })).toBe(document.activeElement);
+    await userEvent.keyboard("u");
+    expect(await within(item("Wheel truing")).findByRole("button", { name: "Yes" })).toBeTruthy();
+  });
+
+  it("opens Change it first with C, and letters typed there stay in the field", async () => {
+    const { calls } = serve();
+    render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    await userEvent.keyboard("c");
+    const name = within(item("Wheel truing")).getByLabelText("Name");
+    expect(name).toBe(document.activeElement);
+    await userEvent.keyboard(" yny");
+    expect((name as HTMLInputElement).value).toBe("Wheel truing yny");
+    expect(calls.some((call) => call.url.pathname.startsWith("/api/suggestions/"))).toBe(false);
+  });
+
+  it("ignores a key with Ctrl or Meta held", async () => {
+    const { calls } = serve();
+    render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    await userEvent.keyboard("{Control>}y{/Control}{Meta>}n{/Meta}");
+    expect(calls.some((call) => call.url.pathname.startsWith("/api/suggestions/"))).toBe(false);
+  });
+
+  it("has no keys on a mirror", async () => {
+    serve({}, "mirror");
+    render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    expect(screen.queryByText(/^Keys:/)).toBeNull();
+    expect(screen.queryAllByRole("button", { name: "Yes" })).toHaveLength(0);
+  });
+});
+
+describe("rows on Waiting", () => {
+  it("shows the same items as rows, says once that nothing is true yet, and remembers the pick", async () => {
+    serve();
+    const { unmount } = render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    const cards = screen.getByRole("button", { name: "Cards" });
+    expect(cards.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getAllByText(/Nothing is true until you say so/)).toHaveLength(3);
+    await userEvent.click(screen.getByRole("button", { name: "Rows" }));
+    expect(screen.getByRole("button", { name: "Rows" }).getAttribute("aria-pressed")).toBe("true");
+    const list = screen.getByRole("list", { name: "Waiting for your yes" });
+    expect(list.classList.contains("rows")).toBe(true);
+    expect(screen.getAllByText(/Nothing is true until you say so/)).toHaveLength(1);
+    // The words it was read from still stand beside each one.
+    for (const name of ["Wheel truing", "Rim taping", "Spoke lacing"]) expect(within(item(name)).getByText(new RegExp(`Did ${name.toLowerCase()}`))).toBeTruthy();
+    unmount();
+    render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    expect(screen.getByRole("button", { name: "Rows" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps the keys in rows", async () => {
+    localStorage.setItem("sosia.waiting.view", "rows");
+    serve();
+    render(<Waiting onSessionEnded={() => {}} />);
+    await opened();
+    within(item("Wheel truing")).getByRole("button", { name: "Yes" }).focus();
+    await userEvent.keyboard("y");
+    expect(await within(item("Wheel truing")).findByText(/on your record now/)).toBeTruthy();
+    expect(within(item("Rim taping")).getByRole("button", { name: "Yes" })).toBe(document.activeElement);
+  });
+});
