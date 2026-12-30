@@ -1663,12 +1663,12 @@ async function handle(
   }
   const noKey = checkKey(req, opts.session.key, remote ? (token) => Boolean(verifyDeviceKey(ownOpts.home, token)) : undefined);
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
-  if (pathname === "/api/neighbours/mcp" && req.method === "GET") {
-    const mcpTailnet = tailnetAddress(devicesConfig);
-    return json(res, 200, { local: `http://127.0.0.1:${port}/mcp`, tailnet: mcpTailnet ? `${mcpTailnet}/mcp` : null });
-  }
   // A lost phone must not be able to pair another device, or to look which there are, before the owner removes it.
   if (remote && (pathname === "/api/devices" || pathname.startsWith("/api/devices/"))) return fail(res, 403, "forbidden", "Your devices are managed on the computer Sosia runs on.");
+  if (pathname === "/api/neighbours/mcp" && req.method === "GET") {
+    const tailnet = tailnetAddress(devicesConfig);
+    return json(res, 200, { local: `http://127.0.0.1:${port}/mcp`, tailnet: tailnet ? `${tailnet}/mcp` : null });
+  }
   if (pathname === "/api/devices" && req.method === "GET") {
     return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
   }
