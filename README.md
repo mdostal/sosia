@@ -6,11 +6,15 @@ Sosia keeps what one person has done, knows and said, with the source behind eve
 
 The name is Latin, from the double in Plautus' *Amphitryon*. In Italian a *sosia* is still somebody's exact look-alike. It is a working name.
 
-It is a product of its own, for one person: one install, one owner, one twin. It is to become an app you download and talk to. Today there is no download yet: you start it from the command line, and it opens a window in your browser with Home, Talk, Timeline, Record, Map, Add, Waiting, How you sound and Settings. The command line and a door for agents are there too. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
+It is a product of its own, for one person: one install, one owner, one twin. It is an app you download and talk to, with Home, Talk, Timeline, Record, Map, Add, Waiting, How you sound and Settings. A command line and a door for agents are there too. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
 
 ## Status
 
 Early, and not ready for anybody's real life yet. Version 0.1 reads. It copies the career graph and recordings out of a GigRadar database into its own, and answers from there. GigRadar still owns the records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar).
+
+## Download
+
+Sosia for Linux (AppImage, .deb) and macOS (.app) is on the [releases page](https://github.com/mdostal/sosia/releases), with Node inside. It is not signed with a paid account, so your computer warns once: [docs/install.md](docs/install.md) says what the warning looks like and how to open Sosia anyway. The twin stays in its own folder, outside the app, through every update and uninstall. Windows comes later.
 
 ## Try it
 
@@ -268,7 +272,7 @@ This is not a wall. A program you run on this computer can read `twin.db` itself
 
 ## Updates
 
-`sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again. Installing updates comes with the downloadable app. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
+`sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again. Installing updates in the app comes later; until then, download the new version over the old one. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
 
 ## What it promises
 

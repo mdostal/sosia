@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { HARD_STOP_MS, isDesktop, readyLine } from "./desktop.ts";
 import { same } from "./guard.ts";
 import { exitWithParent } from "./parent.ts";
 import { demoHome } from "../demo.ts";
@@ -97,11 +98,17 @@ export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; pri
   const session = new Session();
   let page: { file: string; remove: () => void } | null = null;
   const server = await startServer({ home: input.home, session, demoHome: demoHome(env), onTraded: (which) => which === "page" && page?.remove() });
-  page = writeStartPage(server.url, session.pageCode);
-  print(`Sosia is open at ${server.url}`);
-  print(`If no window opened, go there and type this code. It works once: ${session.typedCode}`);
-  const how = opener(page.file, env);
-  if (how) {
+  const desktop = isDesktop(env);
+  if (desktop) {
+    // The shell reads this line from the pipe and opens its own window; see desktop.ts.
+    process.stdout.write(`${readyLine(server.url, session.pageCode)}\n`);
+  } else {
+    page = writeStartPage(server.url, session.pageCode);
+    print(`Sosia is open at ${server.url}`);
+    print(`If no window opened, go there and type this code. It works once: ${session.typedCode}`);
+  }
+  const how = page ? opener(page.file, env) : null;
+  if (page && how) {
     const browser = spawn(how.command, how.args, { detached: true, stdio: "ignore" });
     browser.on("error", () => print("No browser could be opened. Go to the address above and type the code."));
     browser.unref();
@@ -113,6 +120,8 @@ export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; pri
       stopping = true;
       unwatch();
       page?.remove();
+      // Under the shell, a window closed or a shell killed leaves no Sosia behind: close, or end anyway.
+      if (desktop) setTimeout(() => process.exit(0), HARD_STOP_MS).unref();
       server.close().then(resolve, resolve);
     };
     const unwatch = exitWithParent(env, stop);
