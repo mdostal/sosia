@@ -377,12 +377,32 @@ describe("kept chats (ap-18)", () => {
     await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
     expect(await screen.findByRole("heading", { name: "What did I braze?" })).toBeTruthy();
     expect(await screen.findByRole("button", { name: /They brazed a tandem frame/ })).toBeTruthy();
-    // The current setting says nothing about who answered an earlier question.
+    // A chat kept by an older Sosia did not keep who answered, and the current setting says nothing about it.
     expect(screen.queryByText(/^Answered by /)).toBeNull();
     expect(screen.getByText("1 passage from your twin was sent to the model.")).toBeTruthy();
     await ask("And when?");
     const body = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
     expect(body).toEqual({ id: KEPT.id, text: "And when?" });
+  });
+
+  it("shows who answered a kept chat and where it went, as when it was new (PANT-4063)", async () => {
+    const answered: KeptChat = { ...KEPT, turns: [KEPT.turns[0]!, { ...KEPT.turns[1]!, answeredBy: "made-up-plan-model", sentTo: { to: "Heimdall", online: true, model: "auto" } }] };
+    server(MODEL, [answered]);
+    render(<Chat onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("region", { name: "Your chats" });
+    await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
+    expect(await screen.findByText("Answered by made-up-plan-model.")).toBeTruthy();
+    expect(screen.getByText("1 passage from your twin was sent to Heimdall.")).toBeTruthy();
+  });
+
+  it("says a kept answer from this computer stayed here", async () => {
+    const here: KeptChat = { ...KEPT, turns: [KEPT.turns[0]!, { ...KEPT.turns[1]!, sentTo: { to: "this computer", online: false, model: "made-up-llm" } }] };
+    server(MODEL, [here]);
+    render(<Chat onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("region", { name: "Your chats" });
+    await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
+    expect(await screen.findByText("1 passage from your twin was sent to made-up-llm on this computer.")).toBeTruthy();
+    expect(screen.queryByText(/^Answered by /)).toBeNull();
   });
 
   it("goes on with a kept chat in its own side, whatever side was picked before", async () => {
