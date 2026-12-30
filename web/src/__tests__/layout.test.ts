@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GAP, layout, MAX_WORDS, MIN_TARGET, NARROW, WIDE, type Placed, type Word } from "../parts/layout.ts";
+import { layout, MAX_WORDS, MIN_TARGET, NARROW, WIDE, type Placed, type Word } from "../parts/layout.ts";
 
 const NAMES = ["Welding", "TypeScript", "Frame geometry", "Kubernetes", "SQL", "Brazing", "Jig design", "Terraform", "Perl", "Tube bending", "Accounting", "Teaching", "Lathe work", "Python", "Customer calls", "Bookkeeping", "Rust", "Painting", "Wheel truing", "Fork alignment", "Writing", "Go", "Mentoring", "Hiring", "Budgets", "Testing", "CAD", "Sales", "Dropout design", "Steel", "Titanium", "Carbon layup", "Shop safety", "Supplier talks", "Shipping", "Pricing", "Photography", "Bash", "React", "Wheel building", "Extra one", "Extra two"];
 const words: Word[] = NAMES.map((label, i) => ({ id: `w${i}`, label, weight: Math.max(1, 30 - i) }));
@@ -33,6 +33,9 @@ function freeStretch(a: Placed, b: Placed, all: Placed[]): number {
   }
   return Math.max(best, 1 - reached) * length;
 }
+
+/** A line must leave this much free between words to be a target for the mouse (WCAG 2.5.8). */
+const LINE_TARGET = 24;
 
 describe("layout", () => {
   it("gives the same places for the same words, whatever order they come in", () => {
@@ -78,10 +81,10 @@ describe("layout", () => {
   });
 
   for (const width of [WIDE, NARROW]) {
-    it(`leaves at least ${GAP} px of every line between two words free to press, ${width} wide`, () => {
+    it(`leaves at least ${LINE_TARGET} px of every line between two words free to press, ${width} wide`, () => {
       const out = layout(words, width);
       for (const [i, a] of out.words.entries()) {
-        for (const b of out.words.slice(i + 1)) expect(freeStretch(a, b, out.words), `${a.id} and ${b.id}`).toBeGreaterThanOrEqual(GAP);
+        for (const b of out.words.slice(i + 1)) expect(freeStretch(a, b, out.words), `${a.id} and ${b.id}`).toBeGreaterThanOrEqual(LINE_TARGET);
       }
     });
   }
