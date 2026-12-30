@@ -141,6 +141,17 @@ describe("reading an answer back", () => {
     });
   });
 
+  it("puts the owner's level on a skill that only had a source saying yes to it", () => {
+    const home = twin();
+    say(home, "https://notes.example/a", { do: "evidence", kind: "skill", name: "Brazing", stance: "affirms" });
+    say(home, "https://notes.example/b", { do: "evidence", kind: "skill", name: "Brazing", stance: "affirms" });
+    const shown = back(home, "Expert.");
+    expect(shown.store).toMatchObject([{ name: "Brazing", level: "expert" }]);
+    storeAnswer(home, "Expert.", shown.token, { now: NOW });
+    expect(waiting(home)).toHaveLength(0);
+    read(home, (db) => expect(prove(db, "Brazing")).toMatchObject({ level: "expert" }));
+  });
+
   it("reads levels named one by one, in the owner's own words", () => {
     const home = eight();
     const answer = "Brazing and TIG welding: expert. Fortran is basic, laser cutting intermediate; Kubernetes, Terraform advanced. Salesforce beginner, Perl proficient.";

@@ -275,14 +275,14 @@ function decisions(group: Group, item: Stored): { yes: Decision[]; no: number[] 
   if (item.answer === "no") return { yes: [], no: group.ids };
   if (!item.level) return { yes: group.ids.map((id) => ({ id })), no: [] };
   const level = item.level;
-  const hasLevel = group.changes.some(({ change }) => change.do === "level" || change.do === "test");
+  // With no level suggested, the owner's level goes on one suggestion of the group: a fact if there is one.
+  const carrier = group.changes.some(({ change }) => change.do === "level" || change.do === "test") ? null : (group.changes.find(({ change }) => change.do === "fact") ?? group.changes[0]!).id;
   const yes = group.changes.map(({ id, change }): Decision & { first: boolean } => {
     if (change.do === "level" || change.do === "test") {
       if (change.level === level) return { id, first: false };
       return { id, change: { do: "level", kind: change.kind, name: change.name, level }, first: false };
     }
-    // A fact or a piece of evidence without a level beside it: the owner's level goes on it.
-    if (!hasLevel && change.do === "fact") return { id, change: { do: "level", kind: change.kind, name: change.name, level }, first: false };
+    if (id === carrier) return { id, change: { do: "level", kind: change.kind, name: change.name, level }, first: false };
     return { id, first: true };
   });
   // Facts and evidence first, so the level is the last thing written.
