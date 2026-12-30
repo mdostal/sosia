@@ -17,7 +17,7 @@ git archive --format=tar -o "$work/source.tar" HEAD
 rm -rf release/linux
 mkdir -p release/linux
 "$engine" run --rm --security-opt label=disable -v "$work/source.tar:/source.tar:ro" -v "$PWD/release/linux:/out" "$image" bash -ceu '
-  tar -xf /source.tar -C /work
+  tar -xf /source.tar -C /sosia-package-source
   # npm pack and the tests read git; a fresh repo holds nothing of the real one.
   git init -q . && git add -A && git -c user.name=build -c user.email=build@localhost commit -qm build
   npm ci --no-audit --no-fund >/dev/null

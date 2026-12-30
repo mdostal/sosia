@@ -18,5 +18,6 @@ RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-to
   && cargo install tauri-cli --version "^2" --locked && rm -rf /opt/cargo/registry
 # An AppImage tool that needs no FUSE inside a container.
 ENV APPIMAGE_EXTRACT_AND_RUN=1 HOME=/build-home
-RUN mkdir -p /build-home /work
-WORKDIR /work
+RUN mkdir -p /build-home /sosia-package-source
+# A name found in no other text: the check looks for it in every packed file.
+WORKDIR /sosia-package-source
