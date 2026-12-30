@@ -11,6 +11,7 @@ import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { makeDemo } from "../demo.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
+import { listWaiting } from "../owner.ts";
 import { find, open, prove, status } from "../twin.ts";
 
 let dir: string;
@@ -50,7 +51,7 @@ describe("an empty twin", () => {
       expect(open(db, "sosia:recording/1#turn=2")).toBeNull();
       expect(open(db, "sosia:recording/1#t=65")).toBeNull();
       expect(prove(db, "Soldering")).toMatchObject({ answer: "unknown" });
-      expect(status(db)).toMatchObject({ skills: 0, evidence: 0, ownPassages: 0, held: {}, mode: "own" });
+      expect(status(db)).toMatchObject({ skills: 0, evidence: 0, ownPassages: 0, held: {}, mode: "own", suggestionsWaiting: 0 });
     } finally {
       db.close();
     }
@@ -132,6 +133,20 @@ describe("sosia demo", () => {
     expect(now.ownPassages).toBeGreaterThan(0);
     expect(Object.values(now.held).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1);
     expect(now.heldEvidence).toBeGreaterThanOrEqual(1);
+  });
+
+  it("counts what Waiting lists besides facts, so Home and Waiting agree (PANT-4039)", () => {
+    const home = path.join(dir, "demo");
+    makeDemo({ home });
+    const db = openTwin(home);
+    try {
+      const listed = listWaiting(db, { limit: 100 });
+      expect(listed.next).toBeNull();
+      expect(status(db).suggestionsWaiting).toBe(listed.items.length);
+      expect(status(db).suggestionsWaiting).toBeGreaterThan(0);
+    } finally {
+      db.close();
+    }
   });
 
   it("has every answer prove gives, every level and every proof", () => {

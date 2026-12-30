@@ -123,6 +123,8 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
     );
   }
   const toConfirm = twin.facts - twin.factsConfirmed;
+  // Waiting lists suggestions besides facts; Home names each kind so the two screens agree (PANT-4039).
+  const suggested = twin.suggestionsWaiting;
   const noLevel = twin.skills - twin.skillsWithLevel;
   const held = twin.heldEvidence + Object.values(twin.held).reduce((a, b) => a + b, 0);
   return (
@@ -151,6 +153,14 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
               </span>
             </li>
           )}
+          {suggested > 0 && (
+            <li>
+              <Mark tone="ask" />
+              <span>
+                <strong>{suggested.toLocaleString("en")}</strong> {plural(suggested, "suggestion waits for your yes", "suggestions wait for your yes")}
+              </span>
+            </li>
+          )}
           {noLevel > 0 && (
             <li>
               <Mark tone="ask" />
@@ -167,9 +177,9 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
               </span>
             </li>
           )}
-          {toConfirm <= 0 && noLevel <= 0 && held <= 0 && <li>Nothing waits for you.</li>}
+          {toConfirm <= 0 && suggested <= 0 && noLevel <= 0 && held <= 0 && <li>Nothing waits for you.</li>}
         </ul>
-        {toConfirm > 0 && (
+        {toConfirm + suggested > 0 && (
           <p>
             <a className="btn mo-press" href="#/waiting">
               See everything that waits for your yes
@@ -178,7 +188,7 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
         )}
         {waiting.length > 0 && (
           <>
-            <h3 id="waiting">Waiting for your yes</h3>
+            <h3 id="waiting">Facts waiting for your yes</h3>
             <ul className="waiting" aria-labelledby="waiting">
               {waiting.map((fact) => (
                 <li key={fact.link}>
@@ -192,6 +202,13 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
                 </li>
               ))}
             </ul>
+            {toConfirm > waiting.length && (
+              <p>
+                <a className="mo-link" href="#/waiting">
+                  and {(toConfirm - waiting.length).toLocaleString("en")} more {plural(toConfirm - waiting.length, "fact", "facts")} in Waiting
+                </a>
+              </p>
+            )}
           </>
         )}
       </section>

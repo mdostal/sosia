@@ -107,6 +107,8 @@ export interface Status {
   skillsWithLevel: number;
   facts: number;
   factsConfirmed: number;
+  /** Suggestions and import proposals that wait for the owner's yes: Waiting lists them besides the facts. */
+  suggestionsWaiting: number;
   evidence: number;
   ownPassages: number;
   heldEvidence: number;
