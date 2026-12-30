@@ -304,7 +304,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
         return void undo();
       }
       if (e.ctrlKey || e.metaKey || fixing || !card) return;
-      const inside = !target || target === document.body || !!target.closest("main");
+      const inside = !target || target === document.body || !!target.closest("main, .vc");
       if (!inside) return;
       if (e.key === "ArrowLeft") {
         e.preventDefault();

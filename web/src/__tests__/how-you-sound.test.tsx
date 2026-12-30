@@ -54,7 +54,7 @@ describe("How you sound", () => {
     await userEvent.keyboard("{ArrowRight}");
     expect(screen.getByText("Version 2, in front")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Version 2 is me" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Version 1: bring it to the front" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Version 1\s*bring it to the front$/ })).toBeTruthy();
   });
 
   it("deals a round when none is open yet", async () => {
