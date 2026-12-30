@@ -1,7 +1,7 @@
 id: ap-08-download
 epic: sosia-app
 title: Download for Linux and macOS
-status: pending
+status: done
 complexity: large
 methodology: tdd
 wave: W5

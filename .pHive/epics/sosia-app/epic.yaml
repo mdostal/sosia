@@ -153,7 +153,7 @@ stories:
   complexity: large
   wave: W5
   depends_on: [ap-34-ariadne-judges, ap-02-first-run, so-05-review-by-talking, ap-13-answer-check, ap-14-open-source-ready, so-14-updates-itself, so-16-forget]
-  status: pending
+  status: done
 - id: ap-19-windows
   title: Download for Windows
   complexity: medium
