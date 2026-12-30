@@ -67,6 +67,19 @@ sosia mcp [--side ID | --for-others | --as NAME]   the twin for agents; --for-ot
 
 The twin lives in SOSIA_HOME, or in --home <folder>. The demo goes to its own folder, never SOSIA_HOME.`;
 
+/** The usage for one command: its lines and their continuations, then the closing note; all of it for no command, or one it does not know. */
+function usageFor(command: string | undefined): string {
+  if (!command) return USAGE;
+  const [body, note] = USAGE.split("\n\n");
+  const lines: string[] = [];
+  let mine = false;
+  for (const line of body!.split("\n")) {
+    if (line.startsWith("sosia ")) mine = line.startsWith(`sosia ${command} `) || line === `sosia ${command}`;
+    if (mine) lines.push(line);
+  }
+  return lines.length ? `${lines.join("\n")}\n\n${note}` : USAGE;
+}
+
 /** `sosia voice cards add <file>`: counts only, never a word of a card. */
 function voice(home: string, args: readonly string[]): unknown {
   const [what, action, file] = args;
@@ -218,8 +231,9 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" } } });
   const [command, ...rest] = positionals;
+  if (values.help) return usageFor(command);
   if (command === "demo") {
     if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
     return makeDemo({ home: values.home ?? demoHome(), ...(values.mode ? { mode: values.mode } : {}) });
