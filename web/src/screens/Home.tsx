@@ -304,7 +304,7 @@ function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { w
               {done?.what === "yes" && (
                 <p className="mo-appear">
                   <Mark tone="ok" /> Yes. It is on your record now.{" "}
-                  <a className="mo-link" href={openHref(done.fact)}>
+                  <a className="mo-link home-go" href={openHref(done.fact)}>
                     See it on the record
                   </a>
                 </p>
@@ -332,7 +332,7 @@ function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { w
               {!ready(ask) && ask.type === "suggestion" && (
                 <p className="soft">
                   {why(ask.row)}{" "}
-                  <a className="mo-link" href="#/waiting">
+                  <a className="mo-link home-go" href="#/waiting">
                     Look at it
                   </a>
                 </p>
@@ -343,7 +343,7 @@ function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { w
       </ul>
       {more > 0 && (
         <p>
-          <a className="mo-link" href="#/waiting">
+          <a className="mo-link home-go" href="#/waiting">
             and {more.toLocaleString("en")} more {plural(more, "waits", "wait")} for your yes
           </a>
         </p>

@@ -450,6 +450,13 @@ a.count-card {
   margin: 0;
 }
 
+/* Links in a sentence on Home still get a full tap target. */
+.home-go {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+}
+
 .row-text {
   display: flex;
   flex-direction: column;
