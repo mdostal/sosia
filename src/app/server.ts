@@ -45,7 +45,7 @@ import { claudeClient, type ClaudeCommand } from "../model/claude-here.ts";
 import { explain, heimdallMessage, ModelError, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
 import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
-import { lookHere } from "../model/on-this-computer.ts";
+import { chosenRuns, lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, HALF_ANSWERS, HALF_CHANGES, keepTyping, MAX_WORDS, roundNow, setStyle, startRound, STYLES, styleOf, undoStep } from "../voice/cards.ts";
 import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
@@ -328,6 +328,12 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
       if (error instanceof ModelSettingError) return fail(res, 400, "bad_request", error.message);
       throw error;
     }
+  }
+  // Whether the chosen model runs (PANT-4402): cheap enough for Home and Talk to ask each time, never a question to it.
+  if (pathname === "/api/model/state" && req.method === "GET") {
+    const { setting } = savedModel(opts.home);
+    const running = setting ? await chosenRuns(setting, { ...(opts.ollamaAddress ? { ollamaAddress: opts.ollamaAddress } : {}), ...(opts.heimdallAddress ? { heimdallAddress: opts.heimdallAddress } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) }) : null;
+    return json(res, 200, { chosen: Boolean(setting), running });
   }
   if (pathname === "/api/model/try" && req.method === "POST") {
     const { setting, problem } = savedModel(opts.home);
@@ -1473,7 +1479,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
-  if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
+  if (pathname === "/api/model" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);

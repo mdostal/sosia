@@ -323,6 +323,21 @@ describe("the model routes", () => {
     expect(stand.seen.some((s) => s.url === "/v1/chat/completions")).toBe(true);
   });
 
+  it("says whether the chosen Ollama runs from its list alone, and says nothing it cannot know (PANT-4402)", async () => {
+    const stand = await ollama();
+    const { call } = await start({ ollamaAddress: stand.address });
+    expect((await call("GET", "/api/model/state")).json()).toEqual({ chosen: false, running: null });
+    await call("PUT", "/api/model", { provider: "ollama", model: "made-up-small:1b" });
+    expect((await call("GET", "/api/model/state")).json()).toEqual({ chosen: true, running: true });
+    expect(stand.seen.every((s) => s.method === "GET" && s.url === "/api/tags")).toBe(true);
+    saveModel(home, { provider: "ollama", model: "made-up-small:1b", address: `http://127.0.0.1:${await closedPort()}` });
+    expect((await call("GET", "/api/model/state")).json()).toEqual({ chosen: true, running: false });
+    saveModel(home, { provider: "anthropic", model: "made-up-model", key: KEY });
+    const online = await call("GET", "/api/model/state");
+    expect(online.json()).toEqual({ chosen: true, running: null });
+    expect(online.text).not.toContain(KEY);
+  });
+
   it("keeps the key only in model.json: not in answers, logs or errors", async () => {
     const logged: string[] = [];
     for (const level of ["log", "error", "warn", "info", "debug"] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logged.push(args.map(String).join(" ")));
