@@ -217,7 +217,7 @@ Each answers a different question. Only the first two are the truth. The other t
 | **Files** | words the owner would edit: stories, positions, rules; documents the owner added, as they came | plain text; the original files (ap-09) | documents **built**, owner-edited files planned |
 | **Database** (`twin.db`) | counting, joining, dates, proof | facts, links between them, evidence, recordings, decisions | **built** |
 | **Index** | "where did I say that?" | short entries with a link | word search and search by meaning (Sosia's own Mnemosyne instance) **built** |
-| **Voice** (was "personal model") | sounding like the owner | a small add-on trained on the owner's own words; the cards that judge it in `voice.db` | trial; cards **built** (vt-01) |
+| **Voice** (was "personal model") | sounding like the owner | a small add-on trained on the owner's own words; the cards that judge it in `voice.db` | trial; cards **built** (vt-01), answered in How you sound (vt-04) |
 
 **An index says where, the record says what.** Anything sent, printed or decided is read from the record.
 
@@ -308,6 +308,12 @@ A **voice** is a small open model with an add-on (LoRA) trained on the owner's o
 - **Voices stay on the server** until the card's round has ended: no reply before then names a voice or says which card was a test. The end of a round gives the count per voice, with test cards apart.
 
 The window uses `GET` and `POST /api/voice/round`, `POST /api/voice/answer`, `/fix`, `/undo` and `/change`, `PUT /api/voice/typing` and `GET /api/voice/earlier`, behind the same key and lock check as every other route. A store written by a newer Sosia answers `newer_format`.
+
+**How you sound** (`#/voice`, `web/src/screens/HowYouSound.tsx`, vt-04) is the screen for the cards. The menu shows it only when `GET /api/voice/round` has an open round or `waiting` cards. The round's two versions are a hand of two cards (`web/src/parts/Deck.tsx`, kept apart so the later ways of answering reuse it): the front one is readable, a tap, ← → or the back card's tab brings the other forward, and which one is in front lives only in the window. Throwing the front card up (or ↑, or "Version N is me") answers it; Later throws it down, Neither sets it aside, Fix it opens the owner's words, Undo brings the last one back, and Earlier answers lists the answered cards with Change.
+
+- **Save first, move after.** A card leaves only after the server has the answer. A failed save puts the card back, says "Not saved", and Try again sends the same request. One request at a time; focus leaves the answer button the moment a save lands, so a second Enter answers nothing.
+- **Movement** is pointer events and the Web Animations API, from `card-throw`, `card-swap` and the `hand-*` entries in `motion.yaml`; with less motion asked for, nothing flies and cards only fade. Every way of answering by drag has a button and a key.
+- **Nothing to count.** Rounds of five; the screen says which card of five it is and never what is left, a streak, a score or a voice's name.
 
 ## The door
 

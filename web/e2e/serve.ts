@@ -18,10 +18,13 @@ import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
 import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
 import { addDocument, suggest } from "../../src/record.ts";
+import { addDeck } from "../../src/voice/cards.ts";
+import { openVoice } from "../../src/voice/store.ts";
+import { VOICE_DECK } from "./voice-deck.ts";
 import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
-export const SCENARIOS = ["demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror"] as const;
+export const SCENARIOS = ["demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -41,7 +44,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-`));
 // The made-up twin to look at lives beside it, in a folder of its own, made when it is asked for.
 const demoParent = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-demo-`));
 const demoHome = path.join(demoParent, "sosia-demo");
-if (scenario === "demo" || scenario === "models" || scenario === "chat") makeDemo({ home, mode: "own" });
+if (scenario === "demo" || scenario === "models" || scenario === "chat" || scenario === "voice" || scenario === "voice-none") makeDemo({ home, mode: "own" });
 if (scenario === "mirror") makeDemo({ home, mode: "mirror" });
 if (scenario === "empty" || scenario === "newer") {
   const db = createTwin(twinDbPath(home), "own");
@@ -87,6 +90,13 @@ if (scenario === "waiting" || scenario === "waiting-mirror") {
     setMeta(mirror, "mode", "mirror");
     mirror.close();
   }
+}
+
+// "voice": the demo twin with twelve made-up cards about how its owner sounds. "voice-none": no cards.
+if (scenario === "voice") {
+  const voice = openVoice(home);
+  addDeck(voice, Buffer.from(JSON.stringify(VOICE_DECK)));
+  voice.close();
 }
 
 // "chat": the demo twin with a model chosen, and a scripted model instead of a real one. It picks

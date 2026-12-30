@@ -54,7 +54,7 @@ stories:
   slice: 1a
   depends_on:
   - vt-04-hand-of-cards
-  status: pending
+  status: done
 - id: vt-06-three-ways
   title: Two other ways, Mix it up, Home card, end of round
   slice: 1b

@@ -723,6 +723,47 @@ export interface PublicPlan {
   copies: PublicCopyState[];
 }
 
+/** A card in the hand of How you sound (src/voice/cards.ts OpenCard). */
+export interface VoiceCard {
+  card: number;
+  to: string;
+  about: string;
+  plain: string;
+  first: string;
+  second: string;
+  later: boolean;
+  typing: string | null;
+}
+
+/** An answered card: the answer that counts now. */
+export interface VoiceAnswered extends Omit<VoiceCard, "later" | "typing"> {
+  answer: "first" | "second" | "neither" | "fixed";
+  words: string | null;
+  round: number;
+  at: string;
+  changed: number;
+  test?: boolean;
+}
+
+export interface VoiceSummary {
+  picks: number;
+  fixes: number;
+  neither: number;
+  later: number;
+  test: { picks: number };
+}
+
+/** A round of five as the window sees it. */
+export interface VoiceRound {
+  round: number;
+  ended: boolean;
+  hand: VoiceCard[];
+  answered: VoiceAnswered[];
+  undo: boolean;
+  waiting: number;
+  summary?: VoiceSummary;
+}
+
 /** A public source: a LinkedIn export, a website, or a resume (hardly-shown.ts). */
 export interface PublicSourceRef {
   link: string;

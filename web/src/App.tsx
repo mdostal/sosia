@@ -2,7 +2,7 @@
 // A window without a key says so and takes the code the terminal shows.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getKey, start, takeCodeFromAddress } from "./api.ts";
+import { get, getKey, start, takeCodeFromAddress } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
 import { Busy } from "./parts/Busy.tsx";
 import { CodeForm } from "./parts/CodeForm.tsx";
@@ -12,6 +12,7 @@ import { useRoute, type Route } from "./route.ts";
 import { Add } from "./screens/Add.tsx";
 import { Chat } from "./screens/Chat.tsx";
 import { Home } from "./screens/Home.tsx";
+import { HowYouSound } from "./screens/HowYouSound.tsx";
 import { SkillMap } from "./screens/Map.tsx";
 import { Neighbours } from "./screens/Neighbours.tsx";
 import { Public } from "./screens/Public.tsx";
@@ -42,6 +43,19 @@ export function App() {
       .catch(() => setPhase(getKey() ? "ready" : "ended"));
   }, []);
 
+  // The menu offers How you sound only when there are cards: a round dealt, or cards waiting.
+  const [voice, setVoice] = useState(false);
+  useEffect(() => {
+    if (phase !== "ready") return;
+    let live = true;
+    get<{ round: unknown; waiting: number }>("/api/voice/round")
+      .then((r) => live && setVoice(r.round !== null || r.waiting > 0))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [phase, round, route.screen]);
+
   const ended = useCallback(() => setPhase("ended"), []);
   const started = useCallback(() => {
     setRound((r) => r + 1);
@@ -54,7 +68,7 @@ export function App() {
   }, [started]);
 
   return (
-    <Frame current={phase === "ready" ? navOf(route) : null}>
+    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"}>
       {phase === "starting" && (
         <>
           <h1>Your twin</h1>
@@ -83,6 +97,7 @@ function Screen({ route, onSessionEnded, onChanged }: { route: Route; onSessionE
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
   if (route.screen === "add") return <Add onSessionEnded={onSessionEnded} />;
   if (route.screen === "waiting") return <Waiting onSessionEnded={onSessionEnded} />;
+  if (route.screen === "voice") return <HowYouSound onSessionEnded={onSessionEnded} />;
   if (route.screen === "timeline") return <Timeline at={route.at} onSessionEnded={onSessionEnded} />;
   if (route.screen === "settings") return <Settings onSessionEnded={onSessionEnded} />;
   if (route.screen === "sides") return <Sides onSessionEnded={onSessionEnded} />;

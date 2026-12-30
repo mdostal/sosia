@@ -307,6 +307,9 @@
   --mo-large: 1.15;
   --mo-down: 0.95;
   --mo-up: 1.04;
+  --mo-tilt: 6deg;
+  --mo-commit: 96px;
+  --mo-flick: 0.5;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -331,6 +334,7 @@
     --mo-large: 1;
     --mo-down: 1;
     --mo-up: 1;
+    --mo-tilt: 0deg;
   }
 }
 
@@ -355,4 +359,5 @@
   --mo-large: 1;
   --mo-down: 1;
   --mo-up: 1;
+  --mo-tilt: 0deg;
 }

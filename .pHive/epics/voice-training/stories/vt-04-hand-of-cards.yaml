@@ -1,7 +1,7 @@
 id: vt-04-hand-of-cards
 epic: voice-training
 title: 'How you sound: the hand of cards'
-status: pending
+status: done
 complexity: high
 methodology: tdd
 repo: sosia

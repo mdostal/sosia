@@ -42,7 +42,7 @@ const body = (init: RequestInit) => JSON.parse(String(init.body)) as Record<stri
 
 describe("the Add screen", () => {
   it("is in the navigation after the map, at #/add", () => {
-    expect(NAV.map((item) => item.id)).toEqual(["home", "talk", "timeline", "record", "map", "add", "waiting", "settings"]);
+    expect(NAV.map((item) => item.id)).toEqual(["home", "talk", "timeline", "record", "map", "add", "waiting", "voice", "settings"]);
     expect(readRoute("#/add")).toEqual({ screen: "add" });
   });
 

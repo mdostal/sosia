@@ -1,0 +1,170 @@
+// How you sound (vt-04): save first, move after; one answer per press; a changed answer; the end of a round.
+// Made-up cards only.
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { Frame, navFor } from "../parts/Frame.tsx";
+import { readRoute } from "../route.ts";
+import { HowYouSound } from "../screens/HowYouSound.tsx";
+import { fakeServer, type Reply } from "./fake-server.ts";
+
+beforeEach(() => {
+  sessionStorage.setItem("sosia-key", "test-key");
+  document.documentElement.dataset.motion = "reduce";
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete document.documentElement.dataset.motion;
+});
+
+const open = (card: number) => ({ card, to: `To made-up friend ${card}`, about: `made-up moment ${card}`, plain: "A plain draft.", first: `Version one of note ${card}.`, second: `Version two of note ${card}.`, later: false, typing: null });
+const done = (card: number, answer: string) => ({ ...open(card), answer, words: null, round: 1, at: `2026-12-01T10:0${card}:00Z`, changed: 0 });
+const view = (answered: number, extra: Record<string, unknown> = {}) => ({
+  round: 1,
+  ended: answered === 5,
+  hand: [1, 2, 3, 4, 5].slice(answered).map(open),
+  answered: [1, 2, 3, 4, 5].slice(0, answered).map((n) => done(n, "first")),
+  undo: answered > 0,
+  waiting: 7,
+  ...extra,
+});
+const body = (init: RequestInit) => JSON.parse(String(init.body)) as Record<string, unknown>;
+
+describe("the menu", () => {
+  it("shows How you sound only when there are cards, at #/voice", () => {
+    expect(navFor(false).map((n) => n.id)).not.toContain("voice");
+    expect(navFor(true).map((n) => n.id)).toEqual(["home", "talk", "timeline", "record", "map", "add", "waiting", "voice", "settings"]);
+    expect(readRoute("#/voice")).toEqual({ screen: "voice" });
+    render(
+      <Frame current="voice" voice>
+        <p>page</p>
+      </Frame>,
+    );
+    expect(screen.getByRole("link", { name: /How you sound/ }).getAttribute("aria-current")).toBe("page");
+  });
+});
+
+describe("How you sound", () => {
+  it("shows the front card readable, and an arrow key brings the other forward", async () => {
+    fakeServer({ "/api/voice/round": { body: view(0) }, "/api/voice/earlier": { body: { items: [] } } });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    expect(await screen.findByText("Version one of note 1.")).toBeTruthy();
+    expect(screen.getByText("Card 1 of 5")).toBeTruthy();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(screen.getByText("Version 2, in front")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Version 2 is me" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Version 1\s*bring it to the front$/ })).toBeTruthy();
+  });
+
+  it("deals a round when none is open yet", async () => {
+    const { calls } = fakeServer({
+      "/api/voice/round": (_u, init): Reply => (init.method === "POST" ? { body: view(0) } : { body: { round: null, waiting: 12 } }),
+      "/api/voice/earlier": { body: { items: [] } },
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    expect(await screen.findByText("Card 1 of 5")).toBeTruthy();
+    expect(calls.some((c) => c.init.method === "POST" && c.url.pathname === "/api/voice/round")).toBe(true);
+  });
+
+  it("saves first: a failed save keeps the card, says so, and Try again sends it again", async () => {
+    let fail = true;
+    const { calls } = fakeServer({
+      "/api/voice/round": { body: view(0) },
+      "/api/voice/earlier": { body: { items: [] } },
+      "/api/voice/answer": (): Reply => (fail ? { status: 500, body: { error: { code: "internal", message: "No." } } } : { body: view(1) }),
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Version 1 is me" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Not saved.");
+    expect(screen.getByText("Card 1 of 5")).toBeTruthy();
+    expect(screen.queryByText("Saved")).toBeNull();
+    fail = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Card 2 of 5")).toBeTruthy();
+    const sent = calls.filter((c) => c.url.pathname === "/api/voice/answer").map((c) => body(c.init));
+    expect(sent).toEqual([
+      { card: 1, answer: "first" },
+      { card: 1, answer: "first" },
+    ]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("answers one card for two quick presses", async () => {
+    let release: () => void = () => {};
+    const { calls } = fakeServer({
+      "/api/voice/round": { body: view(0) },
+      "/api/voice/earlier": { body: { items: [] } },
+      "/api/voice/answer": { body: view(1) },
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    const yes = await screen.findByRole("button", { name: "Version 1 is me" });
+    const gate = new Promise<void>((r) => (release = r));
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
+      if (String(args[0]).includes("/answer")) await gate;
+      return real(...args);
+    });
+    yes.focus();
+    await userEvent.keyboard("{Enter}{Enter}");
+    await act(async () => release());
+    expect(await screen.findByText("Card 2 of 5")).toBeTruthy();
+    expect(calls.filter((c) => c.url.pathname === "/api/voice/answer")).toHaveLength(1);
+  });
+
+  it("Later, Neither and Fix it send their own answer", async () => {
+    const { calls } = fakeServer({
+      "/api/voice/round": { body: view(0) },
+      "/api/voice/earlier": { body: { items: [] } },
+      "/api/voice/answer": { body: view(0) },
+      "/api/voice/fix": { body: view(1) },
+      "/api/voice/typing": { body: { kept: true } },
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Later" }));
+    await waitFor(() => expect(calls.filter((c) => c.url.pathname === "/api/voice/answer")).toHaveLength(1));
+    await userEvent.click(screen.getByRole("button", { name: "Neither" }));
+    await waitFor(() => expect(calls.filter((c) => c.url.pathname === "/api/voice/answer")).toHaveLength(2));
+    await userEvent.click(screen.getByRole("button", { name: "Fix it" }));
+    const field = screen.getByLabelText("How would you say it?");
+    await userEvent.clear(field);
+    await userEvent.click(screen.getByRole("button", { name: "Save my words" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Write something first, or cancel.");
+    await userEvent.type(field, "My made-up words.");
+    await userEvent.click(screen.getByRole("button", { name: "Save my words" }));
+    expect(await screen.findByText("Card 2 of 5")).toBeTruthy();
+    expect(calls.filter((c) => c.url.pathname === "/api/voice/answer").map((c) => body(c.init).answer)).toEqual(["later", "neither"]);
+    expect(body(calls.find((c) => c.url.pathname === "/api/voice/fix")!.init)).toEqual({ card: 1, words: "My made-up words." });
+  });
+
+  it("changes an earlier answer, then goes on where the round was", async () => {
+    const { calls } = fakeServer({
+      "/api/voice/round": { body: view(2) },
+      "/api/voice/earlier": { body: { items: [done(2, "first"), done(1, "first")] } },
+      "/api/voice/change": { body: view(2) },
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    const earlier = await screen.findByRole("complementary", { name: "Earlier answers" });
+    await userEvent.click(within(earlier).getAllByRole("button", { name: /^Change:/ })[1]!);
+    expect(screen.getByText("Earlier answer")).toBeTruthy();
+    expect(document.getElementById("vc-msg")?.textContent).toContain("Version one of note 1.");
+    await userEvent.click(screen.getByRole("button", { name: "Neither" }));
+    expect(await screen.findByText("Card 3 of 5")).toBeTruthy();
+    expect(body(calls.find((c) => c.url.pathname === "/api/voice/change")!.init)).toEqual({ card: 1, answer: "neither" });
+  });
+
+  it("ends a round with Five more and Done, and no score or names", async () => {
+    const summary = { picks: 4, fixes: 0, neither: 0, later: 0, byVoice: { "made-up-plain": 2, "made-up-warm": 2 }, test: { picks: 1, byVoice: { "made-up-plain": 1 } } };
+    const { calls } = fakeServer({
+      "/api/voice/round": (_u, init): Reply => (init.method === "POST" ? { body: { ...view(0), round: 2 } } : { body: view(5, { summary }) }),
+      "/api/voice/earlier": { body: { items: [] } },
+    });
+    render(<HowYouSound onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("button", { name: "Five more" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/made-up-(plain|warm)|score|streak/i);
+    await userEvent.click(screen.getByRole("button", { name: "Five more" }));
+    expect(await screen.findByText("Card 1 of 5")).toBeTruthy();
+    expect(calls.some((c) => c.init.method === "POST" && c.url.pathname === "/api/voice/round")).toBe(true);
+  });
+});
