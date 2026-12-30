@@ -81,6 +81,18 @@ test("a twin already there opens at once", async ({ page, serve }) => {
   await expect(page.getByRole("region", { name: "The opening", exact: true })).toHaveCount(0);
 });
 
+test("an empty twin offers a question to try and first steps; the question opens Talk, not sent (PANT-4409)", async ({ page, serve }) => {
+  await openWindow(page, await serve("empty"));
+  await twinMade(page);
+  const steps = page.getByRole("list", { name: "First steps" });
+  await expect(steps.getByRole("link", { name: "Add a file" })).toHaveAttribute("href", "#/add");
+  await expect(steps.getByRole("link", { name: "Ask your twin something" })).toBeVisible();
+  await page.getByRole("region", { name: "Try a question" }).getByRole("link").click();
+  // The empty twin has no model yet: Talk says the question needs one, and asks nothing.
+  await expect(page.getByText("To ask “What am I best at, and what shows it?”, your twin needs a model first.")).toBeVisible();
+  await expect(page.getByRole("article")).toHaveCount(0);
+});
+
 test("with less motion the film is not played and the logo stands there", async ({ page, serve }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openWindow(page, await serve("first"));

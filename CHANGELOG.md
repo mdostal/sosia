@@ -7,6 +7,7 @@
 - Talk understands "the first", "the second" and "the last" in a level answer, in the order the question named the skills, so the window's own example "the first expert, the rest basic" reads back right. A level said for something Sosia cannot place now keeps waiting, and "the rest" no longer covers it.
 - Forgetting a source or taking a piece back says which public copies must be replaced.
 - Waiting names a suggestion's document by its file and line ("From workshop-notes.txt, line 1"), and the name opens the passage.
+- Record's tables sort: press Level, Proof, Last used or Your yes to put the most first, and again to turn it round. What is not on file stays last either way. "Only not yet" shows just what still waits for your yes. The view, the sort and the filter are kept in the address, so a reload keeps them. "Only" stays beside its select on a phone.
 
 ## 0.4.0: sides and drafts
 
