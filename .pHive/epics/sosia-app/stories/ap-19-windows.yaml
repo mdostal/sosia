@@ -1,7 +1,7 @@
 id: ap-19-windows
 epic: sosia-app
 title: Download for Windows
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W5

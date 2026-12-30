@@ -1,4 +1,4 @@
-// No console window on Windows when it comes (ap-19).
+// No console window on Windows (ap-19).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {

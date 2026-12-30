@@ -14,7 +14,7 @@ Early. It is an app you can download, fill and talk to, and it updates itself. E
 
 ## Download
 
-Sosia for Linux (AppImage, .deb) and for Macs with an Apple chip (.app) is on the [releases page](https://github.com/mdostal/sosia/releases), with Node inside. It is not signed with a paid account, so your computer warns once: [docs/install.md](docs/install.md) says what the warning looks like and how to open Sosia anyway. The twin stays in its own folder, outside the app, through every update and uninstall. Windows comes later.
+Sosia for Linux (AppImage, .deb) and for Macs with an Apple chip (.app) is on the [releases page](https://github.com/mdostal/sosia/releases), with Node inside. It is not signed with a paid account, so your computer warns once: [docs/install.md](docs/install.md) says what the warning looks like and how to open Sosia anyway. The twin stays in its own folder, outside the app, through every update and uninstall. There is no Windows download yet: it can be built ([how it will install](docs/install.md#windows-11-x64)), and nobody has tried it on a Windows computer.
 
 ## Try it
 

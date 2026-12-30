@@ -6,6 +6,7 @@
 // browser is handed the file's path, so no code or key is ever in a command
 // line. A packaged browser may not be able to read that page, so the terminal
 // also shows a short code to type in, which works once too.
+import { privateFolder } from "../private-folder.ts";
 import { randomBytes, randomInt } from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -62,7 +63,8 @@ export class Session {
 /** Writes the start page in a new folder only the owner can read. */
 export function writeStartPage(url: string, code: string): { file: string; remove: () => void } {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-start-"));
-  fs.chmodSync(folder, 0o700);
+  if (process.platform === "win32") privateFolder(folder);
+  else fs.chmodSync(folder, 0o700);
   const file = path.join(folder, "start.html");
   const target = `${url}#${code}`;
   fs.writeFileSync(
