@@ -92,7 +92,7 @@ export function Neighbours({ onSessionEnded }: { onSessionEnded: () => void }) {
       <section aria-labelledby="not-a-wall">
         <h2 id="not-a-wall">This is not a wall</h2>
         <p>
-          A program you run on this computer can read the twin&apos;s file, <code>twin.db</code>, itself. What you set here is what Sosia answers when a program asks through <code>sosia mcp</code>. It keeps a program that asks politely to its part; it does not lock the file.
+          A program you run on this computer can read the twin&apos;s file, <code>twin.db</code>, itself. These choices control what Sosia answers over a connection or through <code>sosia mcp</code>. It keeps a program that asks politely to its part; it does not lock the file.
         </p>
       </section>
       {loaded.state === "loading" && <p role="status">Opening…</p>}
@@ -260,9 +260,9 @@ function NeighbourRow({ neighbour, change, sides }: { neighbour: Neighbour; chan
         >
           {neighbour.on ? "On" : "Off"}
         </button>
-        <button type="button" className="btn mo-press" onClick={() => void change(() => send("PUT", route, { newToken: true }), `${neighbour.name} has a new token. The old one does nothing now.`)}>
+        {!neighbour.paired && <button type="button" className="btn mo-press" onClick={() => void change(() => send("PUT", route, { newToken: true }), `${neighbour.name} has a new token. The old one does nothing now.`)}>
           New token
-        </button>
+        </button>}
         {!removing && (
           <button type="button" className="btn mo-press" aria-label={`Remove ${neighbour.name}`} onClick={() => setRemoving(true)}>
             Remove

@@ -5,7 +5,7 @@
 //
 // This is not a wall. A program the owner runs as the owner can read twin.db
 // itself; the names, tokens and switch only decide what `sosia mcp` answers.
-// This file is the only writer of neighbours.db, and it never opens twin.db.
+// App pairing also writes settings through app/connection-store.ts. Neither opens twin.db.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -25,6 +25,7 @@ export type Read = (typeof READS)[number];
 export class NeighbourError extends Error {}
 
 export interface Neighbour {
+  paired?: boolean;
   id: number;
   name: string;
   reads: Read[];
@@ -331,5 +332,7 @@ export interface NeighboursView {
 }
 
 export function neighboursView(home: string): NeighboursView {
-  return whenThere<NeighboursView>(home, { names: false, neighbours: [] }, (db) => ({ names: setting(db, "names") === "1", neighbours: listNeighbours(db) }));
+  return whenThere<NeighboursView>(home, { names: false, neighbours: [] }, (db) => ({ names: setting(db, "names") === "1", neighbours: listNeighbours(db).map(n =>
+    db.prepare("SELECT 1 FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') = ?").get(n.id)
+      ? { ...n, paired: true } : n) }));
 }
