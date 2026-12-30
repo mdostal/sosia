@@ -69,10 +69,16 @@ export const voicePath = (home: string): string => path.join(home, VOICE_FILE);
 
 const pragma = (db: DatabaseSync, name: string): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0]);
 
+/** A file made but never filled (a stop right after it was made): no id, no format, nothing in it. Taken as new. */
+const neverFilled = (db: DatabaseSync): boolean =>
+  pragma(db, "application_id") === 0 && pragma(db, "user_version") === 0 && pragma(db, "page_count") <= 1 && !db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get();
+
 /** Whether a file is a voice store this Sosia can read; a reason when it is not. For the restore check. */
 export function voiceFileProblem(file: string, steps: readonly string[] = VOICE_STEPS): string | null {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
+    // openVoice fills such a file in, so a backup taken before that restores too.
+    if (neverFilled(db)) return null;
     if (pragma(db, "application_id") !== VOICE_APPLICATION_ID) return "is not a voice store";
     if (pragma(db, "user_version") > steps.length) return "was written by a newer Sosia";
     return null;
@@ -101,9 +107,7 @@ export function openVoice(home: string, steps: readonly string[] = VOICE_STEPS):
     db.exec("PRAGMA busy_timeout = 5000");
     const id = pragma(db, "application_id");
     const format = pragma(db, "user_version");
-    // A file made but never filled (a stop right after it was made) is taken as new.
-    const empty = id === 0 && format === 0 && pragma(db, "page_count") <= 1 && !db.prepare("SELECT 1 FROM sqlite_master LIMIT 1").get();
-    if (!empty && id !== VOICE_APPLICATION_ID) throw new VoiceStoreError(`${file} is not a voice store; nothing was changed`);
+    if (!neverFilled(db) && id !== VOICE_APPLICATION_ID) throw new VoiceStoreError(`${file} is not a voice store; nothing was changed`);
     if (format > steps.length) throw new VoiceStoreError(`${file} was written by a newer Sosia; nothing was changed`, true);
     db.exec("PRAGMA secure_delete = ON; PRAGMA foreign_keys = ON");
     if (format < steps.length) {

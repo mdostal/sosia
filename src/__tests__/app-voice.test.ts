@@ -7,6 +7,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -203,6 +204,39 @@ describe("the cards in the window", () => {
     const made = await makeBackup({ home: where, to: path.join(dir, "newer.sosia") });
     const elsewhere = path.join(dir, "elsewhere");
     await expect(restoreBackup({ file: made.file, home: elsewhere })).rejects.toThrow(/newer Sosia/);
+    expect(fs.existsSync(twinDbPath(elsewhere))).toBe(false);
+  });
+
+  it("restores cards that were made but never filled in, and the store opens afterwards", async () => {
+    for (const [name, fill] of [
+      ["empty", (file: string) => fs.writeFileSync(file, "", { mode: 0o600 })],
+      ["no-id", (file: string) => new DatabaseSync(file).close()],
+    ] as const) {
+      const where = path.join(dir, `${name}-here`);
+      makeDemo({ home: where });
+      fill(voicePath(where));
+      const made = await makeBackup({ home: where, to: path.join(dir, `${name}.sosia`) });
+      const elsewhere = path.join(dir, `${name}-elsewhere`);
+      await restoreBackup({ file: made.file, home: elsewhere });
+      expect(fs.existsSync(twinDbPath(elsewhere))).toBe(true);
+      const db = openVoice(elsewhere);
+      try {
+        expect(Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(VOICE_STEPS.length);
+      } finally {
+        db.close();
+      }
+    }
+  });
+
+  it("refuses to restore a voice.db that is someone else's file, and changes nothing", async () => {
+    const where = path.join(dir, "here");
+    makeDemo({ home: where });
+    const other = new DatabaseSync(voicePath(where));
+    other.exec("PRAGMA application_id = 1; CREATE TABLE t (x)");
+    other.close();
+    const made = await makeBackup({ home: where, to: path.join(dir, "foreign.sosia") });
+    const elsewhere = path.join(dir, "elsewhere");
+    await expect(restoreBackup({ file: made.file, home: elsewhere })).rejects.toThrow(/damaged/i);
     expect(fs.existsSync(twinDbPath(elsewhere))).toBe(false);
   });
 });

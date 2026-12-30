@@ -931,7 +931,8 @@ select {
   stroke-dasharray: 5 4;
 }
 
-.map-word.strong .map-word-pill {
+/* A thick ink outline marks what is strong but hardly shown (brief, ap-29). */
+.map-word.hidden .map-word-pill {
   stroke: var(--ink);
   stroke-width: 4px;
 }
@@ -1031,6 +1032,37 @@ select {
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-4);
+}
+
+.hidden-panel {
+  margin: var(--space-6) 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.hidden-skills,
+.hidden-words,
+.hidden-documents ul {
+  padding: 0;
+  list-style: none;
+}
+
+.hidden-skill,
+.hidden-word {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.hidden-skill ul a,
+.hidden-word a {
+  display: inline-block;
+  min-height: var(--min-target);
+  line-height: var(--min-target);
+}
+
+.hidden-documents summary,
+.hidden-documents select {
+  min-height: var(--min-target);
 }
 
 .map-list > li {

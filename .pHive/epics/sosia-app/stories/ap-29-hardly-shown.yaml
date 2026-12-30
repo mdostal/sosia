@@ -1,7 +1,7 @@
 id: ap-29-hardly-shown
 epic: sosia-app
 title: Strong, but hardly shown
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W3

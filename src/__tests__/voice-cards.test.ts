@@ -79,6 +79,21 @@ describe("the voice store", () => {
     other.close();
     expect(() => openVoice(home)).toThrow(/not a voice store/);
   });
+
+  it("passes the restore check when made but never filled in, as openVoice takes it", () => {
+    db.close();
+    fs.writeFileSync(voicePath(home), "");
+    expect(voiceFileProblem(voicePath(home))).toBeNull();
+    fs.rmSync(voicePath(home));
+    new DatabaseSync(voicePath(home)).close();
+    expect(voiceFileProblem(voicePath(home))).toBeNull();
+    // An id-0 file with something in it is not new.
+    const other = new DatabaseSync(voicePath(home));
+    other.exec("CREATE TABLE t (x)");
+    other.close();
+    expect(voiceFileProblem(voicePath(home))).toMatch(/not a voice store/);
+    expect(() => openVoice(home)).toThrow(/not a voice store/);
+  });
 });
 
 describe("a deck", () => {
