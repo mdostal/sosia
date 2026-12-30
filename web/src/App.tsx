@@ -64,8 +64,13 @@ export function App() {
   useEffect(() => {
     if (phase !== "ready") return;
     let live = true;
-    Promise.all([get<Page<unknown>>("/api/facts", { waiting: 1, limit: WAITING_LIMIT }), get<Page<unknown>>("/api/waiting", { limit: WAITING_LIMIT })])
-      .then(([facts, suggestions]) => live && setWaiting({ n: facts.items.length + suggestions.items.length, more: facts.next !== null || suggestions.next !== null }))
+    // With no twin yet (first run, a restore under way) there is nothing to count, and nothing is asked.
+    get<{ twin: unknown }>("/api/status")
+      .then(async ({ twin }) => {
+        if (!twin) return live && setWaiting({ n: 0, more: false });
+        const [facts, suggestions] = await Promise.all([get<Page<unknown>>("/api/facts", { waiting: 1, limit: WAITING_LIMIT }), get<Page<unknown>>("/api/waiting", { limit: WAITING_LIMIT })]);
+        if (live) setWaiting({ n: facts.items.length + suggestions.items.length, more: facts.next !== null || suggestions.next !== null });
+      })
       .catch(() => undefined);
     return () => {
       live = false;
