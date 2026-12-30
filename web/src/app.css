@@ -3310,3 +3310,5 @@ fieldset.seen-it {
     overflow-x: clip;
   }
 }
+
+.desktop-path { overflow-wrap: anywhere; }

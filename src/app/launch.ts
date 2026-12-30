@@ -17,6 +17,7 @@ import { same } from "./guard.ts";
 import { registryDir } from "./local-names.ts";
 import { exitWithParent } from "./parent.ts";
 import { demoHome } from "../demo.ts";
+import { installed } from "./installed.ts";
 import { startServer } from "./server.ts";
 
 /** Wrong codes in a row after which every code of this start is void. */
@@ -98,7 +99,10 @@ export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; pri
   const print = input.print ?? ((line: string) => console.log(line));
   const session = new Session();
   let page: { file: string; remove: () => void } | null = null;
+  const desktop = isDesktop(env);
+  const settings = desktop && env.SOSIA_CONFIG && env.SOSIA_EXEC && env.HOME ? installed(env) : undefined;
   const server = await startServer({
+    desktop: settings,
     home: input.home,
     session,
     demoHome: demoHome(env),
@@ -106,7 +110,6 @@ export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; pri
     localNamesDir: registryDir(env),
     onTraded: (which) => which === "page" && page?.remove(),
   });
-  const desktop = isDesktop(env);
   if (desktop) {
     // The shell reads this line from the pipe and opens its own window; see desktop.ts.
     process.stdout.write(`${readyLine(server.url, session.pageCode)}\n`);
