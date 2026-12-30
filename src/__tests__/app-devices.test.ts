@@ -13,7 +13,7 @@ import { inspectTailscale, runTailscaleServe, type TailscaleRunner } from "../ap
 import { makeBackup, readBackupList } from "../backup.ts";
 import { makeOwnTwin } from "../first-run.ts";
 
-const HOST = "example-box.tail-example.ts.net";
+const HOST = "example-box.example.test";
 
 const tempDirs: string[] = [];
 const servers: AppServer[] = [];

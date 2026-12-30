@@ -58,6 +58,8 @@ On 2026-12-30, on a copy with every branch and every pull request:
 | 12b6722 | .pHive/audits/ui-audit/ap-34/post-merge/desktop-flows.json | private-host |
 | 12b6722 | .pHive/audits/ui-audit/ap-34/post-merge/mobile-flows.json | private-host |
 | 76fe8c8 | desktop/tauri.conf.json | email |
+| fb62f8e | src/__tests__/app-devices.test.ts | private-host |
+| 982d111 | web/src/__tests__/other-devices.test.tsx | private-host |
 | 799d0f2 | src/__tests__/heimdall.test.ts | api-key |
 
 The row above is a made-up address in a test of the refusal of addresses that are not on this computer (so-04); the next commit replaced it with an address made for documentation.

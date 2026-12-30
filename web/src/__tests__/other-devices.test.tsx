@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OtherDevices, type DevicesView } from "../parts/OtherDevices.tsx";
 
-const HOST = "example-box.tail-example.ts.net";
+const HOST = "example-box.example.test";
 
 afterEach(() => {
   vi.restoreAllMocks();
