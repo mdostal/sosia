@@ -77,12 +77,18 @@ describe("neighbour drafts", () => {
     answer.mockResolvedValue({ text: request.message, model: "made-up-model" });
     await expect(neighbourDraft(home, "Made-up caller", token, request)).rejects.toThrow("quoted");
   });
-  it("rejects short quoted sentences even inside a longer incoming message", async () => {
+  it("takes ordinary words that both sides use, and refuses a real quotation", async () => {
     change({ reads: ["draft"] });
-    const material = { ...request, message: "Codeword cedar. Please reply about timing tomorrow." };
+    const material = { ...request, message: "Hi Reed,\nCould we meet on Tuesday at ten in the north hall to talk about the lavender? Let me know.\nThanks,\nWren" };
+    const text = "Hi Wren,\nThanks for asking. Tuesday at ten works. I will let you know about the hall.\nReed";
+    answer.mockResolvedValue({ text, model: "made-up-model" });
     const draft = await neighbourDraft(home, "Made-up caller", token, material);
-    expect(() => neighbourDraftResult(home, "Made-up caller", token, { id: draft.id, approved: "Codeword cedar." })).toThrow("quotes incoming");
-    answer.mockResolvedValue({ text: "Codeword cedar.", model: "made-up-model" });
+    expect(draft.draft).toBe(text);
+    for (const quoted of ["You asked: could we meet on Tuesday at ten in the north hall. Yes.", "Yes.\n> Let me know."]) {
+      expect(() => neighbourDraftResult(home, "Made-up caller", token, { id: draft.id, approved: quoted })).toThrow("quotes incoming");
+    }
+    expect(neighbourDraftResult(home, "Made-up caller", token, { id: draft.id, approved: "Thanks, Tuesday at ten works. Let me know." })).toMatchObject({ stored: true });
+    answer.mockResolvedValue({ text: "Fine. Could we meet on Tuesday at ten in the north hall to talk?", model: "made-up-model" });
     await expect(neighbourDraft(home, "Made-up caller", token, material)).rejects.toThrow("quoted");
   });
   it("binds ids to neighbour token, home and side, including rotation and reused row ids", async () => {

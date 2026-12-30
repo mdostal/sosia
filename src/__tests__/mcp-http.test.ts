@@ -12,6 +12,7 @@ import { addDevice, setTailnetConfig } from "../app/devices.ts";
 import { makeDemo } from "../demo.ts";
 import { addNeighbour, changeNeighbour, neighboursView, openNeighbours, ownerToken, setNames } from "../neighbours.ts";
 import { CALLER_GUIDE } from "../mcp.ts";
+import { installedVersion } from "../app/update.ts";
 import { takeLock } from "../lock.ts";
 import { addSide, openChoices, setSourceSide } from "../choices.ts";
 
@@ -67,7 +68,7 @@ describe("the neighbour MCP HTTP door", () => {
   it("initializes a real SDK client, publishes its guide and answers with the shared tools", async () => {
     const c = await connect();
     expect(c.getInstructions()).toBe(CALLER_GUIDE);
-    expect(c.getServerVersion()).toMatchObject({ name: "sosia", version: "0.6.0" });
+    expect(c.getServerVersion()).toMatchObject({ name: "sosia", version: installedVersion() });
     expect((await c.listResources()).resources.map((r) => r.uri)).toEqual(["sosia://guide/callers"]);
     expect((await c.readResource({ uri: "sosia://guide/callers" })).contents[0]).toMatchObject({ text: CALLER_GUIDE });
     const answer = await c.callTool({ name: "twin_status", arguments: {} });
