@@ -678,7 +678,7 @@ describe("kept chats (ap-18)", () => {
       id,
       turns: [
         { by: "owner", text: "What is the jig planner for?" },
-        { by: "model", text: "It is a jig (sosia:fact/1).", sent: ["sosia:fact/1"], claims: [{ links: ["sosia:fact/1"], good: true }] },
+        { by: "model", text: "It is a jig (sosia:fact/1).", sent: ["sosia:fact/1", "sosia:fact/2", "sosia:fact/3"], claims: [{ links: ["sosia:fact/1"], good: true }] },
       ],
     });
     // Links, not copies: the record's own words are not in chats.db.

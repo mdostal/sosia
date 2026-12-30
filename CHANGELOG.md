@@ -10,6 +10,7 @@ The first download. Sosia is an app of its own for Linux and macOS, with everyth
 - Settings, On this computer: add Sosia to the app menu, start it at login, keep it running when the window is closed.
 - Already have a twin? Choose its folder at the first start, or later in Settings. Sosia opens it where it is.
 - A local name: with a front door for local names running, `sosia app` opens at `http://sosia.localhost`. Other apps on this computer can see that Sosia is there, and nothing about you.
+- On my other devices: open your twin from your phone or another computer on your own Tailscale network. Off until you turn it on in Settings. Each device is paired once with a short code, and you can remove it at any time. Never from the internet.
 - Talk answers shorter and as your twin: the answer first, in a few sentences, with level and proof only when you ask how good or how proven. It finds where you work from your role, and it no longer quotes something you took back.
 - Home shows what is ready for a Yes or No first, and its counts open the record.
 - How you sound shows its cards in three ways: a hand of two, both on one card, or one at a time. "Mix it up" changes between them.
