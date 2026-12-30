@@ -32,6 +32,13 @@ function title(loaded: Loaded, left: number): string {
 /** Only a suggestion whose words can be read gets buttons: a proposal from an import and a held one only wait. */
 const decides = (row: WaitingRow): boolean => row.type === "suggestion" && row.held === null && row.change !== null;
 
+/** How the title's count splits: what can be decided here, and what has to be checked where it comes from. */
+function sum(toDecide: number, toCheck: number): string {
+  const decide = toDecide === 0 ? "Nothing to decide here" : `${toDecide.toLocaleString("en")} to decide here`;
+  if (toCheck === 0) return `${decide}.`;
+  return `${decide}, ${toCheck.toLocaleString("en")} to check where ${toCheck === 1 ? "it comes" : "they come"} from.`;
+}
+
 function failure(error: unknown): string {
   const code = error instanceof ApiError ? error.code : "";
   if (code === "busy") return "Another part of Sosia is using the twin. Nothing was changed. Try again in a moment.";
@@ -149,27 +156,13 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   const left = loaded.state === "ready" ? loaded.facts.items.length + rows.filter((row) => !decided[row.id]).length : 0;
   const busy = working !== null;
 
-  return (
-    <>
-      <h1 ref={top} tabIndex={-1}>
-        {title(loaded, left)}
-      </h1>
-      {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
-      {loaded.state === "none" && <State kind="no_twin" />}
-      {loaded.state === "newer" && <State kind="newer_format" />}
-      {loaded.state === "failed" && (
-        <p role="alert" className="mo-appear">
-          Sosia could not read the twin just now. Nothing was changed. Try again in a moment.
-        </p>
-      )}
-      {loaded.state === "ready" && (
-        <div className="waiting-page mo-appear">
-          {mirror && <State kind="mirror" />}
-          <p className="soft">
-            <Mark tone="ask" /> Nothing here is true until you say so.
-          </p>
-          <ul className="asks" aria-label="Waiting for your yes">
-            {rows.map((row) => {
+  /** Suggestions the owner can decide here come first; what has to be checked at its source follows. */
+  const ready = rows.filter(decides);
+  const others = rows.filter((row) => !decides(row));
+  const toDecide = ready.filter((row) => !decided[row.id]).length;
+  const toCheck = others.length + (loaded.state === "ready" ? loaded.facts.items.length : 0);
+
+  const renderRow = (row: WaitingRow) => {
               const done = decided[row.id];
               const heading = `ask-${row.id}`;
               const canDecide = !mirror && decides(row);
@@ -242,8 +235,49 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                   )}
                 </li>
               );
-            })}
-            {loaded.facts.items.map((fact) => (
+  };
+
+  return (
+    <>
+      <h1 ref={top} tabIndex={-1}>
+        {title(loaded, left)}
+      </h1>
+      {loaded.state === "loading" && <p role="status">Opening your twin…</p>}
+      {loaded.state === "none" && <State kind="no_twin" />}
+      {loaded.state === "newer" && <State kind="newer_format" />}
+      {loaded.state === "failed" && (
+        <p role="alert" className="mo-appear">
+          Sosia could not read the twin just now. Nothing was changed. Try again in a moment.
+        </p>
+      )}
+      {loaded.state === "ready" && (
+        <div className="waiting-page mo-appear">
+          {mirror && <State kind="mirror" />}
+          <p className="soft">
+            <Mark tone="ask" /> Nothing here is true until you say so.
+          </p>
+          {!mirror && left > 0 && (
+            <p className="waiting-sum">
+              {sum(toDecide, toCheck)}
+            </p>
+          )}
+          {ready.length > 0 && (
+            <h2 className="ask-group" id="group-decide">
+              Ready to decide
+            </h2>
+          )}
+          <ul className="asks" aria-label="Waiting for your yes">
+            {ready.map(renderRow)}
+          </ul>
+          {toCheck > 0 && (
+            <>
+              <h2 className="ask-group" id="group-check">
+                Needs a look at its source
+              </h2>
+              <p className="soft">These cannot be said yes to here yet. Open where each one comes from.</p>
+              <ul className="asks asks-check" aria-labelledby="group-check">
+                {others.map(renderRow)}
+                {loaded.facts.items.map((fact) => (
               <li key={fact.link} className="ask">
                 <h2>{fact.name}</h2>
                 <p className="soft">
@@ -254,8 +288,10 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                   Where it comes from
                 </button>
               </li>
-            ))}
-          </ul>
+                ))}
+              </ul>
+            </>
+          )}
           <FromWebsite onSessionEnded={onSessionEnded} />
         </div>
       )}

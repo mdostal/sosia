@@ -115,6 +115,12 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
   return (
     <div className="home mo-appear">
       {twin.mode === "mirror" && <State kind="mirror" />}
+      <div className="home-lead">
+        <p>Your twin answers in your words, and every answer shows where it comes from.</p>
+        <a className="btn btn-twin mo-press" href="#/talk">
+          Ask your twin
+        </a>
+      </div>
       <section aria-labelledby="in-it">
         <h2 id="in-it">In it</h2>
         <ul className="counts" aria-label="In your twin">

@@ -1,6 +1,5 @@
 // The frame: a way past the navigation, the navigation, and one main part.
 // A screen that is not built yet is left out of the navigation. How you sound shows only when there are cards.
-import { useEffect, useRef } from "react";
 import logoDark from "./logo-color-dark.svg";
 import logoLight from "./logo-color.svg";
 
@@ -27,15 +26,6 @@ function skip(event: React.MouseEvent<HTMLAnchorElement>) {
 }
 
 export function Frame({ current, voice = false, children }: { current: NavId | null; voice?: boolean; children: React.ReactNode }) {
-  const nav = useRef<HTMLUListElement>(null);
-  // On a narrow window the navigation is one row that scrolls sideways: keep the current page in sight.
-  useEffect(() => {
-    const list = nav.current;
-    const here = list?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (!list || !here || list.scrollWidth <= list.clientWidth) return;
-    const left = here.offsetLeft - list.offsetLeft;
-    if (left < list.scrollLeft || left + here.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollLeft = Math.max(0, left - 16);
-  }, [current]);
   return (
     <div className="frame">
       <a className="skip" href="#main" onClick={skip}>
@@ -47,7 +37,7 @@ export function Frame({ current, voice = false, children }: { current: NavId | n
           <img className="logo logo-dark" src={logoDark} alt="" width="56" height="56" />
           <span className="name">Sosia</span>
         </div>
-        <ul className="nav" ref={nav}>
+        <ul className="nav">
           {navFor(voice).map((item) => (
             <li key={item.id}>
               <a className="mo-link" href={item.href} aria-current={item.id === current ? "page" : undefined}>

@@ -535,6 +535,21 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
             }),
           )}
         </svg>
+        {/* On a narrow window the names stay at the left edge while the years slide under them. */}
+        <svg className="tl-pinned" viewBox={`0 0 ${LEFT} ${height}`} aria-hidden="true">
+          <rect className="tl-pinned-bg" x="0" y="0" width={LEFT} height={height} />
+          <text className="lab" x="0" y={barsTop + 20}>
+            What you did
+          </text>
+          <text className="lab" x="0" y={cameTop}>
+            What came up
+          </text>
+          {ribbons.map((t, row) => (
+            <text key={t.link} className={t.link === theme ? "tl-name is-picked" : "tl-name"} x="0" y={ribbonsTop + row * ROW + ROW / 2 + 5} clipPath="url(#tl-names)">
+              {t.name}
+            </text>
+          ))}
+        </svg>
       </div>
       <div className="tl-table">
         <table>

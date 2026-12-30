@@ -362,6 +362,7 @@ select {
   flex-wrap: wrap;
   gap: var(--space-2);
   min-height: var(--min-target);
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -619,6 +620,63 @@ select {
   margin-top: 0;
 }
 
+/* Home says what the twin is for and where to start (ap-34). */
+.home-lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-6);
+}
+
+.home-lead p {
+  margin: 0;
+}
+
+.missing + p {
+  margin-top: var(--space-4);
+}
+
+/* Waiting in two groups (ap-34): what is decided here first, then what is checked at its source. */
+.waiting-sum {
+  font-weight: 600;
+}
+
+.ask-group {
+  margin: var(--space-6) 0 var(--space-2);
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--edge);
+}
+
+.asks-check .ask {
+  padding: var(--space-3) var(--space-4);
+}
+
+.asks-check .ask h2 {
+  font-size: 1.125rem;
+}
+
+/* Linking the website: each label sits above its field, so nothing wraps beside it. */
+.from-website form {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 36rem;
+}
+
+.from-website form label {
+  margin-top: var(--space-2);
+  font-weight: 600;
+}
+
+.from-website form input {
+  width: 100%;
+}
+
+.from-website form .btn {
+  justify-self: start;
+  margin-top: var(--space-2);
+}
+
 /* ---------- saying yes (ap-23, 8-waiting.html) ---------- */
 /* The button that gives the owner's yes wears the owner's colour (brand-system: you). */
 .btn-yes {
@@ -726,7 +784,39 @@ select {
 }
 
 .tl-scroll {
+  display: grid;
   overflow-x: auto;
+}
+
+.tl-scroll > svg {
+  grid-area: 1 / 1;
+}
+
+.tl-pinned {
+  display: none;
+}
+
+.tl-pinned-bg {
+  fill: var(--paper);
+  stroke: var(--line);
+}
+
+.tl-pinned text {
+  font-family: var(--font-body);
+  fill: var(--ink);
+}
+
+.tl-pinned .lab {
+  font-size: 16px;
+  fill: var(--soft);
+}
+
+.tl-pinned .tl-name {
+  font-size: 16px;
+}
+
+.tl-pinned .tl-name.is-picked {
+  font-weight: var(--weight-bold);
 }
 
 .tl-slide {
@@ -742,6 +832,17 @@ select {
   /* Wide enough that the smallest label is 12px or more once the chart is drawn. */
   .tl-chart {
     min-width: 800px;
+  }
+  .tl-pinned {
+    display: block;
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    justify-self: start;
+    /* The labels column of the 800px-wide chart: LEFT / W of it (150 / 988 in Timeline.tsx). */
+    width: calc(800px * 150 / 988);
+    height: auto;
+    pointer-events: none;
   }
 }
 
@@ -1168,7 +1269,7 @@ select {
     height: 44px;
   }
 
-  /* One row that moves sideways under the thumb instead of four ragged rows; the faded edge says there is more. */
+  /* Every place in three even columns beside the logo: nothing cut off, nothing out of sight. */
   .side .brand .name {
     position: absolute;
     clip-path: inset(50%);
@@ -1177,27 +1278,28 @@ select {
     overflow: hidden;
   }
 
+  .side {
+    align-items: flex-start;
+  }
+
   .nav {
-    display: flex;
+    display: grid;
     flex: 1 1 auto;
-    flex-wrap: nowrap;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0 var(--space-1);
     min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-    mask-image: linear-gradient(to right, #000 calc(100% - var(--space-6)), transparent);
-  }
-
-  .nav::-webkit-scrollbar {
-    display: none;
-  }
-
-  .nav li {
-    flex: none;
   }
 
   .nav a {
-    white-space: nowrap;
+    padding: 0 var(--space-1);
+    line-height: 1.15;
+  }
+
+  .nav a[aria-current="page"] {
+    text-decoration: underline;
+    text-decoration-color: var(--twin-text);
+    text-decoration-thickness: 3px;
+    text-underline-offset: 0.3em;
   }
 
   main {
