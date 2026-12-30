@@ -161,6 +161,35 @@ describe("Strong, but hardly shown", () => {
     expect(fs.statSync(path.join(home, HARDLY_SHOWN_FILE)).mode & 0o077).toBe(0);
   });
 
+  it("names LinkedIn once with two exports on file: the newest one", () => {
+    const home = twin({ facts: [strong("Orchard Mapping"), strong("Tide Charts"), strong("Net Mending")] });
+    addDocument(home, { name: "linkedin-old.zip", text: LINKEDIN(["Sailing", "Tide Charts"]) }, { now: "2026-01-01T09:00:00.000Z" });
+    const newest = addDocument(home, { name: "linkedin-new.zip", text: LINKEDIN(["Sailing", "Net Mending"]) }, { now: "2026-05-01T09:00:00.000Z" });
+    const list = read(home, (db) => hardlyShown(db, readHardlyShown(home)));
+    const ref = { link: newest.link, kind: "linkedin", name: "linkedin-new.zip" };
+    expect(list.publicSources).toEqual([ref]);
+    // Net Mending is on the profile now. Tide Charts was, and is not any more.
+    expect(list.skills.map((s) => s.name)).toEqual(["Orchard Mapping", "Tide Charts"]);
+    for (const skill of list.skills) expect(skill).toMatchObject({ missingFrom: [ref], shownIn: [] });
+  });
+
+  it("keeps evidence read from an older export only while its words stand in the newest", () => {
+    // Each skill is on file under another name than the row it was read from.
+    const from = (name: string, passage: string) => {
+      const fact = strong(name);
+      return { ...fact, evidence: [...fact.evidence, { sourceKind: "linkedin" as const, source: "sosia:document/1#line=3", passage }] };
+    };
+    const home = twin({ facts: [from("Orchard Mapping", "Fruit tree surveys"), from("Tide Charts", "Reading the sea")] });
+    const old = addDocument(home, { name: "linkedin-old.zip", text: LINKEDIN(["Fruit tree surveys", "Reading the sea"]) }, { now: "2026-01-01T09:00:00.000Z" });
+    expect(old.link).toBe("sosia:document/1");
+    expect(read(home, (db) => hardlyShown(db, readHardlyShown(home))).skills).toEqual([]);
+    const newest = addDocument(home, { name: "linkedin-new.zip", text: LINKEDIN(["Sailing", "Fruit tree surveys"]) }, { now: "2026-05-01T09:00:00.000Z" });
+    const list = read(home, (db) => hardlyShown(db, readHardlyShown(home)));
+    expect(list.publicSources.map((s) => s.link)).toEqual([newest.link]);
+    expect(list.skills.map((s) => s.name)).toEqual(["Tide Charts"]);
+    expect(list.skills[0]!.missingFrom.map((s) => s.link)).toEqual([newest.link]);
+  });
+
   it("refuses to mark a commit or a missing document as public", () => {
     const home = twin({});
     expect(() => read(home, (db) => markPublic(home, db, "sosia:document/99", "site"))).toThrow(/no such document/);
