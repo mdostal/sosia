@@ -24,7 +24,9 @@ Sosia runs on its owner's own computer and has no accounts and no server. A repo
 
 ## Other devices (Tailscale)
 
-"On my other devices" is off by default. When turned on, Sosia still listens only on `127.0.0.1` and puts `tailscale serve` (HTTPS on the owner's private tailnet) in front of it, after asking and showing the exact command. It opens access only to devices on the same tailnet that pair with a short, single-use, expiring code; each paired device gets its own bearer key stored only as a SHA-256 hash in `devices.json` beside the twin (never in a backup) and can be revoked at once in Settings.
+"On my other devices" is off by default. Settings asks before creating a separate userspace Tailscale node, which needs its own Tailscale sign-in. Its private state and control socket are separate from the computer's Tailscale connection; enrollment keys are excluded from backups, and stopping Sosia stops its owned daemon. Node enrollment requires the owner's local session key, and sign-in URLs are withheld from paired-device responses. The previous computer-address connection remains an explicit fallback with command confirmation.
+
+In both modes, Sosia still listens only on `127.0.0.1` and puts `tailscale serve` (HTTPS on the owner's private tailnet) in front of it. It opens access only to devices on the same tailnet that pair with a short, single-use, expiring code; each paired device gets its own bearer key stored only as a SHA-256 hash in `devices.json` beside the twin (never in a backup) and can be revoked at once in Settings. Unknown Serve configuration is refused instead of being treated as an empty configuration.
 
 What it does **not** open: Sosia never turns on Tailscale Funnel and always refuses any request carrying `Tailscale-Funnel-Request` (the public internet), whatever the settings say. Any wrong Host, wrong Origin (including non-HTTPS), rebound DNS name, or removed device key is refused.
 

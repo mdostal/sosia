@@ -1,5 +1,5 @@
 // Settings: "On my other devices" (PANT-4501).
-// Off by default. Asks before running any `tailscale` command and says which.
+// Off by default. A separate node is preferred; host Serve stays an explicit fallback.
 import { useEffect, useState } from "react";
 
 import { ApiError, get, send } from "../api.ts";
@@ -26,6 +26,14 @@ export type TailscaleView =
 
 export interface DevicesView {
   enabled: boolean;
+  mode?: "node" | "host";
+  node?: {
+    state: "stopped" | "starting" | "signed_out" | "ready" | "missing" | "error";
+    message?: string;
+    authUrl?: string;
+    hostname?: string;
+    renamed?: boolean;
+  };
   address: string | null;
   devices: PairedDevice[];
   pairing: { expiresAt: string } | null;
@@ -38,7 +46,7 @@ export function OtherDevices() {
   const [view, setView] = useState<DevicesView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState<"on" | "off" | null>(null);
+  const [confirm, setConfirm] = useState<"on" | "off" | "node" | null>(null);
   const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
@@ -59,6 +67,28 @@ export function OtherDevices() {
       if (next === "off") setCode(null);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Could not change this setting.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runNode = async (action: "start" | "complete") => {
+    setBusy(true);
+    setError("");
+    try {
+      let updated = action === "start"
+        ? await send<DevicesView>("POST", "/api/devices/node/start", { consent: true })
+        : await get<DevicesView>("/api/devices");
+      // Keep enrollment state even if enabling HTTPS fails, so retry and stop
+      // still target the active private node rather than the old consent screen.
+      setView(updated);
+      setConfirm(null);
+      if (updated.node?.state === "ready") {
+        updated = await send<DevicesView>("POST", "/api/devices/node/enable");
+        setView(updated);
+      }
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Could not connect Sosia to Tailscale. Try again.");
     } finally {
       setBusy(false);
     }
@@ -118,6 +148,8 @@ export function OtherDevices() {
   };
 
   const ts = view.tailscale;
+  const node = view.node;
+  const nodePending = !view.enabled && (node?.state === "starting" || node?.state === "signed_out" || node?.state === "ready");
 
   return (
     <section aria-labelledby="other-devices">
@@ -126,20 +158,52 @@ export function OtherDevices() {
         Open your twin from your phone or another computer on your Tailscale network. Sosia stays on this computer and never opens itself to the public internet.
       </p>
 
-      {ts.state !== "ready" && <p role="status">{ts.message}</p>}
+      {!view.enabled && <p className="soft">Access from other devices is off.</p>}
 
-      {ts.state === "ready" && ts.funnelOnPort && (
-        <p role="alert" className="mo-appear">
-          Tailscale Funnel is turned on for port {ts.servePort}. Sosia always refuses requests from the public internet, even when this setting is on.
+      {!view.enabled && !nodePending && confirm !== "node" && (
+        <p>
+          <button type="button" className="btn mo-press" disabled={busy} onClick={() => setConfirm("node")}>
+            Give Sosia its own address
+          </button>
         </p>
       )}
 
-      {ts.state === "ready" && !view.enabled && confirm !== "on" && (
-        <p>
-          <button type="button" className="btn mo-press" disabled={busy} onClick={() => setConfirm("on")}>
-            Turn on for my other devices
-          </button>
-        </p>
+      {confirm === "node" && (
+        <div className="mo-appear">
+          <h3>Sosia’s own place on your Tailscale network</h3>
+          <p>Sosia will add a separate device named <strong>sosia</strong> to your Tailscale network, with its own private connection settings. You sign in to Tailscale once to approve it. This does not change this computer’s Tailscale connection.</p>
+          <p>If the name is already taken, Tailscale may give it another name. We will show the actual address here.</p>
+          <div className="row">
+            <button type="button" className="btn mo-press" disabled={busy} onClick={() => runNode("start")}>Add Sosia to my Tailscale network</button>
+            <button type="button" className="text-button" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {node?.message && <p role={node.state === "error" ? "alert" : "status"}>{node.message}</p>}
+      {nodePending && (
+        <div className="mo-appear">
+          <p role="status">{node?.state === "ready" ? "Sosia is signed in. Finish connecting to open it on your other devices." : "Sign in to Tailscale to approve Sosia, then come back here."}</p>
+          {node?.authUrl && <p><a href={node.authUrl} target="_blank" rel="noreferrer">Sign in to Tailscale (opens a new tab)</a></p>}
+          <div className="row">
+            <button type="button" className="btn mo-press" disabled={busy} onClick={() => runNode("complete")}>{node?.state === "ready" ? "Finish connecting" : "I’ve signed in"}</button>
+            <button type="button" className="text-button" disabled={busy} onClick={() => runToggle("off")}>Cancel setup</button>
+          </div>
+        </div>
+      )}
+
+      {!view.enabled && node?.state === "error" && (
+        <p><button type="button" className="text-button" disabled={busy} onClick={() => runToggle("off")}>Cancel setup</button></p>
+      )}
+
+      {!view.enabled && !nodePending && confirm !== "node" && (
+        <div>
+          <h3>Use this computer’s address instead</h3>
+          <p className="soft">This fallback uses the computer’s existing Tailscale connection and an HTTPS port.</p>
+          {ts.state !== "ready" && <p role="status">{ts.message}</p>}
+          {ts.state === "ready" && ts.funnelOnPort && <p role="alert">Tailscale Funnel is turned on for port {ts.servePort}. Sosia always refuses requests from the public internet, even when this setting is on.</p>}
+          {ts.state === "ready" && confirm !== "on" && <p><button type="button" className="text-button" disabled={busy} onClick={() => setConfirm("on")}>Use this computer’s address</button></p>}
+        </div>
       )}
 
       {confirm === "on" && view.commandOn && (
@@ -159,8 +223,13 @@ export function OtherDevices() {
         </div>
       )}
 
+      {view.enabled && view.mode !== "node" && ts.state === "ready" && ts.funnelOnPort && (
+        <p role="alert">Tailscale Funnel is turned on for port {ts.servePort}. Sosia always refuses requests from the public internet, even when this setting is on.</p>
+      )}
+
       {view.enabled && view.address && (
         <div className="mo-appear">
+          {view.mode === "node" && node?.renamed && <p role="status">Tailscale assigned Sosia a different name: <strong>{node.hostname}</strong>. Use the address below.</p>}
           <p>
             Address: <code>{view.address}</code>{" "}
             <button type="button" className="text-button" onClick={copyAddress}>
@@ -232,7 +301,7 @@ export function OtherDevices() {
             </p>
           ) : (
             <div className="mo-appear">
-              {view.commandOff && (
+              {view.mode === "node" ? <p>Turn off Sosia’s separate connection? Your computer’s Tailscale connection stays as it is.</p> : view.commandOff && (
                 <>
                   <p>Sosia will run this command to close tailnet access:</p>
                   <p>
@@ -242,7 +311,7 @@ export function OtherDevices() {
               )}
               <div className="row">
                 <button type="button" className="btn mo-press" disabled={busy} onClick={() => runToggle("off")}>
-                  Run this command
+                  {view.mode === "node" ? "Turn off Sosia’s connection" : "Run this command"}
                 </button>
                 <button type="button" className="text-button" disabled={busy} onClick={() => setConfirm(null)}>
                   Cancel
@@ -252,6 +321,8 @@ export function OtherDevices() {
           )}
         </div>
       )}
+
+      {busy && <p role="status">Working…</p>}
 
       {error && (
         <p role="alert" className="mo-appear">

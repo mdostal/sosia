@@ -31,6 +31,7 @@ export interface PairedDevice {
 
 export interface DevicesConfig {
   enabled: boolean;
+  mode?: "node" | "host";
   port: number | null;
   servePort: number | null;
   hostname: string | null;
@@ -98,7 +99,7 @@ export function readDevices(home: string): DevicesConfig {
       });
     }
   }
-  return { enabled, port, servePort, hostname, devices };
+  return { enabled, mode: rec.mode === "node" ? "node" : "host", port, servePort, hostname, devices };
 }
 
 export function writeDevices(home: string, config: DevicesConfig): void {
@@ -111,11 +112,12 @@ export function writeDevices(home: string, config: DevicesConfig): void {
 
 export function setTailnetConfig(
   home: string,
-  patch: Partial<Pick<DevicesConfig, "enabled" | "port" | "servePort" | "hostname">>,
+  patch: Partial<Pick<DevicesConfig, "enabled" | "port" | "servePort" | "hostname" | "mode">>,
 ): DevicesConfig {
   const current = readDevices(home);
   const next: DevicesConfig = {
     ...current,
+    ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
     ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
     ...(patch.port !== undefined ? { port: patch.port } : {}),
     ...(patch.servePort !== undefined ? { servePort: patch.servePort } : {}),

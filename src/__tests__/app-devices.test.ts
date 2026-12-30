@@ -65,6 +65,7 @@ function rawRequest(
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const req = http.request(
       {
+        agent: false, // Each request survives an intentional server restart on the same port.
         host: "127.0.0.1",
         port,
         method,
@@ -220,11 +221,15 @@ describe("PANT-4501: tailnet access and device pairing", () => {
     });
     expect(statusRes.status).toBe(200);
 
-    // Backup excludes devices.json.
+    // Backup excludes pairing keys and the entire private node credential tree.
+    fs.mkdirSync(path.join(home, "tailnet-node", "certs"), { recursive: true });
+    fs.writeFileSync(path.join(home, "tailnet-node", "tailscaled.state"), "secret enrollment");
+    fs.writeFileSync(path.join(home, "tailnet-node", "certs", "key.pem"), "secret TLS key");
     const backupFile = path.join(tmpDir(), "test.sosia");
     await makeBackup({ home, to: backupFile });
     const files = readBackupList(backupFile);
     expect(files).not.toContain(DEVICES_FILE);
+    expect(files.some((file) => file.startsWith("tailnet-node/"))).toBe(false);
 
     // Rename device.
     const renameRes = await rawRequest(
@@ -340,5 +345,49 @@ describe("PANT-4501: tailnet access and device pairing", () => {
       Authorization: `Bearer ${deviceKey}`,
     });
     expect(statusRes.status).toBe(200);
+  });
+});
+
+describe("PANT-4544 private app node API", () => {
+  it("requires consent, signs in once, exposes actual DNS and restarts the saved private node", async () => {
+    const { TailnetNode } = await import("../app/tailnet-node.ts");
+    const { addDevice } = await import("../app/devices.ts");
+    const home = tmpDir(); const demo = tmpDir(); makeOwnTwin(home, "Alex Example");
+    const session = new Session(); const commands: string[][] = []; let authenticated = false; let starts = 0; let stops = 0;
+    const nodeFor = () => {
+      let alive = false;
+      return new TailnetNode({ directory: path.join(home, "tailnet-node"), name: "sosia", spawn: async () => { starts++; alive = true; return { alive: () => alive, stop: async () => { alive = false; stops++; } }; }, runner: async (args) => {
+        commands.push(args);
+        const stdout = args[1] === "status" ? JSON.stringify(authenticated ? { BackendState: "Running", Self: { DNSName: "sosia-2.tail.test." } } : { BackendState: "NeedsLogin", AuthURL: "https://login.tailscale.com/a/test" }) : "{}";
+        return { ok: true, stdout, stderr: "" };
+      } });
+    };
+    let server = await startServer({ home, demoHome: demo, session, tailscale: fakeTailscale(), tailnetNode: nodeFor() }); servers.push(server);
+    const call = (method: string, route: string, body?: unknown) => rawRequest(server.port, method, route, { Host: `127.0.0.1:${server.port}`, Origin: `http://127.0.0.1:${server.port}`, Authorization: `Bearer ${session.key}`, Connection: "close" }, body);
+    await call("GET", "/api/devices"); expect(starts).toBe(0);
+    expect((await call("POST", "/api/devices/node/start", {})).status).toBe(400); expect(starts).toBe(0);
+    const pending = await call("POST", "/api/devices/node/start", { consent: true });
+    expect(pending.status).toBe(200); expect(pending.json).toMatchObject({ node: { state: "signed_out", authUrl: "https://login.tailscale.com/a/test" } });
+    expect((await call("POST", "/api/devices/node/enable")).status).toBe(409);
+    authenticated = true;
+    expect((await call("POST", "/api/devices/node/enable")).json).toMatchObject({ enabled: true, mode: "node", address: "https://sosia-2.tail.test", node: { renamed: true } });
+    expect((await call("POST", "/api/devices/enable")).status).toBe(409);
+    const device = addDevice(home, "Phone");
+    const key = { Host: "sosia-2.tail.test", Origin: "https://sosia-2.tail.test", Authorization: `Bearer ${device.key}`, Connection: "close" };
+    expect((await rawRequest(server.port, "GET", "/api/status", key)).status).toBe(200);
+    expect((await rawRequest(server.port, "GET", "/api/status", { ...key, Origin: "http://sosia-2.tail.test" })).status).toBe(403);
+    expect((await rawRequest(server.port, "GET", "/api/status", { ...key, "Tailscale-Funnel-Request": "1" })).status).toBe(403);
+    expect((await rawRequest(server.port, "POST", "/api/devices/node/start", key, { consent: true })).status).toBe(401);
+    authenticated = false;
+    const remoteView = await rawRequest(server.port, "GET", "/api/devices", key);
+    expect((remoteView.json as { node: { authUrl?: string } }).node.authUrl).toBeUndefined();
+    authenticated = true;
+    await server.close(); servers.pop();
+    server = await startServer({ home, demoHome: demo, session, tailscale: fakeTailscale(), tailnetNode: nodeFor() }); servers.push(server);
+    expect(readDevices(home)).toMatchObject({ enabled: true, mode: "node", hostname: "sosia-2.tail.test", port: server.port });
+    expect(commands.filter((args) => args.includes("up"))).toHaveLength(1);
+    expect((await call("POST", "/api/devices/disable")).json).toMatchObject({ enabled: false, node: { state: "stopped" } });
+    expect(stops).toBe(2);
+    expect((await call("POST", "/api/devices/enable")).json).toMatchObject({ enabled: true, mode: "host" });
   });
 });

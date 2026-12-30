@@ -1,0 +1,53 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { TailnetNode } from "../app/tailnet-node.ts";
+import { isLeftOut } from "../backup.ts";
+import { inspectTailscale, type TailscaleRunner } from "../app/tailscale.ts";
+const dirs: string[] = [];
+const nodes: TailnetNode[] = [];
+afterEach(async () => { for (const node of nodes.splice(0)) await node.stop(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+function fixture() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-node-test-")); dirs.push(directory);
+  const commands: string[][] = []; let signedIn = false; let alive = false; let starts = 0;
+  const runner: TailscaleRunner = async (args) => {
+    commands.push(args);
+    return { ok: true, stderr: "", stdout: JSON.stringify(args[1] === "status" ? signedIn ? { BackendState: "Running", Self: { DNSName: "sosia-2.tail.test." } } : { BackendState: "NeedsLogin", AuthURL: "https://login.tailscale.com/a/test" } : {}) };
+  };
+  const node = new TailnetNode({ directory, name: "sosia", runner, spawn: async (args) => { commands.push(args); starts++; alive = true; return { alive: () => alive, stop: async () => { alive = false; } }; } }); nodes.push(node);
+  return { node, commands, login: () => { signedIn = true; }, starts: () => starts };
+}
+it("requires explicit start, isolates all commands, coalesces starts and keeps state on stop", async () => {
+  const f = fixture();
+  expect((await f.node.status()).state).toBe("stopped");
+  expect((await f.node.runner(["status", "--json"])).ok).toBe(false);
+  expect(f.commands).toHaveLength(0);
+  await Promise.all([f.node.start(true), f.node.start(true)]);
+  expect(f.starts()).toBe(1);
+  expect(f.commands[0]).toContain("--tun=userspace-networking");
+  expect(f.commands[0]).toContain(`--state=${path.join(f.node.directory, "tailscaled.state")}`);
+  expect(f.commands.slice(1).every((args) => args[0] === `--socket=${f.node.socket}`)).toBe(true);
+  expect((await f.node.status()).authUrl).toMatch(/^https:\/\/login.tailscale.com/);
+  f.login();
+  expect(await f.node.status()).toMatchObject({ state: "ready", hostname: "sosia-2.tail.test", renamed: true });
+  const runtime = path.dirname(f.node.socket);
+  fs.writeFileSync(path.join(f.node.directory, "tailscaled.state"), "private enrollment", { mode: 0o600 });
+  await f.node.stop();
+  expect(fs.existsSync(runtime)).toBe(false);
+  expect(fs.readFileSync(path.join(f.node.directory, "tailscaled.state"), "utf8")).toBe("private enrollment");
+  expect(isLeftOut("tailnet-node/tailscaled.state")).toBe(true);
+  expect(isLeftOut("tailnet-node/cert/key.pem")).toBe(true);
+});
+it("restart without consent never initiates login and a missing binary is actionable", async () => {
+  const f = fixture(); await f.node.start(false);
+  expect(f.commands.some((args) => args.includes("up"))).toBe(false);
+  await f.node.stop();
+  const missing = new TailnetNode({ directory: f.node.directory, name: "sosia", spawn: async () => { throw Object.assign(new Error(), { code: "ENOENT" }); } }); nodes.push(missing);
+  expect((await missing.start(true)).state).toBe("missing");
+  expect(fs.existsSync(path.join(f.node.directory, "owner.lock"))).toBe(false);
+});
+it("refuses unreadable Serve state instead of overwriting it", async () => {
+  const runner: TailscaleRunner = async (args) => ({ ok: true, stderr: "", stdout: args[0] === "status" ? JSON.stringify({ BackendState: "Running", Self: { DNSName: "sosia.tail.test" } }) : "not-json" });
+  expect((await inspectTailscale(3456, 443, runner)).state).toBe("signed_out");
+});

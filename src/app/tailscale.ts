@@ -132,7 +132,11 @@ export async function inspectTailscale(
   }
 
   const serve = await runner(["serve", "status", "--json"]);
-  const { takenByOthers, funnelPorts } = serve.ok ? parseServeStatus(serve.stdout, localPort) : { takenByOthers: new Set<number>(), funnelPorts: new Set<number>() };
+  try {
+    const doc = JSON.parse(serve.stdout);
+    if (!serve.ok || !doc || typeof doc !== "object" || Array.isArray(doc)) throw new Error("unknown serve config");
+  } catch { return { state: "signed_out", message: "Tailscale Serve settings could not be safely inspected." }; }
+  const { takenByOthers, funnelPorts } = parseServeStatus(serve.stdout, localPort);
   const servePort = pickServePort(takenByOthers, savedServePort);
   const funnelOnPort = funnelPorts.has(servePort);
   const commandOn = ["serve", "--bg", `--https=${servePort}`, `http://127.0.0.1:${localPort}`];

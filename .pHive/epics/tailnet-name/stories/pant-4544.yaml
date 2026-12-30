@@ -1,0 +1,17 @@
+id: pant-4544
+title: Give Sosia an isolated Tailscale node
+complexity: medium
+issue: PANT-4544
+acceptance_criteria:
+  - Settings asks before creating a separate node and explains the one-time Tailscale sign-in.
+  - The node requests sosia and uses the actual DNS name returned by Tailscale, explaining a changed name.
+  - A separate private state directory and control socket isolate the node from the computer's Tailscale.
+  - Userspace mode requires no host tagging, TUN changes, shared HTTPS port, or administrator access.
+  - The original host-port option remains an explicit fallback.
+  - Exact Host and HTTPS Origin enforcement, pairing, and unconditional Funnel refusal remain intact.
+  - Disable, restart, errors, and shutdown handle the isolated process safely; its credentials never enter a backup.
+  - Record binary size and cold daemon readiness time, distinguishing that from authenticated HTTPS readiness.
+  - Document the reusable product-neutral boundary and post a reuse note on Vulcan issue 64.
+validation:
+  local: Focused tests, typechecks, and isolated unauthenticated daemon measurement only.
+  gate: Full scripts/verify and scripts/gate-summary on dragon; prohibited on hive by agent identity.

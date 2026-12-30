@@ -1,0 +1,10 @@
+name: tailnet-name
+title: PANT-4544 — Sosia's own name on the tailnet
+methodology: tdd
+ad_hoc: true
+created_by: /execute-gate-lift
+created_at: "2026-12-30"
+stories:
+  - id: pant-4544
+    title: An isolated userspace node with explicit consent and host-port fallback
+    depends_on: []

@@ -90,6 +90,8 @@ It refuses a folder that is not empty. Without `--home` it goes to `sosia-demo` 
 
 ### The window
 
+To open Sosia on another device, choose **Settings → On my other devices → Give Sosia its own address**. After you approve its separate Tailscale sign-in, Settings shows the assigned address and lets you pair a device. This optional connection currently needs the Tailscale CLI and daemon on macOS or Linux; the computer-address fallback remains available. See [other-device setup](docs/install.md#on-your-other-devices).
+
 ```sh
 npm run build:web       # once, and again after changing web/
 node src/cli.ts app      # or with --home <folder>
