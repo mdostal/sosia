@@ -17,3 +17,11 @@ designs:
   constraint_doc_path: .pHive/design/voice-cards/accessibility-constraints.md
   animations_constraint_doc_path: .pHive/design/voice-cards/animations-constraints.md
   source: standalone
+- id: phone-menu
+  story: PANT-4307
+  status: accepted
+  accepted: 2026-12-30
+  note: taken from voice-cards v3 (its 760 px rules and v3-phone.png), applied to every screen
+  brief: .pHive/design/phone-menu/brief.md
+  export_paths: [.pHive/design/voice-cards/v3-phone.png]
+  source: voice-cards
