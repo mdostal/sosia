@@ -12,9 +12,18 @@ export class ApiError extends Error {
   }
 }
 
-export const getKey = (): string | null => sessionStorage.getItem(KEY);
-export const dropKey = (): void => sessionStorage.removeItem(KEY);
-export const storeSessionKey = (key: string): void => sessionStorage.setItem(KEY, key);
+/** True when opened from another device (e.g. a tailnet HTTPS address), not this computer. */
+export function isRemoteOrigin(): boolean {
+  if (typeof location === "undefined") return false;
+  const host = location.hostname.toLowerCase();
+  return host !== "127.0.0.1" && host !== "localhost" && !host.endsWith(".localhost") && host !== "[::1]";
+}
+
+const storage = (): Storage => (isRemoteOrigin() ? localStorage : sessionStorage);
+
+export const getKey = (): string | null => storage().getItem(KEY);
+export const dropKey = (): void => storage().removeItem(KEY);
+export const storeSessionKey = (key: string): void => storage().setItem(KEY, key);
 
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
@@ -27,6 +36,18 @@ export async function start(code: string): Promise<void> {
   const res = await fetch("/api/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
   const { key } = await answer<{ key?: string }>(res);
   if (!key) throw new ApiError(403, "forbidden", "That code is not right.");
+  storeSessionKey(key);
+}
+
+/** Pairs another device with a short code shown on the owner's computer. */
+export async function pairDevice(code: string, name?: string): Promise<void> {
+  const res = await fetch("/api/devices/pair", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code, ...(name?.trim() ? { name: name.trim() } : {}) }),
+  });
+  const { key } = await answer<{ key?: string }>(res);
+  if (!key) throw new ApiError(403, "forbidden", "That pairing code is not right.");
   storeSessionKey(key);
 }
 
