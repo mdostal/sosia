@@ -111,7 +111,7 @@ describe("Strong, but hardly shown", () => {
     const home = twin({});
     addDocument(home, { name: "linkedin.zip", text: LINKEDIN(["Tide Charts"]) });
     const change = { do: "fact", kind: "skill", name: "Orchard Mapping" } as const;
-    const sources = [];
+    const sources: string[] = [];
     for (let i = 1; i <= count; i++) {
       const doc = addDocument(home, { name: `notes-${i}.txt`, text: `Mapped grove ${i}.
 Checked the paths.` });
