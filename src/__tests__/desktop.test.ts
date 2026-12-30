@@ -256,6 +256,14 @@ describe("the desktop shell's settings (ap-08)", () => {
   });
 
   const read = (file: string) => fs.readFileSync(path.join(ROOT, "desktop", file), "utf8");
+  it("macOS lets the bundled Node run code: signing it again drops Node's own entitlements", () => {
+    const mac = JSON.parse(fs.readFileSync(path.join(ROOT, "desktop/tauri.conf.json"), "utf8")).bundle.macOS;
+    const plist = fs.readFileSync(path.join(ROOT, "desktop", mac.entitlements), "utf8");
+    for (const name of ["allow-jit", "allow-unsigned-executable-memory", "disable-library-validation"]) {
+      expect(plist).toMatch(new RegExp(`<key>com\\.apple\\.security\\.cs\\.${name}</key>\\s*<true/>`));
+    }
+  });
+
   it("is unsigned but for macOS's free ad-hoc signature, and installs and removes without scripts", () => {
     const conf = JSON.parse(read("tauri.conf.json"));
     expect(conf.bundle.macOS.signingIdentity).toBe("-");
