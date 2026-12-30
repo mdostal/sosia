@@ -107,6 +107,8 @@ export interface Status {
   skillsWithLevel: number;
   facts: number;
   factsConfirmed: number;
+  /** Current facts the owner denied: answered with a no, so they wait for no yes. */
+  factsDenied: number;
   evidence: number;
   ownPassages: number;
   heldEvidence: number;
