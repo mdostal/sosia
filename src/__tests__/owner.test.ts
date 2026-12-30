@@ -14,7 +14,7 @@ import { buildServer } from "../mcp.ts";
 import * as owner from "../owner.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
 import { addDocument, suggest } from "../record.ts";
-import { prove } from "../twin.ts";
+import { prove, status } from "../twin.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -142,6 +142,10 @@ describe("facts", () => {
       expect(waiting.every((fact) => !fact.confirmed && !fact.withdrawn)).toBe(true);
       expect(waiting.map((fact) => fact.name)).toContain("TIG welding");
       expect(waiting.map((fact) => fact.name)).not.toContain("Fortran");
+      // The owner denied Salesforce: it has its answer and waits for no yes, while the list still says so (PANT-4037).
+      expect(waiting.map((fact) => fact.name)).not.toContain("Salesforce");
+      expect(listFacts(db, { text: "salesforce" }).items[0]).toMatchObject({ confirmed: false, withdrawn: false, answer: "denied by the owner" });
+      expect(status(db)).toMatchObject({ factsDenied: 1 });
       const fortran = listFacts(db, { text: "fortran" }).items[0]!;
       expect(fortran).toMatchObject({ withdrawn: true, link: expect.stringMatching(/^sosia:fact\/\d+$/) });
       expect(listFacts(db, { kind: "employer" }).items.map((fact) => fact.name)).toEqual(["Bramblewick Cycles"]);

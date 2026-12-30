@@ -304,6 +304,51 @@ describe("the record", () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("says a disputed skill is disputed, in words, in its row and in its panel (PANT-4038)", async () => {
+    const disputed = fact(5, "Frame brazing", {
+      proof: 3,
+      proofMeans: "there is something to show",
+      answer: "disputed",
+      confirmed: true,
+      confirmation: "confirmed",
+      fresh: fresh(null),
+    });
+    fakeServer(
+      opens({
+        "/api/facts": (url) => page(url.searchParams.get("kind") === "skill" ? [...SKILLS, disputed] : []),
+        "/api/open": (url) => ({
+          body: {
+            link: url.searchParams.get("link"),
+            withdrawn: false,
+            answer: "disputed",
+            fact: {
+              node: { id: 5, kind: "skill", name: "Frame brazing", summary: null },
+              evidence: [
+                { id: 21, sourceKind: "repo", source: "frame-notes", passage: "Brazed six frames.", stance: null, createdAt: "2026-10-01" },
+                { id: 22, sourceKind: "answer", source: "interview", passage: "I never brazed a frame.", stance: "denies", createdAt: "2026-10-02" },
+              ],
+            },
+          },
+        }),
+      }),
+    );
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Skills" });
+    const cells = (name: string) =>
+      within(within(table).getByRole("button", { name }).closest("tr")!)
+        .getAllByRole("cell")
+        .map((c) => c.textContent);
+    expect(cells("Frame brazing")[1]).toBe("Something to show Disputed");
+    // Only the disputed row carries the word.
+    expect(cells("Wheel truing")[1]).toBe("Something to show");
+    await userEvent.click(within(table).getByRole("button", { name: "Frame brazing" }));
+    const panel = await screen.findByRole("complementary", { name: "Source" });
+    expect(await within(panel).findByText("Disputed")).toBeTruthy();
+    expect(within(panel).getByText(/These sources disagree/)).toBeTruthy();
+    const from = [...panel.querySelectorAll(".passages p")].map((p) => p.textContent);
+    expect(from).toEqual(["repo: frame-notes", "answer: interview · says it is not so"]);
+  });
+
   it("opens the link the address names", async () => {
     fakeServer(opens());
     render(
@@ -1116,6 +1161,39 @@ describe("the record's tables (PANT-4405)", () => {
     // Another view starts plain.
     await userEvent.click(screen.getByRole("button", { name: "Skills" }));
     expect(location.hash).toBe("#/record");
+  });
+
+  it("browses employers, and every other kind of fact, without a search (PANT-4042)", async () => {
+    const shop = fact(21, "Bramble Frames", { kind: "employer", proof: 1, proofMeans: "on a profile or in a document", answer: "not proven yet", fresh: fresh(null) });
+    const course = fact(22, "Frame building course", { kind: "education", proof: 0, proofMeans: "only mentioned", answer: "not proven yet", fresh: fresh(null) });
+    const way = fact(23, "Lean shop floor", { kind: "methodology", proof: 2, proofMeans: "you said it", answer: "not proven yet", fresh: fresh(null) });
+    const { calls } = fakeServer(
+      opens({
+        "/api/facts": (url) => {
+          const kind = url.searchParams.get("kind") ?? "";
+          if (kind === "employer") return page([shop]);
+          if (kind.includes(",")) return page([course, way]);
+          return page(kind === "skill" ? SKILLS : []);
+        },
+      }),
+    );
+    history.replaceState(null, "", `/${recordHref({})}`);
+    render(<App />);
+    await skills();
+    await userEvent.click(screen.getByRole("button", { name: "Employers" }));
+    expect(names(await screen.findByRole("table", { name: "Employers" }))).toEqual(["Bramble Frames"]);
+    expect(location.hash).toBe("#/record?view=employers");
+    await userEvent.click(screen.getByRole("button", { name: "Other" }));
+    const other = await screen.findByRole("table", { name: "Other facts" });
+    expect(names(other)).toEqual(["Frame building course", "Lean shop floor"]);
+    expect(within(other).getByText("Education")).toBeTruthy();
+    expect(within(other).getByText("Way of working")).toBeTruthy();
+    // Other asks for every kind no tab of its own shows, in one list.
+    const asked = calls.filter((c) => c.url.pathname === "/api/facts" && c.url.searchParams.get("kind")?.includes(",")).map((c) => c.url.searchParams.get("kind")!.split(","));
+    expect(asked[0]).not.toContain("skill");
+    expect(asked[0]).not.toContain("employer");
+    expect(asked[0]).toContain("client");
+    expect(asked[0]).toContain("certification");
   });
 
   it("says when nothing waits for a yes, and the filter can be turned off", async () => {

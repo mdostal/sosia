@@ -107,6 +107,8 @@ export interface Status {
   skillsWithLevel: number;
   facts: number;
   factsConfirmed: number;
+  /** Current facts the owner denied: answered with a no, so they wait for no yes. */
+  factsDenied: number;
   evidence: number;
   ownPassages: number;
   heldEvidence: number;
@@ -293,10 +295,12 @@ export type Origin = { from: "recording"; link: string } | { from: "episode"; so
 export interface Opened {
   link: string;
   withdrawn?: boolean;
+  /** A fact's answer, the same as prove()'s. */
+  answer?: Answer;
   held?: string | null;
   fact?: {
     node: { id: number; kind: string; name: string; summary: string | null };
-    evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; createdAt: string }>;
+    evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;
   };
   evidence?: { source: string; source_kind: string; passage: string } | null;
   origin?: Origin | null;
