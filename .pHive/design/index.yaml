@@ -38,3 +38,8 @@ designs:
   note: one rendition, headless; the owner's yes on the sample question is open
   brief: .pHive/design/home-first-steps/brief.md
   source: standalone
+- id: desktop-settings
+  story: PANT-4432
+  status: proposed
+  brief: .pHive/design/desktop-settings/brief.md
+  source: standalone

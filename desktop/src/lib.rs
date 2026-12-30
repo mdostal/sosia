@@ -19,6 +19,8 @@
 //! prints `SOSIA_DESKTOP_CHILD <pid>`, then `SOSIA_DESKTOP_URL <address>#<code>`, and
 //! `SOSIA_DESKTOP_STOPPED` after the server stopped.
 
+pub mod integration;
+
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -105,8 +107,9 @@ fn open_log(dir: Option<PathBuf>) -> Result<fs::File, String> {
     options.open(dir.join(SERVER_LOG)).map_err(|e| format!("cannot open the server log: {e}"))
 }
 
-fn spawn_server(node: &Path, entry: &Path, log: fs::File) -> Result<Child, String> {
+fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHandle>) -> Result<Child, String> {
     let mut command = Command::new(node);
+    if let Some(handle) = handle { integration::configure(&mut command, handle)?; }
     command
         .arg(entry)
         .arg("app")
@@ -195,8 +198,8 @@ fn stop_server(child: &mut Child) {
     let _ = child.wait();
 }
 
-fn start(server: &Mutex<Option<Child>>, entry: &Path, log_dir: Option<PathBuf>) -> Result<String, String> {
-    let mut child = spawn_server(&node_program(), entry, open_log(log_dir)?)?;
+fn start(server: &Mutex<Option<Child>>, entry: &Path, log_dir: Option<PathBuf>, handle: Option<&AppHandle>) -> Result<String, String> {
+    let mut child = spawn_server(&node_program(), entry, open_log(log_dir)?, handle)?;
     println!("SOSIA_DESKTOP_CHILD {}", child.id());
     let _ = std::io::stdout().flush();
     let stdout = child.stdout.take().ok_or("no pipe from the server")?;
@@ -225,7 +228,7 @@ pub fn run_no_window() -> Result<(), String> {
     .map_err(|e| format!("cannot handle signals: {e}"))?;
 
     let server = Mutex::new(None);
-    let address = match start(&server, &server_entry(None)?, None) {
+    let address = match start(&server, &server_entry(None)?, None, None) {
         Ok(address) => address,
         Err(reason) => {
             take_and_stop(&server);
@@ -259,12 +262,23 @@ pub fn run() {
     let app = tauri::Builder::default()
         // First of the plugins, so a second start ends before it starts a server.
         .plugin(tauri_plugin_single_instance::init(|handle, _args, _cwd| {
-            if let Some(window) = handle.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            integration::open(handle);
         }))
+        .on_menu_event(|handle, event| match event.id().as_ref() {
+            "sosia-open" => integration::open(handle),
+            "sosia-quit" => handle.exit(0),
+            _ => {}
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let handle = window.app_handle();
+                if integration::keep_running(handle) && window.hide().is_ok() {
+                    api.prevent_close();
+                } else {
+                    handle.exit(0);
+                }
+            }
+        })
         .manage(Server(Mutex::new(None)))
         .setup(|app| {
             let handle = app.handle().clone();
@@ -274,7 +288,7 @@ pub fn run() {
             let log_dir = handle.path().app_log_dir().ok();
             // Wait off the main thread so the event loop runs; the window opens once Sosia answers.
             thread::spawn(move || {
-                let started = start(&handle.state::<Server>().inner().0, &entry, log_dir);
+                let started = start(&handle.state::<Server>().inner().0, &entry, log_dir, Some(&handle));
                 if let Err(reason) = started.and_then(|address| open_window(&handle, &address)) {
                     eprintln!("sosia-desktop: {reason}");
                     handle.exit(1);

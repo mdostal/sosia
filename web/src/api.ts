@@ -14,6 +14,7 @@ export class ApiError extends Error {
 
 export const getKey = (): string | null => sessionStorage.getItem(KEY);
 export const dropKey = (): void => sessionStorage.removeItem(KEY);
+export const storeSessionKey = (key: string): void => sessionStorage.setItem(KEY, key);
 
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
@@ -26,7 +27,7 @@ export async function start(code: string): Promise<void> {
   const res = await fetch("/api/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
   const { key } = await answer<{ key?: string }>(res);
   if (!key) throw new ApiError(403, "forbidden", "That code is not right.");
-  sessionStorage.setItem(KEY, key);
+  storeSessionKey(key);
 }
 
 /** A read. A key the server no longer takes is dropped, and the error says session_ended. */
