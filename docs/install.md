@@ -34,7 +34,7 @@ Both are tried on clean Ubuntu 22.04 and 24.04 before a release (`scripts/packag
 
 ## macOS
 
-**`Sosia.app`**, for macOS 11 or newer. It carries Apple's free ad-hoc signature, which every Mac needs to start an app at all, but no developer certificate, so Gatekeeper warns once.
+**`Sosia.app.tar`** holds `Sosia.app`, for Macs with an Apple chip (M1 or newer) and macOS 11 or newer. There is no download for Intel Macs yet. It carries Apple's free ad-hoc signature, which every Mac needs to start an app at all, but no developer certificate, so Gatekeeper warns once.
 
 1. Unpack the download and drag **Sosia** into **Applications**.
 2. Open it. macOS says **"Sosia" cannot be opened because Apple cannot check it for malicious software** (older versions: **because it is from an unidentified developer**), or **"Sosia" Not Opened**. Click **Done** or **Cancel**; nothing was harmed.

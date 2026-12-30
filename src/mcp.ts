@@ -59,7 +59,7 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
   if (opts.forOthers) return othersServer(home, nameless(home));
   // Once the owner turns names on, a caller with neither a name nor the owner's token is somebody else (ap-07).
   const ownerOr = <T>(ask: OthersQuestion, work: () => Promise<T>) => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? gated(home, nameless(home), ask) : work());
-  const server = new McpServer({ name: "sosia", version: "0.5.0" });
+  const server = new McpServer({ name: "sosia", version: "0.6.0" });
   // Opened per call, so an import that swaps the file is seen at once.
   const answer = async (read: (db: ReturnType<typeof openTwin>, side?: SideOf) => unknown) => {
     const db = openTwin(home);
@@ -318,7 +318,7 @@ function suggestTest(server: McpServer, home: string, name: string, token: strin
 
 /** The same four tools for somebody else, each through its gate. */
 function othersServer(home: string, gate: Gate): McpServer {
-  const server = new McpServer({ name: "sosia", version: "0.5.0" });
+  const server = new McpServer({ name: "sosia", version: "0.6.0" });
   const annotations = { readOnlyHint: true, openWorldHint: false };
   server.registerTool(
     "twin_find",

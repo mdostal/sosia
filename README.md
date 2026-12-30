@@ -10,11 +10,11 @@ It is a product of its own, for one person: one install, one owner, one twin. It
 
 ## Status
 
-Early, and not ready for anybody's real life yet. Version 0.1 reads. It copies the career graph and recordings out of a GigRadar database into its own, and answers from there. GigRadar still owns the records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar).
+Early. It is an app you can download, fill and talk to, and it updates itself. Expect rough edges, and keep a backup (Settings, Back up and move). A twin that began in GigRadar can still be read from there; GigRadar owns those records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar). [CHANGELOG.md](CHANGELOG.md) says what each version brought.
 
 ## Download
 
-Sosia for Linux (AppImage, .deb) and macOS (.app) is on the [releases page](https://github.com/mdostal/sosia/releases), with Node inside. It is not signed with a paid account, so your computer warns once: [docs/install.md](docs/install.md) says what the warning looks like and how to open Sosia anyway. The twin stays in its own folder, outside the app, through every update and uninstall. Windows comes later.
+Sosia for Linux (AppImage, .deb) and for Macs with an Apple chip (.app) is on the [releases page](https://github.com/mdostal/sosia/releases), with Node inside. It is not signed with a paid account, so your computer warns once: [docs/install.md](docs/install.md) says what the warning looks like and how to open Sosia anyway. The twin stays in its own folder, outside the app, through every update and uninstall. Windows comes later.
 
 ## Try it
 
