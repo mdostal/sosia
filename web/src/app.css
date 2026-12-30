@@ -942,9 +942,24 @@ select {
   stroke-width: 2px;
 }
 
-.map-word.unproven .map-word-pill {
+.map-word.dashed .map-word-pill {
   stroke: var(--edge);
   stroke-dasharray: 5 4;
+}
+
+/* The owner's yes has its own mark, so the outline only says how strong the evidence is. */
+.map-word-yes circle {
+  fill: var(--done-pale);
+  stroke: var(--done);
+  stroke-width: 1.5px;
+}
+
+.map-word-yes path {
+  fill: none;
+  stroke: var(--done);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* A thick ink outline marks what is strong but hardly shown (brief, ap-29). */

@@ -72,13 +72,28 @@ describe("the map", () => {
     expect(readRoute("#/map")).toEqual({ screen: "map" });
   });
 
-  it("draws every word but the denied ones, proven solid and the rest dashed, and says so in words", async () => {
+  it("draws every word but the denied ones, strong evidence solid and the rest dashed, the owner's yes as a tick, and says so in words", async () => {
     await open();
     const map = screen.getByRole("group", { name: /Map of 3 words/ });
-    expect(within(map).getByRole("button", { name: /Wheel truing: 3 moments, proven/ }).getAttribute("class")).toContain("proven");
-    expect(within(map).getByRole("button", { name: /Brazing: 1 moment, not proven yet/ }).getAttribute("class")).toContain("unproven");
+    const wheels = within(map).getByRole("button", { name: /Wheel truing: 3 moments, proven, you said yes/ });
+    expect(wheels.getAttribute("class")).toContain("solid");
+    expect(wheels.querySelector(".map-word-yes")).not.toBeNull();
+    const braze = within(map).getByRole("button", { name: /Brazing: 1 moment, not proven yet/ });
+    expect(braze.getAttribute("class")).toContain("dashed");
+    expect(braze.getAttribute("aria-label")).not.toContain("you said yes");
+    expect(braze.querySelector(".map-word-yes")).toBeNull();
     expect(within(map).queryByRole("button", { name: /Unicycles/ })).toBeNull();
-    expect(screen.getByText("Solid outline: proven. Dashed: not yet")).toBeTruthy();
+    expect(screen.getByText("Solid outline: strong evidence. Dashed: weaker evidence")).toBeTruthy();
+    expect(screen.getByText("Tick: you said yes")).toBeTruthy();
+  });
+
+  it("a yes on weak evidence keeps the dashed outline and gets the tick, so dashed never reads as 'you have not said yes'", async () => {
+    const said = theme(2, "Brazing", [moment(R2, "2024-05-01")], { proof: 1, confirmed: true });
+    await open({ "/api/themes": { body: [WHEELS, said, GLUE, DENIED] } });
+    const braze = screen.getByRole("button", { name: /Brazing: 1 moment, not proven yet, you said yes/ });
+    expect(braze.getAttribute("class")).toContain("dashed");
+    expect(braze.getAttribute("class")).toContain("confirmed");
+    expect(braze.querySelector(".map-word-yes")).not.toBeNull();
   });
 
   it("a picked word shows its level, proof, last use and yes, keeps its neighbours in front and can be put in the middle", async () => {
