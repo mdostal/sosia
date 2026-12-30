@@ -2399,6 +2399,13 @@ fieldset.seen-it {
   border-top: 1px solid var(--line);
 }
 
+.first-run-step .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
 .first-run-step h2 {
   margin: 0 0 var(--space-1);
 }
