@@ -235,6 +235,8 @@ export interface AgainstRow {
   link: string;
   suggestion: number | null;
   source: string | null;
+  /** That source as the owner reads it: a document's name and line. */
+  sourceName: string | null;
   says: string | null;
   held: string | null;
   stance: "affirms" | "denies";
@@ -249,6 +251,8 @@ export interface WaitingRow {
   label: string | null;
   date: string;
   from: string | null;
+  /** Where it came from as the owner reads it: a document's name and line ("notes.txt, line 1"). */
+  fromName: string | null;
   held: string | null;
   passage: string | null;
   place: string | null;
