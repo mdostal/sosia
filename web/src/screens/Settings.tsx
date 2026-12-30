@@ -124,7 +124,10 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
       : []),
     { id: "own", label: "Your own key", hint: inUse("own") && model ? `${model.model}, ${model.to}` : "Anthropic, OpenAI, Google or another address" },
   ];
-  for (const tab of modelTabs) if (inUse(tab.id)) tab.mark = <span className="chip ok">In use</span>;
+  for (const tab of modelTabs) {
+    if (!inUse(tab.id)) continue;
+    tab.mark = tab.id === "ollama" && !ollama.running ? <span className="chip stopped">Chosen, but not running</span> : <span className="chip ok">In use</span>;
+  }
 
   return (
     <div className="settings">
@@ -139,7 +142,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         {picked === "claude" && <ClaudePart found={claude} model={model} onSaved={saved} ended={ended} />}
         {picked === "heimdall" && <HeimdallPart found={heimdall} model={model} onSaved={saved} ended={ended} />}
         {picked === "own" && <OwnPart model={model} onSaved={saved} ended={ended} />}
-        {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} ended={ended} />}
+        {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} stopped={inUse("ollama") && !ollama.running} ended={ended} />}
         <DataFlow model={model} />
       </section>
       <YourSides />
@@ -765,7 +768,7 @@ function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: 
   );
 }
 
-function TryPart({ model, ended }: { model: ModelView; ended: Ended }) {
+function TryPart({ model, stopped = false, ended }: { model: ModelView; stopped?: boolean; ended: Ended }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<TryAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -784,9 +787,13 @@ function TryPart({ model, ended }: { model: ModelView; ended: Ended }) {
   };
 
   return (
-    <div className="in-use" role="group" aria-label="In use">
+    <div className="in-use" role="group" aria-label={stopped ? "Chosen, but not running" : "In use"}>
       <p>
-        {model.provider === "claude" ? (
+        {stopped ? (
+          <>
+            Chosen: <b>{model.model}</b>, on this computer. Ollama is not running, so answers wait until it starts.
+          </>
+        ) : model.provider === "claude" ? (
           <>
             In use: <b>your claude command</b>, at {model.to}.
           </>

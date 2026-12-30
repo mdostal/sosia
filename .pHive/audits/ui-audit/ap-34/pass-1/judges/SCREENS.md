@@ -1,0 +1,19 @@
+# Screens
+- screens/desktop-home-1a8f7c.png: desktop route `/` heading ['Your twin', 'In it', 'What is missing'] dialogs [] — 15 visible controls, 104 words, page height 1046px
+- screens/desktop-#_waiting-9d2999.png: desktop route `/#/waiting` heading ['11 things wait for your yes', 'Spoke lacing', 'Rim taping'] dialogs [] — 32 visible controls, 344 words, page height 3290px
+- screens/desktop-#_record-bbc89e.png: desktop route `/#/record` heading ['Everything on file'] dialogs [] — 28 visible controls, 148 words, page height 942px
+- screens/desktop-#_map-ccb95a.png: desktop route `/#/map` heading ['What you are made of', 'Strong, but hardly shown', 'You talk about this often'] dialogs [] — 25 visible controls, 165 words, page height 1130px
+- screens/desktop-#_add-41c867.png: desktop route `/#/add` heading ['Give your twin something to learn from', 'Drop files here', 'Folders Sosia reads'] dialogs [] — 24 visible controls, 155 words, page height 1209px
+- screens/desktop-#_timeline-113a6d.png: desktop route `/#/timeline` heading ['Your life, and what keeps coming back'] dialogs [] — 23 visible controls, 210 words, page height 900px
+- screens/desktop-#_settings-603bfa.png: desktop route `/#/settings` heading ['Settings', 'Who thinks with your twin', 'Your sides'] dialogs [] — 21 visible controls, 316 words, page height 1731px
+- screens/desktop-#_talk-b0a1be.png: desktop route `/#/talk` heading ['Talk to your twin', 'What waits for you'] dialogs [] — 16 visible controls, 143 words, page height 900px
+- screens/desktop-#-489994.png: desktop route `/#/` heading ['Your twin', 'In it', 'What is missing'] dialogs [] — 15 visible controls, 104 words, page height 1046px
+- screens/mobile-home-1a8f7c.png: mobile route `/` heading ['Your twin', 'In it', 'What is missing'] dialogs [] — 15 visible controls, 104 words, page height 1353px
+- screens/mobile-#_waiting-9d2999.png: mobile route `/#/waiting` heading ['11 things wait for your yes', 'Spoke lacing', 'Rim taping'] dialogs [] — 32 visible controls, 344 words, page height 3911px
+- screens/mobile-#_record-bbc89e.png: mobile route `/#/record` heading ['Everything on file'] dialogs [] — 28 visible controls, 148 words, page height 1565px
+- screens/mobile-#_map-ccb95a.png: mobile route `/#/map` heading ['What you are made of', 'Strong, but hardly shown', 'You talk about this often'] dialogs [] — 25 visible controls, 165 words, page height 1487px
+- screens/mobile-#_add-41c867.png: mobile route `/#/add` heading ['Give your twin something to learn from', 'Drop files here', 'Folders Sosia reads'] dialogs [] — 24 visible controls, 155 words, page height 1760px
+- screens/mobile-#_timeline-113a6d.png: mobile route `/#/timeline` heading ['Your life, and what keeps coming back'] dialogs [] — 23 visible controls, 210 words, page height 1079px
+- screens/mobile-#_settings-603bfa.png: mobile route `/#/settings` heading ['Settings', 'Who thinks with your twin', 'Your sides'] dialogs [] — 21 visible controls, 316 words, page height 2179px
+- screens/mobile-#_talk-b0a1be.png: mobile route `/#/talk` heading ['Talk to your twin', 'What waits for you'] dialogs [] — 16 visible controls, 143 words, page height 1115px
+- screens/mobile-#-489994.png: mobile route `/#/` heading ['Your twin', 'In it', 'What is missing'] dialogs [] — 15 visible controls, 104 words, page height 1353px

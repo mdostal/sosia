@@ -1,0 +1,52 @@
+{
+ "viewport": "desktop",
+ "flows": {
+  "ask-open-source": {
+   "name": "ask and open a source",
+   "status": "resolved",
+   "steps": 1,
+   "seconds": 2.71,
+   "path": [
+    "Bramblewick Cycles employer, level not set"
+   ]
+  },
+  "add-document": {
+   "name": "add a document",
+   "status": "resolved",
+   "steps": 1,
+   "seconds": 2.99,
+   "path": [
+    "Add"
+   ]
+  },
+  "say-yes": {
+   "name": "say yes",
+   "status": "resolved",
+   "steps": 1,
+   "seconds": 2.99,
+   "path": [
+    "Waiting"
+   ]
+  },
+  "skill-on-map": {
+   "name": "find a skill on the map",
+   "status": "resolved",
+   "steps": 2,
+   "seconds": 5.96,
+   "path": [
+    "Map",
+    "TypeScript: 3 moments, proven, strong"
+   ]
+  },
+  "write-message": {
+   "name": "write a message",
+   "status": "resolved",
+   "steps": 2,
+   "seconds": 6.11,
+   "path": [
+    "Talk",
+    "Check a draft you wrote"
+   ]
+  }
+ }
+}

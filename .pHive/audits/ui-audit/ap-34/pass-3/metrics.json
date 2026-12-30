@@ -1,0 +1,41 @@
+{
+ "label": "pass3",
+ "desktop": {
+  "states": 45,
+  "screens": 45,
+  "meanComplexity": 22.1,
+  "maxComplexity": 35.2,
+  "heavyScreens": 0,
+  "meanControls": 22.3,
+  "maxControls": 38,
+  "contrastLight": 0,
+  "contrastDark": 0,
+  "deadEnds": 0,
+  "flows": {
+   "ask and open a source": 1,
+   "add a document": 1,
+   "say yes": 1,
+   "find a skill on the map": 2,
+   "write a message": 2
+  }
+ },
+ "mobile": {
+  "states": 47,
+  "screens": 47,
+  "meanComplexity": 22.2,
+  "maxComplexity": 34.8,
+  "heavyScreens": 0,
+  "meanControls": 22.6,
+  "maxControls": 38,
+  "contrastLight": 0,
+  "contrastDark": 0,
+  "deadEnds": 0,
+  "flows": {
+   "ask and open a source": 1,
+   "add a document": 1,
+   "say yes": 1,
+   "find a skill on the map": 2,
+   "write a message": 2
+  }
+ }
+}

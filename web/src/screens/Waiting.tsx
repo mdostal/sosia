@@ -302,11 +302,10 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
               Keys: <Key k="j" /> and <Key k="k" /> move · <Key k="y" /> yes · <Key k="n" /> no · <Key k="c" /> change it first · <Key k="u" /> take it back
             </p>
           )}
-          {rowsView && (
-            <p className="soft">
-              <Mark tone="ask" /> Nothing is true until you say so.
-            </p>
-          )}
+          {/* The rule is said once, above every card (ap-34). */}
+          <p className="soft">
+            <Mark tone="ask" /> Nothing here is true until you say so.
+          </p>
           <ul className={rowsView ? "asks rows" : "asks"} aria-label="Waiting for your yes" onKeyDown={mirror ? undefined : onKeys}>
             {rows.map((row) => {
               const done = decided[row.id];
@@ -328,13 +327,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     </p>
                   )}
                   {disputed ? <Dispute row={row} name={name} onOpen={onOpen} onPick={done ? null : (side) => pick(row, side)} busy={busy} /> : <Words row={row} of={name} onOpen={onOpen} />}
-                  {!done && !rowsView && (
-                    <p className="soft">
-                      <Mark tone="ask" /> Nothing is true until you say so.
-                      {row.type === "proposal" && !mirror && " Sosia cannot say yes to what came with an import yet."}
-                    </p>
-                  )}
-                  {!done && rowsView && row.type === "proposal" && !mirror && <p className="soft">Sosia cannot say yes to what came with an import yet.</p>}
+                  {!done && row.type === "proposal" && !mirror && <p className="soft">Sosia cannot say yes to what came with an import yet.</p>}
                   {done?.state === "yes" && (
                     <p className="mo-appear">
                       <Mark tone="ok" /> Yes. It is on your record now.{" "}
@@ -403,11 +396,6 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                       {fact.level ? `, ${fact.level}` : ", level not set"} · {fact.proofMeans}
                     </p>
                   </div>
-                  {!done && !rowsView && (
-                    <p>
-                      <Mark tone="ask" /> Nothing is true until you say so.
-                    </p>
-                  )}
                   {done === "yes" && (
                     <p className="mo-appear">
                       <Mark tone="ok" /> Yes. It is on your record now.{" "}

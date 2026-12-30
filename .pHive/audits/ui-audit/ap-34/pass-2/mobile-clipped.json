@@ -1,0 +1,645 @@
+{
+ "viewport": "mobile",
+ "states": 44,
+ "clippedRegions": 49,
+ "cutOffText": 0,
+ "regions": [
+  {
+   "state": "d7d26aeef402b4c5",
+   "route": "/",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "9dbe2c903f51871e",
+   "route": "/#/",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "b0a1be78233f9f29",
+   "route": "/#/talk",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "113a6d0cabc78118",
+   "route": "/#/timeline",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "113a6d0cabc78118",
+   "route": "/#/timeline",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 16,
+    "y": 277,
+    "width": 358,
+    "height": 348
+   }
+  },
+  {
+   "state": "bbc89e25eb1d9dd9",
+   "route": "/#/record",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "ccb95aa3b32e6a64",
+   "route": "/#/map",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "41c867a164f9da9b",
+   "route": "/#/add",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "9d29990a0a433d94",
+   "route": "/#/waiting",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "50752dc9d026b0ee",
+   "route": "/#/voice",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "9962f485d417c51a",
+   "route": "/#/settings",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "55b030a3bc1eab9e",
+   "route": "/",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "d1d60d95ab62f4fb",
+   "route": "/",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "a06e57c13c818d97",
+   "route": "/#/",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "27fb0c8f2c92ca5e",
+   "route": "/#/",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "42fbfed8f919dcde",
+   "route": "/#/talk",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "445ca59323da14a8",
+   "route": "/#/timeline",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "445ca59323da14a8",
+   "route": "/#/timeline",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 16,
+    "y": 337,
+    "width": 358,
+    "height": 348
+   }
+  },
+  {
+   "state": "22bae1348d5f64d7",
+   "route": "/#/record",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "2493f5ec81026661",
+   "route": "/#/record",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "23bb938ed2c1c4b3",
+   "route": "/#/record",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "dab025dd58d9bf15",
+   "route": "/#/record",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "5c3e42e7aa95ef9d",
+   "route": "/#/record",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "1dbb83df6c6668e8",
+   "route": "/#/map",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "c9e14a6802a10c37",
+   "route": "/#/map",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "c7788abb1374c5b3",
+   "route": "/#/map",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "38ff82d276ef431b",
+   "route": "/#/map",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "a2ee213bcc099d7d",
+   "route": "/#/map",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "efbbab705582edee",
+   "route": "/#/add",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "c39591e299c6b86f",
+   "route": "/#/waiting",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "2ae6b0748916b8e3",
+   "route": "/#/waiting",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "2ae6b0748916b8e3",
+   "route": "/#/waiting",
+   "axis": "y",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 0,
+    "y": 1007,
+    "width": 390,
+    "height": 844
+   }
+  },
+  {
+   "state": "580e03ab4bf8a8f6",
+   "route": "/#/waiting",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "5372fcfc381ebd25",
+   "route": "/#/waiting",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "32c8feaebe0d841f",
+   "route": "/#/settings",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "b89c7bb30d8f22f1",
+   "route": "/#/sides",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "14b8a0838c478b14",
+   "route": "/#/seen",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "47d25e8b2ea883e8",
+   "route": "/#/public",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "c5a90635c28f94de",
+   "route": "/#/neighbours",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "9f780e28250adfd7",
+   "route": "/#/timeline",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "9f780e28250adfd7",
+   "route": "/#/timeline",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 16,
+    "y": 337,
+    "width": 358,
+    "height": 348
+   }
+  },
+  {
+   "state": "413b0d9063eaced9",
+   "route": "/#/timeline",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "413b0d9063eaced9",
+   "route": "/#/timeline",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 16,
+    "y": 337,
+    "width": 358,
+    "height": 348
+   }
+  },
+  {
+   "state": "2c7ad0fa2fee0e1a",
+   "route": "/#/recording/1",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "00f4dd1838de03fa",
+   "route": "/#/recording/2",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "aa6c0b2b7d680279",
+   "route": "/#/recording/3",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "1fa9cb7ef388e2cb",
+   "route": "/#/recording/4",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "6d93de0fdb0a92c4",
+   "route": "/#/recording/3",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  },
+  {
+   "state": "fbb55cd6092f86f8",
+   "route": "/#/recording/4",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 72,
+    "y": 8,
+    "width": 302,
+    "height": 44
+   }
+  }
+ ]
+}
