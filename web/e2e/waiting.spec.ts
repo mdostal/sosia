@@ -20,16 +20,18 @@ test("a suggestion stands beside its words, and its source opens", async ({ page
   await expect(page.getByRole("heading", { level: 1, name: "12 things wait for your yes" })).toBeVisible();
   const one = card(page, SUGGESTED[0]!);
   await expect(one).toContainText(`Did ${SUGGESTED[0]!.toLowerCase()} this week.`);
-  await expect(one).toContainText("Nothing is true until you say so.");
+  // The page says once, above every card, that nothing here is true until the owner says so.
+  await expect(page.getByText("Nothing here is true until you say so.")).toBeVisible();
   // Its source is the note, and it opens at the line the suggestion was read from.
   await expect(one).not.toContainText("From sosia:document/");
-  await one.getByRole("button", { name: "Where it comes from" }).click();
+  await expect(one).toContainText("From workshop-notes.txt, line 1");
+  await one.getByRole("button", { name: "workshop-notes.txt, line 1" }).click();
   const note = page.getByRole("complementary", { name: "Source" });
   await expect(note).toContainText("workshop-notes.txt");
   await expect(note.getByRole("list", { name: "Where it is written" }).locator('[aria-current="true"]')).toHaveText(`Did ${SUGGESTED[0]!.toLowerCase()} this week.`);
   await page.keyboard.press("Escape");
   await expect(note).toBeHidden();
-  await expect(one.getByRole("button", { name: "Where it comes from" })).toBeFocused();
+  await expect(one.getByRole("button", { name: "workshop-notes.txt, line 1" })).toBeFocused();
   // The disputed one's evidence on file opens in the source panel.
   const dispute = page.getByRole("group", { name: "Two sources disagree" });
   await dispute.getByRole("button", { name: "Where it comes from" }).click();
@@ -121,3 +123,56 @@ test("ten suggestions are settled from the keyboard alone", async ({ page, serve
   await expect(page.getByRole("heading", { level: 1, name: "One thing waits for your yes" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });
+
+test("rows and keys: the same items in less room, decided by Y and N (PANT-4398)", async ({ page, serve }) => {
+  await openWindow(page, await serve("waiting"));
+  await waiting(page);
+  const list = page.getByRole("list", { name: "Waiting for your yes" });
+  const tall = (await list.boundingBox())!.height;
+  await page.getByRole("group", { name: "Show as" }).getByRole("button", { name: "Rows" }).click();
+  await expect(list).toHaveClass(/rows/);
+  // The words still stand beside each suggestion, and the list takes less room than the cards did.
+  await expect(card(page, SUGGESTED[0]!)).toContainText(`Did ${SUGGESTED[0]!.toLowerCase()} this week.`);
+  expect((await list.boundingBox())!.height).toBeLessThan(tall * 0.8);
+  await expect(page.getByText(/^Keys:/)).toBeVisible();
+  await card(page, SUGGESTED[0]!).getByRole("button", { name: "Yes", exact: true }).focus();
+  await page.keyboard.press("y");
+  await expect(card(page, SUGGESTED[0]!)).toContainText("It is on your record now.");
+  await expect(card(page, SUGGESTED[1]!).getByRole("button", { name: "Yes", exact: true })).toBeFocused();
+  await page.keyboard.press("n");
+  await expect(card(page, SUGGESTED[1]!)).toContainText("No.");
+  await page.keyboard.press("k");
+  await page.keyboard.press("k");
+  await expect(card(page, SUGGESTED[0]!).getByRole("button", { name: "Take it back" })).toBeFocused();
+  await page.keyboard.press("u");
+  await expect(card(page, SUGGESTED[0]!).getByRole("button", { name: "Yes", exact: true })).toBeFocused();
+  // The pick is kept.
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Rows" })).toHaveAttribute("aria-pressed", "true");
+  await still(page);
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations).toEqual([]);
+});
+
+for (const width of [390, 1440]) {
+  test(`rows at ${width}: a fact that waits keeps its Yes, No and source in view, nothing runs off the side (PANT-4398)`, async ({ page, serve }) => {
+    await openWindow(page, await serve("waiting"));
+    await waiting(page);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.getByRole("group", { name: "Show as" }).getByRole("button", { name: "Rows" }).click();
+    const fact = card(page, DISPUTED.name);
+    const buttons = fact.getByRole("button");
+    await expect(buttons).toHaveText([/^Yes/, /^No/, "Where it comes from"]);
+    await expect(fact.getByRole("button", { name: "Yes", exact: true })).toHaveAttribute("aria-keyshortcuts", "y");
+    for (const button of await buttons.all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await fact.getByRole("button", { name: "Yes", exact: true }).focus();
+    await page.keyboard.press("y");
+    await expect(fact).toContainText("It is on your record now.");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}

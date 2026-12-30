@@ -182,6 +182,42 @@ describe("reading an answer back", () => {
     read(home, (db) => expect(prove(db, "Perl").answer).not.toBe("proven"));
   });
 
+  it("reads the window's own example: 'the first' is the first skill the question named", () => {
+    const home = eight();
+    const asked = talk(home)!.items.map((item) => item.name);
+    const shown = back(home, "the first expert, the rest basic");
+    const got = Object.fromEntries(shown.store.map((item) => [item.name, item.level]));
+    expect(got).toEqual(Object.fromEntries(asked.map((name, i) => [name, i === 0 ? "expert" : "entry"])));
+    expect(shown.unclear).toEqual([]);
+    expect(talk(home)!.question).toMatch(/the first expert, the rest basic/);
+  });
+
+  it("reads 'the second' and 'the last' in the question's order", () => {
+    const home = eight();
+    const asked = talk(home)!.items.map((item) => item.name);
+    const shown = back(home, "The second one advanced; the last intermediate, the rest basic.");
+    const got = Object.fromEntries(shown.store.map((item) => [item.name, item.level]));
+    expect(got[asked[1]!]).toBe("advanced");
+    expect(got[asked[7]!]).toBe("intermediate");
+    expect(got[asked[0]!]).toBe("entry");
+    expect(shown.store).toHaveLength(8);
+  });
+
+  it("a level said for nobody it can place stays waiting, and 'the rest' does not cover it", () => {
+    const home = eight();
+    for (const answer of ["the top one expert, the rest basic", "the ninth expert, the rest basic"]) {
+      const shown = back(home, answer);
+      expect(shown.store).toEqual([]);
+      expect(shown.unclear).toHaveLength(8);
+      expect(shown.unclear.every((item) => item.reason === "The answer was not clear about it.")).toBe(true);
+    }
+    // The clear part of such an answer is still stored, and the read-back says what waits.
+    const shown = back(home, "Brazing advanced, the top one expert, the rest basic");
+    expect(shown.store).toMatchObject([{ name: "Brazing", level: "advanced" }]);
+    expect(shown.unclear).toHaveLength(7);
+    expect(shown.said).toMatch(/Still waiting: /);
+  });
+
   it("never takes 'not' for a level", () => {
     const home = eight();
     const shown = back(home, "Brazing: not expert.");

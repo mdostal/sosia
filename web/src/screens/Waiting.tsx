@@ -1,7 +1,8 @@
-// What waits for the owner's yes: suggestions to say yes or no to, facts not yet confirmed, and proposals
+// What waits for the owner's yes: suggestions and facts not yet confirmed, each to say yes or no to, and proposals
 // that came with an import. Each suggestion stands beside the words it was read from, and its source opens.
 // One button decides one suggestion: there is no yes to everything (ap-23). On a mirror nothing has a button.
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+// Shown as cards or as rows, and each button has a key that works while the focus is in the list (PANT-4398).
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { ApiError, get, send, type Accepted, type AgainstRow, type Change, type FactRow, type Level, type Page, type Status, type WaitingRow } from "../api.ts";
 import { openHref } from "../route.ts";
@@ -9,6 +10,7 @@ import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { Tabs } from "../parts/Tabs.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
 
 type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
@@ -20,6 +22,57 @@ const LIMIT = 100;
 const LEVELS: Level[] = ["entry", "intermediate", "advanced", "expert"];
 /** The links the source panel opens: a document opens at its line. An address is shown as it is. */
 const OPENS = /^sosia:(fact|evidence|recording|document)\/\d+/;
+/** Cards or rows: the owner's pick is kept on this computer. */
+type View = "cards" | "rows";
+const VIEW_KEY = "sosia.waiting.view";
+const VIEWS: { id: View; label: string }[] = [
+  { id: "cards", label: "Cards" },
+  { id: "rows", label: "Rows" },
+];
+const storedView = (): View => (localStorage.getItem(VIEW_KEY) === "rows" ? "rows" : "cards");
+
+/** A button's key, seen beside its word. A screen reader hears it from aria-keyshortcuts instead. */
+const Key = ({ k }: { k: string }) => (
+  <kbd className="key" aria-hidden="true">
+    {k.toUpperCase()}
+  </kbd>
+);
+
+/** The focus goes to an item's first button, or to the item when it has none. */
+function land(item: HTMLElement) {
+  (item.querySelector<HTMLElement>("[data-first]") ?? item.querySelector<HTMLElement>("button, a[href]") ?? item).focus();
+}
+
+/** J and K (or the arrows) move between items; a letter presses the button in this item that has it. */
+function onKeys(event: KeyboardEvent<HTMLUListElement>) {
+  if (event.ctrlKey || event.altKey || event.metaKey) return;
+  const target = event.target as HTMLElement;
+  if (target.closest("form, input, select, textarea")) return;
+  const item = target.closest<HTMLElement>("li.ask");
+  if (!item) return;
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  const step = key === "j" || key === "ArrowDown" ? 1 : key === "k" || key === "ArrowUp" ? -1 : 0;
+  // A held key moves, but never decides one item after another (ap-23): a held letter does nothing,
+  // a held Enter does not click again. Every other held key (Tab, Page Down) is the browser's.
+  if (event.repeat && !step) {
+    if (key === "Enter") event.preventDefault();
+    return;
+  }
+  if (step) {
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(":scope > li.ask")];
+    const next = items[items.indexOf(item) + step];
+    if (next) {
+      event.preventDefault();
+      land(next);
+    }
+    return;
+  }
+  const button = [...item.querySelectorAll<HTMLButtonElement>("button[aria-keyshortcuts]")].find((b) => b.getAttribute("aria-keyshortcuts") === key);
+  if (button && !button.disabled) {
+    event.preventDefault();
+    button.click();
+  }
+}
 
 function title(loaded: Loaded, left: number): string {
   if (loaded.state !== "ready") return "Waiting for your yes";
@@ -49,6 +102,12 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [working, setWorking] = useState<number | null>(null);
   const [failed, setFailed] = useState<{ id: number; message: string } | null>(null);
   const [focusOn, setFocusOn] = useState<number | "top" | null>(null);
+  const [view, setView] = useState<View>(storedView);
+  /** What the owner decided here on a fact that waits, by its link (PANT-4410). */
+  const [factDecided, setFactDecided] = useState<Record<string, "yes" | "no">>({});
+  const [factWorking, setFactWorking] = useState<string | null>(null);
+  const [factFailed, setFactFailed] = useState<{ link: string; message: string } | null>(null);
+  const [factFocus, setFactFocus] = useState<string | "top" | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
 
@@ -78,6 +137,12 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
     else document.querySelector<HTMLElement>(`[data-ask="${focusOn}"] [data-first]`)?.focus();
     setFocusOn(null);
   }, [focusOn]);
+  useEffect(() => {
+    if (factFocus === null) return;
+    if (factFocus === "top") top.current?.focus();
+    else document.querySelector<HTMLElement>(`[data-fact="${factFocus}"] [data-first]`)?.focus();
+    setFactFocus(null);
+  }, [factFocus]);
 
   const onOpen: Opener = (link, button) => {
     opener.current = button;
@@ -146,8 +211,36 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
     return no(row, true);
   };
 
-  const left = loaded.state === "ready" ? loaded.facts.items.length + rows.filter((row) => !decided[row.id]).length : 0;
-  const busy = working !== null;
+  const show = (next: View) => {
+    localStorage.setItem(VIEW_KEY, next);
+    setView(next);
+  };
+  const rowsView = view === "rows";
+
+
+  const facts = loaded.state === "ready" ? loaded.facts.items : [];
+  /** The owner's yes or no to one fact that waits; the keyboard goes on to the next one. */
+  async function decideFact(fact: FactRow, what: "yes" | "no") {
+    setFactWorking(fact.link);
+    setFactFailed(null);
+    try {
+      await send("POST", `/api/facts/${what}`, { id: Number(fact.link.slice("sosia:fact/".length)) });
+      const now = { ...factDecided, [fact.link]: what };
+      setFactDecided(now);
+      const at = facts.indexOf(fact);
+      const waiting = facts.filter((other) => !now[other.link]);
+      setFactFocus((waiting.find((other) => facts.indexOf(other) > at) ?? waiting[0])?.link ?? "top");
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      const code = error instanceof ApiError ? error.code : "";
+      setFactFailed({ link: fact.link, message: code === "not_found" ? "This fact is no longer in the twin. Nothing was changed." : failure(error) });
+    } finally {
+      setFactWorking(null);
+    }
+  }
+
+  const left = loaded.state === "ready" ? facts.filter((fact) => !factDecided[fact.link]).length + rows.filter((row) => !decided[row.id]).length : 0;
+  const busy = working !== null || factWorking !== null;
 
   return (
     <>
@@ -165,30 +258,37 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       {loaded.state === "ready" && (
         <div className="waiting-page mo-appear">
           {mirror && <State kind="mirror" />}
-          <ul className="asks" aria-label="Waiting for your yes">
+          <Tabs label="Show as" tabs={VIEWS} on={view} onPick={show} />
+          {!mirror && (
+            <p className="soft keys">
+              Keys: <Key k="j" /> and <Key k="k" /> move · <Key k="y" /> yes · <Key k="n" /> no · <Key k="c" /> change it first · <Key k="u" /> take it back
+            </p>
+          )}
+          {/* The rule is said once, above every card (ap-34). */}
+          <p className="soft">
+            <Mark tone="ask" /> Nothing here is true until you say so.
+          </p>
+          <ul className={rowsView ? "asks rows" : "asks"} aria-label="Waiting for your yes" onKeyDown={mirror ? undefined : onKeys}>
             {rows.map((row) => {
               const done = decided[row.id];
               const heading = `ask-${row.id}`;
               const canDecide = !mirror && decides(row);
               const disputed = canDecide && row.against.length > 0;
               return (
-                <li key={row.link} className="ask" data-ask={row.id} aria-labelledby={heading}>
-                  <h2 id={heading}>{row.label ?? "A suggestion from a held recording"}</h2>
-                  <p className="soft">
-                    {row.type === "proposal" ? "Came with the import" : "Suggested"} · {row.kind} · {day(row.date)}
-                  </p>
+                <li key={row.link} className="ask" data-ask={row.id} aria-labelledby={heading} tabIndex={-1}>
+                  <div className="ask-head">
+                    <h2 id={heading}>{row.label ?? "A suggestion from a held recording"}</h2>
+                    <p className="soft">
+                      {row.type === "proposal" ? "Came with the import" : "Suggested"} · {row.kind} · {day(row.date)}
+                    </p>
+                  </div>
                   {row.held && (
                     <p>
                       <Mark tone="held" /> {heldSays(row.held)} What it suggests stays hidden.
                     </p>
                   )}
                   {disputed ? <Dispute row={row} onOpen={onOpen} onPick={done ? null : (side) => pick(row, side)} busy={busy} /> : <Words row={row} onOpen={onOpen} />}
-                  {!done && (
-                    <p className="soft">
-                      <Mark tone="ask" /> Nothing is true until you say so.
-                      {row.type === "proposal" && !mirror && " Sosia cannot say yes to what came with an import yet."}
-                    </p>
-                  )}
+                  {!done && row.type === "proposal" && !mirror && <p className="soft">Sosia cannot say yes to what came with an import yet.</p>}
                   {done?.state === "yes" && (
                     <p role="status" className="mo-appear">
                       <Mark tone="ok" /> Yes. It is on your record now.{" "}
@@ -211,16 +311,16 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     <div className="ask-buttons">
                       {!disputed && (
                         <>
-                          <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-describedby={heading} onClick={() => yes(row)}>
-                            Yes
+                          <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-describedby={heading} aria-keyshortcuts="y" onClick={() => yes(row)}>
+                            Yes <Key k="y" />
                           </button>
-                          <button type="button" className="btn mo-press" disabled={busy} aria-describedby={heading} onClick={() => no(row)}>
-                            No
+                          <button type="button" className="btn mo-press" disabled={busy} aria-describedby={heading} aria-keyshortcuts="n" onClick={() => no(row)}>
+                            No <Key k="n" />
                           </button>
                         </>
                       )}
-                      <button type="button" className="btn mo-press" disabled={busy} aria-describedby={heading} onClick={() => setEditing(row.id)}>
-                        Change it first
+                      <button type="button" className="btn mo-press" disabled={busy} aria-describedby={heading} aria-keyshortcuts="c" onClick={() => setEditing(row.id)}>
+                        Change it first <Key k="c" />
                       </button>
                     </div>
                   )}
@@ -237,29 +337,64 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                   )}
                   {canDecide && done?.state === "yes" && (
                     <div className="ask-buttons">
-                      <button type="button" className="btn mo-press" data-first disabled={busy} aria-describedby={heading} onClick={() => takeBack(row)}>
-                        Take it back
+                      <button type="button" className="btn mo-press" data-first disabled={busy} aria-describedby={heading} aria-keyshortcuts="u" onClick={() => takeBack(row)}>
+                        Take it back <Key k="u" />
                       </button>
                     </div>
                   )}
                 </li>
               );
             })}
-            {loaded.facts.items.map((fact) => (
-              <li key={fact.link} className="ask">
-                <h2>{fact.name}</h2>
-                <p className="soft">
-                  {fact.kind}
-                  {fact.level ? `, ${fact.level}` : ", level not set"} · {fact.proofMeans}
-                </p>
-                <p>
-                  <Mark tone="ask" /> Nothing is true until you say so.
-                </p>
-                <button type="button" className="btn mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
-                  Where it comes from
-                </button>
-              </li>
-            ))}
+            {facts.map((fact) => {
+              const done = factDecided[fact.link];
+              const heading = `fact-${fact.link.slice("sosia:fact/".length)}`;
+              return (
+                <li key={fact.link} className="ask" data-fact={fact.link} aria-labelledby={heading} tabIndex={-1}>
+                  <div className="ask-head">
+                    <h2 id={heading}>{fact.name}</h2>
+                    <p className="soft">
+                      {fact.kind}
+                      {fact.level ? `, ${fact.level}` : ", level not set"} · {fact.proofMeans}
+                    </p>
+                  </div>
+                  {done === "yes" && (
+                    <p role="status" className="mo-appear">
+                      <Mark tone="ok" /> Yes. It is on your record now.{" "}
+                      <a className="mo-link" href={openHref(fact.link)}>
+                        See it on the record
+                      </a>
+                    </p>
+                  )}
+                  {done === "no" && (
+                    <p role="status" className="mo-appear">
+                      <Mark tone="no" /> No. It is off your record and will not come back.
+                    </p>
+                  )}
+                  {factFailed?.link === fact.link && (
+                    <p role="alert" className="mo-appear">
+                      {factFailed.message}
+                    </p>
+                  )}
+                  <div className="ask-buttons">
+                    {!mirror && !done && (
+                      <>
+                        <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-describedby={heading} aria-keyshortcuts="y" onClick={() => decideFact(fact, "yes")}>
+                          Yes <Key k="y" />
+                        </button>
+                        <button type="button" className="btn mo-press" disabled={busy} aria-describedby={heading} aria-keyshortcuts="n" onClick={() => decideFact(fact, "no")}>
+                          No <Key k="n" />
+                        </button>
+                      </>
+                    )}
+                    {done !== "no" && (
+                      <button type="button" className="btn mo-press" aria-describedby={heading} onClick={(e) => onOpen(fact.link, e.currentTarget)}>
+                        Where it comes from
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
           <FromWebsite onSessionEnded={onSessionEnded} />
         </div>
@@ -269,9 +404,21 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   );
 }
 
-/** Where a suggestion or a side comes from: a twin link, a document included, opens in the source panel; an address is shown as it is. */
-function Source({ from, onOpen }: { from: string | null; onOpen: Opener }) {
+/**
+ * Where a suggestion or a side comes from: a twin link, a document included, opens in the source panel; an address is shown as it is.
+ * A document says its name and line, and that name is what opens it.
+ */
+function Source({ from, name, onOpen }: { from: string | null; name: string | null; onOpen: Opener }) {
   if (!from) return null;
+  if (OPENS.test(from) && name)
+    return (
+      <p className="soft source-body">
+        From{" "}
+        <button type="button" className="text-button mo-press" onClick={(e) => onOpen(from, e.currentTarget)}>
+          {name}
+        </button>
+      </p>
+    );
   if (OPENS.test(from))
     return (
       <button type="button" className="btn mo-press" onClick={(e) => onOpen(from, e.currentTarget)}>
@@ -294,7 +441,7 @@ function Words({ row, onOpen }: { row: WaitingRow; onOpen: Opener }) {
           “{row.passage}”{row.place && <small className="soft"> {row.place}</small>}
         </blockquote>
       )}
-      <Source from={row.from} onOpen={onOpen} />
+      <Source from={row.from} name={row.fromName} onOpen={onOpen} />
     </div>
   );
 }
@@ -328,7 +475,7 @@ function Dispute({ row, onOpen, onPick, busy }: { row: WaitingRow; onOpen: Opene
             ) : (
               side.says && <blockquote>“{side.says}”</blockquote>
             )}
-            <Source from={side.suggestion !== null ? side.source : side.link} onOpen={onOpen} />
+            <Source from={side.suggestion !== null ? side.source : side.link} name={side.suggestion !== null ? side.sourceName : null} onOpen={onOpen} />
             {onPick && (
               <button type="button" className="btn mo-press" disabled={busy} onClick={() => onPick(side)}>
                 This one is right

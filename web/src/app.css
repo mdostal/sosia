@@ -159,6 +159,17 @@ main:focus {
   outline: none;
 }
 
+/* A plain link in the page reads as the twin's own, not the browser's blue. */
+main a {
+  color: var(--twin-text);
+  text-underline-offset: 0.2em;
+}
+
+/* "Back to settings" and its kind: a way back, with an arrow before it. */
+.back::before {
+  content: "\2190\00a0";
+}
+
 /* ---------- controls ---------- */
 .btn,
 .row-button,
@@ -176,9 +187,11 @@ select {
   align-items: center;
   justify-content: center;
   padding: 0 var(--space-4);
-  border: 2px solid var(--ink);
+  border: 1.5px solid var(--edge);
   background: var(--lift);
   font-weight: var(--weight-bold);
+  /* A button is never underlined, also when it is a link (brand-system.yaml controls). */
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -323,8 +336,27 @@ select {
   margin-top: 0;
 }
 
-.homecard a.btn {
-  text-decoration: none;
+/* Try a question and First steps (PANT-4409, design home-first-steps). */
+.homecard .sample-question {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+  font-size: var(--text-lg);
+}
+
+.first-steps {
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-6);
+}
+
+.first-steps li {
+  min-height: var(--min-target);
+}
+
+.first-steps li a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
 }
 
 .counts {
@@ -367,7 +399,12 @@ select {
   flex-wrap: wrap;
   gap: var(--space-2);
   min-height: var(--min-target);
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--line);
+}
+
+.missing + p {
+  margin-top: var(--space-4);
 }
 
 .waiting li + li {
@@ -382,7 +419,8 @@ select {
   width: 100%;
   padding: var(--space-2) var(--space-4);
   text-align: left;
-  border: 1px solid var(--line);
+  /* It opens something, so its outline is edge (3:1), not line (brand-system.yaml colors.rules). */
+  border: 1px solid var(--edge);
   background: var(--lift);
   cursor: pointer;
 }
@@ -462,33 +500,77 @@ select {
   flex: 1 1 240px;
 }
 
+/* "Only" and its select wrap as one, never apart. */
+.find-kind {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .find-kind-label {
   font-size: var(--text-sm);
   color: var(--soft);
 }
 
-.views {
+/* One tab look everywhere (parts/Tabs.tsx): which view or part shows. */
+.tabs {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-4);
 }
 
-.view {
+.tab {
   font: inherit;
   font-size: var(--text-sm);
   min-height: var(--min-target);
   padding: 0 var(--space-4);
-  border: 1px solid var(--line);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-full);
   background: var(--lift);
   color: var(--ink);
   cursor: pointer;
 }
 
-.view[aria-pressed="true"] {
+.tab[aria-pressed="true"] {
   border: 2px solid var(--ink);
+  padding: 0 calc(var(--space-4) - 1px);
   font-weight: var(--weight-bold);
+}
+
+/* Tabs that carry a line of explanation stack, each as wide as the column. */
+.tabs-tall {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.tabs-tall .tab {
+  display: block;
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-large);
+  font-size: inherit;
+  text-align: left;
+}
+
+.tabs-tall .tab[aria-pressed="true"] {
+  padding: calc(var(--space-3) - 1px) calc(var(--space-4) - 1px);
+  font-weight: inherit;
+}
+
+.tabs-tall .tab > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.tabs-tall .tab small {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--soft);
 }
 
 .table-wrap {
@@ -513,6 +595,65 @@ select {
 .table thead th {
   color: var(--soft);
   font-weight: var(--weight-medium);
+}
+
+/* A narrow window: each row is a small card, its column names beside the values, so no word is broken. */
+@media (max-width: 760px) {
+  .table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .table th,
+  .table td {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+    border-bottom: 0;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .table th[scope="row"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .table td::before {
+    content: attr(data-label);
+    color: var(--soft);
+  }
+}
+
+.table-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.sort-button {
+  font: inherit;
+  min-height: var(--min-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: inherit;
+  text-align: left;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
+.table thead th[aria-sort] .sort-button {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
 }
 
 .cell-button {
@@ -579,15 +720,41 @@ select {
   font-size: var(--text-sm);
 }
 
-.ask {
+/* A card in Waiting. Scoped to its list: a "mark ask" is a pill, not a card. */
+.asks > .ask {
   padding: var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-medium);
   background: var(--lift);
 }
 
-.ask h2 {
+.asks > .ask h2 {
   margin-top: 0;
+}
+
+.missing + p {
+  margin-top: var(--space-4);
+}
+
+/* Linking the website: each label sits above its field, so nothing wraps beside it. */
+.from-website form {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 36rem;
+}
+
+.from-website form label {
+  margin-top: var(--space-2);
+  font-weight: 600;
+}
+
+.from-website form input {
+  width: 100%;
+}
+
+.from-website form .btn {
+  justify-self: start;
+  margin-top: var(--space-2);
 }
 
 /* ---------- saying yes (ap-23, 8-waiting.html) ---------- */
@@ -650,6 +817,104 @@ select {
   font-size: var(--text-sm);
 }
 
+/* ---------- Waiting as rows, and the keys (PANT-4398, .pHive/design/waiting-triage) ---------- */
+.key {
+  display: inline-block;
+  min-width: 1.5em;
+  margin-left: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-small);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: 1.5;
+  text-align: center;
+}
+
+.keys .key {
+  margin: 0 var(--space-1) 0 0;
+}
+
+.ask-head h2 {
+  margin-bottom: var(--space-1);
+}
+
+.asks.rows li + li {
+  margin-top: 0;
+}
+
+/* A row is a rule under it, not a card: the name and its words on the left, the buttons at the right end. */
+.asks.rows .ask {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-4);
+  row-gap: var(--space-1);
+  align-items: start;
+  padding: var(--space-2) 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+}
+
+.asks.rows .ask > * {
+  grid-column: 1;
+  margin: 0;
+}
+
+.asks.rows .ask > .ask-buttons {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  justify-content: flex-end;
+}
+
+.asks.rows .ask > .dispute,
+.asks.rows .ask > .ask-change {
+  grid-column: 1 / -1;
+}
+
+.asks.rows .ask-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-3);
+}
+
+.asks.rows .ask-head h2 {
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+.asks.rows .ask-head p,
+.asks.rows .ask-words {
+  margin: 0;
+}
+
+/* The source opens from beside its words, not from a line of its own. */
+.asks.rows .ask-words {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-3);
+}
+
+.asks.rows .ask > button {
+  justify-self: start;
+}
+
+@media (max-width: 760px) {
+  .asks.rows .ask {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .asks.rows .ask > .ask-buttons {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+  }
+}
+
 .recording-text,
 .source-body {
   overflow-wrap: anywhere;
@@ -664,26 +929,8 @@ select {
   margin-bottom: var(--space-3);
 }
 
-.tl-tabs {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.tl-tab {
-  font: inherit;
-  min-height: var(--min-target);
-  padding: 0 var(--space-3);
-  border: 0;
-  background: none;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.tl-tab[aria-pressed="true"] {
-  font-weight: var(--weight-bold);
-  text-decoration: underline;
-  text-decoration-thickness: 3px;
-  text-underline-offset: 6px;
+.tl-tools .tabs {
+  margin-bottom: 0;
 }
 
 .tl-window {
@@ -697,7 +944,66 @@ select {
 }
 
 .tl-scroll {
+  display: grid;
   overflow-x: auto;
+}
+
+.tl-scroll > svg {
+  grid-area: 1 / 1;
+}
+
+.tl-pinned {
+  display: none;
+}
+
+.tl-pinned-bg {
+  fill: var(--paper);
+  stroke: var(--line);
+}
+
+.tl-pinned text {
+  font-family: var(--font-body);
+  fill: var(--ink);
+}
+
+.tl-pinned .lab {
+  font-size: 16px;
+  fill: var(--soft);
+}
+
+.tl-pinned .tl-name {
+  font-size: 16px;
+}
+
+.tl-pinned .tl-name.is-picked {
+  font-weight: var(--weight-bold);
+}
+
+.tl-slide {
+  display: none;
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 760px) {
+  .tl-slide {
+    display: block;
+  }
+  /* Wide enough that the smallest label is 12px or more once the chart is drawn. */
+  .tl-chart {
+    min-width: 800px;
+  }
+  .tl-pinned {
+    display: block;
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    justify-self: start;
+    /* The labels column of the 800px-wide chart: LEFT / W of it (150 / 988 in Timeline.tsx). */
+    width: calc(800px * 150 / 988);
+    height: auto;
+    pointer-events: none;
+  }
 }
 
 .tl-chart {
@@ -849,6 +1155,54 @@ select {
   border-bottom: 1px solid var(--line);
 }
 
+/* The chart's periods as a list, newest first: the phone's default, a press away everywhere. */
+.tl-list,
+.tl-list-did,
+.tl-list-came,
+.tl-list-moments {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.tl-list > li {
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tl-list-when {
+  margin: 0 0 var(--space-2);
+}
+
+.tl-list-lab {
+  margin: var(--space-3) 0 var(--space-1);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--soft);
+}
+
+.tl-list-did li {
+  padding: var(--space-1) 0;
+}
+
+.tl-list-did .tl-open .fact-name {
+  text-decoration: underline dashed var(--edge);
+  text-underline-offset: 0.25em;
+}
+
+.tl-list-came > li + li {
+  margin-top: var(--space-2);
+}
+
+.tl-list-came .row-button.is-picked {
+  border: 2px solid var(--ink);
+}
+
+.tl-list-moments {
+  padding: var(--space-1) var(--space-4);
+}
+
 /* The same years and themes for a screen reader; out of sight, never out of reach. A block holds the
    table, because table layout ignores a 1 px box and would widen the page. */
 .tl-table {
@@ -942,9 +1296,24 @@ select {
   stroke-width: 2px;
 }
 
-.map-word.unproven .map-word-pill {
+.map-word.dashed .map-word-pill {
   stroke: var(--edge);
   stroke-dasharray: 5 4;
+}
+
+/* The owner's yes has its own mark, so the outline only says how strong the evidence is. */
+.map-word-yes circle {
+  fill: var(--done-pale);
+  stroke: var(--done);
+  stroke-width: 1.5px;
+}
+
+.map-word-yes path {
+  fill: none;
+  stroke: var(--done);
+  stroke-width: 2px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* A thick ink outline marks what is strong but hardly shown (brief, ap-29). */
@@ -1266,6 +1635,7 @@ html:has(.frame-phone) {
 
 .settings section > small {
   display: block;
+  font-size: var(--text-sm);
   margin-bottom: var(--space-3);
 }
 
@@ -1304,8 +1674,102 @@ html:has(.frame-phone) {
 
 .o small {
   display: block;
+  font-size: var(--text-sm);
   margin-top: var(--space-1);
   color: var(--soft);
+}
+
+/* Settings: where the twin's data goes (parts/DataFlow.tsx). On a phone the paths stack under the computer. */
+.flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: var(--space-3) var(--space-4);
+  margin: var(--space-6) 0 var(--space-4);
+}
+
+.flow figcaption {
+  grid-column: 1 / -1;
+  font-size: var(--text-sm);
+}
+
+.flow-home,
+.flow-out {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-large);
+  background: var(--lift);
+}
+
+.flow-home ul {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-4);
+}
+
+.flow-paths {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.flow-path {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.flow-arrow {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.flow-line {
+  display: block;
+  position: relative;
+  width: calc(100% - 8px);
+  margin-bottom: var(--space-2);
+  border-top: 2px solid var(--ink);
+}
+
+.flow-line::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -7px;
+  border: 6px solid transparent;
+  border-left: 8px solid var(--ink);
+  border-right: 0;
+  transform: translateX(8px);
+}
+
+.flow-out small {
+  display: block;
+  margin-top: var(--space-1);
+}
+
+@media (max-width: 640px) {
+  .flow,
+  .flow-path {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .flow-line {
+    width: 0;
+    height: var(--space-6);
+    margin-left: var(--space-4);
+    border-top: 0;
+    border-left: 2px solid var(--ink);
+  }
+
+  .flow-line::after {
+    top: auto;
+    right: auto;
+    bottom: -8px;
+    left: -7px;
+    border: 6px solid transparent;
+    border-top: 8px solid var(--ink);
+    border-bottom: 0;
+    transform: none;
+  }
 }
 
 .chip {
@@ -1319,6 +1783,11 @@ html:has(.frame-phone) {
 .chip.ok {
   background: var(--done-pale);
   color: var(--done);
+}
+
+.chip.stopped {
+  background: var(--stopped-pale);
+  color: var(--stopped);
 }
 
 .pick,
@@ -1467,6 +1936,13 @@ textarea {
   color: var(--on-twin);
 }
 
+/* A twin button that cannot be pressed yet stays readable: soft words on the page, not grey on teal. */
+.btn-twin:disabled {
+  background: var(--lift);
+  border-color: var(--edge);
+  color: var(--soft);
+}
+
 .text-button {
   font: inherit;
   min-height: var(--min-target);
@@ -1613,7 +2089,36 @@ textarea {
 .outside {
   font-family: var(--font-body);
   font-size: var(--text-sm);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+/* A box to tick is its own size, beside its words, never stretched to the row like a text field. */
+.pick input[type="checkbox"],
+.pick input[type="radio"] {
+  width: auto;
+}
+
+fieldset.seen-it {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.seen-level input[type="checkbox"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  accent-color: var(--twin);
+  align-self: flex-start;
+}
+
+.seen-level b {
+  font-weight: var(--weight-bold);
 }
 
 /* Who may see a piece (so-03). */
@@ -1951,6 +2456,29 @@ textarea {
   background: var(--lift);
   color: var(--ink);
   border-color: var(--ink);
+}
+
+/* The file input is hidden but keeps focus; its label shows the ring instead. */
+.file-pick input:focus-visible + label {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.file-pick label {
+  white-space: nowrap;
+}
+
+/* The hidden input keeps no box of its own from the field rules above. */
+.file-pick input {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.file-pick input:disabled + label {
+  color: var(--soft);
+  border-color: var(--edge);
+  cursor: default;
 }
 
 .ways {
