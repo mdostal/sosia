@@ -256,6 +256,25 @@ export interface WaitingRow {
   against: AgainstRow[];
 }
 
+/** GET /api/review (story so-05): one short talk over what waits. */
+export interface ReviewTalk {
+  asks: "level" | "yes";
+  question: string;
+  items: Array<{ kind: string; name: string; ids: number[]; suggested: Level[]; passages: Array<{ source: string; passage: string }> }>;
+  skip: number;
+  talks: number;
+  left: number;
+}
+
+/** POST /api/review {answer}: what the answer would store, and what stays waiting. Nothing is written yet. */
+export interface ReviewReadBack {
+  answer: string;
+  store: Array<{ kind: string; name: string; ids: number[]; level?: Level; answer?: "yes" | "no" }>;
+  unclear: Array<{ kind: string; name: string; ids: number[]; reason: string }>;
+  said: string;
+  token: string;
+}
+
 /** POST /api/suggestions/accept */
 export interface Accepted {
   id: number;
