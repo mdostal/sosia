@@ -5,6 +5,7 @@
 - Public copy: Settings has "Make a public copy". It writes a new file with only the pieces you marked public, their words, the skills they prove, what you offer and how to reach you, for a website to read. You see what goes, what stays out, what changed since your last copy and any other person a piece names, and nothing is written until you say yes. Sosia sends it nowhere. `sosia public` does the same.
 - Talk understands "the first", "the second" and "the last" in a level answer, in the order the question named the skills, so the window's own example "the first expert, the rest basic" reads back right. A level said for something Sosia cannot place now keeps waiting, and "the rest" no longer covers it.
 - Forgetting a source or taking a piece back says which public copies must be replaced.
+- On Waiting, every button now says which item it decides to a screen reader ("Yes, Spoke lacing"). After each decision a polite line says what became of it and how many still wait, and the place the words stand on ("line 1") is larger.
 
 ## 0.4.0: sides and drafts
 
