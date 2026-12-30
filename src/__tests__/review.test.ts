@@ -298,7 +298,7 @@ describe("reading an answer back", () => {
     console.log(`review.answers_per_question = ${ratio.toFixed(1)} (100 items, ${questions} questions)`);
     expect(waiting(home)).toHaveLength(0);
     expect(ratio).toBeGreaterThanOrEqual(4);
-  });
+  }, 30_000); // many saves to the disk; says nothing about speed
 });
 
 describe("many yeses in one transaction", () => {

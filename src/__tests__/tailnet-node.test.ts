@@ -49,5 +49,5 @@ it("restart without consent never initiates login and a missing binary is action
 });
 it("refuses unreadable Serve state instead of overwriting it", async () => {
   const runner: TailscaleRunner = async (args) => ({ ok: true, stderr: "", stdout: args[0] === "status" ? JSON.stringify({ BackendState: "Running", Self: { DNSName: "sosia.tail.test" } }) : "not-json" });
-  expect((await inspectTailscale(3456, 443, runner)).state).toBe("signed_out");
+  expect((await inspectTailscale(3456, { enabled: true, port: 3456, servePort: 443 }, runner)).state).toBe("stuck");
 });

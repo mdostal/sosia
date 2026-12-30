@@ -1,5 +1,22 @@
 # What changed
 
+## 0.6.0: an app you download
+
+The first download. Sosia is an app of its own for Linux and macOS, with everything it needs inside, and it keeps itself up to date.
+
+- An app for Linux (AppImage and .deb) and for Macs with an Apple chip. It opens in its own window. Starting it twice brings the first window forward, and closing it leaves nothing running.
+- It takes any free port at each start, never a fixed one.
+- Updates install themselves. Sosia looks for a new release on GitHub, checks its signature, and puts it in place. If the new version does not start, the one before comes back. A release that breaks something waits for your yes. A .deb is shown with how to install it.
+- Settings, On this computer: add Sosia to the app menu, start it at login, keep it running when the window is closed.
+- Already have a twin? Choose its folder at the first start, or later in Settings. Sosia opens it where it is.
+- A local name: with a front door for local names running, `sosia app` opens at `http://sosia.localhost`. Other apps on this computer can see that Sosia is there, and nothing about you.
+- On my other devices: open your twin from your phone or another computer on your own Tailscale network. Off until you turn it on in Settings. Each device is paired once with a short code, and you can remove it at any time. Never from the internet.
+- Talk answers shorter and as your twin: the answer first, in a few sentences, with level and proof only when you ask how good or how proven. It finds where you work from your role, and it no longer quotes something you took back.
+- Home shows what is ready for a Yes or No first, and its counts open the record.
+- How you sound shows its cards in three ways: a hand of two, both on one card, or one at a time. "Mix it up" changes between them.
+
+The app is not signed with a paid account, so your computer warns once: docs/install.md says what you will see. There is no download for Windows or for Macs with an Intel chip yet.
+
 ## 0.5.0: fill it
 
 You no longer need GigRadar to have a twin. Make one with your name, give it your documents, recordings and a LinkedIn export, say yes to what it suggests, and answer its questions by talking. It shows the strong skills the world hardly sees.
@@ -40,7 +57,7 @@ Also changed:
 
 Also in this release, from work that comes ahead of its own slice: Neighbours (other programs may ask your twin what you let them, Settings, Neighbours), forgetting a source (`sosia forget`), folders and repositories that Sosia reads new material from, the switch from GigRadar (`sosia switch`), Ask my twin for your own website, and How you sound. The README describes each one.
 
-There is no download yet. That comes in a later release.
+There was no download yet; 0.6.0 is the first.
 
 ## 0.4.0: sides and drafts
 

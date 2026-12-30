@@ -174,13 +174,26 @@ export function removeDevice(home: string, id: string): boolean {
   return true;
 }
 
-export function verifyDeviceKey(home: string, token: string): PairedDevice | null {
+/** How often a device's last visit is written down, at most. */
+const SEEN_EVERY_MS = 10 * 60 * 1000;
+
+export function verifyDeviceKey(home: string, token: string, now: () => Date = () => new Date()): PairedDevice | null {
   if (!token) return null;
   const config = readDevices(home);
   if (!config.enabled || config.devices.length === 0) return null;
   const given = hashDeviceKey(token);
   for (const device of config.devices) {
-    if (sameHex(given, device.keyHash)) return toPublicDevice(device);
+    if (!sameHex(given, device.keyHash)) continue;
+    const at = now();
+    if (device.lastSeenAt === null || at.getTime() - Date.parse(device.lastSeenAt) >= SEEN_EVERY_MS) {
+      device.lastSeenAt = at.toISOString();
+      try {
+        writeDevices(home, config);
+      } catch {
+        // The visit is only for the list; a full disk does not lock the device out.
+      }
+    }
+    return toPublicDevice(device);
   }
   return null;
 }

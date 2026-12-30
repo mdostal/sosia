@@ -28,7 +28,7 @@ Sosia runs on its owner's own computer and has no accounts and no server. A repo
 
 In both modes, Sosia still listens only on `127.0.0.1` and puts `tailscale serve` (HTTPS on the owner's private tailnet) in front of it. It opens access only to devices on the same tailnet that pair with a short, single-use, expiring code; each paired device gets its own bearer key stored only as a SHA-256 hash in `devices.json` beside the twin (never in a backup) and can be revoked at once in Settings. Unknown Serve configuration is refused instead of being treated as an empty configuration.
 
-What it does **not** open: Sosia never turns on Tailscale Funnel and always refuses any request carrying `Tailscale-Funnel-Request` (the public internet), whatever the settings say. Any wrong Host, wrong Origin (including non-HTTPS), rebound DNS name, or removed device key is refused.
+What it does **not** open: Sosia never turns on Tailscale Funnel and always refuses any request carrying `Tailscale-Funnel-Request` (the public internet), whatever the settings say. A paired device can use the twin, but cannot pair, list or remove devices, or turn this off: that works on the computer Sosia runs on only, and a device's key counts on the tailnet address only. Sosia takes no address another program uses or Funnel opens, and changes nothing when Tailscale does not say what it already serves. Any wrong Host, wrong Origin (including non-HTTPS), rebound DNS name, or removed device key is refused.
 
 ## Supported versions
 

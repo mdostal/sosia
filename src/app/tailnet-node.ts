@@ -71,6 +71,8 @@ export class TailnetNode {
       if (doc.BackendState === "Running" && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(hostname)) {
         return this.#view = { state: "ready", hostname, renamed: hostname.split(".")[0] !== this.#name };
       }
+      // Signed in already, and on its way: nobody has to do anything.
+      if (doc.BackendState === "Starting" || (doc.BackendState === "NoState" && !this.#view.authUrl)) return this.#view = { state: "starting" };
       const authUrl = safeAuthUrl(doc.AuthURL) ?? this.#view.authUrl;
       return this.#view = { state: "signed_out", message: "Sign in to Tailscale to connect this app's private node.", ...(authUrl ? { authUrl } : {}) };
     } catch { return this.#view = { state: "error", message: "The private node returned an unreadable status." }; }

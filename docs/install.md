@@ -1,6 +1,6 @@
 # Installing Sosia
 
-Sosia comes as a download for Linux, macOS and Windows, on the [releases page](https://github.com/mdostal/sosia/releases). It holds everything it needs for local use, Node included. The optional other-device connection needs Tailscale separately.
+Sosia comes as a download for Linux and for Macs with an Apple chip, on the [releases page](https://github.com/mdostal/sosia/releases). It holds everything it needs, Node included: you install nothing else. Only the optional connection to your other devices needs Tailscale, which you install yourself.
 
 The app is **not signed** with a paid developer account. Your computer cannot tell who made it, so it warns you the first time. That warning is expected; this page says what it looks like and how to open Sosia anyway. If you would rather not, you can build it yourself from this repo (`scripts/package`, see [CONTRIBUTING.md](../CONTRIBUTING.md#making-a-release)).
 
@@ -44,7 +44,7 @@ Both are tried on clean Ubuntu 22.04 and 24.04 before a release (`scripts/packag
 
 ## macOS
 
-**`Sosia.app`**, for macOS 11 or newer. It carries Apple's free ad-hoc signature, which every Mac needs to start an app at all, but no developer certificate, so Gatekeeper warns once.
+**`Sosia.app.tar`** holds `Sosia.app`, for Macs with an Apple chip (M1 or newer) and macOS 13.5 or newer, which the Node inside needs. There is no download for Intel Macs yet. It carries Apple's free ad-hoc signature, which every Mac needs to start an app at all, but no developer certificate, so Gatekeeper warns once.
 
 1. Unpack the download and drag **Sosia** into **Applications**.
 2. Open it. macOS says **"Sosia" cannot be opened because Apple cannot check it for malicious software** (older versions: **because it is from an unidentified developer**), or **"Sosia" Not Opened**. Click **Done** or **Cancel**; nothing was harmed.
