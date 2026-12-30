@@ -21,7 +21,7 @@ type Opener = (link: string, button: HTMLButtonElement) => void;
 const LIMIT = 100;
 const LEVELS: Level[] = ["entry", "intermediate", "advanced", "expert"];
 /** The links the source panel opens: a document opens at its line. An address is shown as it is. */
-const OPENS = /^sosia:(fact|evidence|recording|document)\/\d+/;
+export const OPENS = /^sosia:(fact|evidence|recording|document)\/\d+/;
 /** Cards or rows: the owner's pick is kept on this computer. */
 type View = "cards" | "rows";
 const VIEW_KEY = "sosia.waiting.view";
@@ -94,7 +94,7 @@ function title(loaded: Loaded, left: number): string {
 }
 
 /** What a card is called: its buttons carry it, so a list of buttons says which item each one decides. */
-const nameOf = (row: WaitingRow): string => row.label ?? "A suggestion from a held recording";
+export const nameOf = (row: WaitingRow): string => row.label ?? "A suggestion from a held recording";
 
 /** What the polite line says after a decision: what became of the item, then how many still wait. */
 function said(row: WaitingRow, done: Decided | undefined, rest: string): string {
@@ -110,9 +110,9 @@ function saidFact(fact: FactRow, what: "yes" | "no", rest: string): string {
 }
 
 /** Only a suggestion whose words can be read gets buttons: a proposal from an import and a held one only wait. */
-const decides = (row: WaitingRow): boolean => row.type === "suggestion" && row.held === null && row.change !== null;
+export const decides = (row: WaitingRow): boolean => row.type === "suggestion" && row.held === null && row.change !== null;
 
-function failure(error: unknown): string {
+export function failure(error: unknown): string {
   const code = error instanceof ApiError ? error.code : "";
   if (code === "busy") return "Another part of Sosia is using the twin. Nothing was changed. Try again in a moment.";
   if (code === "decided") return "This was decided already. Nothing was changed.";
