@@ -849,6 +849,54 @@ select {
   border-bottom: 1px solid var(--line);
 }
 
+/* The chart's periods as a list, newest first: the phone's default, a press away everywhere. */
+.tl-list,
+.tl-list-did,
+.tl-list-came,
+.tl-list-moments {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.tl-list > li {
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tl-list-when {
+  margin: 0 0 var(--space-2);
+}
+
+.tl-list-lab {
+  margin: var(--space-3) 0 var(--space-1);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--soft);
+}
+
+.tl-list-did li {
+  padding: var(--space-1) 0;
+}
+
+.tl-list-did .tl-open .fact-name {
+  text-decoration: underline dashed var(--edge);
+  text-underline-offset: 0.25em;
+}
+
+.tl-list-came > li + li {
+  margin-top: var(--space-2);
+}
+
+.tl-list-came .row-button.is-picked {
+  border: 2px solid var(--ink);
+}
+
+.tl-list-moments {
+  padding: var(--space-1) var(--space-4);
+}
+
 /* The same years and themes for a screen reader; out of sight, never out of reach. A block holds the
    table, because table layout ignores a 1 px box and would widen the page. */
 .tl-table {
