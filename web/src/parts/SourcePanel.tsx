@@ -79,6 +79,12 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         <h3>{node.name}</h3>
         {node.summary && <p>{node.summary}</p>}
         {found.withdrawn && <Mark tone="no">Withdrawn</Mark>}
+        {found.answer === "disputed" && (
+          <>
+            <Mark tone="ask">Disputed</Mark>
+            <p>These sources disagree: some say it, some say it is not so. It backs nothing until you settle it.</p>
+          </>
+        )}
         {evidence.length === 0 ? (
           <p className="soft">Nothing on file shows it yet. That does not mean no.</p>
         ) : (
@@ -88,6 +94,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
                 <blockquote className="mo-exact">{piece.passage}</blockquote>
                 <p className="soft">
                   {piece.sourceKind}: {piece.source}
+                  {piece.stance === "denies" ? " · says it is not so" : ""}
                 </p>
               </li>
             ))}

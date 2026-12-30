@@ -138,7 +138,7 @@ function provePart(result: ProveResult): ForModel {
   return { answer, passages: [...evidence, ...mentions] };
 }
 
-const STATUS_KEYS = ["skills", "skillsWithLevel", "facts", "factsConfirmed", "evidence", "ownPassages", "heldEvidence", "held", "mode", "importedAt"] as const;
+const STATUS_KEYS = ["skills", "skillsWithLevel", "facts", "factsConfirmed", "factsDenied", "evidence", "ownPassages", "heldEvidence", "held", "mode", "importedAt"] as const;
 
 /** What a model may see of one door answer; with a side, only what belongs to it or the owner let cross. */
 export function forModel(call: DoorCall, limit?: SideOf): ForModel {
