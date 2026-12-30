@@ -1,4 +1,7 @@
 // Every release here is made up, signed with a key made for the test.
+import { execFileSync } from "node:child_process";
+import { Session } from "../app/launch.ts";
+import { startServer } from "../app/server.ts";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -247,5 +250,74 @@ describe("making a release", () => {
       changes: ["twin format 2", "a crash"],
       breaks: [{ area: "behaviour", what: "feat!: twin format 2", plain: "twin format 2" }],
     });
+  });
+});
+
+describe("installed desktop updates", () => {
+  const ready = '#!/bin/sh\ntest "$1" = --no-window || exit 1\necho changed > "$SOSIA_HOME/note"\necho "SOSIA_DESKTOP_URL http://127.0.0.1:3456/#test"\n';
+  let root: string;
+  let home: string;
+  let current: string;
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-package-"));
+    home = path.join(root, "data");
+    fs.mkdirSync(home);
+    fs.writeFileSync(path.join(home, "note"), "original");
+    current = path.join(root, "Sosia.AppImage");
+    fs.writeFileSync(current, "old");
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it.each(["easy", "breaking", "deb", "offline", "off"])("handles %s through the guarded route", async (scenario) => {
+    const session = new Session();
+    const name = scenario === "deb" ? "Sosia.deb" : "Sosia.AppImage";
+    const release = manifest({ version: "9.0.0", files: [fileEntry(name, Buffer.from(ready))],
+      kind: scenario === "breaking" ? "breaking" : "easy", breaks: [{ area: "data", what: "format", plain: "New format" }] });
+    const { get, requests } = page(scenario === "offline" ? {} : { ...published(release), [name]: ready });
+    if (scenario === "off") setUpdates(home, false);
+    const server = await startServer({ home, session, updates: { current: scenario === "deb" ? "Sosia.deb" : current, key, get, address: ADDRESS } });
+    const call = async (version?: string) => (await fetch(server.url + "api/update", {
+      headers: { Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json" },
+      method: version ? "POST" : "GET", body: version ? JSON.stringify({ agree: true, version }) : undefined,
+    })).json();
+    try {
+      if (scenario === "easy") {
+        // The desktop starts the check even when Settings has never opened.
+        expect(requests.length).toBeGreaterThan(0);
+        expect(await call()).toMatchObject({ installed: true, say: "Sosia 9.0.0 is installed." });
+      } else if (scenario === "breaking") {
+        expect(await call()).toMatchObject({ waiting: true, offer: { version: "9.0.0" } });
+        expect(await call("8.0.0")).toMatchObject({ waiting: true });
+        expect(fs.readFileSync(current, "utf8")).toBe("old");
+        expect(await call("9.0.0")).toMatchObject({ installed: true });
+      } else if (scenario === "deb") {
+        expect(await call()).toMatchObject({ how: expect.stringContaining("sudo apt install ./Sosia.deb") });
+      } else if (scenario === "offline") {
+        expect(await call()).toMatchObject({ say: "Can't reach releases." });
+      } else {
+        expect(await call()).toMatchObject({ on: false });
+        expect(requests).toHaveLength(0);
+      }
+      expect(fs.readFileSync(path.join(home, "note"), "utf8")).toBe("original");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it.each([true, false])("unpacks and probes the bundle before swapping (starts=%s)", async (starts) => {
+    const binary = "Sosia.app/Contents/MacOS/sosia-desktop";
+    fs.mkdirSync(path.dirname(path.join(root, binary)), { recursive: true });
+    const script = starts ? ready : '#!/bin/sh\necho changed > "$SOSIA_HOME/note"\nexit 1\n';
+    fs.writeFileSync(path.join(root, binary), script, { mode: 0o755 });
+    const bytes = execFileSync("tar", ["-cf", "-", "-C", root, "Sosia.app"]);
+    fs.writeFileSync(path.join(root, binary), "old");
+    const name = "Sosia.app.tar";
+    const files = { ...published(manifest({ files: [fileEntry(name, bytes)] })), [name]: bytes };
+    const result = await lookAt(files);
+    if (!result.looked || result.upToDate) throw new Error("expected release");
+    const outcome = await installRelease({ offer: result.offer, agreed: false, kind: "app", current: path.join(root, "Sosia.app"), dataDir: home, get: page(files).get, address: ADDRESS });
+    expect(outcome.installed).toBe(starts);
+    expect(fs.readFileSync(path.join(root, binary), "utf8")).toBe(starts ? script : "old");
+    expect(fs.readFileSync(path.join(home, "note"), "utf8")).toBe("original");
   });
 });
