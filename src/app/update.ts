@@ -240,19 +240,32 @@ function startListens(file: string, home: string): Promise<boolean> {
     const child = spawn(file, ["--no-window"], {
       stdio: ["ignore", "pipe", "ignore"],
       env: { ...process.env, SOSIA_HOME: home, SOSIA_UPDATE_PROBE: "1" },
+      // A group of its own: without FUSE an AppImage unpacks itself and starts
+      // the app as a second process, and a signal to the first never reaches it.
+      detached: process.platform !== "win32",
     });
+    const stop = (signal: NodeJS.Signals): void => {
+      if (child.pid === undefined) return;
+      try {
+        process.kill(process.platform === "win32" ? child.pid : -child.pid, signal);
+      } catch {
+        // All of it is gone already.
+      }
+    };
     let ready = false;
     let output = "";
-    const timer = setTimeout(() => child.kill("SIGKILL"), 65_000);
+    let force: NodeJS.Timeout | undefined;
+    const timer = setTimeout(() => stop("SIGKILL"), 65_000);
     child.stdout.on("data", (chunk: Buffer) => {
       output = (output + chunk.toString()).slice(-4096);
       if (!ready && /^SOSIA_DESKTOP_URL http:\/\/127\.0\.0\.1:\d+\/#[-\w]+\r?\n/m.test(output)) {
         ready = true;
-        child.kill("SIGTERM");
+        stop("SIGTERM");
+        force = setTimeout(() => stop("SIGKILL"), 5_000);
       }
     });
     child.once("error", () => { clearTimeout(timer); resolve(false); });
-    child.once("close", () => { clearTimeout(timer); resolve(ready); });
+    child.once("close", () => { clearTimeout(timer); clearTimeout(force); resolve(ready); });
   });
 }
 
