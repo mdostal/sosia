@@ -2068,6 +2068,13 @@ textarea {
   cursor: pointer;
 }
 
+/* Its opener keeps the triangle, and is a whole target high (PANT-4044). */
+.draft-paste summary {
+  min-height: var(--min-target);
+  line-height: var(--min-target);
+  cursor: pointer;
+}
+
 .talk-error {
   padding: var(--space-2) var(--space-3);
   border-left: 3px solid var(--stopped);
