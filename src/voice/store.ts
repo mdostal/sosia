@@ -55,6 +55,17 @@ export const VOICE_STEPS: readonly string[] = [
   -- The words of a fix while they are typed. Dropped once the fix is saved.
   CREATE TABLE typing (card INTEGER PRIMARY KEY REFERENCES cards (n) ON DELETE CASCADE, words TEXT NOT NULL, at TEXT NOT NULL);
   `,
+  `
+  -- How a round showed its cards (vt-06): hand (two versions, one in front), both (one card, a version at a
+  -- time, keep one), one (one version alone, yes or no). Kept per round, so the way never changes inside one.
+  -- A round dealt the one way lists [card, half] pairs in cards instead of card numbers.
+  ALTER TABLE rounds ADD COLUMN way TEXT NOT NULL DEFAULT 'hand' CHECK (way IN ('hand', 'both', 'one'));
+  -- half: set on an answer to one version alone (the one way), 0 for the first version as shown, 1 for the
+  -- second. Its answer is that version's own name for yes, neither for no, later or fixed.
+  ALTER TABLE answers ADD COLUMN half INTEGER CHECK (half IN (0, 1));
+  -- The owner's choice in Settings: one of the three ways, or mix (another way each round).
+  CREATE TABLE style (id INTEGER PRIMARY KEY CHECK (id = 1), way TEXT NOT NULL CHECK (way IN ('hand', 'both', 'one', 'mix')));
+  `,
 ];
 
 export class VoiceStoreError extends Error {

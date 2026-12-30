@@ -311,6 +311,22 @@ select {
   margin-bottom: var(--space-10);
 }
 
+/* Five cards about how you sound (vt-06, voice-cards/v2.html homecard). */
+.home .homecard {
+  background: var(--lift);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-large);
+  padding: var(--space-6);
+}
+
+.homecard h2 {
+  margin-top: 0;
+}
+
+.homecard a.btn {
+  text-decoration: none;
+}
+
 .counts {
   list-style: none;
   margin: 0;
@@ -2290,6 +2306,72 @@ textarea {
 .vc-answers .btn {
   gap: var(--space-2);
 }
+/* vt-06: one card, yes or no (v1) and both on one card (v2): three answers in a row, Neither below. */
+.vc-answers.vc-three {
+  grid-template-columns: 1fr auto 1fr;
+}
+.vc-three .vc-small {
+  grid-column: 1 / -1;
+  justify-self: center;
+}
+.vc-sides {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 0 0 var(--space-3);
+  border-block: 1px solid var(--edge);
+}
+.vc-sides button {
+  min-height: 46px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.vc-sides button + button {
+  border-left: 1px solid var(--edge);
+}
+.vc-sides [aria-pressed="true"] {
+  font-weight: var(--weight-bold);
+  border-bottom-color: currentColor;
+}
+.vc-sides button:focus-visible {
+  outline-offset: -4px;
+}
+.vc-corner {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 1.0625rem;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.vc-corner:hover {
+  text-decoration-thickness: 3px;
+}
+.vc-lesson {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-4) 0;
+}
+.vc-lesson dt {
+  font-weight: var(--weight-bold);
+}
+.vc-lesson dd {
+  margin: 0;
+  font-family: var(--font-heading);
+}
+@media (forced-colors: active) {
+  .vc-sides [aria-pressed="true"] {
+    border-bottom-color: Highlight;
+  }
+}
 .btn.vc-yes {
   background: var(--you);
   border-color: var(--you);
@@ -2479,6 +2561,13 @@ textarea {
   .vc-answers {
     grid-template-columns: 1fr;
     padding: 0;
+  }
+  .vc-answers.vc-three {
+    grid-template-columns: 1fr 1fr;
+  }
+  .vc-three .vc-quiet {
+    grid-column: 1 / -1;
+    order: 3;
   }
   .vc-answers .btn {
     min-height: 62px;

@@ -1,7 +1,7 @@
 // Home: what is in the twin, and what is missing.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, type FactRow, type Page, type Status } from "../api.ts";
+import { ApiError, get, type FactRow, type Page, type Status, type VoiceRound } from "../api.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
@@ -115,6 +115,7 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
   return (
     <div className="home mo-appear">
       {twin.mode === "mirror" && <State kind="mirror" />}
+      <HowYouSoundCard />
       <section aria-labelledby="in-it">
         <h2 id="in-it">In it</h2>
         <ul className="counts" aria-label="In your twin">
@@ -173,6 +174,35 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
         )}
       </section>
     </div>
+  );
+}
+
+/** Five cards about how you sound (vt-06). Nothing at all when there are no cards to answer. */
+function HowYouSoundCard() {
+  const [now, setNow] = useState<{ stoppedAt: number | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    get<VoiceRound | { round: null; waiting: number }>("/api/voice/round")
+      .then((found) => {
+        if (!live) return;
+        const open = found.round !== null && !(found as VoiceRound).ended ? (found as VoiceRound) : null;
+        if (open && open.answered.length > 0) return setNow({ stoppedAt: open.answered.length + 1 });
+        if (open || found.waiting > 0) setNow({ stoppedAt: null });
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!now) return null;
+  return (
+    <section className="homecard" aria-labelledby="how-you-sound">
+      <h2 id="how-you-sound">How you sound</h2>
+      <p>{now.stoppedAt ? `You stopped at card ${now.stoppedAt} of 5. It is as you left it.` : "Five short cards about how you sound, about a minute."}</p>
+      <a className="btn btn-yes mo-press" href="#/voice">
+        {now.stoppedAt ? "Go on" : "Start"}
+      </a>
+    </section>
   );
 }
 

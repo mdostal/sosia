@@ -1,0 +1,241 @@
+// How you sound in its other ways (vt-06): both on one card, one card yes or no, and Mix it up, by mouse,
+// touch and keyboard, with less motion too, on a made-up twin with made-up cards only. The rows each way
+// leaves are read back from the server.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page } from "@playwright/test";
+
+import { openWindow, still, test } from "./fixture.ts";
+
+// A whole round by drag waits for each card to settle: more than the suite's 30 seconds on a busy machine.
+test.describe.configure({ timeout: 90_000 });
+
+type Row = { card: number; half?: number | null; answer: string };
+type Style = "hand" | "both" | "one" | "mix";
+const QUESTION = { both: "Which one is less like you?", one: "Does this sound like you?" } as const;
+
+const call = (page: Page, method: string, route: string, body?: unknown) =>
+  page.evaluate(
+    async ({ method, route, body }) => {
+      const res = await fetch(route, {
+        method,
+        headers: { Authorization: `Bearer ${sessionStorage.getItem("sosia-key") ?? ""}`, "Content-Type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      return res.json() as Promise<unknown>;
+    },
+    { method, route, body },
+  );
+
+/** Chooses the way in Settings, as the owner would, then opens How you sound. */
+async function voiceAs(page: Page, style: Style): Promise<void> {
+  await expect(page.getByRole("list", { name: "In your twin" })).toBeVisible();
+  await page.goto(`${new URL(page.url()).origin}/#/settings`);
+  const group = page.getByRole("group", { name: "How cards are shown" });
+  const names = { hand: "Hand of cards", both: "Both on one card", one: "One card yes or no", mix: "Mix it up" };
+  await group.getByRole("button", { name: names[style] }).click();
+  await expect(group.getByRole("button", { name: names[style] })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("link", { name: "How you sound" }).click();
+  await expect(page.locator("#vc-card")).toBeVisible();
+}
+
+async function rows(page: Page): Promise<Row[]> {
+  const { items } = (await call(page, "GET", "/api/voice/earlier")) as { items: Row[] };
+  return items.map(({ card, half, answer }) => ({ card, half: half ?? null, answer })).sort((a, b) => a.card - b.card || (a.half ?? 0) - (b.half ?? 0));
+}
+
+const pos = (page: Page) => page.locator("#vc-pos");
+const question = (page: Page) => page.locator("#vc-q");
+
+async function strip(page: Page): Promise<{ x: number; y: number }> {
+  await still(page);
+  const box = (await page.locator("#vc-card .vc-to").boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+async function mouseDrag(page: Page, dx: number, dy: number): Promise<void> {
+  const { x, y } = await strip(page);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i += 1) await page.mouse.move(x + (dx * i) / 12, y + (dy * i) / 12);
+  await page.mouse.up();
+}
+async function touchDrag(page: Page, dx: number, dy: number): Promise<void> {
+  const { x, y } = await strip(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 12; i += 1) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (dx * i) / 12, y: y + (dy * i) / 12 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+}
+
+const ended = (page: Page) => page.getByRole("button", { name: "Done" }).isVisible();
+/** Where the round is: the place and the card's first line, or "ended". Never waits for a card that is gone. */
+const placeOf = (page: Page) =>
+  page.evaluate(() => {
+    const at = document.getElementById("vc-pos")?.textContent;
+    const to = document.querySelector("#vc-card .vc-to")?.textContent;
+    return at && to ? `${at} ${to}` : "ended";
+  });
+async function nextCard(page: Page, before: string): Promise<void> {
+  await expect.poll(() => placeOf(page), { timeout: 10_000 }).not.toBe(before);
+}
+
+// Both on one card. The preference: keep version 1 on odd cards, version 2 on even ones.
+type Input = "mouse" | "touch" | "keyboard";
+async function bothRound(page: Page, input: Input): Promise<number[]> {
+  const kept: number[] = [];
+  while (!(await ended(page))) {
+    await expect(question(page)).toHaveText(QUESTION.both);
+    const before = await placeOf(page);
+    const n = Number((await pos(page).innerText()).match(/Card (\d) of 5/)![1]);
+    const keep = n % 2 === 1 ? 1 : 2;
+    if (input === "keyboard") {
+      // ← and → show a version; Enter on a Keep button answers.
+      await page.keyboard.press(keep === 1 ? "ArrowRight" : "ArrowLeft");
+      await expect(page.getByRole("button", { name: `Version ${keep === 1 ? 2 : 1} shown` })).toBeVisible();
+      await page.getByRole("button", { name: `Keep version ${keep}` }).focus();
+      await page.keyboard.press("Enter");
+    } else {
+      // Show the other version, then throw it away sideways: the one kept stays.
+      const other = keep === 1 ? 2 : 1;
+      const side = page.getByRole("button", { name: new RegExp(`^Version ${other}`) });
+      if (input === "touch") await side.tap();
+      else await side.click();
+      await expect(page.getByRole("button", { name: `Version ${other} shown` })).toBeVisible();
+      if (input === "touch") await touchDrag(page, keep === 1 ? -220 : 220, 0);
+      else await mouseDrag(page, keep === 1 ? 220 : -220, 0);
+    }
+    kept.push(keep);
+    await nextCard(page, before);
+  }
+  return kept;
+}
+
+// One card yes or no. The preference: version 1 sounds like me, version 2 does not.
+async function oneRound(page: Page, input: Input): Promise<void> {
+  while (!(await ended(page))) {
+    await expect(question(page)).toHaveText(QUESTION.one);
+    const before = await placeOf(page);
+    const version = Number((await page.locator("#vc-card .vc-to").innerText()).match(/Version (\d)\.$/)![1]);
+    const yes = version === 1;
+    if (input === "keyboard") await page.keyboard.press(yes ? "ArrowRight" : "ArrowLeft");
+    else if (input === "touch") await touchDrag(page, yes ? 220 : -220, 0);
+    else await mouseDrag(page, yes ? 220 : -220, 0);
+    await nextCard(page, before);
+  }
+}
+const oneRule = (r: Row) => (r.half === 0 ? "first" : "neither");
+
+for (const input of ["mouse", "keyboard"] as const) {
+  test(`both on one card by ${input}: the kept version is stored as the choice`, async ({ page, serve }) => {
+    await openWindow(page, await serve("voice"));
+    await voiceAs(page, "both");
+    const kept = await bothRound(page, input);
+    expect(kept).toHaveLength(5);
+    expect((await rows(page)).map((r) => r.answer)).toEqual(kept.map((k) => (k === 1 ? "first" : "second")));
+    expect((await rows(page)).every((r) => r.half === null)).toBe(true);
+  });
+
+  test(`one card yes or no by ${input}: each version is answered on its own`, async ({ page, serve }) => {
+    await openWindow(page, await serve("voice"));
+    await voiceAs(page, "one");
+    await oneRound(page, input);
+    const stored = await rows(page);
+    expect(stored).toHaveLength(5);
+    for (const r of stored) expect(r.answer).toBe(oneRule(r));
+  });
+}
+
+test.describe("by touch", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("both on one card by touch", async ({ page, serve }) => {
+    await openWindow(page, await serve("voice"));
+    await voiceAs(page, "both");
+    const kept = await bothRound(page, "touch");
+    expect((await rows(page)).map((r) => r.answer)).toEqual(kept.map((k) => (k === 1 ? "first" : "second")));
+  });
+  test("one card yes or no by touch", async ({ page, serve }) => {
+    await openWindow(page, await serve("voice"));
+    await voiceAs(page, "one");
+    await oneRound(page, "touch");
+    const stored = await rows(page);
+    expect(stored).toHaveLength(5);
+    for (const r of stored) expect(r.answer).toBe(oneRule(r));
+  });
+});
+
+test("with reduced motion, both ways work and nothing flies", async ({ page, serve }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openWindow(page, await serve("voice"));
+  const moving = () => page.evaluate(() => document.getAnimations().filter((a) => JSON.stringify((a.effect as KeyframeEffect).getKeyframes()).includes("translate")).length);
+  await voiceAs(page, "both");
+  await page.keyboard.press("ArrowRight");
+  expect(await moving()).toBe(0);
+  const before = await placeOf(page);
+  await mouseDrag(page, 220, 0);
+  await nextCard(page, before);
+  expect(await page.locator(".vc-ghost").count()).toBe(0);
+  expect(await moving()).toBe(0);
+  expect((await rows(page)).map((r) => r.answer)).toEqual(["first"]);
+});
+
+test("with reduced motion, one card yes or no works and nothing flies", async ({ page, serve }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await openWindow(page, await serve("voice"));
+  const moving = () => page.evaluate(() => document.getAnimations().filter((a) => JSON.stringify((a.effect as KeyframeEffect).getKeyframes()).includes("translate")).length);
+  await voiceAs(page, "one");
+  const before = await placeOf(page);
+  await mouseDrag(page, -220, 0);
+  await nextCard(page, before);
+  expect(await page.locator(".vc-ghost").count()).toBe(0);
+  expect(await moving()).toBe(0);
+  expect((await rows(page)).map((r) => r.answer)).toEqual(["neither"]);
+});
+
+test("Mix it up keeps one way for the whole round, also after a reload", async ({ page, serve }) => {
+  await openWindow(page, await serve("voice"));
+  await voiceAs(page, "mix");
+  const first = await question(page).innerText();
+  await page.getByRole("button", { name: /^(Version 1 is me|Keep version 1|Sounds like me)$/ }).click();
+  await expect(pos(page)).toHaveText("Card 2 of 5");
+  await page.reload();
+  await expect(pos(page)).toHaveText("Card 2 of 5");
+  await expect(page.locator("#vc-card")).toBeVisible();
+  await expect(question(page)).toHaveText(first);
+  const way = ((await call(page, "GET", "/api/voice/round")) as { way: string }).way;
+  expect({ "Which one is you?": "hand", [QUESTION.both]: "both", [QUESTION.one]: "one" }[first]).toBe(way);
+});
+
+test("Home shows five cards about how you sound, and Start opens them", async ({ page, serve }) => {
+  await openWindow(page, await serve("voice"));
+  const card = page.getByRole("region", { name: "How you sound" });
+  await expect(card).toContainText("Five short cards");
+  await card.getByRole("link", { name: "Start" }).click();
+  await expect(page.locator("#vc-card")).toBeVisible();
+});
+
+test("with no cards, neither Home nor Settings says anything about cards", async ({ page, serve }) => {
+  await openWindow(page, await serve("voice-none"));
+  await expect(page.getByRole("list", { name: "In your twin" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "How you sound" })).toHaveCount(0);
+  await page.goto(`${new URL(page.url()).origin}/#/settings`);
+  await expect(page.getByRole("heading", { name: "Who thinks with your twin" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "How cards are shown" })).toHaveCount(0);
+});
+
+for (const style of ["both", "one"] as const) {
+  for (const [width, scheme] of [[390, "dark"], [1280, "light"]] as const) {
+    test(`${style}, ${width} wide, ${scheme}: nothing is wider than the window and axe finds nothing`, async ({ page, serve }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await openWindow(page, await serve("voice"));
+      await voiceAs(page, style);
+      await still(page);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
+      const card = (await page.locator("#vc-card").boundingBox())!;
+      const answers = (await page.locator(".vc-answers").boundingBox())!;
+      expect(answers.y - (card.y + card.height)).toBeGreaterThanOrEqual(16);
+      const axe = await new AxeBuilder({ page }).analyze();
+      expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+    });
+  }
+}

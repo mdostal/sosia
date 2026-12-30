@@ -91,3 +91,46 @@ describe("home", () => {
     expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();
   });
 });
+
+describe("home: five cards about how you sound (vt-06)", () => {
+  const card = { card: 1, to: "A made-up friend", versions: ["One.", "Two."], test: false, later: false, typing: null };
+  const round = (answered: number, ended = false) => ({
+    round: 1,
+    way: "hand",
+    ended,
+    hand: ended ? [] : [card],
+    answered: Array.from({ length: answered }, (_, i) => ({ ...card, card: i + 2, answer: "first", words: null, round: 1 })),
+    undo: false,
+    waiting: 3,
+  });
+  const home = (voice: unknown) => fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/voice/round": { body: voice } });
+
+  it("with cards waiting, offers five short cards", async () => {
+    home({ round: null, waiting: 7 });
+    render(<Home onSessionEnded={() => {}} />);
+    const section = await screen.findByRole("region", { name: "How you sound" });
+    expect(section.textContent).toMatch(/Five short cards about how you sound, about a minute/);
+    expect(within(section).getByRole("link", { name: "Start" }).getAttribute("href")).toBe("#/voice");
+  });
+
+  it("in the middle of a round, says where the owner stopped", async () => {
+    home(round(2));
+    render(<Home onSessionEnded={() => {}} />);
+    const section = await screen.findByRole("region", { name: "How you sound" });
+    expect(section.textContent).toMatch(/You stopped at card 3 of 5\. It is as you left it\./);
+    expect(within(section).getByRole("link", { name: "Go on" })).toBeTruthy();
+  });
+
+  it("with no cards, shows nothing about cards", async () => {
+    for (const voice of [{ round: null, waiting: 0 }, { ...round(5, true), waiting: 0 }]) {
+      const { calls } = home(voice);
+      const { unmount } = render(<Home onSessionEnded={() => {}} />);
+      await screen.findByRole("list", { name: "In your twin" });
+      await vi.waitFor(() => expect(calls.some((c) => c.url.pathname === "/api/voice/round")).toBe(true));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByRole("region", { name: "How you sound" })).toBeNull();
+      expect(document.body.textContent).not.toMatch(/card/i);
+      unmount();
+    }
+  });
+});

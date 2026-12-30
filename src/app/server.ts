@@ -47,7 +47,7 @@ import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
-import { answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, keepTyping, MAX_WORDS, roundNow, startRound, undoStep } from "../voice/cards.ts";
+import { answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, HALF_ANSWERS, HALF_CHANGES, keepTyping, MAX_WORDS, roundNow, setStyle, startRound, STYLES, styleOf, undoStep } from "../voice/cards.ts";
 import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
 import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
@@ -1335,11 +1335,14 @@ function voiceFor(home: string, make: boolean): DatabaseSync | null {
 }
 
 const cardId = z.number().int().positive();
+// In a round dealt the one way an answer names the version it is about (half 0 or 1) and says yes or no.
+const half = z.union([z.literal(0), z.literal(1)]).optional();
 const VOICE_INPUT = {
-  answer: z.object({ card: cardId, answer: z.enum(ANSWERS) }),
-  fix: z.object({ card: cardId, words: z.string().max(MAX_WORDS) }),
+  answer: z.object({ card: cardId, answer: z.enum([...ANSWERS, ...HALF_ANSWERS]), half }),
+  fix: z.object({ card: cardId, words: z.string().max(MAX_WORDS), half }),
   typing: z.object({ card: cardId, words: z.string().max(MAX_WORDS) }),
-  change: z.object({ card: cardId, answer: z.enum(CHANGES), words: z.string().max(MAX_WORDS).nullable().optional() }),
+  change: z.object({ card: cardId, answer: z.enum([...CHANGES, ...HALF_CHANGES]), words: z.string().max(MAX_WORDS).nullable().optional(), half }),
+  style: z.object({ style: z.enum(STYLES as [string, ...string[]]) }),
 };
 const VOICE_BODY = 2 * MAX_WORDS * 4 + 1024;
 
@@ -1348,11 +1351,14 @@ const VOICE_BODY = 2 * MAX_WORDS * 4 + 1024;
  * only; the twin is never opened. Every answer is stored before the reply.
  * - GET /api/voice/round: the latest round where it was left ({round: null, waiting} before the first).
  * - POST /api/voice/round: deals the next five when the latest round has ended.
- * - POST /api/voice/answer {card, answer: first | second | neither | later}
- * - POST /api/voice/fix {card, words}: the owner's own words are the answer.
+ * - POST /api/voice/answer {card, answer: first | second | neither | later}; in a round dealt the
+ *   one way (vt-06) {card, half: 0 | 1, answer: yes | no | later}.
+ * - POST /api/voice/fix {card, words, half?}: the owner's own words are the answer.
  * - PUT /api/voice/typing {card, words}: the words of a fix while they are typed.
  * - POST /api/voice/undo: takes back the latest step.
- * - POST /api/voice/change {card, answer, words?}: changes an earlier answer.
+ * - POST /api/voice/change {card, answer, words?, half?}: changes an earlier answer.
+ * - GET /api/voice/style, PUT /api/voice/style {style: hand | both | one | mix}: how cards are shown,
+ *   from the next round on.
  * - GET /api/voice/earlier: earlier answers, the latest first.
  * Voices and test cards are named only for rounds that have ended.
  */
@@ -1363,18 +1369,20 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
     if (!parsed.success) throw badRequest();
     return parsed.data;
   };
-  const known = new Set(["GET /api/voice/round", "POST /api/voice/round", "POST /api/voice/answer", "POST /api/voice/fix", "PUT /api/voice/typing", "POST /api/voice/undo", "POST /api/voice/change", "GET /api/voice/earlier"]);
+  const known = new Set(["GET /api/voice/round", "POST /api/voice/round", "POST /api/voice/answer", "POST /api/voice/fix", "PUT /api/voice/typing", "POST /api/voice/undo", "POST /api/voice/change", "GET /api/voice/earlier", "GET /api/voice/style", "PUT /api/voice/style"]);
   if (!known.has(where)) return fail(res, 404, "not_found", "Nothing is here.");
   const input =
     where === "POST /api/voice/answer" ? await body(VOICE_INPUT.answer)
     : where === "POST /api/voice/fix" ? await body(VOICE_INPUT.fix)
     : where === "PUT /api/voice/typing" ? await body(VOICE_INPUT.typing)
     : where === "POST /api/voice/change" ? await body(VOICE_INPUT.change)
+    : where === "PUT /api/voice/style" ? await body(VOICE_INPUT.style)
     : null;
   const reading = req.method === "GET";
   // Nothing is made before a deck came in: with no voice.db there is no card to answer.
-  const db = voiceFor(opts.home, !reading && where !== "POST /api/voice/round");
-  if (!db) return json(res, 200, reading && where === "GET /api/voice/earlier" ? { items: [] } : { round: null, waiting: 0 });
+  const db = voiceFor(opts.home, !reading && where !== "POST /api/voice/round" && where !== "PUT /api/voice/style");
+  if (!db && where === "PUT /api/voice/style") return fail(res, 409, "bad_request", "There are no cards yet, so there is nothing to show.");
+  if (!db) return json(res, 200, where === "GET /api/voice/style" ? { style: "hand" } : reading && where === "GET /api/voice/earlier" ? { items: [] } : { round: null, waiting: 0 });
   try {
     // Before the first round, what waits is still told: the menu offers the cards only when there are some.
     const none = () => ({ round: null, waiting: cardCounts(db).waiting });
@@ -1385,15 +1393,21 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
         return json(res, 200, startRound(db) ?? none());
       case "GET /api/voice/earlier":
         return json(res, 200, { items: earlierAnswers(db) });
+      case "GET /api/voice/style":
+        return json(res, 200, { style: styleOf(db) });
+      case "PUT /api/voice/style": {
+        const { style } = input as z.infer<typeof VOICE_INPUT.style>;
+        return json(res, 200, { style: setStyle(db, style as (typeof STYLES)[number]) });
+      }
       case "POST /api/voice/undo":
         return json(res, 200, undoStep(db));
       case "POST /api/voice/answer": {
-        const { card, answer } = input as z.infer<typeof VOICE_INPUT.answer>;
-        return json(res, 200, answerCard(db, card, answer));
+        const { card, answer, half } = input as z.infer<typeof VOICE_INPUT.answer>;
+        return json(res, 200, answerCard(db, card, answer, { half }));
       }
       case "POST /api/voice/fix": {
-        const { card, words } = input as z.infer<typeof VOICE_INPUT.fix>;
-        return json(res, 200, fixCard(db, card, words));
+        const { card, words, half } = input as z.infer<typeof VOICE_INPUT.fix>;
+        return json(res, 200, fixCard(db, card, words, { half }));
       }
       case "PUT /api/voice/typing": {
         const { card, words } = input as z.infer<typeof VOICE_INPUT.typing>;
@@ -1401,8 +1415,8 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
         return json(res, 200, { kept: words.length > 0 });
       }
       default: {
-        const { card, answer, words } = input as z.infer<typeof VOICE_INPUT.change>;
-        return json(res, 200, changeAnswer(db, card, answer, words ?? null));
+        const { card, answer, words, half } = input as z.infer<typeof VOICE_INPUT.change>;
+        return json(res, 200, changeAnswer(db, card, answer, words ?? null, { half }));
       }
     }
   } catch (error) {
