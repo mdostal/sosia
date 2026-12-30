@@ -44,7 +44,7 @@ import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
-import { answerCard, ANSWERS, CardError, CHANGES, changeAnswer, earlierAnswers, fixCard, keepTyping, MAX_WORDS, roundNow, startRound, undoStep } from "../voice/cards.ts";
+import { answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, keepTyping, MAX_WORDS, roundNow, startRound, undoStep } from "../voice/cards.ts";
 import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
 import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
@@ -1185,7 +1185,7 @@ const VOICE_BODY = 2 * MAX_WORDS * 4 + 1024;
 /**
  * The cards about how the owner sounds (story vt-01). They write voice.db
  * only; the twin is never opened. Every answer is stored before the reply.
- * - GET /api/voice/round: the latest round where it was left ({round: null} before the first).
+ * - GET /api/voice/round: the latest round where it was left ({round: null, waiting} before the first).
  * - POST /api/voice/round: deals the next five when the latest round has ended.
  * - POST /api/voice/answer {card, answer: first | second | neither | later}
  * - POST /api/voice/fix {card, words}: the owner's own words are the answer.
@@ -1215,7 +1215,8 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   const db = voiceFor(opts.home, !reading && where !== "POST /api/voice/round");
   if (!db) return json(res, 200, reading && where === "GET /api/voice/earlier" ? { items: [] } : { round: null, waiting: 0 });
   try {
-    const none = () => ({ round: null, waiting: 0 });
+    // Before the first round, what waits is still told: the menu offers the cards only when there are some.
+    const none = () => ({ round: null, waiting: cardCounts(db).waiting });
     switch (where) {
       case "GET /api/voice/round":
         return json(res, 200, roundNow(db) ?? none());

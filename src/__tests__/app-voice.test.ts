@@ -159,6 +159,11 @@ describe("the cards in the window", () => {
     expect(fs.existsSync(voicePath(where))).toBe(false);
   });
 
+  it("says how many cards wait before the first round, so the menu can offer them", async () => {
+    const send = await begin(home("here"));
+    expect((await send("GET", "/api/voice/round")).json()).toEqual({ round: null, waiting: 12 });
+  });
+
   it("leaves a mirror twin's twin.db untouched while cards are answered", async () => {
     const where = home("mirror", "mirror");
     const before = hash(twinDbPath(where));
