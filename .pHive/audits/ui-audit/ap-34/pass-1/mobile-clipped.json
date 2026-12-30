@@ -1,0 +1,47 @@
+{
+ "viewport": "mobile",
+ "states": 43,
+ "clippedRegions": 3,
+ "cutOffText": 0,
+ "regions": [
+  {
+   "state": "113a6d0cabc78118",
+   "route": "/#/timeline",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 16,
+    "y": 350,
+    "width": 358,
+    "height": 348
+   }
+  },
+  {
+   "state": "445ca59323da14a8",
+   "route": "/#/timeline",
+   "axis": "x",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 16,
+    "y": 410,
+    "width": 358,
+    "height": 348
+   }
+  },
+  {
+   "state": "2ae6b0748916b8e3",
+   "route": "/#/waiting",
+   "axis": "y",
+   "truncation": "none",
+   "inScroller": true,
+   "box": {
+    "x": 0,
+    "y": 1410,
+    "width": 390,
+    "height": 844
+   }
+  }
+ ]
+}

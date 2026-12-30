@@ -159,6 +159,17 @@ main:focus {
   outline: none;
 }
 
+/* A plain link in the page reads as the twin's own, not the browser's blue. */
+main a {
+  color: var(--twin-text);
+  text-underline-offset: 0.2em;
+}
+
+/* "Back to settings" and its kind: a way back, with an arrow before it. */
+.back::before {
+  content: "\2190\00a0";
+}
+
 /* ---------- controls ---------- */
 .btn,
 .row-button,
@@ -390,6 +401,7 @@ select {
   flex-wrap: wrap;
   gap: var(--space-2);
   min-height: var(--min-target);
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -547,6 +559,40 @@ select {
   font-weight: var(--weight-medium);
 }
 
+/* A narrow window: each row is a small card, its column names beside the values, so no word is broken. */
+@media (max-width: 760px) {
+  .table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .table th,
+  .table td {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+    border-bottom: 0;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .table th[scope="row"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .table td::before {
+    content: attr(data-label);
+    color: var(--soft);
+  }
+}
+
 .table-tools {
   display: flex;
   flex-wrap: wrap;
@@ -645,6 +691,31 @@ select {
 
 .ask h2 {
   margin-top: 0;
+}
+
+.missing + p {
+  margin-top: var(--space-4);
+}
+
+/* Linking the website: each label sits above its field, so nothing wraps beside it. */
+.from-website form {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 36rem;
+}
+
+.from-website form label {
+  margin-top: var(--space-2);
+  font-weight: 600;
+}
+
+.from-website form input {
+  width: 100%;
+}
+
+.from-website form .btn {
+  justify-self: start;
+  margin-top: var(--space-2);
 }
 
 /* ---------- saying yes (ap-23, 8-waiting.html) ---------- */
@@ -852,7 +923,66 @@ select {
 }
 
 .tl-scroll {
+  display: grid;
   overflow-x: auto;
+}
+
+.tl-scroll > svg {
+  grid-area: 1 / 1;
+}
+
+.tl-pinned {
+  display: none;
+}
+
+.tl-pinned-bg {
+  fill: var(--paper);
+  stroke: var(--line);
+}
+
+.tl-pinned text {
+  font-family: var(--font-body);
+  fill: var(--ink);
+}
+
+.tl-pinned .lab {
+  font-size: 16px;
+  fill: var(--soft);
+}
+
+.tl-pinned .tl-name {
+  font-size: 16px;
+}
+
+.tl-pinned .tl-name.is-picked {
+  font-weight: var(--weight-bold);
+}
+
+.tl-slide {
+  display: none;
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 760px) {
+  .tl-slide {
+    display: block;
+  }
+  /* Wide enough that the smallest label is 12px or more once the chart is drawn. */
+  .tl-chart {
+    min-width: 800px;
+  }
+  .tl-pinned {
+    display: block;
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    justify-self: start;
+    /* The labels column of the 800px-wide chart: LEFT / W of it (150 / 988 in Timeline.tsx). */
+    width: calc(800px * 150 / 988);
+    height: auto;
+    pointer-events: none;
+  }
 }
 
 .tl-chart {
@@ -1484,6 +1614,7 @@ html:has(.frame-phone) {
 
 .settings section > small {
   display: block;
+  font-size: var(--text-sm);
   margin-bottom: var(--space-3);
 }
 
@@ -1522,6 +1653,7 @@ html:has(.frame-phone) {
 
 .o small {
   display: block;
+  font-size: var(--text-sm);
   margin-top: var(--space-1);
   color: var(--soft);
 }
@@ -1537,6 +1669,11 @@ html:has(.frame-phone) {
 .chip.ok {
   background: var(--done-pale);
   color: var(--done);
+}
+
+.chip.stopped {
+  background: var(--stopped-pale);
+  color: var(--stopped);
 }
 
 .pick,
@@ -1685,6 +1822,13 @@ textarea {
   color: var(--on-twin);
 }
 
+/* A twin button that cannot be pressed yet stays readable: soft words on the page, not grey on teal. */
+.btn-twin:disabled {
+  background: var(--lift);
+  border-color: var(--edge);
+  color: var(--soft);
+}
+
 .text-button {
   font: inherit;
   min-height: var(--min-target);
@@ -1831,7 +1975,36 @@ textarea {
 .outside {
   font-family: var(--font-body);
   font-size: var(--text-sm);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+/* A box to tick is its own size, beside its words, never stretched to the row like a text field. */
+.pick input[type="checkbox"],
+.pick input[type="radio"] {
+  width: auto;
+}
+
+fieldset.seen-it {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.seen-level input[type="checkbox"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  accent-color: var(--twin);
+  align-self: flex-start;
+}
+
+.seen-level b {
+  font-weight: var(--weight-bold);
 }
 
 /* Who may see a piece (so-03). */

@@ -114,6 +114,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
             title="Ollama"
             pressed={picked === "ollama"}
             inUse={inUse("ollama")}
+            stopped={!ollama.running}
             onPress={() => setPicked("ollama")}
             says={
               ollama.running
@@ -147,7 +148,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         {picked === "claude" && <ClaudePart found={claude} model={model} onSaved={saved} ended={ended} />}
         {picked === "heimdall" && <HeimdallPart found={heimdall} model={model} onSaved={saved} ended={ended} />}
         {picked === "own" && <OwnPart model={model} onSaved={saved} ended={ended} />}
-        {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} ended={ended} />}
+        {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} stopped={inUse("ollama") && !ollama.running} ended={ended} />}
       </section>
       <YourSides />
       <CardsShown />
@@ -466,12 +467,13 @@ function LightAndDark({ onSessionEnded }: { onSessionEnded: () => void }) {
   );
 }
 
-function Option({ title, says, pressed, inUse, onPress }: { title: string; says: string; pressed: boolean; inUse: boolean; onPress: () => void }) {
+function Option({ title, says, pressed, inUse, stopped = false, onPress }: { title: string; says: string; pressed: boolean; inUse: boolean; stopped?: boolean; onPress: () => void }) {
   return (
     <button type="button" className={`o mo-press${pressed ? " on" : ""}`} aria-pressed={pressed} onClick={onPress}>
       <span>
         <b>{title}</b>
-        {inUse && <span className="chip ok">In use</span>}
+        {inUse && !stopped && <span className="chip ok">In use</span>}
+        {inUse && stopped && <span className="chip stopped">Chosen, but not running</span>}
       </span>
       <small>{says}</small>
     </button>
@@ -776,7 +778,7 @@ function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: 
   );
 }
 
-function TryPart({ model, ended }: { model: ModelView; ended: Ended }) {
+function TryPart({ model, stopped = false, ended }: { model: ModelView; stopped?: boolean; ended: Ended }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<TryAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -795,9 +797,13 @@ function TryPart({ model, ended }: { model: ModelView; ended: Ended }) {
   };
 
   return (
-    <div className="in-use" role="group" aria-label="In use">
+    <div className="in-use" role="group" aria-label={stopped ? "Chosen, but not running" : "In use"}>
       <p>
-        {model.provider === "claude" ? (
+        {stopped ? (
+          <>
+            Chosen: <b>{model.model}</b>, on this computer. Ollama is not running, so answers wait until it starts.
+          </>
+        ) : model.provider === "claude" ? (
           <>
             In use: <b>your claude command</b>, at {model.to}.
           </>

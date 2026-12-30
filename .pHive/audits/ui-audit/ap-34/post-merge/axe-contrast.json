@@ -1,0 +1,645 @@
+{
+ "rule": "axe-core color-contrast (WCAG AA)",
+ "rows": [
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/",
+   "nodes": 48,
+   "failures": [],
+   "review": 12
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/talk",
+   "nodes": 18,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/timeline",
+   "nodes": 14,
+   "failures": [],
+   "review": 27
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/record",
+   "nodes": 65,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/record (view Roles)",
+   "nodes": 23,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/record (view Projects)",
+   "nodes": 23,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/record (view Evidence)",
+   "nodes": 42,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/record (view Recordings)",
+   "nodes": 22,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/record (view Held)",
+   "nodes": 26,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/record?open=sosia%3Afact%2F3",
+   "nodes": 79,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/map",
+   "nodes": 20,
+   "failures": [],
+   "review": 19
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/add",
+   "nodes": 30,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/waiting",
+   "nodes": 85,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/voice",
+   "nodes": 10,
+   "failures": [],
+   "review": 18
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/settings",
+   "nodes": 49,
+   "failures": [],
+   "review": 14
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/sides",
+   "nodes": 11,
+   "failures": [],
+   "review": 11
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/seen",
+   "nodes": 32,
+   "failures": [],
+   "review": 11
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/public",
+   "nodes": 27,
+   "failures": [],
+   "review": 11
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/neighbours",
+   "nodes": 37,
+   "failures": [],
+   "review": 11
+  },
+  {
+   "width": 1440,
+   "theme": "light",
+   "screen": "#/recording/1",
+   "nodes": 16,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/",
+   "nodes": 48,
+   "failures": [],
+   "review": 12
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/talk",
+   "nodes": 18,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/timeline",
+   "nodes": 14,
+   "failures": [],
+   "review": 27
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/record",
+   "nodes": 65,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/record (view Roles)",
+   "nodes": 23,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/record (view Projects)",
+   "nodes": 23,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/record (view Evidence)",
+   "nodes": 42,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/record (view Recordings)",
+   "nodes": 22,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/record (view Held)",
+   "nodes": 26,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/record?open=sosia%3Afact%2F3",
+   "nodes": 79,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/map",
+   "nodes": 20,
+   "failures": [],
+   "review": 19
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/add",
+   "nodes": 30,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/waiting",
+   "nodes": 85,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/voice",
+   "nodes": 10,
+   "failures": [],
+   "review": 18
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/settings",
+   "nodes": 49,
+   "failures": [],
+   "review": 14
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/sides",
+   "nodes": 11,
+   "failures": [],
+   "review": 11
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/seen",
+   "nodes": 32,
+   "failures": [],
+   "review": 11
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/public",
+   "nodes": 27,
+   "failures": [],
+   "review": 11
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/neighbours",
+   "nodes": 37,
+   "failures": [],
+   "review": 11
+  },
+  {
+   "width": 1440,
+   "theme": "dark",
+   "screen": "#/recording/1",
+   "nodes": 16,
+   "failures": [],
+   "review": 10
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/",
+   "nodes": 54,
+   "failures": [],
+   "review": 2
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/talk",
+   "nodes": 24,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/timeline",
+   "nodes": 65,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/record",
+   "nodes": 66,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/record (view Roles)",
+   "nodes": 25,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/record (view Projects)",
+   "nodes": 25,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/record (view Evidence)",
+   "nodes": 48,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/record (view Recordings)",
+   "nodes": 28,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/record (view Held)",
+   "nodes": 32,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/record?open=sosia%3Afact%2F3",
+   "nodes": 80,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/map",
+   "nodes": 26,
+   "failures": [],
+   "review": 9
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/add",
+   "nodes": 36,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/waiting",
+   "nodes": 91,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/voice",
+   "nodes": 14,
+   "failures": [],
+   "review": 8
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/settings",
+   "nodes": 55,
+   "failures": [],
+   "review": 4
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/sides",
+   "nodes": 17,
+   "failures": [],
+   "review": 1
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/seen",
+   "nodes": 38,
+   "failures": [],
+   "review": 1
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/public",
+   "nodes": 33,
+   "failures": [],
+   "review": 1
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/neighbours",
+   "nodes": 43,
+   "failures": [],
+   "review": 1
+  },
+  {
+   "width": 390,
+   "theme": "light",
+   "screen": "#/recording/1",
+   "nodes": 22,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/",
+   "nodes": 54,
+   "failures": [],
+   "review": 2
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/talk",
+   "nodes": 24,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/timeline",
+   "nodes": 65,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/record",
+   "nodes": 66,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/record (view Roles)",
+   "nodes": 25,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/record (view Projects)",
+   "nodes": 25,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/record (view Evidence)",
+   "nodes": 48,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/record (view Recordings)",
+   "nodes": 28,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/record (view Held)",
+   "nodes": 32,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/record?open=sosia%3Afact%2F3",
+   "nodes": 80,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/map",
+   "nodes": 26,
+   "failures": [],
+   "review": 9
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/add",
+   "nodes": 36,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/waiting",
+   "nodes": 91,
+   "failures": [],
+   "review": 0
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/voice",
+   "nodes": 14,
+   "failures": [],
+   "review": 8
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/settings",
+   "nodes": 55,
+   "failures": [],
+   "review": 4
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/sides",
+   "nodes": 17,
+   "failures": [],
+   "review": 1
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/seen",
+   "nodes": 38,
+   "failures": [],
+   "review": 1
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/public",
+   "nodes": 33,
+   "failures": [],
+   "review": 1
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/neighbours",
+   "nodes": 43,
+   "failures": [],
+   "review": 1
+  },
+  {
+   "width": 390,
+   "theme": "dark",
+   "screen": "#/recording/1",
+   "nodes": 22,
+   "failures": [],
+   "review": 0
+  }
+ ]
+}
