@@ -45,6 +45,15 @@ it("opens the chosen twin now and on restart without changing its files or reusi
   expect(installed({ ...env, SOSIA_HOME: home }, "linux").resolve(home, "demo")).toBe(home);
 });
 
+it("asks for the folder through the AppImage itself, or the installed program where there is none", async () => {
+  const { env, root } = fixture();
+  const asked: string[] = [];
+  const picker = async (exe: string) => { asked.push(exe); return ""; };
+  await installed(env, "linux", picker).pick(path.join(root, "demo"));
+  await installed({ ...env, APPIMAGE: undefined, APPDIR: undefined }, "linux", picker).pick(path.join(root, "demo"));
+  expect(asked).toEqual([env.APPIMAGE, env.SOSIA_EXEC]);
+});
+
 it("refuses a non-twin without writing anything", async () => {
   const { other, env } = fixture();
   fs.writeFileSync(twinDbPath(other), "ordinary file");

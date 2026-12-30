@@ -181,7 +181,7 @@ function NetworkSetup() {
         <p>This computer: <code>{here}</code></p>
         {tailnet ? <>
           <p>Your other devices: <code>{tailnet}</code></p>
-          <label><input type="checkbox" checked={useLocal} onChange={(event) => setUseLocal(event.target.checked)} /> Set up a program on this computer</label>
+          <label className="tick"><input type="checkbox" checked={useLocal} onChange={(event) => setUseLocal(event.target.checked)} /> Set up a program on this computer</label>
         </> : <p>Turn on “On my other devices” in Settings to connect a program on your tailnet. This computer’s address works here only.</p>}
       </>}
       <p>Keep Sosia running. Give each program its own neighbour token above. The network address always needs an enabled neighbour, even when “Every program gives a name” is off. It never works through Funnel.</p>

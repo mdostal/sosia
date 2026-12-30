@@ -59,10 +59,11 @@ fn parse_restart(line: &str) -> Option<(u16, bool)> {
 
 fn restart_app(package: &Path, port: u16, hidden: bool) -> Result<(), String> {
     let mut command = Command::new(package);
+    integration::outside(&mut command);
     command.env("SOSIA_RESTART_PORT", port.to_string())
         .env("SOSIA_RESTART_HIDDEN", if hidden { "1" } else { "0" })
         // Never reuse the old image's mount or dynamic libraries after replacement.
-        .env_remove("APPDIR").env_remove("APPIMAGE").env_remove("LD_LIBRARY_PATH");
+        .env_remove("APPDIR").env_remove("APPIMAGE");
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -160,6 +161,7 @@ fn package_env() -> Vec<(String, String)> {
 
 fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHandle>) -> Result<Child, String> {
     let mut command = Command::new(node);
+    integration::outside(&mut command);
     if let Some(handle) = handle { integration::configure(&mut command, handle)?; }
     command.env("SOSIA_RESTART_SUPPORTED", if handle.is_some() && restart_package().is_some() { "1" } else { "0" });
     command

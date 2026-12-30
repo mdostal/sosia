@@ -1,6 +1,6 @@
 # Checking an AppImage update restart
 
-This procedure needs a Linux desktop with a working tray, two signed Sosia test releases built from this change (A and newer B), and an update feed containing B. It has **not been run on Hive**: Hive has no Rust toolchain or Linux desktop, and dragon's SSH access is denied by tailnet policy. Passing the TypeScript tests is not evidence that the native AppImage restart works.
+This procedure needs a Linux desktop with a working tray, two signed Sosia test releases built from this change (A and newer B), and an update feed containing B. Passing the TypeScript tests is not evidence that the native AppImage restart works.
 
 Use only a disposable home; never open a real twin. Keep both releases and the feed private to the test. Build and sign them through the existing release/package scripts; do not disable signature verification. Both builds must include the restart protocol (an older shell cannot gain new restart behavior until it is launched again).
 

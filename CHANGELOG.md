@@ -8,6 +8,7 @@ Every program and device on your own network can reach your twin, as far as you 
 - An address of its own: Settings, On my other devices, can give Sosia its own name on your Tailscale network, `sosia`, apart from this computer. It asks first, and you sign in to Tailscale once. It needs Tailscale installed. This computer's own address still works instead.
 - Connections: Settings, Neighbours finds the other apps on this computer that can talk to Sosia. One asks, and you allow all of it, some of it or nothing. You can pause or end it later.
 - Updates: Sosia now looks once a day while it stays open, and Settings has "Look now". A new version says "Restart to use it". On Linux the AppImage can restart itself, and does so by itself only while its window is hidden and nothing is running.
+- The AppImage now finds the tray on newer Linux systems, so "Keep running when the window is closed" is there. Until now it handed its own older libraries to the system's programs, and those stopped.
 
 ## 0.6.0: an app you download
 
