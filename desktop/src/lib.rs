@@ -278,6 +278,12 @@ pub fn run() {
                 if let Err(reason) = started.and_then(|address| open_window(&handle, &address)) {
                     eprintln!("sosia-desktop: {reason}");
                     handle.exit(1);
+                    return;
+                }
+                // PR_SET_PDEATHSIG counts from this thread, not from the program: when it ends, Linux
+                // stops the server under the open window. So it stays for as long as Sosia runs.
+                loop {
+                    thread::park();
                 }
             });
             Ok(())

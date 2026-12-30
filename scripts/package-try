@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# The install test for the Linux download: on clean Ubuntu systems without Node,
+# as an ordinary user, with a real window on a screen nobody sees.
+#
+#   scripts/package-linux && scripts/package-try [folder for pictures]
+#
+# For the .deb and the AppImage it installs, opens Sosia, opens it a second
+# time (one window, one server), closes it (nothing left a second later) and
+# removes it. It fails on the first thing that is not so. The pictures are for
+# a person to look at. Needs podman or docker.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+engine="$(command -v podman || command -v docker)" || { echo "package-try: needs podman or docker" >&2; exit 2; }
+packages="$PWD/release/linux"
+[ -n "$(ls "$packages"/*.deb "$packages"/*.AppImage 2>/dev/null)" ] || { echo "package-try: run scripts/package-linux first" >&2; exit 2; }
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+shots="${1:-$work/shots}"
+mkdir -p "$shots"
+shots="$(cd "$shots" && pwd)"
+
+cat > "$work/try.sh" <<'TRY'
+set -u
+export DISPLAY=:9
+name="$1"; shift
+fail() { echo "FAIL $name: $*"; import -window root /tmp/shot.png 2>/dev/null; head -20 ~/first.txt; exit 1; }
+if command -v node >/dev/null; then fail "this system has Node, so it proves nothing"; fi
+Xvfb :9 -screen 0 1280x900x24 >/dev/null 2>&1 &
+sleep 2
+openbox >/dev/null 2>&1 &
+windows() { xdotool search --onlyvisible --name '^Sosia$' 2>/dev/null | wc -l; }
+servers() { pgrep -fc 'server/src/[c]li.ts app'; }
+"$@" >~/first.txt 2>&1 &
+for _ in $(seq 60); do [ "$(windows)" = 1 ] && break; sleep 1; done
+sleep 8
+import -window root /tmp/shot.png
+[ "$(windows)" = 1 ] || fail "no window"
+[ "$(servers)" = 1 ] || fail "the window is open but its server is not running"
+timeout 20 "$@" >~/second.txt 2>&1 || fail "the second start did not end by itself"
+sleep 1
+[ "$(windows)" = 1 ] && [ "$(servers)" = 1 ] || fail "a second start made another window or server"
+xdotool search --onlyvisible --name '^Sosia$' windowclose
+sleep 1.5
+[ "$(servers)" = 0 ] || fail "the server is still there after the window closed"
+if pgrep -x sosia-desktop >/dev/null; then fail "the program is still there after the window closed"; fi
+[ ! -e ~/.local/share/sosia/twin.db ] || fail "opening Sosia made a twin without being asked"
+echo "OK $name: opens, one window when opened twice, nothing left when closed"
+TRY
+
+for version in 22.04 24.04; do
+  image="sosia-package-try:$version"
+  # What every desktop has (a window manager, Wayland and GL libraries) and what the test looks with; no Node.
+  printf '%s\n' "FROM docker.io/library/ubuntu:$version" "ENV DEBIAN_FRONTEND=noninteractive" \
+    "RUN apt-get update && apt-get install -y --no-install-recommends xvfb openbox xdotool imagemagick procps dbus fonts-dejavu-core libwayland-client0 libwayland-egl1 libegl1 libgl1 libgbm1 && useradd -m person" |
+    "$engine" build -q -t "$image" - >/dev/null
+  "$engine" run --rm --shm-size=1g --security-opt label=disable -v "$packages:/packages:ro" -v "$work/try.sh:/try.sh:ro" -v "$shots:/shots" -e V="$version" "$image" bash -ceu '
+    as() { su person -s /bin/bash -c "cd; APPIMAGE_EXTRACT_AND_RUN=1 dbus-run-session bash /try.sh $*" 2>&1 | grep -E "^(OK|FAIL)|^    " ; }
+    keep() { cp /tmp/shot.png "/shots/$1-$V.png" 2>/dev/null || true; rm -f /tmp/shot.png; }
+    result() { grep -q "^OK" /tmp/said; }
+    install -o person /packages/*.AppImage /home/person/Sosia.AppImage
+    as "AppImage-on-$V" /home/person/Sosia.AppImage | tee /tmp/said; keep appimage; result
+    apt-get install -y -qq /packages/*.deb >/tmp/install.txt 2>&1 || { tail -5 /tmp/install.txt; exit 1; }
+    ls /usr/share/applications/*osia*.desktop >/dev/null
+    as "deb-on-$V" sosia-desktop | tee /tmp/said; keep deb; result
+    apt-get remove -y -qq sosia >/dev/null 2>&1
+    if command -v sosia-desktop >/dev/null; then echo "FAIL deb-on-$V: still there after removing"; exit 1; fi
+  '
+done
+echo "TRY OK"
