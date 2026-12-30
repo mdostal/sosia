@@ -2,12 +2,12 @@
 // with search. Read only: nothing here changes the twin. Unknown is "not on file", never "no".
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Page, type RecordingRow, type Status } from "../api.ts";
+import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, type Page, type RecordingRow, type Status } from "../api.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
-import { recordingHref } from "../route.ts";
+import { recordHref, recordingHref, type RecordState } from "../route.ts";
 
 const VIEWS = [
   { id: "skills", label: "Skills" },
@@ -34,9 +34,28 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** prove()'s proof, in the record's short words. */
 const PROOF_WORDS: Record<FactRow["proof"], string> = { 0: "Only mentioned", 1: "On a profile or in a document", 2: "You said it", 3: "Something to show" };
 
-export function Record({ open: asked, onSessionEnded }: { open: string | null; onSessionEnded: () => void }) {
+/** Only the facts still without the owner's yes: the one filter, kept in the address. */
+const NOT_YET = "not-yet";
+
+const viewOf = (asked: string | null | undefined): ViewId => VIEWS.find((item) => item.id === asked)?.id ?? "skills";
+
+/** Shows the record as the address asks. A change goes into the address, not the history, and the address answers back. */
+function show(state: RecordState) {
+  history.replaceState(null, "", recordHref(state));
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
+}
+
+export function Record({
+  open: asked,
+  view: askedView = null,
+  sort = null,
+  only = null,
+  onSessionEnded,
+}: { open: string | null; onSessionEnded: () => void } & Partial<RecordState>) {
   const [twin, setTwin] = useState<Twin>({ state: "loading" });
-  const [view, setView] = useState<ViewId>("skills");
+  const view = viewOf(askedView);
+  const sorted = sortOf(sort);
+  const notYet = only === NOT_YET;
   const [open, setOpen] = useState<string | null>(asked);
   const [searched, setSearched] = useState<Searched>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -77,9 +96,9 @@ export function Record({ open: asked, onSessionEnded }: { open: string | null; o
 
   const close = useCallback(() => {
     setOpen(null);
-    if (location.hash.startsWith("#/record?")) history.replaceState(null, "", "#/record");
+    if (location.hash.startsWith("#/record?")) history.replaceState(null, "", recordHref({ view: askedView, sort, only }));
     (opener.current ?? heading.current)?.focus();
-  }, []);
+  }, [askedView, sort, only]);
 
   const search = (form: HTMLFormElement) => {
     const data = new FormData(form);
@@ -120,16 +139,18 @@ export function Record({ open: asked, onSessionEnded }: { open: string | null; o
             <label htmlFor="find-q">Search the twin</label>
             <div className="find-row">
               <input id="find-q" name="q" type="search" maxLength={500} autoComplete="off" />
-              <label htmlFor="find-kind" className="find-kind-label">
-                Only
-              </label>
-              <select id="find-kind" name="kind" defaultValue="">
-                {KINDS.map((kind) => (
-                  <option key={kind.value} value={kind.value}>
-                    {kind.label}
-                  </option>
-                ))}
-              </select>
+              <span className="find-kind">
+                <label htmlFor="find-kind" className="find-kind-label">
+                  Only
+                </label>
+                <select id="find-kind" name="kind" defaultValue="">
+                  {KINDS.map((kind) => (
+                    <option key={kind.value} value={kind.value}>
+                      {kind.label}
+                    </option>
+                  ))}
+                </select>
+              </span>
               <button type="submit" className="btn mo-press">
                 Search
               </button>
@@ -141,12 +162,21 @@ export function Record({ open: asked, onSessionEnded }: { open: string | null; o
             <>
               <div className="views" role="group" aria-label="Show">
                 {VIEWS.map((item) => (
-                  <button key={item.id} type="button" className="view mo-press" aria-pressed={item.id === view} onClick={() => setView(item.id)}>
+                  <button key={item.id} type="button" className="view mo-press" aria-pressed={item.id === view} onClick={() => show({ view: item.id === "skills" ? null : item.id, sort: null, only: null })}>
                     {item.label}
                   </button>
                 ))}
               </div>
-              <View key={view} view={view} onOpen={onOpen} failed={failed} />
+              <View
+                key={view}
+                view={view}
+                sorted={sorted}
+                notYet={notYet}
+                onSort={(next) => show({ view: askedView, sort: next, only })}
+                onNotYet={(on) => show({ view: askedView, sort, only: on ? NOT_YET : null })}
+                onOpen={onOpen}
+                failed={failed}
+              />
             </>
           )}
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
@@ -206,26 +236,42 @@ function Results({ searched, onOpen, onClear }: { searched: NonNullable<Searched
 type Rows<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; items: T[]; next: string | null };
 type Failed = (error: unknown, fallback: () => void) => void;
 
-/** One page after another of a list route. */
-function usePages<T>(route: string, params: Record<string, string | number | undefined>, failed: Failed) {
+/** One page after another of a list route. With `all`, every page, so a sort or a filter covers the whole list. */
+function usePages<T>(route: string, params: Record<string, string | number | undefined>, failed: Failed, all = false) {
   const [rows, setRows] = useState<Rows<T>>({ state: "loading" });
   const key = JSON.stringify(params);
   const load = useCallback(
     (after?: string) => {
-      get<Page<T>>(route, { ...(JSON.parse(key) as Record<string, string | number | undefined>), limit: 100, after })
-        .then((page) => setRows((was) => ({ state: "ready", items: after && was.state === "ready" ? [...was.items, ...page.items] : page.items, next: page.next })))
-        .catch((error: unknown) => failed(error, () => setRows({ state: "failed" })));
+      let live = true;
+      const gathered: T[] = [];
+      const step = (cursor?: string): void => {
+        get<Page<T>>(route, { ...(JSON.parse(key) as Record<string, string | number | undefined>), limit: 100, after: cursor })
+          .then((page) => {
+            if (!live) return;
+            gathered.push(...page.items);
+            if (all && page.next) return step(page.next);
+            setRows((was) => ({ state: "ready", items: after && was.state === "ready" ? [...was.items, ...gathered] : gathered, next: page.next }));
+          })
+          .catch((error: unknown) => live && failed(error, () => setRows({ state: "failed" })));
+      };
+      step(after);
+      return () => {
+        live = false;
+      };
     },
-    [route, key, failed],
+    [route, key, failed, all],
   );
   useEffect(() => load(), [load]);
-  return { rows, more: rows.state === "ready" && rows.next ? () => load(rows.next!) : null };
+  return { rows, more: rows.state === "ready" && rows.next && !all ? () => load(rows.next!) : null };
 }
 
-function View({ view, onOpen, failed }: { view: ViewId; onOpen: OnOpen; failed: Failed }) {
-  if (view === "skills") return <Skills onOpen={onOpen} failed={failed} />;
-  if (view === "roles") return <Facts kind="role" label="Roles" onOpen={onOpen} failed={failed} />;
-  if (view === "projects") return <Facts kind="project" label="Projects" onOpen={onOpen} failed={failed} />;
+type Sorted = { key: SortKey; up: boolean } | null;
+type Tools = { sorted: Sorted; notYet: boolean; onSort: (sort: string | null) => void; onNotYet: (on: boolean) => void };
+
+function View({ view, onOpen, failed, ...tools }: { view: ViewId; onOpen: OnOpen; failed: Failed } & Tools) {
+  if (view === "skills") return <Skills onOpen={onOpen} failed={failed} {...tools} />;
+  if (view === "roles") return <Facts kind="role" label="Roles" onOpen={onOpen} failed={failed} {...tools} />;
+  if (view === "projects") return <Facts kind="project" label="Projects" onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "evidence") return <Evidence held={false} onOpen={onOpen} failed={failed} />;
   if (view === "recordings") return <Recordings held={undefined} failed={failed} />;
   return (
@@ -268,38 +314,104 @@ const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
   </th>
 );
 
-function Skills({ onOpen, failed }: { onOpen: OnOpen; failed: Failed }) {
-  const { rows, more } = usePages<FactRow>("/api/facts", { kind: "skill" }, failed);
+const LEVEL_ORDER: readonly Level[] = ["entry", "intermediate", "advanced", "expert"];
+const YES_ORDER: Record<string, number> = { Withdrawn: 0, "Denied by you": 1, "Not yet": 2, Yes: 3 };
+/** What a column sorts by. Null is not on file: it goes last whichever way the sort runs, never counted as least. */
+const SORTS = {
+  level: (fact: FactRow) => (fact.level ? LEVEL_ORDER.indexOf(fact.level as Level) : null),
+  proof: (fact: FactRow) => fact.proof,
+  used: (fact: FactRow) => (fact.fresh.score === null ? null : (fact.lastPracticedAt ?? fact.validTo ?? null)),
+  yes: (fact: FactRow) => YES_ORDER[yesOf(fact)] ?? null,
+} satisfies Record<string, (fact: FactRow) => number | string | null>;
+type SortKey = keyof typeof SORTS;
+
+/** "level" runs up, "-level" runs down. Anything else is no sort. */
+function sortOf(sort: string | null): Sorted {
+  const key = sort?.replace(/^-/, "");
+  return key && Object.hasOwn(SORTS, key) ? { key: key as SortKey, up: !sort!.startsWith("-") } : null;
+}
+
+function arrange(items: FactRow[], sorted: Sorted, notYet: boolean): FactRow[] {
+  const shown = notYet ? items.filter((fact) => yesOf(fact) === "Not yet") : items;
+  if (!sorted) return shown;
+  const by = SORTS[sorted.key];
+  return [...shown].sort((a, b) => {
+    const x = by(a);
+    const y = by(b);
+    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+    const order = x < y ? -1 : x > y ? 1 : 0;
+    return sorted.up ? order : -order;
+  });
+}
+
+/** A column head that sorts. The first press puts the most first; the next turns it round. */
+function SortHead({ id, label, sorted, onSort }: { id: SortKey; label: string } & Pick<Tools, "sorted" | "onSort">) {
+  const here = sorted?.key === id ? sorted : null;
+  return (
+    <th scope="col" aria-sort={here ? (here.up ? "ascending" : "descending") : undefined}>
+      <button type="button" className="sort-button mo-press" onClick={() => onSort(here && !here.up ? id : `-${id}`)}>
+        {label}
+        {here && <span aria-hidden="true">{here.up ? " ↑" : " ↓"}</span>}
+      </button>
+    </th>
+  );
+}
+
+const NotYet = ({ notYet, onNotYet }: Pick<Tools, "notYet" | "onNotYet">) => (
+  <div className="table-tools">
+    <button type="button" className="view mo-press" aria-pressed={notYet} onClick={() => onNotYet(!notYet)}>
+      Only not yet
+    </button>
+  </div>
+);
+
+/** The facts of one kind, every page of them once a sort or the filter is on. */
+function useFacts(kind: string, { sorted, notYet }: Pick<Tools, "sorted" | "notYet">, failed: Failed) {
+  const { rows, more } = usePages<FactRow>("/api/facts", { kind }, failed, sorted !== null || notYet);
+  return { rows, more, arranged: (items: FactRow[]) => arrange(items, sorted, notYet) };
+}
+
+const noneWaits = <p>Nothing here waits for your yes.</p>;
+
+function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed } & Tools) {
+  const { rows, more, arranged } = useFacts("skill", tools, failed);
   return (
     <Loading rows={rows} more={more}>
       {(items) =>
         items.length === 0 ? (
           <p>No skill is on file yet. That does not mean there are none.</p>
         ) : (
-          <div className="table-wrap">
-            <table className="table" aria-label="Skills">
-              <thead>
-                <tr>
-                  <th scope="col">Skill</th>
-                  <th scope="col">Level</th>
-                  <th scope="col">Proof</th>
-                  <th scope="col">Last used</th>
-                  <th scope="col">Your yes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((fact) => (
-                  <tr key={fact.link}>
-                    <NameCell fact={fact} onOpen={onOpen} />
-                    <td>{fact.level ? upper(fact.level) : "Not set"}</td>
-                    <td>{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
-                    <td>{lastUsed(fact)}</td>
-                    <td>{yesOf(fact)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <NotYet {...tools} />
+            {arranged(items).length === 0 ? (
+              noneWaits
+            ) : (
+              <div className="table-wrap">
+                <table className="table" aria-label="Skills">
+                  <thead>
+                    <tr>
+                      <th scope="col">Skill</th>
+                      <SortHead id="level" label="Level" {...tools} />
+                      <SortHead id="proof" label="Proof" {...tools} />
+                      <SortHead id="used" label="Last used" {...tools} />
+                      <SortHead id="yes" label="Your yes" {...tools} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {arranged(items).map((fact) => (
+                      <tr key={fact.link}>
+                        <NameCell fact={fact} onOpen={onOpen} />
+                        <td>{fact.level ? upper(fact.level) : "Not set"}</td>
+                        <td>{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
+                        <td>{lastUsed(fact)}</td>
+                        <td>{yesOf(fact)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )
       }
     </Loading>
@@ -308,36 +420,43 @@ function Skills({ onOpen, failed }: { onOpen: OnOpen; failed: Failed }) {
 
 const span = (fact: FactRow): string => (fact.validFrom || fact.validTo ? `${fact.validFrom ?? "?"} – ${fact.validTo ?? "now"}` : "Not on file");
 
-function Facts({ kind, label, onOpen, failed }: { kind: string; label: string; onOpen: OnOpen; failed: Failed }) {
-  const { rows, more } = usePages<FactRow>("/api/facts", { kind }, failed);
+function Facts({ kind, label, onOpen, failed, ...tools }: { kind: string; label: string; onOpen: OnOpen; failed: Failed } & Tools) {
+  const { rows, more, arranged } = useFacts(kind, tools, failed);
   return (
     <Loading rows={rows} more={more}>
       {(items) =>
         items.length === 0 ? (
           <p>Nothing of this kind is on file yet. That does not mean there is none.</p>
         ) : (
-          <div className="table-wrap">
-            <table className="table" aria-label={label}>
-              <thead>
-                <tr>
-                  <th scope="col">Name</th>
-                  <th scope="col">When</th>
-                  <th scope="col">Proof</th>
-                  <th scope="col">Your yes</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((fact) => (
-                  <tr key={fact.link}>
-                    <NameCell fact={fact} onOpen={onOpen} />
-                    <td>{span(fact)}</td>
-                    <td>{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
-                    <td>{yesOf(fact)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <NotYet {...tools} />
+            {arranged(items).length === 0 ? (
+              noneWaits
+            ) : (
+              <div className="table-wrap">
+                <table className="table" aria-label={label}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Name</th>
+                      <th scope="col">When</th>
+                      <SortHead id="proof" label="Proof" {...tools} />
+                      <SortHead id="yes" label="Your yes" {...tools} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {arranged(items).map((fact) => (
+                      <tr key={fact.link}>
+                        <NameCell fact={fact} onOpen={onOpen} />
+                        <td>{span(fact)}</td>
+                        <td>{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
+                        <td>{yesOf(fact)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )
       }
     </Loading>
