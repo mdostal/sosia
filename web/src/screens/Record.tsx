@@ -16,6 +16,7 @@ const VIEWS = [
   { id: "employers", label: "Employers" },
   { id: "projects", label: "Projects" },
   { id: "other", label: "Other" },
+  { id: "facts", label: "All facts" },
   { id: "evidence", label: "Evidence" },
   { id: "recordings", label: "Recordings" },
   { id: "held", label: "Held" },
@@ -273,6 +274,8 @@ function View({ view, onOpen, failed, ...tools }: { view: ViewId; onOpen: OnOpen
   if (view === "employers") return <Facts kind="employer" label="Employers" onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "projects") return <Facts kind="project" label="Projects" onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "other") return <Facts kind={OTHER_KINDS.join(",")} label="Other facts" showKind onOpen={onOpen} failed={failed} {...tools} />;
+  // Every fact of every kind: what Home's count of facts counts, so its tile opens here (PANT-4401).
+  if (view === "facts") return <Facts label="All facts" showKind onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "evidence") return <Evidence held={false} onOpen={onOpen} failed={failed} />;
   if (view === "recordings") return <Recordings held={undefined} failed={failed} />;
   return (
@@ -379,8 +382,8 @@ const NotYet = ({ notYet, onNotYet }: Pick<Tools, "notYet" | "onNotYet">) => (
   </div>
 );
 
-/** The facts of one kind, every page of them once a sort or the filter is on. */
-function useFacts(kind: string, { sorted, notYet }: Pick<Tools, "sorted" | "notYet">, failed: Failed) {
+/** The facts of one kind, or of every kind, every page of them once a sort or the filter is on. */
+function useFacts(kind: string | undefined, { sorted, notYet }: Pick<Tools, "sorted" | "notYet">, failed: Failed) {
   const { rows, more } = usePages<FactRow>("/api/facts", { kind }, failed, sorted !== null || notYet);
   return { rows, more, arranged: (items: FactRow[]) => arrange(items, sorted, notYet) };
 }
@@ -434,7 +437,7 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
 
 const span = (fact: FactRow): string => (fact.validFrom || fact.validTo ? `${fact.validFrom ?? "?"} – ${fact.validTo ?? "now"}` : "Not on file");
 
-function Facts({ kind, label, showKind = false, onOpen, failed, ...tools }: { kind: string; label: string; showKind?: boolean; onOpen: OnOpen; failed: Failed } & Tools) {
+function Facts({ kind, label, showKind = false, onOpen, failed, ...tools }: { kind?: string; label: string; showKind?: boolean; onOpen: OnOpen; failed: Failed } & Tools) {
   const { rows, more, arranged } = useFacts(kind, tools, failed);
   return (
     <Loading rows={rows} more={more}>
