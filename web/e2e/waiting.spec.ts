@@ -152,3 +152,26 @@ test("rows and keys: the same items in less room, decided by Y and N (PANT-4398)
   const axe = await new AxeBuilder({ page }).analyze();
   expect(axe.violations).toEqual([]);
 });
+
+for (const width of [390, 1440]) {
+  test(`rows at ${width}: a fact that waits keeps its Yes, No and source in view, nothing runs off the side (PANT-4398)`, async ({ page, serve }) => {
+    await openWindow(page, await serve("waiting"));
+    await waiting(page);
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.getByRole("group", { name: "Show as" }).getByRole("button", { name: "Rows" }).click();
+    const fact = card(page, DISPUTED.name);
+    const buttons = fact.getByRole("button");
+    await expect(buttons).toHaveText([/^Yes/, /^No/, "Where it comes from"]);
+    await expect(fact.getByRole("button", { name: "Yes", exact: true })).toHaveAttribute("aria-keyshortcuts", "y");
+    for (const button of await buttons.all()) {
+      const box = (await button.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await fact.getByRole("button", { name: "Yes", exact: true }).focus();
+    await page.keyboard.press("y");
+    await expect(fact).toContainText("It is on your record now.");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
