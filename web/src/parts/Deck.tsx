@@ -257,6 +257,9 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
       moved.current = true;
       e.currentTarget.setPointerCapture?.(e.pointerId);
       e.currentTarget.classList.add("vc-held");
+      // A swap or an arrival still running would hide the drag: it ends now.
+      for (const a of e.currentTarget.getAnimations()) a.finish();
+      for (const a of behind.current?.getAnimations() ?? []) a.finish();
     }
     const t = performance.now();
     d.log.push({ t, x: e.clientX, y: e.clientY });

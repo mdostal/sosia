@@ -1076,7 +1076,9 @@ select {
 
   .nav {
     display: flex;
-    gap: var(--space-2);
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    min-width: 0;
   }
 
   main {
@@ -2409,5 +2411,12 @@ textarea {
   .vc-side {
     display: grid;
     grid-template-columns: 1fr auto;
+  }
+}
+
+@media (max-width: 760px) {
+  /* The card behind peeks out past the edge of a phone; the page never scrolls sideways for it. */
+  .vc-deck {
+    overflow-x: clip;
   }
 }

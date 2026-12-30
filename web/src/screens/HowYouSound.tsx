@@ -91,6 +91,14 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     };
   }, [loadEarlier, trouble]);
 
+  // The screen opens on the card (or the end of the round), so the keys work at once.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || !round) return;
+    opened.current = true;
+    (document.getElementById("vc-card") ?? document.getElementById("vc-end-h"))?.focus({ preventScroll: true });
+  }, [round]);
+
   const card: VoiceCard | VoiceAnswered | null = revisit ?? round?.hand[0] ?? null;
   const shown = card ? (front === 1 ? card.first : card.second) : "";
   const other = card ? (front === 1 ? card.second : card.first) : "";
@@ -142,7 +150,8 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
         if (wasRevisit) deck.current?.appear();
         else deck.current?.arrive();
         setLive(one.said);
-        focusNow();
+        // Focus leaves the answer button at once, so a second press of Enter lands on the new card, not on an answer.
+        (document.getElementById("vc-end-h") ?? document.getElementById("vc-card"))?.focus({ preventScroll: true });
         loadEarlier();
       } catch (e) {
         if (trouble(e)) return;
@@ -154,7 +163,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
         busy.current = false;
       }
     },
-    [focusNow, loadEarlier, trouble],
+    [loadEarlier, trouble],
   );
 
   const choose = useCallback(() => {
@@ -401,9 +410,8 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
 
   const backFace = card && !fixing && (
     <>
-      <button type="button" className={`vc-tab${front === 2 ? " vc-tab-start" : ""}`} aria-label={`Version ${front === 1 ? 2 : 1}: bring it to the front`} onClick={() => swap()}>
-        <b>Version {front === 1 ? 2 : 1}</b>
-        <u>bring it to the front</u>
+      <button type="button" className={`vc-tab${front === 2 ? " vc-tab-start" : ""}`} onClick={() => swap()}>
+        <b>Version {front === 1 ? 2 : 1}</b> <u>bring it to the front</u>
       </button>
       <p className="vc-back-text" aria-hidden="true">
         {other}

@@ -30,6 +30,7 @@ const expected = (rs: Row[]) => rs.map((r) => r.answer);
 
 /** The strip at the top of the front card: where a drag starts on any device. */
 async function strip(page: Page): Promise<{ x: number; y: number }> {
+  await still(page);
   const box = (await page.locator("#vc-card .vc-strip").boundingBox())!;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
@@ -236,7 +237,7 @@ for (const width of [390, 1280]) {
             const box = el.getBoundingClientRect();
             if (box.width === 0) continue;
             if (box.right > window.innerWidth + 0.5 || box.left < -0.5) cut.push(el.outerHTML.slice(0, 60));
-            const clamped = el.closest(".vc-cut, .vc-q");
+            const clamped = el.closest(".vc-cut, .vc-q, .visually-hidden");
             if (!clamped && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== "visible") cut.push(el.outerHTML.slice(0, 60));
           }
           return { wide: document.documentElement.scrollWidth > window.innerWidth, cut };
