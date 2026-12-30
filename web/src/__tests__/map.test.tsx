@@ -49,10 +49,13 @@ const LINE = {
   ],
 };
 
+const HIDDEN_NONE = { known: true, say: null, offer: null, rule: "", publicSources: [], skills: [], words: [], documents: [] };
+
 const routes = (extra: Routes = {}): Routes => ({
   "/api/status": { body: { twin: STATUS } },
   "/api/themes": (url) => ({ body: url.searchParams.get("until") === "2022" ? [{ ...WHEELS, moments: WHEELS.moments.slice(0, 1), sources: 1 }, { ...BRAZE, moments: [], sources: 0 }, GLUE, DENIED] : [WHEELS, BRAZE, GLUE, DENIED] }),
   "/api/connections": (url) => ({ body: url.searchParams.get("until") === "2022" ? [] : [LINE] }),
+  "/api/hardly-shown": { body: HIDDEN_NONE },
   "/api/open": { body: { link: `${R2}#turn=0`, title: "Frame shop sync", date: "2024-05-01", url: null, held: null, turns: [] } },
   ...extra,
 });
