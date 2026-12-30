@@ -2,7 +2,7 @@
 // A window without a key says so and takes the code the terminal shows.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { get, getKey, start, takeCodeFromAddress } from "./api.ts";
+import { get, getKey, start, takeCodeFromAddress, type Page } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
 import { Busy } from "./parts/Busy.tsx";
 import { CodeForm } from "./parts/CodeForm.tsx";
@@ -25,6 +25,8 @@ import { Timeline } from "./screens/Timeline.tsx";
 import { Waiting } from "./screens/Waiting.tsx";
 
 type Phase = "starting" | "ready" | "ended";
+/** As many as the Waiting screen reads of each list. */
+const WAITING_LIMIT = 100;
 
 export function App() {
   const [phase, setPhase] = useState<Phase>("starting");
@@ -56,13 +58,14 @@ export function App() {
     };
   }, [phase, round, route.screen]);
 
-  // More carries the count of what waits for the owner's yes, read again on every screen.
-  const [waiting, setWaiting] = useState(0);
+  // More carries the count of what waits for the owner's yes, as the Waiting screen counts it: facts and
+  // suggestions, read again on every screen. A full page of either shows as "100+".
+  const [waiting, setWaiting] = useState({ n: 0, more: false });
   useEffect(() => {
     if (phase !== "ready") return;
     let live = true;
-    get<{ twin: { facts: number; factsConfirmed: number } | null }>("/api/status")
-      .then((r) => live && setWaiting(r.twin ? Math.max(0, r.twin.facts - r.twin.factsConfirmed) : 0))
+    Promise.all([get<Page<unknown>>("/api/facts", { waiting: 1, limit: WAITING_LIMIT }), get<Page<unknown>>("/api/waiting", { limit: WAITING_LIMIT })])
+      .then(([facts, suggestions]) => live && setWaiting({ n: facts.items.length + suggestions.items.length, more: facts.next !== null || suggestions.next !== null }))
       .catch(() => undefined);
     return () => {
       live = false;
@@ -81,7 +84,7 @@ export function App() {
   }, [started]);
 
   return (
-    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting}>
+    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting.n} waitingMore={waiting.more}>
       {phase === "starting" && (
         <>
           <h1>Your twin</h1>

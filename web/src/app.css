@@ -1120,6 +1120,15 @@ select {
     padding-top: var(--space-2);
   }
 
+  .frame-phone .side {
+    border-bottom: 0;
+  }
+
+  /* The source panel ends where the bar starts, so its end can be read and reached. */
+  .frame-phone .source {
+    bottom: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px));
+  }
+
   h1 {
     font-size: var(--text-lg);
   }
@@ -1216,6 +1225,15 @@ html:has(.frame-phone) {
   font: var(--weight-bold) var(--text-xs) / 24px var(--font-body);
   font-variant-numeric: lining-nums;
   text-align: center;
+}
+
+@media print {
+  .bar {
+    display: none;
+  }
+  .frame-phone {
+    padding-bottom: 0;
+  }
 }
 
 @media (forced-colors: active) {

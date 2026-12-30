@@ -147,7 +147,7 @@ test("390 wide, by touch: More opens with a tap, closes with a tap outside, and 
   }
 });
 
-test("390 wide: More carries the count of what waits, and says it", async ({ page, serve }) => {
+test("390 wide: More carries the count of what waits, the same as the Waiting screen, and says it", async ({ page, serve }) => {
   await page.setViewportSize(PHONE);
   await openWindow(page, await serve("waiting"));
   await expect(more(page).locator(".count")).toBeVisible();
@@ -155,7 +155,25 @@ test("390 wide: More carries the count of what waits, and says it", async ({ pag
   expect(n).toBeGreaterThan(0);
   await expect(more(page)).toContainText(`${n} waiting for your yes`);
   await more(page).click();
+  await bar(page).getByRole("link", { name: /^Waiting/ }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(String(n));
+  // A choice in More leaves focus on More.
+  await expect(more(page)).toBeFocused();
+  await more(page).click();
   await expect(bar(page).getByRole("link", { name: /^Waiting/ })).toContainText(`${n} waiting for your yes`);
+});
+
+test("390 wide: the source panel ends above the bar", async ({ page, serve }) => {
+  await page.setViewportSize(PHONE);
+  await openWindow(page, await serve("waiting"));
+  await more(page).click();
+  await bar(page).getByRole("link", { name: /^Waiting/ }).click();
+  await page.locator("main").getByRole("button", { name: "Where it comes from" }).first().click();
+  const panel = page.locator(".source");
+  await expect(panel).toBeVisible();
+  const box = (await panel.boundingBox())!;
+  const barTop = (await page.locator("nav.bar").boundingBox())!.y;
+  expect(box.y + box.height).toBeLessThanOrEqual(barTop + 0.5);
 });
 
 test("390x844 How you sound: a card, Version N is me, Later and Neither in the first view", async ({ page, serve }) => {
