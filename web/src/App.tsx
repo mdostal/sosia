@@ -2,7 +2,7 @@
 // A window without a key says so and takes the code the terminal shows.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { get, getKey, start, takeCodeFromAddress, type Page } from "./api.ts";
+import { ApiError, get, getKey, start, takeCodeFromAddress, type Page } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
 import { applyTheme, type Theme } from "./theme.ts";
 import { Busy } from "./parts/Busy.tsx";
@@ -25,7 +25,8 @@ import { WhoMaySee } from "./screens/WhoMaySee.tsx";
 import { Timeline } from "./screens/Timeline.tsx";
 import { Waiting } from "./screens/Waiting.tsx";
 
-type Phase = "starting" | "ready" | "ended";
+/** ended: a key stopped working. code_needed: no key and no code. code_used: the code in the address was refused. */
+type Phase = "starting" | "ready" | "ended" | "code_needed" | "code_used";
 /** As many as the Waiting screen reads of each list. */
 const WAITING_LIMIT = 100;
 
@@ -40,10 +41,10 @@ export function App() {
     if (begun.current) return;
     begun.current = true;
     const code = takeCodeFromAddress();
-    if (!code) return setPhase(getKey() ? "ready" : "ended");
+    if (!code) return setPhase(getKey() ? "ready" : "code_needed");
     start(code)
       .then(() => setPhase("ready"))
-      .catch(() => setPhase(getKey() ? "ready" : "ended"));
+      .catch((failure) => setPhase(getKey() ? "ready" : failure instanceof ApiError ? "code_used" : "code_needed"));
   }, []);
 
   // Light or dark as chosen in Settings, kept in the twin's folder; until it is read, the computer's.
@@ -107,10 +108,10 @@ export function App() {
       )}
       {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} />}
       {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} onChanged={changed} />}
-      {phase === "ended" && (
+      {(phase === "ended" || phase === "code_needed" || phase === "code_used") && (
         <>
           <h1>Your twin</h1>
-          <State kind="session_ended">
+          <State kind={phase === "ended" ? "session_ended" : phase}>
             <CodeForm onStarted={started} />
           </State>
         </>

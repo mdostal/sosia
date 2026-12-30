@@ -8,6 +8,8 @@ export type StateKind =
   | "import_running"
   | "import_done"
   | "session_ended"
+  | "code_needed"
+  | "code_used"
   | "no_model"
   | "wrong_key"
   | "model_not_running"
@@ -84,6 +86,18 @@ export const STATES: Record<StateKind, StateWords> = {
     says: () => "This window was closed from another place. Nothing is lost.",
     todo: "Type the code the terminal shows, or start Sosia again with sosia app.",
     action: "Open it again",
+  },
+  code_needed: {
+    title: "Code needed",
+    tone: "ask",
+    says: () => "This window opens with the code the terminal shows. Nothing is lost.",
+    todo: "Type the code the terminal shows. Each code works once; for a new one, start Sosia again with sosia app.",
+  },
+  code_used: {
+    title: "Code used already",
+    tone: "no",
+    says: () => "That code does not work, or was used already. Each code works once. Nothing is lost.",
+    todo: "Start Sosia again with sosia app for a new code, then type the one the terminal shows.",
   },
   no_model: {
     title: "No model",
