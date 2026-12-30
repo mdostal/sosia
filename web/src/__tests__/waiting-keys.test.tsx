@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Waiting } from "../screens/Waiting.tsx";
-import { fakeServer, STATUS, type Routes } from "./fake-server.ts";
+import { fact, fakeServer, STATUS, type Routes } from "./fake-server.ts";
 
 beforeEach(() => sessionStorage.setItem("sosia-key", "test-key"));
 afterEach(() => vi.unstubAllGlobals());
@@ -156,6 +156,32 @@ describe("keys on Waiting", () => {
     }
     expect(errors).toEqual([]);
     expect(calls.some((call) => call.url.pathname.startsWith("/api/suggestions/"))).toBe(false);
+  });
+
+  it("decides a fact that waits with Y and N, one at a time, even with the key held (PANT-4410)", async () => {
+    const { calls } = serve({
+      "/api/facts": page([fact(2, "Saddle stitching"), fact(4, "Rim taping")]),
+      "/api/waiting": page([]),
+      "/api/facts/yes": { body: { id: 2, state: "yes", fact: "sosia:fact/2" } },
+      "/api/facts/no": { body: { id: 4, state: "no" } },
+    });
+    render(<Waiting onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { level: 1, name: "2 things wait for your yes" });
+    const yes = within(item("Saddle stitching")).getByRole("button", { name: "Yes" });
+    expect(yes.getAttribute("aria-keyshortcuts")).toBe("y");
+    expect(within(item("Saddle stitching")).getByRole("button", { name: "No" }).getAttribute("aria-keyshortcuts")).toBe("n");
+    yes.focus();
+    await userEvent.keyboard("y");
+    expect(await within(item("Saddle stitching")).findByText(/on your record now/)).toBeTruthy();
+    const next = within(item("Rim taping")).getByRole("button", { name: "Yes" });
+    expect(next).toBe(document.activeElement);
+    // The rest of a held Y, or a held Enter, lands on the next fact and decides nothing there.
+    for (const key of ["y", "y", "n"]) fireEvent.keyDown(next, { key, repeat: true });
+    expect(fireEvent.keyDown(next, { key: "Enter", repeat: true })).toBe(false);
+    expect(calls.filter((call) => call.url.pathname.startsWith("/api/facts/")).map((call) => call.url.pathname)).toEqual(["/api/facts/yes"]);
+    await userEvent.keyboard("n");
+    expect(await within(item("Rim taping")).findByText(/will not come back/)).toBeTruthy();
+    expect(calls.filter((call) => call.url.pathname.startsWith("/api/facts/")).map((call) => call.url.pathname)).toEqual(["/api/facts/yes", "/api/facts/no"]);
   });
 
   it("has no keys on a mirror", async () => {
