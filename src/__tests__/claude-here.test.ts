@@ -258,7 +258,7 @@ describe("the link check on what the tools returned in the stream", () => {
       lines: [
         init(),
         toolUse("tu_1", "mcp__sosia__twin_find", { query: "wheels" }),
-        toolResult("tu_1", { passages: [passage("sosia:fact/1", "Wheel truing")], meaning: { used: false } }),
+        toolResult("tu_1", { passages: [{ ...passage("sosia:fact/1", "Wheel truing"), from: "LinkedIn" }], meaning: { used: false } }),
         delta("Pim trued wheels (sosia:fact/1). "),
         delta("Pim also raced (sosia:fact/99)."),
         said(answer),
@@ -268,7 +268,7 @@ describe("the link check on what the tools returned in the stream", () => {
     const conversation = conversationOf("What can Pim do?");
     const events = await collect(ask(db, claudeEngine(home, CLAUDE, { command }), conversation));
     expect(textOf(events)).toBe(answer);
-    expect(events).toContainEqual({ kind: "looked", tool: "find", passages: [passage("sosia:fact/1", "Wheel truing")] });
+    expect(events).toContainEqual({ kind: "looked", tool: "find", passages: [{ ...passage("sosia:fact/1", "Wheel truing"), from: "LinkedIn" }] });
     expect(claimsOf(events)).toEqual([
       { text: "Pim trued wheels (sosia:fact/1).", links: ["sosia:fact/1"], good: true },
       { text: "Pim also raced (sosia:fact/99).", links: ["sosia:fact/99"], good: false, why: "a link that was not sent in this chat" },

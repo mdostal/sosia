@@ -37,6 +37,7 @@ export const BACKUP_SUFFIX = ".sosia";
 /** The short named list: what a backup never holds, and why. Everything else in the folder goes in. */
 export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "the model key", why: "a key belongs to this computer's owner and company account; model.json goes in without it, and the key is typed again after a restore" },
+  { what: "keys from other apps", why: "they belong to this install and stay on this computer" },
   { what: "the owner token", why: "it lets the owner's own chat read everything through sosia mcp; neighbours.db goes in without it, rebuilt so not even its bytes are left, and a restore makes a new one" },
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
   { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },

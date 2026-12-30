@@ -61,10 +61,10 @@ for (const scheme of ["light", "dark"] as const) {
       expect(l.top, s.label).toBeLessThanOrEqual(72);
       expect(l.barHeight, s.label).toBeLessThanOrEqual(64);
       expect(l.barTop + l.barHeight, s.label).toBeCloseTo(PHONE.height, 0);
-      // The end of the page: its last thing ends above the bar.
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-      await page.waitForTimeout(100);
-      const last = await page.evaluate(() => {
+      // The end of the page: its last thing ends above the bar. Asked again while a list still comes in and the page grows.
+      const end = () => page.evaluate(async () => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        await new Promise((resolve) => setTimeout(resolve, 100));
         let bottom = 0;
         for (const el of document.querySelectorAll<HTMLElement>("main *")) {
           const box = el.getBoundingClientRect();
@@ -72,7 +72,7 @@ for (const scheme of ["light", "dark"] as const) {
         }
         return bottom;
       });
-      expect(last, `${s.label}: the end of the page is under the bar`).toBeLessThanOrEqual(l.barTop + 0.5);
+      await expect.poll(end, { message: `${s.label}: the end of the page is under the bar`, timeout: 10_000 }).toBeLessThanOrEqual(l.barTop + 0.5);
       await page.evaluate(() => window.scrollTo(0, 0));
       // The current screen is marked: in the bar, or in More and on More itself.
       if (s.inMore) {

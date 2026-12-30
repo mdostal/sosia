@@ -5,7 +5,8 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { ask, SYSTEM, type Conversation, type Engine } from "../model/chat.ts";
-import { score, type Asked, type Judge, type Question, type Report } from "./score.ts";
+import type { Passage } from "../model/for-model.ts";
+import { fewAtOnce, score, type Asked, type Judge, type Question, type Report } from "./score.ts";
 
 /** US dollars for a million tokens in and a million out. */
 export interface Rates {
@@ -81,23 +82,41 @@ export function priceText(questions: Question[], price: Rates | null, judgePrice
   return [`This asks ${questions.length} questions of the made-up demo twin, each sent to the model.`, `Answers: ${priceLine(answers, price)}.`, `Judge: ${priceLine(judge, judgePrice)}.`].join("\n") + total;
 }
 
+/**
+ * A passage as the judge reads it: its words, and what the model was told
+ * with them, who said it, where it came from and when. Without that, a true
+ * "on 2 September you said" would look as if nothing backed it.
+ */
+export function shownToJudge(passage: Passage): string {
+  const who = passage.who === "owner" ? "the owner's own words" : passage.who === "other" ? "said by somebody else" : passage.who === "entry" ? "noted, not said" : "written, not said";
+  const about = [who, ...(passage.from ? [`from ${passage.from}`] : []), ...(passage.date ? [`dated ${passage.date}`] : [])];
+  return `${passage.text}\n[${about.join("; ")}]`;
+}
+
 export async function runAnswerCheck(input: CheckInput): Promise<CheckResult> {
   const { db, questions, engine, judge } = input;
   if (!(await input.confirm(priceText(questions, input.price, input.judgePrice === undefined ? input.price : input.judgePrice)))) return { sent: false };
 
-  const answers: Asked[] = [];
-  for (const [i, question] of questions.entries()) {
+  let done = 0;
+  const answers = await fewAtOnce(questions, async (question) => {
     const conversation: Conversation = { id: `check-${question.id}`, said: [{ by: "owner", text: question.question }], sent: [], texts: {} };
     let answer = "";
     let error: string | undefined;
+    const sent: Record<string, string[]> = {};
     for await (const event of ask(db, engine, conversation, input.signal ? { signal: input.signal } : {})) {
       if (event.kind === "text") answer += event.text;
-      else if (event.kind === "error") error = `${event.code}: ${event.message}`;
+      else if (event.kind === "looked") {
+        for (const passage of event.passages) {
+          const texts = (sent[passage.link] ??= []);
+          const text = shownToJudge(passage);
+          if (!texts.includes(text)) texts.push(text);
+        }
+      } else if (event.kind === "error") error = `${event.code}: ${event.message}`;
       else if (event.kind === "stopped") error = "stopped";
     }
-    const asked: Asked = { question, answer, sent: conversation.texts ?? {}, ...(error !== undefined ? { error } : {}) };
-    answers.push(asked);
-    input.onAnswer?.(asked, i + 1, questions.length);
-  }
+    const asked: Asked = { question, answer, sent, ...(error !== undefined ? { error } : {}) };
+    input.onAnswer?.(asked, ++done, questions.length);
+    return asked;
+  });
   return { sent: true, report: await score(db, answers, judge), answers };
 }

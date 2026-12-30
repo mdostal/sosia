@@ -213,7 +213,7 @@ describe("a round", () => {
     expect(() => undoStep(db)).toThrow(/nothing more/);
     expect(roundNow(db)!.undo).toBe(false);
     expect(a).toBeDefined();
-  });
+  }, 30_000); // many saves to the disk; says nothing about speed
 
   it("refuses an answer to a card not in the hand, and a change of a card with no answer", () => {
     const round = startRound(db)!;

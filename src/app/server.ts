@@ -61,6 +61,8 @@ import { makeCopy, planCopy, PublicCopyError, setAbout } from "../public-copy.ts
 import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "../for-others.ts";
 import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
 import { dropSiteLink, fetchWaiting, readSiteLink, removeWaiting, saveSiteLink, SiteFetchError, SiteLinkError, SiteLinkInput, viewOfLink } from "../site-link.ts";
+import { appConnections } from "./connections.ts";
+import { installId } from "./connection-store.ts";
 import {
   addDevice,
   PairingManager,
@@ -69,6 +71,7 @@ import {
   renameDevice,
   setTailnetConfig,
   tailnetAddress,
+  tailnetHostMatch,
   toPublicDevice,
   verifyDeviceKey,
 } from "./devices.ts";
@@ -76,7 +79,7 @@ import { checkKey, checkPlace } from "./guard.ts";
 import type { installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
-import { formatTailscaleCommand, inspectTailscale, runTailscaleServe, type TailscaleRunner } from "./tailscale.ts";
+import { formatTailscaleCommand, inspectTailscale, runTailscaleServe, type TailscaleRunner, type TailscaleStatus } from "./tailscale.ts";
 
 export const ADDRESS = "127.0.0.1";
 /** The built window (ap-16). Until it exists, a page of the server's own. */
@@ -1558,17 +1561,29 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
 
 const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening", "/api/theme"]);
 
+/** Why the other devices cannot reach Sosia now though it is turned on; null when they can. */
+function devicesProblem(tailscale: TailscaleStatus): string | null {
+  if (tailscale.state !== "ready") return `Your other devices cannot reach Sosia now. ${tailscale.message}`;
+  if (tailscale.funnelOnPort) return "Somebody opened this address to the internet with Tailscale Funnel. Sosia refuses everything that comes in that way. Set it up again to move to an address that is not open.";
+  if (tailscale.entry === "old") return "Another program had Sosia's place on this computer when it started, so your other devices do not reach it. Set it up again.";
+  if (tailscale.entry === "none") return "Tailscale no longer leads your other devices to Sosia. Set it up again.";
+  return null;
+}
+
 async function devicesView(home: string, port: number, pairing: PairingManager, runner?: TailscaleRunner) {
   const config = readDevices(home);
-  const tailscale = await inspectTailscale(port, config.servePort, runner);
+  const tailscale = await inspectTailscale(port, config, runner);
+  const problem = config.enabled ? devicesProblem(tailscale) : null;
   return {
     enabled: config.enabled,
-    address: tailnetAddress(config),
+    // An address is only shown while it leads here.
+    address: problem ? null : tailnetAddress(config),
+    problem,
     devices: config.devices.map(toPublicDevice),
     pairing: pairing.active(),
     tailscale,
     commandOn: tailscale.state === "ready" ? formatTailscaleCommand(tailscale.commandOn) : null,
-    commandOff: tailscale.state === "ready" ? formatTailscaleCommand(tailscale.commandOff) : null,
+    commandOff: tailscale.state === "ready" && tailscale.commandOff ? formatTailscaleCommand(tailscale.commandOff) : null,
   };
 }
 
@@ -1596,7 +1611,7 @@ async function handle(
   }
   const { pathname, searchParams } = url;
   // Native MCP clients need not send Origin; a supplied Origin is still checked.
-  const refused = checkPlace(req, port, localName, devicesConfig, pathname === "/mcp");
+  const refused = checkPlace(req, port, localName, devicesConfig);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
   if (pathname === "/mcp") {
     for (const [name, value] of Object.entries(SAFETY_HEADERS)) res.setHeader(name, value);
@@ -1625,8 +1640,17 @@ async function handle(
     return;
   }
   if (req.method === "GET" && pathname === "/healthz") return json(res, 200, { ok: true });
+  if (pathname.startsWith("/connect/") && opts.links && !looking.on) {
+    if (!fs.existsSync(twinDbPath(opts.home)) || lockHolder(opts.home)) return json(res, 409, { error: "unavailable" });
+    const body = req.method === "POST" && pathname !== "/connect/end" ? await readJson(req, 8192, "a request") : undefined;
+    const reply = await opts.links.external(opts.home, req.method ?? "", pathname, req.headers, body, tailnetHostMatch(devicesConfig, req.headers.host));
+    return json(res, reply.status, reply.body);
+  }
   const api = pathname === "/api" || pathname.startsWith("/api/");
   if (req.method === "GET" && !api) return serveWindowFile(res, opts.files ?? WINDOW_FILES, pathname);
+  // A request through the tailnet: another device. It gets the window and, once paired, the twin, but not what belongs to this computer.
+  const remote = tailnetHostMatch(devicesConfig, req.headers.host);
+  if (remote && pathname === "/api/start") return fail(res, 403, "forbidden", "That code is for the computer Sosia runs on. Pair this device in Settings there.");
   if (req.method === "POST" && pathname === "/api/start") return trade(req, res, opts.session, opts.onTraded);
   if (req.method === "POST" && pathname === "/api/devices/pair") {
     if (!devicesConfig.enabled) return fail(res, 403, "forbidden", "Pairing is not turned on.");
@@ -1637,31 +1661,37 @@ async function handle(
     const added = addDevice(ownOpts.home, body.name);
     return json(res, 201, added);
   }
-  const noKey = checkKey(req, opts.session.key, (token) => Boolean(verifyDeviceKey(ownOpts.home, token)));
+  const noKey = checkKey(req, opts.session.key, remote ? (token) => Boolean(verifyDeviceKey(ownOpts.home, token)) : undefined);
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
   if (pathname === "/api/neighbours/mcp" && req.method === "GET") {
-    const remote = tailnetAddress(devicesConfig);
-    return json(res, 200, { local: `http://127.0.0.1:${port}/mcp`, tailnet: remote ? `${remote}/mcp` : null });
+    const mcpTailnet = tailnetAddress(devicesConfig);
+    return json(res, 200, { local: `http://127.0.0.1:${port}/mcp`, tailnet: mcpTailnet ? `${mcpTailnet}/mcp` : null });
   }
+  // A lost phone must not be able to pair another device, or to look which there are, before the owner removes it.
+  if (remote && (pathname === "/api/devices" || pathname.startsWith("/api/devices/"))) return fail(res, 403, "forbidden", "Your devices are managed on the computer Sosia runs on.");
   if (pathname === "/api/devices" && req.method === "GET") {
     return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
   }
   if (pathname === "/api/devices/enable" && req.method === "POST") {
     const config = readDevices(ownOpts.home);
-    const ts = await inspectTailscale(port, config.servePort, ownOpts.tailscale);
+    const ts = await inspectTailscale(port, config, ownOpts.tailscale);
     if (ts.state !== "ready") return fail(res, 400, "bad_request", ts.message);
     const run = await runTailscaleServe(ts.commandOn, ownOpts.tailscale);
     if (!run.ok) return fail(res, 502, "internal", run.message ?? "Tailscale could not start serve.");
     setTailnetConfig(ownOpts.home, { enabled: true, port, servePort: ts.servePort, hostname: ts.hostname });
+    // Moved to another address: Sosia's own old entry goes, and only that one.
+    if (ts.commandOff && ts.servePort !== config.servePort) await runTailscaleServe(ts.commandOff, ownOpts.tailscale);
     return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
   }
   if (pathname === "/api/devices/disable" && req.method === "POST") {
     const config = readDevices(ownOpts.home);
-    if (config.servePort) {
-      await runTailscaleServe(["serve", `--https=${config.servePort}`, "off"], ownOpts.tailscale);
-    }
+    // Closed here first: from now on Sosia refuses the address, whatever Tailscale does.
     pairing.clear();
     setTailnetConfig(ownOpts.home, { enabled: false });
+    const ts = await inspectTailscale(port, config, ownOpts.tailscale);
+    // Only an entry that is Sosia's own is taken away; a "stuck" Tailscale did not say whose it is.
+    const left = ts.state === "ready" ? (ts.commandOff ? !(await runTailscaleServe(ts.commandOff, ownOpts.tailscale)).ok : false) : config.servePort !== null;
+    if (left) return fail(res, 502, "internal", `Sosia no longer answers your other devices, but could not take its address out of Tailscale. When Tailscale runs again, check it with: tailscale serve status`);
     return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
   }
   if (pathname === "/api/devices/code" && req.method === "POST") {
@@ -1669,9 +1699,9 @@ async function handle(
     if (!config.enabled) return fail(res, 409, "bad_request", "Turn on \"On my other devices\" first.");
     return json(res, 200, pairing.issue());
   }
-  const deviceMatch = /^\/api\/devices\/([^/]+)$/.exec(pathname);
+  const deviceMatch = /^\/api\/devices\/([0-9a-f-]{36})$/.exec(pathname);
   if (deviceMatch) {
-    const id = decodeURIComponent(deviceMatch[1]!);
+    const id = deviceMatch[1]!;
     if (req.method === "PUT") {
       const raw = await readJson(req, 4096, "the device name");
       const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -1695,6 +1725,7 @@ async function handle(
         const home = await desktop.pick(looking.demo);
         if (!home) return json(res, 200, {});
         current.home = home;
+        if (current.links && localName) current.links = appConnections(current.localNamesDir ?? registryDir(), { id: current.links.self.id, name: localName, version: packageVersion() });
         current.session = new Session();
         looking.on = false;
         return json(res, 200, { key: current.session.key });
@@ -1749,6 +1780,12 @@ async function handle(
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/public" || pathname === "/api/public/about") return publicRoute(req, res, opts, pathname);
   if (pathname === "/api/site" || pathname.startsWith("/api/site/")) return siteRoute(req, res, opts, pathname);
+  if (pathname === "/api/neighbours/connections" && opts.links && !looking.on && (req.method === "GET" || req.method === "POST")) {
+    const body = req.method === "POST" ? await readJson(req, 4096, "a connection") : undefined;
+    const result = await opts.links.owner(opts.home, body, tailnetAddress(devicesConfig));
+    if (result.status >= 400) return fail(res, result.status, "bad_request", "Couldn’t connect. Check the app, address and permissions and try again.");
+    return json(res, result.status, result.body);
+  }
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
@@ -1818,6 +1855,8 @@ export interface ServerOptions {
   localName?: string | false;
   /** Override the per-user local-names folder (tests and packaging). */
   localNamesDir?: string;
+  installConfig?: string;
+  links?: ReturnType<typeof appConnections>;
   /** Override the tailscale CLI runner (tests). */
   tailscale?: TailscaleRunner;
   /** Override the pairing manager (tests). */
@@ -1900,9 +1939,10 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       activeName = chosen;
       entry = await register(
         chosen,
-        { url: directOrigin, version: packageVersion(), health: "/healthz", connect: null },
+        { id: installId(initial, opts.installConfig), url: directOrigin, version: packageVersion(), health: "/healthz", connect: "/connect" },
         { dir: localNamesDir },
       );
+      opts.links = appConnections(localNamesDir, { id: entry.id, name: chosen, version: entry.version });
       cleanup = () => {
         if (entry) unregister(entry.name, entry.id, { dir: localNamesDir });
       };
