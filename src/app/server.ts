@@ -35,6 +35,7 @@ import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
+import { ANSWER_MAX, ChangedError, nextTalk, readBack, storeAnswer } from "../review.ts";
 import { find, open, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
@@ -73,7 +74,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "internal";
+export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "internal";
 
 class AppError extends Error {
   readonly status: number;
@@ -841,6 +842,65 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
   }
 }
 
+const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.number().int().min(0).max(10_000).optional(), yes: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict();
+
+/**
+ * Story so-05, review by talking:
+ * - GET /api/review?skip=: the next short talk (about eight questions, levels first), or null.
+ * - POST /api/review {answer, skip?}: the read-back, what the answer would store and what stays waiting. Writes nothing.
+ * - POST /api/review {answer, skip?, yes: token}: the owner's yes to that read-back; stores it in one transaction,
+ *   with the answer as the owner's evidence. Any other read-back than the one shown is 409 changed.
+ * The only route that decides more than one suggestion, and only after the read-back.
+ */
+async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const mirrored = (): boolean => {
+    const db = openTwin(opts.home);
+    try {
+      return getMeta(db, "mode") !== "own";
+    } finally {
+      db.close();
+    }
+  };
+  if (req.method === "GET") {
+    if (mirrored()) return json(res, 200, { talk: null, mirror: true });
+    const skip = Number(searchParams.get("skip") ?? 0);
+    if (!Number.isInteger(skip) || skip < 0) return fail(res, 400, "bad_request", "skip is a whole number from 0.");
+    const db = openTwin(opts.home);
+    try {
+      return json(res, 200, { talk: nextTalk(db, { skip }) });
+    } finally {
+      db.close();
+    }
+  }
+  if (req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
+  const parsed = ReviewInput.safeParse(await readJson(req, 32 * 1024, "an answer"));
+  if (!parsed.success) return fail(res, 400, "bad_request", `That is not an answer: an answer is at most ${ANSWER_MAX} characters.`);
+  if (mirrored()) throw decisionError(new MirrorError());
+  const { answer, skip = 0, yes } = parsed.data;
+  if (yes === undefined) {
+    const db = openTwin(opts.home);
+    try {
+      return json(res, 200, { readBack: readBack(db, answer, { skip }) });
+    } finally {
+      db.close();
+    }
+  }
+  let stored;
+  try {
+    stored = storeAnswer(opts.home, answer, yes, { skip });
+  } catch (error) {
+    if (error instanceof ChangedError) throw new AppError(409, "changed", error.message);
+    throw decisionError(error);
+  }
+  const db = openTwin(opts.home);
+  try {
+    return json(res, 200, { stored, talk: nextTalk(db, { skip }) });
+  } finally {
+    db.close();
+  }
+}
+
 function decisionError(error: unknown): AppError {
   if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
   if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
@@ -1322,6 +1382,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
+  if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync") return intakeRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
