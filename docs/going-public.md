@@ -1,8 +1,8 @@
 # Going public
 
-The repository is private today and is to become public before the first download (ap-08). Once it is public, everything in it and in its history is public for good: copies and caches outlive a deletion. This page is what the owner does on that day, and the list of what the history holds.
+The repository is public since 2026-12-30, by the owner's decision. Everything in it and in its history is public for good: copies and caches outlive a deletion. So nothing private may ever be committed, on any branch, or written in an issue or a pull request. This page says what the checks look for, what was looked at on the day, and what the history holds.
 
-Nobody but the owner makes the repository public.
+A twin is never part of this. It lives in `SOSIA_HOME`, outside the repository, on its owner's own computer.
 
 ## What the checks do
 
@@ -34,15 +34,14 @@ scripts/check-public --history --all
 
 Put in it what must never be public: your contacts' and employers' names, your machines' names, your own user name. Agents never see this file.
 
-## On the day
+## What was looked at on the day
 
-1. On an up-to-date clone, with `SOSIA_PRIVATE_WORDS` set, run `scripts/check-public --history --all`. Every hit is fixed in the files through a pull request, or, if it is in the history only, added to the table below.
-2. Read the table below. A hit there will be public. If one must not be, stop: the way out is a fresh repository from the current files, not a history rewrite of this one.
-3. Delete branches that are merged or abandoned, so only `dev`, `main` and their tags remain to be read.
-4. Look through the pictures in the repository, and through the titles and text of issues and pull requests: they become public too.
-5. In the repository's settings, under **Security**, turn on private vulnerability reporting (`SECURITY.md` sends people there), secret scanning and push protection.
-6. Make the repository public.
-7. Make sure the **Security** tab offers **Report a vulnerability**, and the README, CONTRIBUTING.md and SECURITY.md read right on the repository's page.
+On 2026-12-30, on a copy with every branch and every pull request:
+
+1. `scripts/check-public --history --all`. Every hit is in the table below.
+2. Every version of every text file, every commit message, and every issue, pull request, comment and review, compared on the owner's computer with a real twin: names of people, employers, clients and addresses, and any eight words in a row. Only product names, the licence's copyright line and everyday phrases matched.
+3. Every screenshot in the history, by eye and by reading the text out of it. They show the made-up twin.
+4. After the switch: secret scanning, push protection and private vulnerability reporting are on.
 
 ## What the history holds
 
@@ -54,11 +53,21 @@ Put in it what must never be public: your contacts' and employers' names, your m
 | 9e6de8e | src/__tests__/model.test.ts | api-key |
 | 9e6de8e | src/__tests__/model.test.ts | private-host |
 | 079d136 | src/__tests__/backup.test.ts | api-key |
-
-On 2026-12-29 the check found nothing in the files or the history of any branch, without a private-words list. The owner's run with the list is still to come (step 1).
+| 7f78bf14 | scripts/package-try | home-path |
+| 600dce5c | scripts/package-linux | private-host |
+| 12b6722 | .pHive/audits/ui-audit/ap-34/post-merge/desktop-flows.json | private-host |
+| 12b6722 | .pHive/audits/ui-audit/ap-34/post-merge/mobile-flows.json | private-host |
+| 76fe8c8 | desktop/tauri.conf.json | email |
+| fb62f8e | src/__tests__/app-devices.test.ts | private-host |
+| 982d111 | web/src/__tests__/other-devices.test.tsx | private-host |
+| 799d0f2 | src/__tests__/heimdall.test.ts | api-key |
 
 The row above is a made-up address in a test of the refusal of addresses that are not on this computer (so-04); the next commit replaced it with an address made for documentation.
 
 The two rows for `9e6de8e` are made-up keys and addresses in the tests of the model setting (ap-04): keys that only look like a company's, and private addresses that the setting must refuse without https. A later commit replaced them with keys of no company's shape and addresses made for documentation.
 
 The row for `079d136` is a made-up key in the tests of backing up (ap-10), there to prove a backup never holds the key; it only looked like a company's. A later commit replaced it with a key of no company's shape.
+
+The rows for `7f78bf14` and `600dce5c` are made up too: the home folder of the test user `person` in a clean container, and a build address that stands for nobody (PANT-4421). The next commit replaced both.
+
+The rows for `12b6722`, `76fe8c8` and `799d0f2` are on branches that were never merged as they were: a tool's name with its version (`name@1`), an icon file name with `@2x` in it, and a made-up token in a test.

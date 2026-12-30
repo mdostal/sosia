@@ -22,6 +22,12 @@ Anything that lets someone read, change or leak a twin without its owner's yes, 
 
 Sosia runs on its owner's own computer and has no accounts and no server. A report that needs the attacker to already control that computer is still welcome, but is unlikely to be urgent.
 
+## Other devices (Tailscale)
+
+"On my other devices" is off by default. When turned on, Sosia still listens only on `127.0.0.1` and puts `tailscale serve` (HTTPS on the owner's private tailnet) in front of it, after asking and showing the exact command. It opens access only to devices on the same tailnet that pair with a short, single-use, expiring code; each paired device gets its own bearer key stored only as a SHA-256 hash in `devices.json` beside the twin (never in a backup) and can be revoked at once in Settings.
+
+What it does **not** open: Sosia never turns on Tailscale Funnel and always refuses any request carrying `Tailscale-Funnel-Request` (the public internet), whatever the settings say. Any wrong Host, wrong Origin (including non-HTTPS), rebound DNS name, or removed device key is refused.
+
 ## Supported versions
 
 Only the newest release gets fixes. `sosia update` tells you when there is one.

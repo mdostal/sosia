@@ -1,7 +1,7 @@
 id: ap-20-updates-install
 epic: sosia-app
 title: Updates that install themselves
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W5

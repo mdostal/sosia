@@ -245,12 +245,21 @@ describe("the reads", () => {
     const status = (await get(server.port, key, "/api/status")).json();
     expect(status.twin.mode).toBe("own");
     expect(status.twin.facts).toBeGreaterThan(0);
+    // The window's status also says how many rows Waiting lists besides facts (PANT-4039).
+    expect(status.twin.suggestionsWaiting).toBe((await get(server.port, key, "/api/waiting?limit=100")).json().items.length);
     const facts = (await get(server.port, key, "/api/facts?limit=2")).json();
     expect(facts.items).toHaveLength(2);
     expect(typeof facts.next).toBe("string");
     const rest = (await get(server.port, key, `/api/facts?limit=2&after=${facts.next}`)).json();
     expect(rest.items[0].link).not.toBe(facts.items[0].link);
     expect((await get(server.port, key, "/api/facts?waiting=1&kind=skill")).status).toBe(200);
+    // Employers browse on their own, and one read can take several kinds (PANT-4042).
+    const employers = (await get(server.port, key, "/api/facts?kind=employer")).json();
+    expect(employers.items.map((row: { name: string }) => row.name)).toContain("Bramblewick Cycles");
+    const several = (await get(server.port, key, "/api/facts?kind=role,employer&limit=200")).json();
+    expect(new Set(several.items.map((row: { kind: string }) => row.kind))).toEqual(new Set(["role", "employer"]));
+    expect((await get(server.port, key, "/api/facts?kind=role,nonsense")).status).toBe(400);
+    expect((await get(server.port, key, "/api/facts?kind=")).status).toBe(400);
     expect((await get(server.port, key, "/api/evidence?fact=sosia%3Afact%2F1")).status).toBe(200);
     expect((await get(server.port, key, "/api/recordings?held=1")).json().items.length).toBeGreaterThan(0);
     expect((await get(server.port, key, "/api/waiting")).json().items.length).toBeGreaterThan(0);
@@ -678,6 +687,19 @@ describe("kept chats (ap-18)", () => {
     const name = fact.json().fact.node.name as string;
     expect(bytesOf(home, "chats.db")).not.toContain(name);
     expect((await app.get("/api/chats/00000000-0000-4000-8000-000000000000")).status).toBe(404);
+  });
+
+  it("keeps which model answered and where it was sent, whatever the setting says later (PANT-4063)", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    let app = await boot(home, [[{ answeredBy: "made-up-llm:7b" }, "It is a jig."]]);
+    const first = await app.chat({ text: "What is the jig planner for?" });
+    const id = first.headers["sosia-chat-id"] as string;
+    saveModel(home, { provider: "anthropic", model: "made-up-online", key: "sk-made-up-key-0000" });
+    app = await boot(home, []);
+    const kept = (await app.get(`/api/chats/${id}`)).json();
+    expect(kept.turns[1]).toMatchObject({ answeredBy: "made-up-llm:7b", sentTo: { to: "this computer", online: false, model: "made-up-llm" } });
+    expect(JSON.stringify(kept)).not.toContain("sk-made-up");
   });
 
   it("sends no word of an older chat with a new chat's first request", async () => {

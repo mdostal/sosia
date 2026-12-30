@@ -71,13 +71,40 @@ for (const [scenario, title, says] of [
   });
 }
 
-test("a window without its code says the session ended and takes the typed code", async ({ page, serve }) => {
+test("a window without its code asks for one and takes the typed code", async ({ page, serve }) => {
   const served = await serve("demo");
   await page.goto(served.url);
-  await expect(page.getByRole("region", { name: "Session ended" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Code needed" })).toBeVisible();
   await page.getByLabel("Code from the terminal").fill(served.typed.toLowerCase());
   await page.getByLabel("Code from the terminal").press("Enter");
   await counts(page);
+});
+
+test("a code used a second time says so and how to get a new one, not that Sosia is down", async ({ page, serve }) => {
+  const served = await serve("demo");
+  await openWindow(page, served);
+  await counts(page);
+  // A fresh private window, with the same code in the address, then the typed code twice.
+  const other = await page.context().browser()!.newContext();
+  const again = await other.newPage();
+  await openWindow(again, served);
+  const state = again.getByRole("region", { name: "Code used already" });
+  await expect(state).toContainText(/sosia app/);
+  await expect(state).not.toContainText(/closed from another place|did not answer/);
+  await again.reload();
+  await expect(again.getByRole("region", { name: "Code needed" })).toBeVisible();
+  const field = again.getByLabel("Code from the terminal");
+  await field.fill(served.typed);
+  await field.press("Enter");
+  await counts(again);
+  const third = await other.newPage();
+  await third.goto(served.url);
+  await third.getByLabel("Code from the terminal").fill(served.typed);
+  await third.getByLabel("Code from the terminal").press("Enter");
+  const alert = third.getByRole("alert");
+  await expect(alert).toContainText(/used already/);
+  await expect(alert).not.toContainText(/did not answer/);
+  await other.close();
 });
 
 test("a key that stopped working ends the session, nothing is lost", async ({ page, serve }) => {
@@ -155,7 +182,8 @@ test("390 wide: nothing cut off, controls 44 px high, text 13 px or more", async
 test("record text that looks like HTML stays text", async ({ page, serve }) => {
   await openWindow(page, await serve("html"));
   await counts(page);
-  const item = page.getByRole("button", { name: /Brazing/ });
+  // Anchored: the Yes and No beside it name Brazing too (PANT-4401).
+  const item = page.getByRole("button", { name: /^(?!Yes, |No, ).*Brazing/ });
   await expect(item).toContainText('<img src=x onerror="window.__pwned=1">Brazing');
   await item.click();
   const source = page.getByRole("complementary", { name: "Source" });
@@ -175,7 +203,7 @@ test("movement comes from motion.css, and with less motion asked for nothing tra
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.evaluate(() => localStorage.setItem("sosia-motion", "reduce"));
   await page.reload();
-  await expect(page.getByRole("region", { name: "Session ended" }).or(page.getByRole("list", { name: "In your twin" }))).toBeVisible();
+  await expect(page.getByRole("region", { name: "Session ended" }).or(page.getByRole("region", { name: "Code needed" })).or(page.getByRole("list", { name: "In your twin" }))).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.dataset.motion)).toBe("reduce");
   expect(await slide()).toBe("0px");
   // Every rule that moves anything sits in one stylesheet, and only motion.css has keyframes.

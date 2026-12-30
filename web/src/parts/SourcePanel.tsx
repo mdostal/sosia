@@ -13,11 +13,11 @@ import { SEEN_LEVELS, seenFrom } from "./seen.ts";
 import { State } from "./State.tsx";
 import { day, heldSays, Turn } from "./Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "failed"; message: string };
+type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state: "forgotten"; stillIn: WhatGoes["stillIn"] } | { state: "failed"; message: string };
 
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
-export function SourcePanel({ link, mirror = false, onClose, onSessionEnded }: { link: string; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
+export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onForgotten }: { link: string; onForgotten?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -40,7 +40,15 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded }: {
     };
   }, [link, onSessionEnded]);
 
+  const confirmation = useRef<HTMLParagraphElement>(null);
   useEffect(() => heading.current?.focus(), []);
+  useEffect(() => confirmation.current?.focus(), [loaded.state]);
+
+  const forgotten = (goes: WhatGoes) => {
+    // A late response must refresh the record without replacing a different source.
+    setLoaded((current) => current === loaded ? { state: "forgotten", stillIn: goes.stillIn } : current);
+    onForgotten?.();
+  };
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
@@ -60,11 +68,16 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded }: {
       </div>
       {mirror && <State kind="mirror" />}
       {loaded.state === "loading" && <p role="status">Opening…</p>}
+      {loaded.state === "forgotten" && (
+        <p ref={confirmation} tabIndex={-1} role="status" className="source-body">
+          This source is forgotten here{loaded.stillIn ? `. It is still in ${loaded.stillIn}` : ""}. If it is added again, it stays out.
+        </p>
+      )}
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
       {loaded.state === "open" && <Body link={link} found={loaded.found} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && <WhoMaySeeIt key={link} link={link} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && <ItsSide key={`side ${link}`} link={link} onSessionEnded={onSessionEnded} />}
-      {loaded.state === "open" && sourceOf(link, loaded.found) && <ForgetIt key={`forget ${link}`} source={sourceOf(link, loaded.found)!} onSessionEnded={onSessionEnded} />}
+      {loaded.state === "open" && sourceOf(link, loaded.found) && <ForgetIt onForgotten={forgotten} key={`forget ${link}`} source={sourceOf(link, loaded.found)!} onSessionEnded={onSessionEnded} />}
     </aside>
   );
 }
@@ -79,6 +92,12 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         <h3>{node.name}</h3>
         {node.summary && <p>{node.summary}</p>}
         {found.withdrawn && <Mark tone="no">Withdrawn</Mark>}
+        {found.answer === "disputed" && (
+          <>
+            <Mark tone="ask">Disputed</Mark>
+            <p>These sources disagree: some say it, some say it is not so. It backs nothing until you settle it.</p>
+          </>
+        )}
         {evidence.length === 0 ? (
           <p className="soft">Nothing on file shows it yet. That does not mean no.</p>
         ) : (
@@ -88,6 +107,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
                 <blockquote className="mo-exact">{piece.passage}</blockquote>
                 <p className="soft">
                   {piece.sourceKind}: {piece.source}
+                  {piece.stance === "denies" ? " · says it is not so" : ""}
                 </p>
               </li>
             ))}
@@ -377,7 +397,7 @@ export function sourceOf(link: string, found: Opened): string | null {
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 
-type Forgetting = { state: "idle" } | { state: "asking" } | { state: "shown"; goes: WhatGoes } | { state: "forgetting"; goes: WhatGoes } | { state: "forgotten"; goes: WhatGoes };
+type Forgetting = { state: "idle" } | { state: "asking" } | { state: "shown"; goes: WhatGoes } | { state: "forgetting"; goes: WhatGoes };
 
 /**
  * Forget this source (so-16): the button first says what goes with it, and
@@ -385,7 +405,7 @@ type Forgetting = { state: "idle" } | { state: "asking" } | { state: "shown"; go
  * writing set, and keeps it from coming back. In a mirror the piece is hidden
  * here and stays in the program it came from.
  */
-function ForgetIt({ source, onSessionEnded }: { source: string; onSessionEnded: () => void }) {
+function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onForgotten: (goes: WhatGoes) => void; onSessionEnded: () => void }) {
   const [step, setStep] = useState<Forgetting>({ state: "idle" });
   const [problem, setProblem] = useState<string | null>(null);
   const name = useId();
@@ -415,20 +435,13 @@ function ForgetIt({ source, onSessionEnded }: { source: string; onSessionEnded: 
     setProblem(null);
     setStep({ state: "forgetting", goes });
     send<{ forgotten: true; goes: WhatGoes }>("POST", "/api/forget", { link: source })
-      .then((done) => setStep({ state: "forgotten", goes: done.goes }))
+      .then((done) => onForgotten(done.goes))
       .catch((error: unknown) => {
         setStep({ state: "shown", goes });
         failed(error, "Sosia could not forget it. Nothing was forgotten.");
       });
   };
 
-  if (step.state === "forgotten") {
-    return (
-      <p role="status" className="source-body">
-        {step.goes.name} is forgotten here{step.goes.stillIn ? `. It is still in ${step.goes.stillIn}` : ""}. If it is added again, it stays out.
-      </p>
-    );
-  }
   if (step.state === "idle" || step.state === "asking") {
     return (
       <div className="source-body">

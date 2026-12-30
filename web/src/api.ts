@@ -12,8 +12,18 @@ export class ApiError extends Error {
   }
 }
 
-export const getKey = (): string | null => sessionStorage.getItem(KEY);
-export const dropKey = (): void => sessionStorage.removeItem(KEY);
+/** True when opened from another device (e.g. a tailnet HTTPS address), not this computer. */
+export function isRemoteOrigin(): boolean {
+  if (typeof location === "undefined") return false;
+  const host = location.hostname.toLowerCase();
+  return host !== "127.0.0.1" && host !== "localhost" && !host.endsWith(".localhost") && host !== "[::1]";
+}
+
+const storage = (): Storage => (isRemoteOrigin() ? localStorage : sessionStorage);
+
+export const getKey = (): string | null => storage().getItem(KEY);
+export const dropKey = (): void => storage().removeItem(KEY);
+export const storeSessionKey = (key: string): void => storage().setItem(KEY, key);
 
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
@@ -26,7 +36,19 @@ export async function start(code: string): Promise<void> {
   const res = await fetch("/api/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
   const { key } = await answer<{ key?: string }>(res);
   if (!key) throw new ApiError(403, "forbidden", "That code is not right.");
-  sessionStorage.setItem(KEY, key);
+  storeSessionKey(key);
+}
+
+/** Pairs another device with a short code shown on the owner's computer. */
+export async function pairDevice(code: string, name?: string): Promise<void> {
+  const res = await fetch("/api/devices/pair", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code, ...(name?.trim() ? { name: name.trim() } : {}) }),
+  });
+  const { key } = await answer<{ key?: string }>(res);
+  if (!key) throw new ApiError(403, "forbidden", "That pairing code is not right.");
+  storeSessionKey(key);
 }
 
 /** A read. A key the server no longer takes is dropped, and the error says session_ended. */
@@ -107,6 +129,10 @@ export interface Status {
   skillsWithLevel: number;
   facts: number;
   factsConfirmed: number;
+  /** Suggestions and import proposals that wait for the owner's yes: Waiting lists them besides the facts. */
+  suggestionsWaiting: number;
+  /** Current facts the owner denied: answered with a no, so they wait for no yes. */
+  factsDenied: number;
   evidence: number;
   ownPassages: number;
   heldEvidence: number;
@@ -293,10 +319,12 @@ export type Origin = { from: "recording"; link: string } | { from: "episode"; so
 export interface Opened {
   link: string;
   withdrawn?: boolean;
+  /** A fact's answer, the same as prove()'s. */
+  answer?: Answer;
   held?: string | null;
   fact?: {
     node: { id: number; kind: string; name: string; summary: string | null };
-    evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; createdAt: string }>;
+    evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;
   };
   evidence?: { source: string; source_kind: string; passage: string } | null;
   origin?: Origin | null;
@@ -483,7 +511,14 @@ export interface KeptTurn {
   at: string;
   sent?: string[];
   claims?: Claim[];
+  /** A model turn: the model that answered, when it said so. */
+  answeredBy?: string;
+  /** A model turn: where it was sent, as it was then. Absent in a chat kept by an older Sosia. */
+  sentTo?: SentTo;
 }
+
+/** Where a model turn was sent: a company, a host, or "this computer", and the model chosen. */
+export type SentTo = Pick<ModelView, "to" | "online" | "model">;
 
 export interface KeptChat {
   id: string;

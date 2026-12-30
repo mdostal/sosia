@@ -55,6 +55,23 @@ describe("forget this source", () => {
     expect(await screen.findByText(/is forgotten/)).toBeTruthy();
   });
 
+  it("keeps the source and the retry button when forgetting fails", async () => {
+    const refresh = vi.fn();
+    fakeServer({
+      "/api/open": { body: OPENED_DOC },
+      "/api/forget": (_url, init): Reply => init.method === "POST"
+        ? { status: 500, body: { error: { code: "failed", message: "Could not forget." } } }
+        : { body: GOES },
+    });
+    render(<SourcePanel link={OPENED_DOC.link} onForgotten={refresh} onClose={() => {}} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Forget this source" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Forget it" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText(/Fired the made-up kiln/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Forget it" }).hasAttribute("disabled")).toBe(false);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it("keeps everything when the owner changes their mind", async () => {
     const { calls } = fakeServer({ "/api/open": { body: OPENED_DOC }, "/api/forget": { body: GOES } });
     render(<SourcePanel link="sosia:document/3#line=2" onClose={() => {}} onSessionEnded={() => {}} />);

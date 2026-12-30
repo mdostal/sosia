@@ -135,7 +135,7 @@ stories:
   complexity: medium
   wave: W5
   depends_on: [ap-08-download]
-  status: pending
+  status: done
 - id: ap-12-drafts-and-tone
   title: Drafts that fit, and goblins on purpose
   complexity: medium
@@ -153,13 +153,13 @@ stories:
   complexity: large
   wave: W5
   depends_on: [ap-34-ariadne-judges, ap-02-first-run, so-05-review-by-talking, ap-13-answer-check, ap-14-open-source-ready, so-14-updates-itself, so-16-forget]
-  status: pending
+  status: done
 - id: ap-19-windows
   title: Download for Windows
   complexity: medium
   wave: W5
   depends_on: [ap-08-download]
-  status: pending
+  status: done
 - id: ap-07-neighbours
   title: Connect other programs
   complexity: medium

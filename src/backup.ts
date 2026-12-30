@@ -14,11 +14,13 @@
 // The cards and every answer about how the owner sounds (voice.db, vt-01) go
 // in like any database, and a restore checks it is a voice store this Sosia
 // reads before anything is swapped.
+import { privateFolder, renameLocked } from "./private-folder.ts";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 
+import { DEVICES_FILE } from "./app/devices.ts";
 import { assertTwin, OPENING_SEEN, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { SEEN_FILE } from "./intake.ts";
 import { LOCK_FILE, lockHolder, takeLock } from "./lock.ts";
@@ -41,6 +43,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
   { what: SEEN_FILE, why: "which files in this computer's folders were read already; on another computer the next sync reads them again and adds nothing twice" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
+  { what: DEVICES_FILE, why: "paired device keys and this computer's tailnet settings belong to this computer only and never travel in a backup" },
   { what: "files being written (*.new, *.tmp, *.part-*, *.making-*, *.upgrading-*, *.restoring-*, *.stale-*)", why: "half-made files that are rebuilt or dropped" },
   { what: "database side files (*-journal, *-wal, *-shm)", why: "each database is copied whole through SQLite, so they are already in it" },
   { what: "links to elsewhere", why: "a symbolic link points outside the folder, at something that is not the twin's" },
@@ -56,7 +59,7 @@ const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 /** Left in the folder a restore puts the old twin in, while the swap runs. Found beside the twin's folder, it says the swap was stopped. */
 export const RESTORE_NOT_FINISHED = "RESTORE-NOT-FINISHED.txt";
 
-const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN]);
+const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
@@ -158,7 +161,7 @@ export async function makeBackup(input: {
   let db: DatabaseSync | null = null;
   try {
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-    fs.mkdirSync(work, { mode: 0o700 });
+    privateFolder(work, true);
     fs.closeSync(fs.openSync(part, "wx", 0o600));
     db = new DatabaseSync(part);
     db.exec(`
@@ -266,7 +269,7 @@ export async function makeBackup(input: {
       check.close();
     }
     fsyncFile(part);
-    fs.renameSync(part, target);
+    renameLocked(part, target);
     fsyncDir(path.dirname(target));
     return { file: target, files, skipped, kept: KEPT };
   } finally {
@@ -286,7 +289,9 @@ function safeParts(rel: string): string[] | null {
   if (!rel || rel.includes("\\") || rel.includes("\0") || rel.startsWith("/")) return null;
   const parts = rel.split("/");
   if (parts.some((part) => part === "" || part === "." || part === "..")) return null;
-  if (isLeftOut(rel)) return null;
+  if (process.platform === "win32" && parts.some((part) =>
+    /[:. ]$|:|^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(part))) return null;
+  if (isLeftOut(process.platform === "win32" ? rel.toLowerCase() : rel)) return null;
   return parts;
 }
 
@@ -358,8 +363,8 @@ export async function restoreBackup(input: {
     // Yield once, so whoever started this goes on while the backup is unpacked.
     await new Promise((resolve) => setImmediate(resolve));
     let files = 0;
-    fs.mkdirSync(staging, { mode: 0o700 });
     try {
+      privateFolder(staging, true);
       for (const row of db.prepare("SELECT path, kind, mode, size, sha256, data FROM files ORDER BY path").iterate() as Iterable<{ path: string; kind: string; mode: number; size: number; sha256: string | null; data: Uint8Array | null }>) {
         const parts = safeParts(row.path);
         if (!parts) throw damaged();
@@ -436,24 +441,24 @@ export async function restoreBackup(input: {
       if (there.length) {
         aside = `${base}.before-restore-${stamp(now)}`;
         if (fs.existsSync(path.join(parent, aside))) aside = `${aside}-${randomBytes(3).toString("hex")}`;
-        fs.mkdirSync(path.join(parent, aside), { mode: 0o700 });
+        privateFolder(path.join(parent, aside), true);
         // Taken away when the swap is done: if Sosia is stopped before, the next start finds it and tells the owner.
         fs.writeFileSync(path.join(parent, aside, RESTORE_NOT_FINISHED), notFinishedNote(home, path.join(parent, aside)), { mode: 0o600 });
         fsyncDir(path.join(parent, aside));
         fsyncDir(parent);
         for (const name of there) {
-          fs.renameSync(path.join(home, name), path.join(parent, aside, name));
+          renameLocked(path.join(home, name), path.join(parent, aside, name));
           movedAside.push(name);
         }
       }
       input.midSwap?.();
       for (const name of fs.readdirSync(staging)) {
-        fs.renameSync(path.join(staging, name), path.join(home, name));
+        renameLocked(path.join(staging, name), path.join(home, name));
         movedIn.push(name);
       }
     } catch (error) {
       for (const name of movedIn) fs.rmSync(path.join(home, name), { recursive: true, force: true });
-      for (const name of movedAside) fs.renameSync(path.join(parent, aside!, name), path.join(home, name));
+      for (const name of movedAside) renameLocked(path.join(parent, aside!, name), path.join(home, name));
       if (aside) {
         fs.rmSync(path.join(parent, aside, RESTORE_NOT_FINISHED), { force: true });
         if (!fs.readdirSync(path.join(parent, aside)).length) fs.rmdirSync(path.join(parent, aside));
