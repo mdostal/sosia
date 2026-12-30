@@ -28,7 +28,7 @@ import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, o
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
-import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
+import { countWaiting, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
@@ -1509,9 +1509,11 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
     // First run: whether the made-up twin is shown, and whether the opening film was ever played on this computer.
     const extra = { ...(stopped.length ? { restoreStopped: stopped } : {}), ...(looking.on ? { demo: true } : {}), ...(openingSeen(ownOpts.home) ? {} : { opening: "new" }) };
     if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
-    let read: ReturnType<typeof withTwin<ReturnType<typeof status>>>;
+    // The window counts what Waiting lists besides facts beside the twin's status; the door's status stays as it is.
+    const withWaiting = (db: DatabaseSync) => ({ ...status(db), suggestionsWaiting: countWaiting(db) });
+    let read: ReturnType<typeof withTwin<ReturnType<typeof withWaiting>>>;
     try {
-      read = withTwin(opts.home, status);
+      read = withTwin(opts.home, withWaiting);
     } catch (error) {
       // Mid-restore or mid-upgrade the twin may not open; the window still hears what runs.
       if (busy) return json(res, 200, { twin: null, busy, ...extra });

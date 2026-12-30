@@ -56,6 +56,38 @@ describe("home", () => {
     expect(document.body.textContent).not.toMatch(/\bno skills\b/i);
   });
 
+  it("names facts and suggestions apart, so its count adds up to Waiting's (PANT-4039)", async () => {
+    fakeServer({ "/api/status": { body: { twin: { ...STATUS, suggestionsWaiting: 1 } } }, "/api/facts": waitingFacts() });
+    render(<Home onSessionEnded={() => {}} />);
+    const missing = await screen.findByRole("list", { name: "What is missing" });
+    expect(missing.textContent).toMatch(/4\s*facts wait for your yes/);
+    expect(missing.textContent).toMatch(/1\s*suggestion waits for your yes/);
+  });
+
+  it("offers Waiting when only a suggestion waits", async () => {
+    fakeServer({ "/api/status": { body: { twin: { ...STATUS, factsConfirmed: 9, skillsWithLevel: 6, heldEvidence: 0, held: {}, suggestionsWaiting: 2 } } }, "/api/facts": waitingFacts() });
+    render(<Home onSessionEnded={() => {}} />);
+    const missing = await screen.findByRole("list", { name: "What is missing" });
+    expect(missing.textContent).toMatch(/2\s*suggestions wait for your yes/);
+    expect(missing.textContent).not.toMatch(/Nothing waits/);
+    expect(screen.getByRole("link", { name: "See everything that waits for your yes" }).getAttribute("href")).toBe("#/waiting");
+  });
+
+  it("says how many more facts wait than its short list shows, with a way to Waiting", async () => {
+    fakeServer({ "/api/status": { body: { twin: { ...STATUS, factsConfirmed: 3 } } }, "/api/facts": waitingFacts([1, 2, 3, 4, 5].map((id) => fact(id, `Made-up skill ${id}`))) });
+    render(<Home onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("list", { name: "Facts waiting for your yes" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    expect(screen.getByRole("link", { name: "and 1 more fact in Waiting" }).getAttribute("href")).toBe("#/waiting");
+  });
+
+  it("says no more when its list shows every fact that waits", async () => {
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts([1, 2, 3, 4].map((id) => fact(id, `Made-up skill ${id}`))) });
+    render(<Home onSessionEnded={() => {}} />);
+    await screen.findByRole("list", { name: "Facts waiting for your yes" });
+    expect(screen.queryByRole("link", { name: /more facts? in Waiting/ })).toBeNull();
+  });
+
   it("asks for nothing that is not missing", async () => {
     fakeServer({ "/api/status": { body: { twin: { ...STATUS, factsConfirmed: 9, skillsWithLevel: 6, heldEvidence: 0, held: {} } } }, "/api/facts": waitingFacts() });
     render(<Home onSessionEnded={() => {}} />);

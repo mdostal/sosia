@@ -245,6 +245,8 @@ describe("the reads", () => {
     const status = (await get(server.port, key, "/api/status")).json();
     expect(status.twin.mode).toBe("own");
     expect(status.twin.facts).toBeGreaterThan(0);
+    // The window's status also says how many rows Waiting lists besides facts (PANT-4039).
+    expect(status.twin.suggestionsWaiting).toBe((await get(server.port, key, "/api/waiting?limit=100")).json().items.length);
     const facts = (await get(server.port, key, "/api/facts?limit=2")).json();
     expect(facts.items).toHaveLength(2);
     expect(typeof facts.next).toBe("string");
