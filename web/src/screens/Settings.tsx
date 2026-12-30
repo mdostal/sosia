@@ -221,6 +221,8 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
       .then(setView)
       .catch((err: unknown) => setError(ended(err)));
   };
+  const offer = view?.offer;
+  const changes = offer?.changes.filter(change => change !== offer.summary) ?? [];
   return (
     <section aria-labelledby="updates">
       <h2 id="updates">Updates</h2>
@@ -229,12 +231,17 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
       {view && (
         <>
           <p aria-live="polite">{view.why === "unreachable" ? "Can't reach releases." : view.say}</p>
-          {view.offer && (
+          {offer && (
             <p>
-              {view.offer.version}, {view.offer.kind}. {view.offer.summary}
+              {offer.version}, {offer.kind}. {offer.summary}
             </p>
           )}
-          {view.offer?.breaks.map((change, i) => <p key={i}>{change.plain}</p>)}
+          {changes.length > 0 && (
+            <ul>
+              {changes.map((change, i) => <li key={i}>{change}</li>)}
+            </ul>
+          )}
+          {offer?.breaks.map((change, i) => <p key={i}>{change.plain}</p>)}
           {view.how && <p>{view.how}</p>}
           {view.waiting && (
             <p>
