@@ -3380,3 +3380,9 @@ fieldset.seen-it {
 .app-connections {
   overflow-wrap: anywhere;
 }
+
+/* A drafted reply and the text the owner approved: their own lines, and a long word may break (parts/DraftPairs.tsx). */
+.draft-words {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

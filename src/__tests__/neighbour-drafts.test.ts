@@ -113,6 +113,20 @@ describe("neighbour drafts", () => {
     await expect(neighbourDraft(home, "Made-up caller", token, request)).rejects.toThrow();
     expect(fs.existsSync(path.join(home, "writing.db"))).toBe(false);
   });
+  it("keeps the hundredth draft usable, and says plainly when a pair is gone or the twin is busy", async () => {
+    change({ reads: ["draft"] });
+    const first = await neighbourDraft(home, "Made-up caller", token, request);
+    for (let i = 1; i < 100; i++) await neighbourDraft(home, "Made-up caller", token, request);
+    expect(neighbourDraftResult(home, "Made-up caller", token, { id: first.id, approved })).toMatchObject({ stored: true });
+    const gone = `/api/neighbour-drafts/${"0".repeat(8)}-0000-4000-8000-${"0".repeat(12)}`;
+    expect((await owner("DELETE", gone)).status).toBe(404);
+    expect((await owner("DELETE", `/api/neighbour-drafts/${"-".repeat(36)}`)).status).toBe(404);
+    const lock = path.join(home, "sosia.lock");
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, what: "record", since: new Date().toISOString() }));
+    expect((await owner("DELETE", `/api/neighbour-drafts/${first.id}`)).status).toBe(409);
+    expect((await owner("POST", `/api/neighbour-drafts/${first.id}`, { decision: "yes" })).status).toBe(409);
+    fs.unlinkSync(lock);
+  });
   it("does not reintroduce forgotten words via a fresh handle", async () => {
     change({ reads: ["draft"] });
     const first = await neighbourDraft(home, "Made-up caller", token, request);

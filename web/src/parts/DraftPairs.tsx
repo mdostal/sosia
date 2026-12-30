@@ -41,9 +41,9 @@ export function DraftPairs({ ended }: { ended: (error: unknown) => string }) {
       <h3>{pair.neighbour}</h3>
       <p>{pair.neighbour} reports that you approved these words.</p>
       <h4>Draft</h4>
-      <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{pair.draft}</p>
+      <p className="draft-words">{pair.draft}</p>
       <h4>Reported approved words</h4>
-      <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{pair.approved}</p>
+      <p className="draft-words">{pair.approved}</p>
       {pair.link && <p>Source: {pair.link}</p>}
       {pair.model && <p>Model: {pair.model}</p>}
       {pair.side && <p>Side: {pair.side}</p>}

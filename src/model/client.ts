@@ -77,7 +77,8 @@ function withKeyFrom(name: string, base: typeof globalThis.fetch): typeof global
     for (const [header, value] of [...headers]) if (value.includes(NOT_YET)) headers.set(header, value.replace(NOT_YET, () => key));
     const response = await base(input, { ...init, headers });
     // Refused: perhaps changed in Portunus since. The next try asks there again.
-    if (response.status === 401 || response.status === 403) letKeyGo(name);
+    // Google says it with 400 and API_KEY_INVALID.
+    if (response.status === 401 || response.status === 403 || (response.status === 400 && /API_KEY_INVALID/.test(await response.clone().text()))) letKeyGo(name);
     return response;
   };
 }

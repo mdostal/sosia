@@ -67,8 +67,10 @@ export class TailnetNode {
   async status(): Promise<NodeView> {
     if (!this.#process) return this.#view;
     if (!this.#process.alive()) return this.#view = { state: "error", message: "The private Tailscale node stopped. Start it again in Settings." };
+    const asked = this.#process;
     const result = await this.runner(["status", "--json"]);
-    if (!result.ok) return this.#view;
+    // Stopped, or started anew, while it answered: that answer is about the node before.
+    if (this.#process !== asked || this.#stopping || !result.ok) return this.#view;
     try {
       const doc = JSON.parse(result.stdout);
       const hostname = typeof doc.Self?.DNSName === "string" ? doc.Self.DNSName.toLowerCase().replace(/\.$/, "") : "";

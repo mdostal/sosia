@@ -1,9 +1,11 @@
 // A key from Portunus (PANT-4636). Portunus here is a small made-up script, every name and key is made up,
 // and the model is a fetch that answers in its place.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -191,6 +193,59 @@ describe("a key from Portunus", () => {
     expect(readModel(home)!.keyFrom).toBe(NAME);
     const other = path.join(dir, "other");
     expect((await restoreBackup({ home: other, file })).keyNeeded).toBe(true);
+  });
+
+  it.each([{ keyFrom: NAME }, { key: "made-up-planted-key" }])("never takes a key or its name out of a backup, so a made one cannot send a key away: %o", async (planted) => {
+    makeDemo({ home, mode: "own" });
+    const mine = { provider: "address" as const, model: "m", address: "https://models.example.test/v1" };
+    saveModel(home, { ...mine, keyFrom: NAME });
+    const { file } = await makeBackup({ home });
+    const plant = (model: unknown) => {
+      const data = Buffer.from(JSON.stringify(model));
+      const db = new DatabaseSync(file);
+      const { changes } = db.prepare("UPDATE files SET data = ?, size = ?, sha256 = ? WHERE path = 'model.json'").run(data, data.length, createHash("sha256").update(data).digest("hex"));
+      db.close();
+      expect(changes).toBe(1);
+    };
+    plant({ ...mine, address: "https://elsewhere.example.test/v1", ...planted });
+    await restoreBackup({ home, file, replace: true });
+    expect(readModel(home)).toEqual({ ...mine, address: "https://elsewhere.example.test/v1" });
+    // The very same place keeps what this computer had, not what the file says.
+    saveModel(home, { ...mine, keyFrom: NAME });
+    plant({ ...mine, key: "made-up-planted-key", keyFrom: "another-key" });
+    await restoreBackup({ home, file, replace: true });
+    expect(readModel(home)).toEqual({ ...mine, keyFrom: NAME });
+  });
+
+  it("is let go when another is chosen, after ten minutes, and when Google says it is wrong", async () => {
+    const google = saveModel(home, { provider: "google", model: "made-up-gemini", keyFrom: NAME });
+    await keyFromPortunus(NAME);
+    expect(holdsKey(NAME, SECRET)).toBe(true);
+    const refuses400 = (async () => new Response(JSON.stringify({ error: { code: 400, message: "no", details: [{ reason: "API_KEY_INVALID" }] } }), { status: 400, headers: { "content-type": "application/json" } })) as typeof fetch;
+    expect(await tryModel(modelClient(google, { fetch: refuses400 }))).toMatchObject({ ok: false, error: { code: "bad_key" } });
+    expect(holdsKey(NAME, SECRET)).toBe(false);
+    await keyFromPortunus(NAME);
+    saveModel(home, { provider: "ollama", model: "made-up" });
+    expect(holdsKey(NAME, SECRET)).toBe(false);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      await keyFromPortunus(NAME);
+      expect(holdsKey(NAME, SECRET)).toBe(true);
+      // Nobody asks for it again: the clock alone takes it away.
+      const end = timers.mock.calls.find(([, ms]) => ms === 10 * 60_000);
+      (end![0] as () => void)();
+      expect(holdsKey(NAME, SECRET)).toBe(false);
+    } finally {
+      timers.mockRestore();
+    }
+  });
+
+  it("goes when the owner says so, also for the same place", () => {
+    const at = { provider: "address" as const, model: "m", address: "https://models.example.test/v1" };
+    saveModel(home, { ...at, keyFrom: NAME });
+    expect(saveModel(home, { ...at, keyFrom: null }).keyFrom).toBeUndefined();
+    saveModel(home, { provider: "openai", model: "m", keyFrom: NAME });
+    expect(() => saveModel(home, { provider: "openai", model: "m", keyFrom: null })).toThrow("needs your own key");
   });
 });
 

@@ -149,7 +149,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         {picked === "claude" && <ClaudePart found={claude} model={model} onSaved={saved} ended={ended} />}
         {picked === "heimdall" && <HeimdallPart found={heimdall} model={model} portunus={portunus} onSaved={saved} ended={ended} />}
         {picked === "own" && <OwnPart model={model} portunus={portunus} onSaved={saved} ended={ended} />}
-        {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} stopped={inUse("ollama") && !ollama.running} ended={ended} />}
+        {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey} ${model.keyFrom ?? ""}`} model={model} stopped={inUse("ollama") && !ollama.running} ended={ended} />}
         <DataFlow model={model} />
       </section>
       <YourSides />
@@ -243,10 +243,21 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
   };
   // A restart ends this page. While it is still here, it asks how that went: a refusal is said at once.
   const again = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(again.current), []);
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+      window.clearTimeout(again.current);
+    };
+  }, []);
   const hearBack = (times: number) => {
+    window.clearTimeout(again.current);
     again.current = window.setTimeout(() => {
-      get<UpdateAnswer>("/api/update").then(setView, () => times > 1 && hearBack(times - 1));
+      get<UpdateAnswer>("/api/update").then(
+        (found) => here.current && setView(found),
+        () => here.current && times > 1 && hearBack(times - 1),
+      );
     }, 1000);
   };
   const offer = view?.offer;
@@ -713,10 +724,12 @@ function HeimdallPart({ found, model, portunus, onSaved, ended }: { found: Heimd
   const mine = model?.provider === "heimdall" ? model : null;
   const [name, setName] = useState(mine?.model ?? "auto");
   const [token, setToken] = useState("");
-  const [keyName, setKeyName] = useState(mine?.keyFrom ?? null);
+  const [picked, setPicked] = useState(mine?.keyFrom ? { name: mine.keyFrom, place: mine.address ?? null } : null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const address = found?.offered && found.address ? found.address : (mine?.address ?? null);
+  // A key from Portunus was chosen for one place; at another it has to be chosen again.
+  const keyName = picked && picked.place === address ? picked.name : null;
   const tokenKept = Boolean(mine?.hasKey && !mine.keyFrom && mine.address === address);
 
   if (!address) {
@@ -731,7 +744,7 @@ function HeimdallPart({ found, model, portunus, onSaved, ended }: { found: Heimd
     setBusy(true);
     setError(null);
     try {
-      const body = { provider: "heimdall", model: name, address, ...(keyName ? { keyFrom: keyName } : token.trim() ? { key: token } : {}) };
+      const body = { provider: "heimdall", model: name, address, ...(keyName ? { keyFrom: keyName } : token.trim() ? { key: token } : mine?.keyFrom ? { keyFrom: null } : {}) };
       const saved = (await send<{ model: ModelView }>("PUT", "/api/model", body)).model;
       setToken("");
       onSaved(saved);
@@ -763,7 +776,7 @@ function HeimdallPart({ found, model, portunus, onSaved, ended }: { found: Heimd
             typed={token}
             onType={setToken}
             name={keyName}
-            onName={setKeyName}
+            onName={(chosen) => setPicked(chosen === null ? null : { name: chosen, place: address })}
             words="heimdall"
             portunus={portunus}
             ended={ended}
@@ -787,6 +800,9 @@ const GET_A_KEY: Record<Own, string | null> = {
   address: null,
 };
 
+/** Where a key goes: the company, or the address as it is kept. */
+const placeOf = (provider: Own, address: string): string => (provider === "address" ? address.trim().replace(/\/+$/, "") : provider);
+
 function OwnPart({ model, portunus, onSaved, ended }: { model: ModelView | null; portunus: boolean; onSaved: (m: ModelView) => void; ended: Ended }) {
   const ids = { provider: useId(), model: useId(), address: useId() };
   const own = model && model.provider !== "ollama" && model.provider !== "claude" && model.provider !== "heimdall" ? model : null;
@@ -794,19 +810,22 @@ function OwnPart({ model, portunus, onSaved, ended }: { model: ModelView | null;
   const [name, setName] = useState(own?.model ?? "");
   const [address, setAddress] = useState(own?.address ?? "");
   const [key, setKey] = useState("");
-  const [keyName, setKeyName] = useState(own?.keyFrom ?? null);
+  const [picked, setPicked] = useState(own?.keyFrom ? { name: own.keyFrom, place: placeOf(own.provider as Own, own.address ?? "") } : null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // A kept key belongs to one provider and address; changing either drops it.
-  const keyKept = Boolean(own?.hasKey && !own.keyFrom && own.provider === provider && (provider !== "address" || (own.address ?? "") === address.trim().replace(/\/+$/, "")));
+  const keyKept = Boolean(own?.hasKey && !own.keyFrom && own.provider === provider && placeOf(provider, own.address ?? "") === placeOf(provider, address));
+  // A key from Portunus was chosen for one place; at another it has to be chosen again.
+  const place = placeOf(provider, address);
+  const keyName = picked && picked.place === place ? picked.name : null;
   const to = receiver(provider, address);
 
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
-      const body = { provider, model: name, ...(provider === "address" ? { address } : {}), ...(keyName ? { keyFrom: keyName } : key.trim() ? { key } : {}) };
+      const body = { provider, model: name, ...(provider === "address" ? { address } : {}), ...(keyName ? { keyFrom: keyName } : key.trim() ? { key } : own?.keyFrom ? { keyFrom: null } : {}) };
       const saved = (await send<{ model: ModelView }>("PUT", "/api/model", body)).model;
       setKey("");
       onSaved(saved);
@@ -832,7 +851,6 @@ function OwnPart({ model, portunus, onSaved, ended }: { model: ModelView | null;
           setProvider(next);
           // A key is for one company: another one needs its own.
           setKey("");
-          setKeyName(own?.provider === next ? (own.keyFrom ?? null) : null);
         }}>
         {OWN.map((o) => (
           <option key={o.id} value={o.id}>
@@ -867,7 +885,7 @@ function OwnPart({ model, portunus, onSaved, ended }: { model: ModelView | null;
         typed={key}
         onType={setKey}
         name={keyName}
-        onName={setKeyName}
+        onName={(chosen) => setPicked(chosen === null ? null : { name: chosen, place })}
         words={provider === "address" ? "" : provider}
         portunus={portunus}
         ended={ended}
