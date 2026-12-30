@@ -28,7 +28,7 @@ import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, o
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
-import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
@@ -884,6 +884,29 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
   }
 }
 
+const FactDecision = z.object({ id: z.number().int().positive() }).strict();
+
+/**
+ * POST /api/facts/{yes,no} (PANT-4410): the owner's yes or no to one fact that
+ * waits, through record.ts only. A yes confirms it as it stands; a no
+ * withdraws it, and it never comes back. A mirror is never written to.
+ */
+async function factsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const which = pathname.slice("/api/facts/".length);
+  if (req.method !== "POST" || (which !== "yes" && which !== "no")) return fail(res, 404, "not_found", "Nothing is here.");
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const parsed = FactDecision.safeParse(await readJson(req, 4096, "a decision"));
+  if (!parsed.success) return fail(res, 400, "bad_request", "That is not a decision on one fact.");
+  const { id } = parsed.data;
+  try {
+    if (which === "yes") return json(res, 200, { id, state: "yes", fact: sayYesToFact(opts.home, id).link });
+    sayNoToFact(opts.home, id);
+    return json(res, 200, { id, state: "no" });
+  } catch (error) {
+    throw decisionError(error);
+  }
+}
+
 const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.number().int().min(0).max(10_000).optional(), yes: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict();
 
 /**
@@ -1484,6 +1507,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
+  if (pathname === "/api/facts/yes" || pathname === "/api/facts/no") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync") return intakeRoute(req, res, opts, pathname);

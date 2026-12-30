@@ -143,14 +143,43 @@ test("in a mirror, an opened record says GigRadar owns it", async ({ page, serve
   await expect(page.getByRole("region", { name: "GigRadar owns this" })).toBeVisible();
 });
 
-test("what waits for a yes is shown, and nothing can be changed yet", async ({ page, serve }) => {
+test("what waits for a yes is shown, and each fact has its own yes and no", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await ready(page);
   await page.getByRole("link", { name: "Waiting" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/wait for your yes/);
-  await expect(page.getByRole("button", { name: /^(Yes|No|Change it|Later)$/ })).toHaveCount(0);
+  // Every fact that waits has one Yes and one No (PANT-4410), and nothing says yes to everything.
+  const facts = page.locator("[data-fact]");
+  const count = await facts.count();
+  expect(count).toBeGreaterThan(0);
+  for (let i = 0; i < count; i++) {
+    await expect(facts.nth(i).getByRole("button", { name: "Yes", exact: true })).toHaveCount(1);
+    await expect(facts.nth(i).getByRole("button", { name: "No", exact: true })).toHaveCount(1);
+  }
+  for (const text of await page.getByRole("button").allTextContents()) expect(text).not.toMatch(/\ball\b|every/i);
   await page.getByRole("button", { name: "Where it comes from" }).first().click();
   await expect(source(page)).toBeVisible();
+});
+
+test("a fact that waits is said yes to, and another no, and the record shows both", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await ready(page);
+  await page.getByRole("link", { name: "Waiting" }).click();
+  const yes = page.getByRole("listitem", { name: "TIG welding", exact: true });
+  await yes.getByRole("button", { name: "Yes", exact: true }).click();
+  await expect(yes).toContainText("It is on your record now.");
+  await expect(yes.getByRole("button", { name: /^(Yes|No)$/ })).toHaveCount(0);
+  const no = page.getByRole("listitem", { name: "Kubernetes", exact: true });
+  await no.getByRole("button", { name: "No", exact: true }).click();
+  await expect(no).toContainText("It is off your record and will not come back.");
+  await expect(no.getByRole("button", { name: /^(Yes|No|Where it comes from)$/ })).toHaveCount(0);
+  // Both stick: after a reload, neither waits any more.
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/wait for your yes/);
+  await expect(page.getByRole("listitem", { name: "TIG welding", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("listitem", { name: "Kubernetes", exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: /Record/ }).click();
+  await expect(page.getByRole("row", { name: /TIG welding/ })).toContainText("Yes");
 });
 
 for (const path of ["#/record", "#/waiting", "#/recording/1?turn=1"]) {

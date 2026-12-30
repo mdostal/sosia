@@ -18,7 +18,7 @@ import { z } from "zod";
 import { unfinishedRestores } from "./backup.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
-import { addCareerEvidence, careerNodeKey, upsertCareerNode, type CareerEvidence, type FluencyTier } from "./graph/index.ts";
+import { addCareerEvidence, careerNodeKey, invalidateCareerNode, upsertCareerNode, type CareerEvidence, type FluencyTier } from "./graph/index.ts";
 import { CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
 import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } from "./index-recordings.ts";
@@ -26,6 +26,7 @@ import { takeLock } from "./lock.ts";
 import { readFile, ReadError, type Read } from "./material/read.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import type { Level } from "./twin.ts";
+import { sayYes } from "./yes.ts";
 
 const kind = z.enum(CAREER_NODE_KINDS);
 const name = z.string().trim().min(1);
@@ -405,6 +406,46 @@ export function refuse(home: string, ids: readonly number[], opts: { now?: strin
       waitingRow(db, id);
       db.prepare("UPDATE suggestions SET state = 'no', decided_at = ? WHERE id = ?").run(now, id);
     }
+  });
+}
+
+/** A fact that waits for the owner: there, not withdrawn, and without their yes. */
+function waitingFact(db: DatabaseSync, nodeId: number): { id: number; name: string } {
+  const node = db.prepare("SELECT id, name, confirmation_state, invalidated_at FROM career_nodes WHERE id = ?").get(nodeId) as { id: number; name: string; confirmation_state: string; invalidated_at: string | null } | undefined;
+  if (!node) throw new DecisionError("not_found", `No fact ${nodeId}`);
+  if (node.invalidated_at) throw new DecisionError("decided", `Fact ${nodeId} was said no to already`);
+  if (node.confirmation_state === "owner_confirmed") throw new DecisionError("decided", `Fact ${nodeId} has the owner's yes already`);
+  return { id: Number(node.id), name: node.name };
+}
+
+/**
+ * The owner's yes to a fact that waits (one a document or an import put in
+ * the record without their yes). It covers the fact as it stands: its level
+ * and the evidence attached. "The owner said it" is added with the date.
+ */
+export function sayYesToFact(home: string, nodeId: number, opts: { now?: string } = {}): { link: string } {
+  const now = opts.now ?? new Date().toISOString();
+  return write(home, (db) => {
+    const node = waitingFact(db, nodeId);
+    sayYes(db, node.id, { now });
+    addCareerEvidence({ nodeId: node.id }, { sourceKind: "owner", source: `sosia:fact/${node.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${node.name}.`, stance: "affirms" }, { db, now });
+    reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
+    return { link: `sosia:fact/${node.id}` };
+  });
+}
+
+/**
+ * The owner's no to a fact that waits. The fact is withdrawn, not removed:
+ * its row and evidence stay, it leaves the index and every answer, and an
+ * import that finds it again never brings it back (the graph never clears a
+ * withdrawal; only the owner's yes to a suggestion does).
+ */
+export function sayNoToFact(home: string, nodeId: number, opts: { now?: string } = {}): void {
+  const now = opts.now ?? new Date().toISOString();
+  write(home, (db) => {
+    const node = waitingFact(db, nodeId);
+    invalidateCareerNode(node.id, {}, { db, now });
+    reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
   });
 }
 
