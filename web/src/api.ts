@@ -561,6 +561,7 @@ export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "su
 
 /** A program that may ask the twin through sosia mcp --as (ap-07). The token is never in here. */
 export interface Neighbour {
+  paired?: boolean;
   id: number;
   name: string;
   reads: NeighbourRead[];

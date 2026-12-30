@@ -106,6 +106,7 @@ export async function launch(input: { home: string; background?: boolean; env?: 
   const settings = desktop && env.SOSIA_CONFIG && env.SOSIA_EXEC && env.HOME ? installed(env) : undefined;
   const server = await startServer({
     desktop: settings,
+    installConfig: settings ? env.SOSIA_CONFIG : undefined,
     home: input.home,
     session,
     demoHome: demoHome(env),

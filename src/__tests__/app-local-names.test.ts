@@ -242,7 +242,7 @@ describe("local names", () => {
     expect(entry.url).toBe(`http://127.0.0.1:${server.port}`);
     expect(entry.pid).toBe(process.pid);
     expect(entry.health).toBe("/healthz");
-    expect(entry.connect).toBeNull();
+    expect(entry.connect).toBe("/connect");
     expect(typeof entry.id).toBe("string");
     expect(typeof entry.started_at).toBe("string");
   });

@@ -6,7 +6,8 @@
 // - An Origin, when sent, is exactly http://<that Host>. A GET may come
 //   without one (a browser opening the window does that); anything else needs
 //   it, so a request no browser page made still has to say where it is from.
-// - Every route but the window's files and POST /api/start needs the key made
+// - Native /connect requests have their own consent and bearer checks.
+// - Every window API route but POST /api/start needs the key made
 //   at this start, as `Authorization: Bearer <key>`. No cookie: a page on
 //   another site can make the browser send a cookie, never this header.
 //
@@ -65,6 +66,9 @@ export function checkPlace(
   const origin = req.headers.origin;
   if (origin === undefined) {
     if (req.method === "GET") return null;
+    // Native Vulcan clients send no Origin. Match only their literal routes,
+    // never a normalized path that could escape to the window API.
+    if (req.method === "POST" && /^\/connect\/(asks|read|end)$/.test(req.url ?? "")) return null;
     return forbidden("Only the window may send this.");
   }
   const expectedScheme = isTailnet ? "https" : "http";

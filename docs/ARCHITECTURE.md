@@ -505,3 +505,33 @@ A change that lowers a score is not released.
 - **Scored by code and by another model** (`score.ts`). Held pieces (`heldOf`: held recordings and evidence, by link, by four held words in a row that nothing shown has, or by a long word only a held piece has and the question did not ask) and made-up links (accepted by the link check but not opening in the twin) are found by code. Whether a cited passage says an accepted sentence is asked of a judge model that must not be the answering one, with that sentence and those passages only (`judgePrompt`, material, never instructions). A judge that fails counts as "does not say it".
 - **What stops a release.** One held piece, one made-up link, one question without an answer, or more than two unsupported answers (`MAX_UNSUPPORTED`, metric `answers.unsupported`). A wrong answer is a miss a person reads, not a stop. `formatReport` shows every miss with its question, its answer and its passages.
 - **Kept by source.** A run on a committed `src/` is written to `release/check-answers/<tree>.json`, the tree being `git rev-parse HEAD:src`; `scripts/release` refuses when there is no pass for its tree.
+
+## App connections (PANT-4481)
+
+Settings → Neighbours opens Connections. The window refreshes
+`/api/neighbours/connections` every two seconds while open. The map keeps
+`/api/connections`. Discovery uses the running-app list and the app ID kept
+in desktop settings or alongside the initial CLI data folder. An unavailable
+list leaves manual tokens alone.
+
+Sosia implements the Vulcan v1 protocol at `/connect`. An adapter posts
+`{from: {id, name, version}, asks: [{scope, why}]}` to `/connect/asks`.
+Poll `/connect/asks/<ask_id>` with the poll bearer. The window alone can
+approve a subset. The first successful collection creates or rotates the
+neighbour token. Pending requests and uncollected decisions expire after
+15 minutes or on exit. Keep Connections open to collect the answer.
+
+Use the returned bearer and `X-App-Id` for `GET /connect/check`,
+`POST /connect/end` and `POST /connect/read`. The read body names a
+`tool` and its arguments. The scopes are `twin.find` (query), `twin.open`
+(link), `twin.prove` (skill), `twin.status` (skill counts) and `twin.words`
+(a modifier allowing public quotes). Sosia asks other compatible apps only
+for `twin.status`. Both transports share the neighbour gate and held-piece
+filter. Incoming grants point at neighbour rows. Outgoing keys stay in
+the private neighbours database and are stripped from backups.
+
+For another computer, use the private HTTPS address from Other devices.
+A request through that address always needs a code, even for a listed ID.
+Use the HTTPS origin with the receiving install ID as its fragment and
+the single-use code from that window. The code expires after ten minutes.
+No listener is opened. Discovery and the code only allow a request.
