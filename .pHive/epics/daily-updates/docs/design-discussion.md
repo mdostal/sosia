@@ -4,7 +4,7 @@ PANT-4546 extends the existing signed-release installer, not its trust policy. O
 
 ## Boundaries and decisions
 
-1. A scheduler owns due time, a bounded retry deadline, an in-flight promise, and the last displayed result separately. Reading Settings is observation; Look now explicitly requests a fresh look and coalesces with work already underway. Successful automatic checks happen no more than daily; failure retries are the explicit exception. Disabled updates fetch nothing.
+1. A scheduler owns due time, a bounded retry deadline, an in-flight promise, and the last displayed result separately. Reading Settings is observation; Look now explicitly requests a fresh look and coalesces with work already underway. Automatic attempts happen no more than daily, including failure retries; explicit manual Look now is the exception. Disabled updates fetch nothing.
 2. Installation and activation are different states. Preserve the installed version while this process still reports its original running version; never repeatedly replace the same package. Breaking offers retain the existing explicit agreement.
 3. Only a desktop shell with a restart capability may claim automatic activation. It launches the updated package at its stable path, preserves home and headless state, releases the old socket and reuses the exact listening port. Repository and CLI/background modes explain their limits.
 4. Automatic restart waits for absence and no work. Presence includes the native window and web/remote owner activity; chat streams, asynchronous mutations and twin locks block restart. A new request cannot race between the idle decision and shutdown. Probe processes never schedule checks or activation.

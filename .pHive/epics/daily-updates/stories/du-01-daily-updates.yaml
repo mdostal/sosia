@@ -11,7 +11,7 @@ description: |
   Installed desktop updates wait for a safe restart on the same port.
   No real twin access. No heavy builds or full suites on the current worker.
 acceptance_criteria:
-  - With updates on, a long-running copy looks about once each day, never more frequently for successful automatic looks, and retries a failed look later.
+  - With updates on, a long-running copy looks about once each day, never more frequently for automatic attempts, and retries a failed look at the next daily deadline.
   - With updates off, automatic and manual looks fetch nothing and no update installs; Settings provides Look now when enabled.
   - Concurrent scheduled, manual and Settings requests share one check, and a successfully installed update is not installed repeatedly while the old process still runs.
   - After installation, Settings says Restart to use the installed version and offers a working desktop restart button.
