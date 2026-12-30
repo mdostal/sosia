@@ -223,7 +223,7 @@ describe("PANT-4501: tailnet access and device pairing", () => {
     // Backup excludes devices.json.
     const backupFile = path.join(tmpDir(), "test.sosia");
     await makeBackup({ home, to: backupFile });
-    const files = readBackupList(backupFile).map((f) => f.path);
+    const files = readBackupList(backupFile);
     expect(files).not.toContain(DEVICES_FILE);
 
     // Rename device.
