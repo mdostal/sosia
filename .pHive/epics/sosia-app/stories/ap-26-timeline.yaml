@@ -1,7 +1,7 @@
 id: ap-26-timeline
 epic: sosia-app
 title: The timeline of a life
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W2
