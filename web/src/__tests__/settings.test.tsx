@@ -89,6 +89,26 @@ describe("settings", () => {
     expect(form.textContent).toMatch(/aistudio\.google\.com/);
   });
 
+  it("draws where the twin's data goes: what stays here, and where the chosen model is", async () => {
+    fakeServer({ "/api/model": { body: nothing } });
+    const { unmount } = render(<Settings onSessionEnded={() => {}} />);
+    const flow = await screen.findByRole("figure", { name: "Where your twin's data goes" });
+    expect(flow.textContent).toMatch(/On this computer/);
+    expect(flow.textContent).toMatch(/Held pieces never/);
+    expect(flow.textContent).toMatch(/None chosen yet, so nothing is sent/);
+    expect(within(flow).getByRole("link", { name: "Choose who may see what" }).getAttribute("href")).toBe("#/seen");
+    unmount();
+
+    fakeServer({ "/api/model": { body: { ...nothing, model: view({}) } } });
+    const online = render(<Settings onSessionEnded={() => {}} />);
+    expect((await screen.findByRole("figure", { name: "Where your twin's data goes" })).textContent).toMatch(/made-up-sonnet, at Anthropic\. It leaves this computer\./);
+    online.unmount();
+
+    fakeServer({ "/api/model": { body: { ...withOllama, model: view({ provider: "ollama", model: "made-up-small:1b", hasKey: false, online: false, to: "this computer", sends: null }) } } });
+    render(<Settings onSessionEnded={() => {}} />);
+    expect((await screen.findByRole("figure", { name: "Where your twin's data goes" })).textContent).toMatch(/made-up-small:1b, on this computer\. Nothing leaves it\./);
+  });
+
   it("never offers a sign-in to Claude or ChatGPT", async () => {
     fakeServer({ "/api/model": { body: nothing } });
     render(<Settings onSessionEnded={() => {}} />);

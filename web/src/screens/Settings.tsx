@@ -9,6 +9,7 @@
 // it only asks whether it is signed in, and never sees how.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { DataFlow } from "../parts/DataFlow.tsx";
 import { lessMotion, Opening } from "../parts/Opening.tsx";
 import { ApiError, backUp, get, restore, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer, type VoiceStyle } from "../api.ts";
 import { Tabs, type Tab } from "../parts/Tabs.tsx";
@@ -138,6 +139,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         {picked === "heimdall" && <HeimdallPart found={heimdall} model={model} onSaved={saved} ended={ended} />}
         {picked === "own" && <OwnPart model={model} onSaved={saved} ended={ended} />}
         {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} ended={ended} />}
+        <DataFlow model={model} />
       </section>
       <YourSides />
       <CardsShown />

@@ -1407,6 +1407,99 @@ html:has(.frame-phone) {
   color: var(--soft);
 }
 
+/* Settings: where the twin's data goes (parts/DataFlow.tsx). On a phone the paths stack under the computer. */
+.flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: var(--space-3) var(--space-4);
+  margin: var(--space-6) 0 var(--space-4);
+}
+
+.flow figcaption {
+  grid-column: 1 / -1;
+  font-size: var(--text-sm);
+}
+
+.flow-home,
+.flow-out {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-large);
+  background: var(--lift);
+}
+
+.flow-home ul {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-4);
+}
+
+.flow-paths {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.flow-path {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.flow-arrow {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.flow-line {
+  display: block;
+  position: relative;
+  width: calc(100% - 8px);
+  margin-bottom: var(--space-2);
+  border-top: 2px solid var(--ink);
+}
+
+.flow-line::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -7px;
+  border: 6px solid transparent;
+  border-left: 8px solid var(--ink);
+  border-right: 0;
+  transform: translateX(8px);
+}
+
+.flow-out small {
+  display: block;
+  margin-top: var(--space-1);
+}
+
+@media (max-width: 640px) {
+  .flow,
+  .flow-path {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .flow-line {
+    width: 0;
+    height: var(--space-6);
+    margin-left: var(--space-4);
+    border-top: 0;
+    border-left: 2px solid var(--ink);
+  }
+
+  .flow-line::after {
+    top: auto;
+    right: auto;
+    bottom: -8px;
+    left: -7px;
+    border: 6px solid transparent;
+    border-top: 8px solid var(--ink);
+    border-bottom: 0;
+    transform: none;
+  }
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
