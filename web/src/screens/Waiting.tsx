@@ -266,16 +266,19 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
               Ready to decide
             </h2>
           )}
-          <ul className="asks" aria-label="Waiting for your yes">
-            {ready.map(renderRow)}
-          </ul>
+          {ready.length > 0 && (
+            <ul className="asks" aria-label="Waiting for your yes">
+              {ready.map(renderRow)}
+            </ul>
+          )}
           {toCheck > 0 && (
             <>
               <h2 className="ask-group" id="group-check">
                 Needs a look at its source
               </h2>
               <p className="soft">These cannot be said yes to here yet. Open where each one comes from.</p>
-              <ul className="asks asks-check" aria-labelledby="group-check">
+              {/* With nothing to decide here, this list is the one that waits for a yes. */}
+              <ul className="asks asks-check" {...(ready.length > 0 ? { "aria-labelledby": "group-check" } : { "aria-label": "Waiting for your yes" })}>
                 {others.map(renderRow)}
                 {loaded.facts.items.map((fact) => (
               <li key={fact.link} className="ask">
