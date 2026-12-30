@@ -125,6 +125,7 @@ function Ready({ view, change, shown, sides }: { view: NeighboursView; change: C
       </section>
 
       {shown && <TokenOnce shown={shown} />}
+      <NetworkSetup />
 
       <section aria-labelledby="neighbours-list">
         <h2 id="neighbours-list">Your neighbours</h2>
@@ -154,6 +155,44 @@ function Ready({ view, change, shown, sides }: { view: NeighboursView; change: C
         <small className="soft">A program switched off, or asking for what you have not let it, gets nothing and is told why.</small>
       </section>
     </>
+  );
+}
+
+function NetworkSetup() {
+  const [addresses, setAddresses] = useState<{ local: string; tailnet: string | null } | null>(null);
+  const [message, setMessage] = useState("");
+  const [useLocal, setUseLocal] = useState(false);
+  useEffect(() => {
+    get<{ local: string; tailnet: string | null }>("/api/neighbours/mcp").then(setAddresses).catch(() => setMessage("Could not read the MCP address. Reopen Neighbours to try again."));
+  }, []);
+  const address = addresses && (!useLocal && addresses.tailnet ? addresses.tailnet : addresses.local);
+  const setups = address ? [
+    { name: "Claude Code", text: JSON.stringify({ mcpServers: { sosia: { type: "http", url: address, headers: { Authorization: "Bearer ${SOSIA_TOKEN}" } } } }, null, 2) },
+    { name: "Codex", text: `[mcp_servers.sosia]\nurl = ${JSON.stringify(address)}\nbearer_token_env_var = "SOSIA_TOKEN"` },
+    { name: "Plain MCP client", text: JSON.stringify({ type: "http", url: address, headers: { Authorization: "Bearer YOUR_NEIGHBOUR_TOKEN" } }, null, 2) },
+  ] : [];
+  return (
+    <section aria-labelledby="neighbours-network">
+      <h2 id="neighbours-network">One MCP address</h2>
+      {addresses && <>
+        <p>This computer: <code>{addresses.local}</code></p>
+        {addresses.tailnet ? <>
+          <p>Your other devices: <code>{addresses.tailnet}</code></p>
+          <label><input type="checkbox" checked={useLocal} onChange={(event) => setUseLocal(event.target.checked)} /> Set up a program on this computer</label>
+        </> : <p>Turn on “On my other devices” in Settings to connect a program on your tailnet. This computer’s address works here only.</p>}
+      </>}
+      <p>Keep Sosia running. Give each program its own neighbour token above. The network address always needs an enabled neighbour, even when “Every program gives a name” is off. It never works through Funnel.</p>
+      <p>For Claude Code, save the setup in <code>.mcp.json</code>. For Codex, add it to <code>~/.codex/config.toml</code>. Set <code>SOSIA_TOKEN</code> in the program’s environment to the neighbour’s token. For a plain client, replace <code>YOUR_NEIGHBOUR_TOKEN</code> in its connection settings.</p>
+      {setups.map(({ name, text }) => <div key={name}>
+        <h3>{name}</h3>
+        <pre className="outside"><code>{text}</code></pre>
+        <button type="button" className="btn mo-press" onClick={async () => {
+          try { await navigator.clipboard.writeText(text); setMessage(`${name} setup copied.`); }
+          catch { setMessage("Copy did not work here. Select and copy the setup above."); }
+        }}>Copy the set-up for {name}</button>
+      </div>)}
+      <p role="status">{message}</p>
+    </section>
   );
 }
 

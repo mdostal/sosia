@@ -18,6 +18,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { buildServer } from "../mcp.ts";
+import { neighbourForToken, noteAsked } from "../neighbours.ts";
 
 import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
@@ -1585,8 +1588,6 @@ async function handle(
   ownOpts = { ...current };
   const opts = looking.on ? { ...ownOpts, home: looking.demo } : ownOpts;
   const devicesConfig = readDevices(ownOpts.home);
-  const refused = checkPlace(req, port, localName, devicesConfig);
-  if (refused) return fail(res, refused.status, refused.code, refused.message);
   let url: URL;
   try {
     url = new URL(req.url ?? "/", `http://${ADDRESS}:${port}`);
@@ -1594,6 +1595,35 @@ async function handle(
     return fail(res, 400, "bad_request", "That address is not one Sosia understands.");
   }
   const { pathname, searchParams } = url;
+  // Native MCP clients need not send Origin; a supplied Origin is still checked.
+  const refused = checkPlace(req, port, localName, devicesConfig, pathname === "/mcp");
+  if (refused) return fail(res, refused.status, refused.code, refused.message);
+  if (pathname === "/mcp") {
+    for (const [name, value] of Object.entries(SAFETY_HEADERS)) res.setHeader(name, value);
+    const token = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? "")?.[1];
+    const neighbour = neighbourForToken(opts.home, token);
+    if (!neighbour || !neighbour.on) {
+      if (neighbour) noteAsked(opts.home, neighbour.id, "HTTP: switched off, nothing was read");
+      return fail(res, 401, "forbidden", "An enabled neighbour's bearer token is required.");
+    }
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+      return fail(res, 405, "bad_request", "Use MCP Streamable HTTP POST requests.");
+    }
+    const holder = lockHolder(opts.home);
+    if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
+    const body = await readJson(req, 64 * 1024, "the MCP request");
+    const server = buildServer(opts.home, undefined, { as: neighbour.name, token });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    noteAsked(opts.home, neighbour.id, "HTTP: connected");
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, body);
+    } finally {
+      await server.close();
+    }
+    return;
+  }
   if (req.method === "GET" && pathname === "/healthz") return json(res, 200, { ok: true });
   const api = pathname === "/api" || pathname.startsWith("/api/");
   if (req.method === "GET" && !api) return serveWindowFile(res, opts.files ?? WINDOW_FILES, pathname);
@@ -1609,6 +1639,10 @@ async function handle(
   }
   const noKey = checkKey(req, opts.session.key, (token) => Boolean(verifyDeviceKey(ownOpts.home, token)));
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
+  if (pathname === "/api/neighbours/mcp" && req.method === "GET") {
+    const remote = tailnetAddress(devicesConfig);
+    return json(res, 200, { local: `http://127.0.0.1:${port}/mcp`, tailnet: remote ? `${remote}/mcp` : null });
+  }
   if (pathname === "/api/devices" && req.method === "GET") {
     return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
   }
