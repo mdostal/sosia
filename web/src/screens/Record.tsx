@@ -6,6 +6,7 @@ import { ApiError, get, type EvidenceRow, type FactRow, type Found, type Level, 
 import { Mark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { Tabs } from "../parts/Tabs.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
 import { recordHref, recordingHref, type RecordState } from "../route.ts";
 
@@ -157,13 +158,7 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
             <Results searched={searched} onOpen={onOpen} onClear={() => setSearched(null)} />
           ) : (
             <>
-              <div className="views" role="group" aria-label="Show">
-                {VIEWS.map((item) => (
-                  <button key={item.id} type="button" className="view mo-press" aria-pressed={item.id === view} onClick={() => show({ view: item.id === "skills" ? null : item.id, sort: null, only: null })}>
-                    {item.label}
-                  </button>
-                ))}
-              </div>
+              <Tabs label="Show" tabs={VIEWS} on={view} onPick={(id) => show({ view: id === "skills" ? null : id, sort: null, only: null })} />
               <View
                 key={view}
                 view={view}
@@ -356,7 +351,7 @@ function SortHead({ id, label, sorted, onSort }: { id: SortKey; label: string } 
 
 const NotYet = ({ notYet, onNotYet }: Pick<Tools, "notYet" | "onNotYet">) => (
   <div className="table-tools">
-    <button type="button" className="view mo-press" aria-pressed={notYet} onClick={() => onNotYet(!notYet)}>
+    <button type="button" className="tab mo-press" aria-pressed={notYet} onClick={() => onNotYet(!notYet)}>
       Only not yet
     </button>
   </div>

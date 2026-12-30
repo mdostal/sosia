@@ -8,6 +8,7 @@ import { ApiError, get, type FactRow, type Moment, type Opened, type Page, type 
 import { usePhone } from "../parts/Frame.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { Tabs } from "../parts/Tabs.tsx";
 import { heldSays } from "../parts/Turns.tsx";
 
 type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status; themes: Theme[]; did: FactRow[] };
@@ -421,22 +422,17 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
 
   return (
     <>
-      <div className="views" role="group" aria-label="Show">
-        <button type="button" className="view mo-press" aria-pressed={view === "chart"} onClick={() => setChosen("chart")}>
-          Chart
-        </button>
-        <button type="button" className="view mo-press" aria-pressed={view === "list"} onClick={() => setChosen("list")}>
-          List
-        </button>
-      </div>
+      <Tabs
+        label="Show"
+        tabs={[
+          { id: "chart", label: "Chart" },
+          { id: "list", label: "List" },
+        ]}
+        on={view}
+        onPick={setChosen}
+      />
       <div className="tl-tools">
-        <div className="tl-tabs" role="group" aria-label="How close">
-          {SCALES.map((s) => (
-            <button key={s.id} type="button" className="tl-tab mo-press" aria-pressed={s.id === scale} onClick={() => onScale(s.id)}>
-              {s.label}
-            </button>
-          ))}
-        </div>
+        <Tabs label="How close" tabs={SCALES} on={scale} onPick={onScale} />
         <p className="tl-window">{win.label}</p>
         {scale !== "years" && (
           <div className="tl-steps">

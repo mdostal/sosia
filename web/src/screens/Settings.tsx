@@ -9,8 +9,10 @@
 // it only asks whether it is signed in, and never sees how.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
+import { DataFlow } from "../parts/DataFlow.tsx";
 import { lessMotion, Opening } from "../parts/Opening.tsx";
 import { ApiError, backUp, get, restore, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer, type VoiceStyle } from "../api.ts";
+import { Tabs, type Tab } from "../parts/Tabs.tsx";
 import { ToneRules } from "../parts/ToneRules.tsx";
 import { switchTheme, type Theme } from "../theme.ts";
 
@@ -100,6 +102,29 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
   // Offered only when it can carry a request. One already in use stays visible, so it can be changed.
   const showHeimdall = Boolean(heimdall?.offered) || pickedFor(model) === "heimdall";
   const inUse = (which: Picked) => pickedFor(model) === which;
+  const modelTabs: Array<Tab<NonNullable<Picked>>> = [
+    {
+      id: "ollama",
+      label: "Ollama",
+      hint: ollama.running
+        ? `Found, ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"}. Nothing leaves this computer.`
+        : "Not running on this computer. Free, and nothing leaves this computer.",
+    },
+    { id: "claude", label: "Your claude command", hint: claudeSays(claude) },
+    ...(showHeimdall
+      ? [
+          {
+            id: "heimdall" as const,
+            label: "Heimdall",
+            hint: heimdall?.offered
+              ? `Runs here and picks one of your plans that works${heimdall.available ? "" : "; none can answer right now"}. No provider key here.`
+              : "Does not answer on this computer right now.",
+          },
+        ]
+      : []),
+    { id: "own", label: "Your own key", hint: inUse("own") && model ? `${model.model}, ${model.to}` : "Anthropic, OpenAI, Google or another address" },
+  ];
+  for (const tab of modelTabs) if (inUse(tab.id)) tab.mark = <span className="chip ok">In use</span>;
 
   return (
     <div className="settings">
@@ -109,45 +134,13 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         <small className="soft">What the twin finds for a question is sent to the one you pick. Held pieces never are.</small>
         {answer.problem && <p role="alert">{answer.problem}</p>}
         {!model && <p className="todo">No model is chosen yet. Search and your records work without one; talking to your twin needs one.</p>}
-        <div className="options">
-          <Option
-            title="Ollama"
-            pressed={picked === "ollama"}
-            inUse={inUse("ollama")}
-            onPress={() => setPicked("ollama")}
-            says={
-              ollama.running
-                ? `Found, ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"}. Nothing leaves this computer.`
-                : "Not running on this computer. Free, and nothing leaves this computer."
-            }
-          />
-          <Option title="Your claude command" pressed={picked === "claude"} inUse={inUse("claude")} onPress={() => setPicked("claude")} says={claudeSays(claude)} />
-          {showHeimdall && (
-            <Option
-              title="Heimdall"
-              pressed={picked === "heimdall"}
-              inUse={inUse("heimdall")}
-              onPress={() => setPicked("heimdall")}
-              says={
-                heimdall?.offered
-                  ? `Runs here and picks one of your plans that works${heimdall.available ? "" : "; none can answer right now"}. No provider key here.`
-                  : "Does not answer on this computer right now."
-              }
-            />
-          )}
-          <Option
-            title="Your own key"
-            pressed={picked === "own"}
-            inUse={inUse("own")}
-            onPress={() => setPicked("own")}
-            says={inUse("own") && model ? `${model.model}, ${model.to}` : "Anthropic, OpenAI, Google or another address"}
-          />
-        </div>
+        <Tabs label="Who thinks with your twin" tabs={modelTabs} on={picked} onPick={setPicked} />
         {picked === "ollama" && <OllamaPart found={ollama} model={model} onSaved={saved} ended={ended} />}
         {picked === "claude" && <ClaudePart found={claude} model={model} onSaved={saved} ended={ended} />}
         {picked === "heimdall" && <HeimdallPart found={heimdall} model={model} onSaved={saved} ended={ended} />}
         {picked === "own" && <OwnPart model={model} onSaved={saved} ended={ended} />}
         {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} ended={ended} />}
+        <DataFlow model={model} />
       </section>
       <YourSides />
       <CardsShown />
@@ -294,18 +287,24 @@ export function BackUp({ onSessionEnded }: { onSessionEnded: () => void }) {
         </button>
       </p>
       <p>
-        <label htmlFor={fileId}>Restore from a backup file</label>{" "}
-        <input
-          id={fileId}
-          type="file"
-          accept=".sosia"
-          disabled={working}
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = "";
-            if (file) void putBack(file, false);
-          }}
-        />
+        {/* The browser's own input takes the keyboard and the screen reader; the label is what shows. */}
+        <span className="file-pick">
+          <input
+            id={fileId}
+            className="visually-hidden"
+            type="file"
+            accept=".sosia"
+            disabled={working}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void putBack(file, false);
+            }}
+          />
+          <label htmlFor={fileId} className="btn mo-press">
+            Restore from a backup file
+          </label>
+        </span>
       </p>
       {pending?.asking && (
         <div role="alertdialog" aria-labelledby={askId} className="backup-ask mo-appear">
@@ -410,11 +409,12 @@ function CardsShown() {
     <section aria-labelledby="cards-shown">
       <h2 id="cards-shown">How cards are shown</h2>
       <small className="soft">For the cards about how you sound. A round in progress keeps its way.</small>
-      <div className="options" role="group" aria-labelledby="cards-shown">
-        {STYLES.map((o) => (
-          <Option key={o.style} title={o.title} says={o.says} pressed={style === o.style} inUse={style === o.style} onPress={() => void choose(o.style)} />
-        ))}
-      </div>
+      <Tabs
+        label="How cards are shown"
+        tabs={STYLES.map((o) => ({ id: o.style, label: o.title, hint: o.says, mark: style === o.style && <span className="chip ok">In use</span> }))}
+        on={style}
+        onPick={(id) => void choose(id)}
+      />
       {said && <p role="status">{said}</p>}
     </section>
   );
@@ -456,25 +456,14 @@ function LightAndDark({ onSessionEnded }: { onSessionEnded: () => void }) {
     <section aria-labelledby="light-and-dark">
       <h2 id="light-and-dark">Light and dark</h2>
       <small className="soft">Kept with your twin, so it stays the same at every start.</small>
-      <div className="options" role="group" aria-labelledby="light-and-dark">
-        {THEMES.map((o) => (
-          <Option key={o.theme} title={o.title} says={o.says} pressed={theme === o.theme} inUse={theme === o.theme} onPress={() => void choose(o.theme)} />
-        ))}
-      </div>
+      <Tabs
+        label="Light and dark"
+        tabs={THEMES.map((o) => ({ id: o.theme, label: o.title, hint: o.says, mark: theme === o.theme && <span className="chip ok">In use</span> }))}
+        on={theme}
+        onPick={(id) => void choose(id)}
+      />
       {said && <p role="alert">{said}</p>}
     </section>
-  );
-}
-
-function Option({ title, says, pressed, inUse, onPress }: { title: string; says: string; pressed: boolean; inUse: boolean; onPress: () => void }) {
-  return (
-    <button type="button" className={`o mo-press${pressed ? " on" : ""}`} aria-pressed={pressed} onClick={onPress}>
-      <span>
-        <b>{title}</b>
-        {inUse && <span className="chip ok">In use</span>}
-      </span>
-      <small>{says}</small>
-    </button>
   );
 }
 

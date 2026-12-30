@@ -503,14 +503,15 @@ select {
   color: var(--soft);
 }
 
-.views {
+/* One tab look everywhere (parts/Tabs.tsx): which view or part shows. */
+.tabs {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   margin-bottom: var(--space-4);
 }
 
-.view {
+.tab {
   font: inherit;
   font-size: var(--text-sm);
   min-height: var(--min-target);
@@ -522,9 +523,44 @@ select {
   cursor: pointer;
 }
 
-.view[aria-pressed="true"] {
+.tab[aria-pressed="true"] {
   border: 2px solid var(--ink);
+  padding: 0 calc(var(--space-4) - 1px);
   font-weight: var(--weight-bold);
+}
+
+/* Tabs that carry a line of explanation stack, each as wide as the column. */
+.tabs-tall {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.tabs-tall .tab {
+  display: block;
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-large);
+  font-size: inherit;
+  text-align: left;
+}
+
+.tabs-tall .tab[aria-pressed="true"] {
+  padding: calc(var(--space-3) - 1px) calc(var(--space-4) - 1px);
+  font-weight: inherit;
+}
+
+.tabs-tall .tab > span {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.tabs-tall .tab small {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--soft);
 }
 
 .table-wrap {
@@ -823,26 +859,8 @@ select {
   margin-bottom: var(--space-3);
 }
 
-.tl-tabs {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.tl-tab {
-  font: inherit;
-  min-height: var(--min-target);
-  padding: 0 var(--space-3);
-  border: 0;
-  background: none;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.tl-tab[aria-pressed="true"] {
-  font-weight: var(--weight-bold);
-  text-decoration: underline;
-  text-decoration-thickness: 3px;
-  text-underline-offset: 6px;
+.tl-tools .tabs {
+  margin-bottom: 0;
 }
 
 .tl-window {
@@ -1530,6 +1548,99 @@ html:has(.frame-phone) {
   color: var(--soft);
 }
 
+/* Settings: where the twin's data goes (parts/DataFlow.tsx). On a phone the paths stack under the computer. */
+.flow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+  gap: var(--space-3) var(--space-4);
+  margin: var(--space-6) 0 var(--space-4);
+}
+
+.flow figcaption {
+  grid-column: 1 / -1;
+  font-size: var(--text-sm);
+}
+
+.flow-home,
+.flow-out {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-large);
+  background: var(--lift);
+}
+
+.flow-home ul {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-4);
+}
+
+.flow-paths {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.flow-path {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.flow-arrow {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.flow-line {
+  display: block;
+  position: relative;
+  width: calc(100% - 8px);
+  margin-bottom: var(--space-2);
+  border-top: 2px solid var(--ink);
+}
+
+.flow-line::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -7px;
+  border: 6px solid transparent;
+  border-left: 8px solid var(--ink);
+  border-right: 0;
+  transform: translateX(8px);
+}
+
+.flow-out small {
+  display: block;
+  margin-top: var(--space-1);
+}
+
+@media (max-width: 640px) {
+  .flow,
+  .flow-path {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .flow-line {
+    width: 0;
+    height: var(--space-6);
+    margin-left: var(--space-4);
+    border-top: 0;
+    border-left: 2px solid var(--ink);
+  }
+
+  .flow-line::after {
+    top: auto;
+    right: auto;
+    bottom: -8px;
+    left: -7px;
+    border: 6px solid transparent;
+    border-top: 8px solid var(--ink);
+    border-bottom: 0;
+    transform: none;
+  }
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
@@ -2173,6 +2284,29 @@ textarea {
   background: var(--lift);
   color: var(--ink);
   border-color: var(--ink);
+}
+
+/* The file input is hidden but keeps focus; its label shows the ring instead. */
+.file-pick input:focus-visible + label {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+
+.file-pick label {
+  white-space: nowrap;
+}
+
+/* The hidden input keeps no box of its own from the field rules above. */
+.file-pick input {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.file-pick input:disabled + label {
+  color: var(--soft);
+  border-color: var(--edge);
+  cursor: default;
 }
 
 .ways {
