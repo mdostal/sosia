@@ -15,8 +15,10 @@ import path from "node:path";
 
 import { HARD_STOP_MS, isDesktop, readyLine } from "./desktop.ts";
 import { same } from "./guard.ts";
+import { registryDir } from "./local-names.ts";
 import { exitWithParent } from "./parent.ts";
 import { demoHome } from "../demo.ts";
+import { installed } from "./installed.ts";
 import { startServer } from "./server.ts";
 
 /** Wrong codes in a row after which every code of this start is void. */
@@ -99,14 +101,24 @@ export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; pri
   const print = input.print ?? ((line: string) => console.log(line));
   const session = new Session();
   let page: { file: string; remove: () => void } | null = null;
-  const server = await startServer({ home: input.home, session, demoHome: demoHome(env), onTraded: (which) => which === "page" && page?.remove() });
   const desktop = isDesktop(env);
+  const settings = desktop && env.SOSIA_CONFIG && env.SOSIA_EXEC && env.HOME ? installed(env) : undefined;
+  const server = await startServer({
+    desktop: settings,
+    home: input.home,
+    session,
+    demoHome: demoHome(env),
+    localName: "sosia",
+    localNamesDir: registryDir(env),
+    onTraded: (which) => which === "page" && page?.remove(),
+  });
   if (desktop) {
     // The shell reads this line from the pipe and opens its own window; see desktop.ts.
     process.stdout.write(`${readyLine(server.url, session.pageCode)}\n`);
   } else {
-    page = writeStartPage(server.url, session.pageCode);
-    print(`Sosia is open at ${server.url}`);
+    const openUrl = server.namedUrl ?? server.url;
+    page = writeStartPage(openUrl, session.pageCode);
+    print(`Sosia is open at ${openUrl}`);
     print(`If no window opened, go there and type this code. It works once: ${session.typedCode}`);
   }
   const how = page ? opener(page.file, env) : null;

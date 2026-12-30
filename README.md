@@ -272,7 +272,9 @@ This is not a wall. A program you run on this computer can read `twin.db` itself
 
 ## Updates
 
-`sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again. Installing updates in the app comes later; until then, download the new version over the old one. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
+`sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again.
+
+At startup the desktop app checks for updates. It tries an easy release automatically with a private snapshot of your data. Only a successful start replaces the AppImage or macOS app. If it fails, your app and data stay in place. Settings shows the result. Reopen Sosia to use the new version. A breaking release waits until you agree in Settings. A .deb cannot replace itself without an administrator, so Settings shows the version and how to install it. If the release page cannot be reached (this repository is private, so an installed copy gets a 404 until it is public), Settings says "Can't reach releases", not that you are up to date. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
 
 ## What it promises
 

@@ -373,3 +373,18 @@ describe("settings: light and dark (PANT-4406)", () => {
     expect(within(group).getByRole("button", { name: /^System/ }).getAttribute("aria-pressed")).toBe("true");
   });
 });
+
+it("shows the breaking change and agrees to the displayed version only", async () => {
+  const { calls } = fakeServer({
+    "/api/model": { body: nothing },
+    "/api/update": (_, init) => ({ body: init.method === "POST" ? { on: true, say: "Installed." } : {
+      on: true, waiting: true, offer: { version: "9.0.0", kind: "breaking", breaks: [{ plain: "New format" }] },
+    } }),
+  });
+  render(<Settings onSessionEnded={() => {}} />);
+  await screen.findByText("New format");
+  expect(calls.some(c => c.init.method === "POST")).toBe(false);
+  await userEvent.click(await option(/Install this update/));
+  await screen.findByText("Installed.");
+  expect(JSON.parse(String(calls.find(c => c.init.method === "POST")?.init.body))).toEqual({ agree: true, version: "9.0.0" });
+});
