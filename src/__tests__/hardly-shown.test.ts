@@ -33,7 +33,8 @@ import {
 } from "../hardly-shown.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { indexFacts, indexRecordings } from "../import-gigradar.ts";
-import { addDocument, listSuggestions, refuse } from "../record.ts";
+import { themes } from "../connections.ts";
+import { accept, addDocument, listSuggestions, refuse, suggestFromLines } from "../record.ts";
 import { find, open, prove } from "../twin.ts";
 import { sayYes } from "../yes.ts";
 
@@ -106,6 +107,31 @@ const strong = (name: string) => ({
 const LINKEDIN = (skills: string[]) => `LinkedIn export: Skills.csv\nName\n${skills.join("\n")}`;
 
 describe("Strong, but hardly shown", () => {
+  it.each([2, 3])("counts each of %i marked documents once after the owner's yes", (count) => {
+    const home = twin({});
+    addDocument(home, { name: "linkedin.zip", text: LINKEDIN(["Tide Charts"]) });
+    const change = { do: "fact", kind: "skill", name: "Orchard Mapping" } as const;
+    const sources: string[] = [];
+    for (let i = 1; i <= count; i++) {
+      const doc = addDocument(home, { name: `notes-${i}.txt`, text: `Mapped grove ${i}.
+Checked the paths.` });
+      sources.push(doc.link);
+      suggestFromLines(home, { document: doc.id, from: 1, change });
+      if (count === 2 && i === 1) suggestFromLines(home, { document: doc.id, from: 2, change: { ...change, do: "evidence", stance: "affirms" } });
+    }
+    const ids = read(home, (db) => listSuggestions(db, "waiting").map((s) => s.id));
+    expect(ids).toHaveLength(3);
+    accept(home, ids);
+    read(home, (db) => {
+      const skill = themes(db)[0]!;
+      expect(skill.sources).toBe(count);
+      expect(skill.moments.map((m) => m.source)).toEqual(sources);
+      expect(skill.strong).toBe(count === 3);
+      const list = hardlyShown(db, readHardlyShown(home));
+      expect(list.skills.map((s) => s.sources)).toEqual(count === 3 ? [3] : []);
+    });
+  });
+
   it("says it cannot know yet when no public source is on file, and offers to add one", () => {
     const home = twin({ facts: [strong("Orchard Mapping")] });
     // A private document is not a public source.

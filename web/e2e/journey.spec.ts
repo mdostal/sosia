@@ -99,6 +99,26 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
   await box.press("Enter");
   await expect(page.getByRole("list", { name: "Found" })).toContainText(SKILL);
 
+  // A yes and a level from the same notes still leave just one source (PANT-4361).
+  // Mark and accept two more documents so the skill reaches three.
+  for (const [file, passage] of [
+    ["ride.txt", "I laced two wheels for the autumn ride."],
+    ["class.txt", "I taught a class on truing wheels."],
+  ] as const) {
+    await page.getByRole("link", { name: "Add" }).click();
+    await page.getByLabel("Choose files").setInputFiles({ name: file, mimeType: "text/plain", buffer: Buffer.from(passage) });
+    const note = page.getByRole("list", { name: "Added lately" }).getByRole("listitem").filter({ hasText: file });
+    await note.getByRole("button", { name: "Read and mark" }).click();
+    await page.getByRole("checkbox", { name: "Line 1" }).check();
+    await page.getByLabel("Line 1 shows the skill").fill(SKILL);
+    await page.getByRole("button", { name: "Suggest it" }).click();
+    await expect(page.getByText("Suggested. It waits for your yes in Waiting.")).toBeVisible();
+    await page.getByRole("link", { name: /Waiting/ }).click();
+    const one = card(page, passage);
+    await one.getByRole("button", { name: /^Yes, / }).click();
+    await expect(one).toContainText("Yes. It is on your record now.");
+  }
+
   // 7. Map: a made-up public profile export that leaves the skill out. The skill is strong, but hardly shown;
   // what backs it and where it is missing both open.
   await page.getByRole("link", { name: "Add" }).click();
@@ -109,7 +129,7 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
   const hidden = page.getByRole("list", { name: "Strong, but hardly shown" });
   const skill = hidden.getByRole("listitem").filter({ has: page.getByRole("heading", { name: SKILL }) });
   await expect(skill).toBeVisible();
-  await expect(skill).toContainText("You said it, expert");
+  await expect(skill).toContainText("You said it, expert, in 3 sources");
   await expect(hidden).not.toContainText(PROJECT);
   const source = page.getByRole("complementary", { name: "Source" });
   const missing = skill.getByRole("list", { name: `Where ${SKILL} is missing` });
@@ -119,7 +139,7 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
   await page.keyboard.press("Escape");
   await expect(source).toBeHidden();
   const backs = skill.getByRole("list", { name: `What backs ${SKILL}` });
-  expect(await backs.getByRole("listitem").count()).toBeGreaterThanOrEqual(3);
+  await expect(backs.getByRole("listitem")).toHaveCount(3);
   await backs.getByRole("link").first().click();
   await expect(source).toContainText("Evidence");
   await expect(source).toContainText(READER_SUGGESTIONS[0].passage);
