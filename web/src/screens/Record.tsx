@@ -39,21 +39,18 @@ const NOT_YET = "not-yet";
 
 const viewOf = (asked: string | null | undefined): ViewId => VIEWS.find((item) => item.id === asked)?.id ?? "skills";
 
-/** Shows the record as the address asks. A change goes into the address, not the history, and the address answers back. */
-function show(state: RecordState) {
-  history.replaceState(null, "", recordHref(state));
-  window.dispatchEvent(new HashChangeEvent("hashchange"));
-}
-
-export function Record({
-  open: asked,
-  view: askedView = null,
-  sort = null,
-  only = null,
-  onSessionEnded,
-}: { open: string | null; onSessionEnded: () => void } & Partial<RecordState>) {
+export function Record({ open: asked, view: askedView = null, sort: askedSort = null, only: askedOnly = null, onSessionEnded }: { open: string | null; onSessionEnded: () => void } & Partial<RecordState>) {
   const [twin, setTwin] = useState<Twin>({ state: "loading" });
-  const view = viewOf(askedView);
+  // The view, sort and filter follow the address, and a change goes into it: into the address, not the history.
+  const [shown, setShown] = useState<RecordState>({ view: askedView, sort: askedSort, only: askedOnly });
+  useEffect(() => setShown({ view: askedView, sort: askedSort, only: askedOnly }), [askedView, askedSort, askedOnly]);
+  const show = (next: RecordState) => {
+    setShown(next);
+    history.replaceState(null, "", recordHref(next));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  };
+  const { sort, only } = shown;
+  const view = viewOf(shown.view);
   const sorted = sortOf(sort);
   const notYet = only === NOT_YET;
   const [open, setOpen] = useState<string | null>(asked);
@@ -96,9 +93,9 @@ export function Record({
 
   const close = useCallback(() => {
     setOpen(null);
-    if (location.hash.startsWith("#/record?")) history.replaceState(null, "", recordHref({ view: askedView, sort, only }));
+    if (location.hash.startsWith("#/record?")) history.replaceState(null, "", recordHref(shown));
     (opener.current ?? heading.current)?.focus();
-  }, [askedView, sort, only]);
+  }, [shown]);
 
   const search = (form: HTMLFormElement) => {
     const data = new FormData(form);
@@ -172,8 +169,8 @@ export function Record({
                 view={view}
                 sorted={sorted}
                 notYet={notYet}
-                onSort={(next) => show({ view: askedView, sort: next, only })}
-                onNotYet={(on) => show({ view: askedView, sort, only: on ? NOT_YET : null })}
+                onSort={(next) => show({ ...shown, sort: next })}
+                onNotYet={(on) => show({ ...shown, only: on ? NOT_YET : null })}
                 onOpen={onOpen}
                 failed={failed}
               />
