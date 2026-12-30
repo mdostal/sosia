@@ -1,0 +1,35 @@
+[package]
+name = "sosia-desktop"
+version = "0.5.0"
+description = "Sosia's desktop shell: sosia app as a child process, its window in a webview"
+license = "MIT"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "sosia_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "sosia-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+# Opening Sosia twice brings the first window forward instead of starting a second server.
+tauri-plugin-single-instance = "2"
+# SIGINT, SIGTERM and SIGHUP end the shell through the normal exit path, so the server stops too.
+ctrlc = { version = "3.4", features = ["termination"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+strip = true

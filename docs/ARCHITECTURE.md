@@ -45,7 +45,7 @@ The owner asks for a draft in the chat (`POST /api/chat` with `draft: true`) and
 - **I mean it** switches the tone check off for that one draft. Nothing changes the draft: the check speaks up; it never rewrites.
 - **`POST /api/drafts/check`** takes `{ text, side?, meanIt? }` and answers `{ draft, claims, tone }`, with the draft as it came. It only reads the twin and `choices.db`. The Talk screen has "A draft" beside Ask, then "Check it", "I mean it" and "Copy the message" under the draft, and "Check a draft you wrote" for a pasted one, which works with no model.
 
-## The app *(planned)*
+## The app
 
 Sosia is to be a program anybody can download: install it, make your twin, talk to it. It needs no GigRadar, no Pantheon and no account.
 
@@ -57,6 +57,16 @@ Sosia is to be a program anybody can download: install it, make your twin, talk 
 - **Links are optional.** GigRadar, Cardea, Suada and others connect through adapters, and one page shows what each may read.
 
 The stories are in `.pHive/epics/sosia-app/`.
+
+### The download *(built, ap-08)*
+
+A Tauri 2 shell (`desktop/`) around the same server, after Suada's. It is a window and nothing else: everything Sosia does stays in the Node program.
+
+- **Start.** The shell runs `node <resources>/server/src/cli.ts app` with the Node 24 inside the package (`externalBin`), `SOSIA_DESKTOP=1` and `SOSIA_PARENT_PID`. It never sets `SOSIA_HOME`, so the twin is in the same folder as for the command line, and the package holds nothing of it. The server's log goes to the app's log folder, not the twin's.
+- **The address** (`src/app/desktop.ts`). In desktop mode `sosia app` writes no start page and opens no browser. It listens on a port of its own choosing and writes one line, `SOSIA_DESKTOP_READY http://127.0.0.1:<port>/#<code>`, to the pipe only the shell reads. The shell takes only a loopback address and opens its window there; the window trades the one-time code for the key as it does in a browser.
+- **Stop.** Closing the window sends SIGTERM, then a kill after 0.7 s. In desktop mode the server also exits on its own half a second after it was told to stop, even with a connection still open. A shell that dies without exiting (a crash, SIGKILL) leaves nothing either: on Linux the kernel sends the server SIGTERM (`PR_SET_PDEATHSIG`), and everywhere the server checks `SOSIA_PARENT_PID` every 250 ms (`src/app/parent.ts`).
+- **The package** (`scripts/package-check.ts`). The server is exactly what `npm pack` takes, plus the window's built files and the production `node_modules` without their tests. `scripts/package` builds an AppImage and a `.deb` on Linux and a `.app` on macOS, opens each one and refuses a package that holds `.pHive`, `.claude`, git, tests, training data, a database, a build file, or the path of the folder or home it was built on. The `.deb` has no install or removal scripts. Then it starts the packaged program with no Node on PATH and a made-up home, opens first run, kills the shell, and checks the server is gone a second later.
+- **Unsigned.** No paid signing account. macOS gets the free ad-hoc signature (`signingIdentity: "-"`) it needs to start the app at all; `docs/install.md` says what each warning looks like and how to open the app anyway. Windows is ap-19, installing updates ap-20.
 
 ### First run *(built, ap-02)*
 

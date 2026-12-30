@@ -54,6 +54,8 @@ Put in it what must never be public: your contacts' and employers' names, your m
 | 9e6de8e | src/__tests__/model.test.ts | api-key |
 | 9e6de8e | src/__tests__/model.test.ts | private-host |
 | 079d136 | src/__tests__/backup.test.ts | api-key |
+| 7f78bf14 | scripts/package-try | home-path |
+| 600dce5c | scripts/package-linux | private-host |
 
 On 2026-12-29 the check found nothing in the files or the history of any branch, without a private-words list. The owner's run with the list is still to come (step 1).
 
@@ -62,3 +64,5 @@ The row above is a made-up address in a test of the refusal of addresses that ar
 The two rows for `9e6de8e` are made-up keys and addresses in the tests of the model setting (ap-04): keys that only look like a company's, and private addresses that the setting must refuse without https. A later commit replaced them with keys of no company's shape and addresses made for documentation.
 
 The row for `079d136` is a made-up key in the tests of backing up (ap-10), there to prove a backup never holds the key; it only looked like a company's. A later commit replaced it with a key of no company's shape.
+
+The rows for `7f78bf14` and `600dce5c` are made up too: the home folder of the test user `person` in a clean container, and a build address that stands for nobody (PANT-4421). The next commit replaced both.
