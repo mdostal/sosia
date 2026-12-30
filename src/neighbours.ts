@@ -296,12 +296,15 @@ const READ_WORDS: Record<Read, string> = {
 };
 
 /** Checks a name and its token. A wrong token answers as an unknown name: it does not tell that the name is there. */
-export function whoAsks(home: string, name: string, token: string | undefined): Caller {
+export function whoAsks(home: string, name: string, token: string | undefined, appId?: string): Caller {
   const unknown = { ok: false as const, why: "unknown" as const, say: UNKNOWN_NEIGHBOUR };
   if (!token) return unknown;
   return whenThere<Caller>(home, unknown, (db) => {
     const row = db.prepare(`SELECT ${COLUMNS}, token_hash FROM neighbours WHERE name = ?`).get(name.normalize("NFC").trim()) as (Row & { token_hash: string }) | undefined;
     if (!row || !same(row.token_hash, print(token))) return unknown;
+    // A paired bearer cannot be replayed as a manual MCP token without its app id.
+    const pair = db.prepare("SELECT key FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') = ?").get(row.id);
+    if (pair?.key !== (appId ? "pair:" + appId : undefined)) return unknown;
     const neighbour = neighbourOf(db, row);
     if (!neighbour.on) return { ok: false, why: "off", neighbour, say: switchedOff(neighbour.name) };
     return { ok: true, neighbour };

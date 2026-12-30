@@ -106,7 +106,7 @@ export function appConnections(dir: string, self: Peer) {
       if (!pair) return null;
       const n = incoming(db, pair);
       if (!n) return null;
-      const auth = whoAsks(home, n.name, key);
+      const auth = whoAsks(home, n.name, key, caller);
       if (!auth.ok && !auth.neighbour) return null;
       if (method === "POST" && path === "/connect/end") revoke(db, pair);
       return n;
@@ -119,7 +119,7 @@ export function appConnections(dir: string, self: Peer) {
     const q = question.safeParse(body);
     if (!q.success) return error(400, "bad_question");
     if (!neighbour.reads.includes(q.data.tool)) return error(403, "scope_not_granted");
-    return ok(await readForApp(home, neighbour.name, key, q.data));
+    return ok(await readForApp(home, neighbour.name, key, caller, q.data));
   }
 
   // The status adapter asks for one read. Resolve the current port on every

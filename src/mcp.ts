@@ -248,8 +248,8 @@ const nameless =
   () => (namesOn(home) ? { shape: publicOnly, words: false } : { shape: (answer) => answer, words: true });
 
 /** The neighbour asking, when its name, token and switch are good and the owner lets it do `read`; else what to tell it. */
-function letIn(home: string, name: string, token: string | undefined, read: Read): { error: string } | Neighbour {
-  const caller = whoAsks(home, name, token);
+function letIn(home: string, name: string, token: string | undefined, read: Read, appId?: string): { error: string } | Neighbour {
+  const caller = whoAsks(home, name, token, appId);
   if (!caller.ok) {
     if (caller.neighbour) noteAsked(home, caller.neighbour.id, `${read}: switched off, nothing was read`);
     return { error: caller.say };
@@ -263,9 +263,9 @@ function letIn(home: string, name: string, token: string | undefined, read: Read
 }
 
 /** The four tools for one neighbour, checked on every call: its name and token, its switch, what it may read (ap-07) and its side (so-13). */
-function neighbourGate(home: string, name: string, token: string | undefined): Gate {
+function neighbourGate(home: string, name: string, token: string | undefined, appId?: string): Gate {
   return (read) => {
-    const neighbour = letIn(home, name, token, read);
+    const neighbour = letIn(home, name, token, read, appId);
     if ("error" in neighbour) return neighbour;
     noteAsked(home, neighbour.id, `${read}: answered`);
     return {
@@ -277,8 +277,8 @@ function neighbourGate(home: string, name: string, token: string | undefined): G
 }
 
 /** The HTTP adapter uses exactly the neighbour path, including holds, sides and word limits. */
-export async function readForApp(home: string, name: string, token: string, ask: OthersQuestion): Promise<Reply> {
-  const result = await gated(home, neighbourGate(home, name, token), ask);
+export async function readForApp(home: string, name: string, token: string, appId: string, ask: OthersQuestion): Promise<Reply> {
+  const result = await gated(home, neighbourGate(home, name, token, appId), ask);
   return JSON.parse(result.content[0]!.text);
 }
 

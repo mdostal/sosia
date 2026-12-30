@@ -98,6 +98,8 @@ it("binds one collection to the caller, keeps holds and legacy tokens, pauses an
   const { key } = (await poll()).data;
   expect((await poll()).status).toBe(404);
   expect((await find(key, "wrong")).status).toBe(401);
+  const paired = (await b.call("/api/neighbours", undefined, b.session.key)).data.neighbours.find((n: { name: string }) => n.name !== "finch");
+  expect(whoAsks(home, paired.name, key).ok).toBe(false);
   expect((await b.call("/connect/read", { tool: "open", link: "sosia:fact/1" }, key, from.id)).status).toBe(403);
   const result = await find(key);
   expect(result.status).toBe(200);
