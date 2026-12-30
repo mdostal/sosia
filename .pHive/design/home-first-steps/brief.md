@@ -2,7 +2,7 @@
 
 The judges in PANT-3877 found that Home shows a first-time reader nothing they can try in a few seconds. Home had counts and what is missing, but no question to ask and no short path from an empty twin to a first answer with sources.
 
-Made with `/plugin-hive:design` read from its `SKILL.md` and followed by hand, headless (no plugin in this harness). Frame0 needs a live window, so there is no `.f0` file and no PNG. The drawing is `wireframe.txt`. The touchpoints (picking a rendition, signing off the brief) ran headless. There is one rendition, and the owner's yes is still open: see "Open" below.
+Made with `/plugin-hive:design` read from its `SKILL.md` and followed by hand, headless (no plugin in this harness). Frame0 needs a live window, so there is no `.f0` file and no PNG. The drawing is the text one under "Layout". The touchpoints (picking a rendition, signing off the brief) ran headless. There is one rendition, and the owner's yes is still open: see "Open" below.
 
 ## What it adds
 

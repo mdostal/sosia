@@ -1,13 +1,13 @@
 // Where the window is: the address after "#/". A code never starts with "/", so the two do not meet.
 import { useEffect, useState } from "react";
 
-export type Route = { screen: "home" } | { screen: "talk" } | { screen: "record"; open: string | null } | { screen: "map" } | { screen: "add" } | { screen: "waiting" } | { screen: "voice" } | { screen: "settings" } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
+export type Route = { screen: "home" } | { screen: "talk"; ask: string | null } | { screen: "record"; open: string | null } | { screen: "map" } | { screen: "add" } | { screen: "waiting" } | { screen: "voice" } | { screen: "settings" } | { screen: "sides" } | { screen: "seen" } | { screen: "public" } | { screen: "neighbours" } | { screen: "timeline"; at: string | null } | { screen: "recording"; id: number; turn: number | null };
 
 export function readRoute(hash: string = location.hash): Route {
   const [path = "", query = ""] = hash.replace(/^#/, "").split(/\?(.*)/s);
   const params = new URLSearchParams(query);
   if (path === "/record") return { screen: "record", open: params.get("open") };
-  if (path === "/talk") return { screen: "talk" };
+  if (path === "/talk") return { screen: "talk", ask: params.get("ask") };
   if (path === "/map") return { screen: "map" };
   if (path === "/add") return { screen: "add" };
   if (path === "/waiting") return { screen: "waiting" };
@@ -30,6 +30,9 @@ export function readRoute(hash: string = location.hash): Route {
 export const openHref = (link: string): string => `#/record?open=${encodeURIComponent(link)}`;
 /** The address of a whole recording, at a turn. */
 export const recordingHref = (id: number | string, turn?: number | null): string => `#/recording/${id}${turn === undefined || turn === null ? "" : `?turn=${turn}`}`;
+
+/** The address that opens Talk with a question in the box, not sent. */
+export const askHref = (question: string): string => `#/talk?ask=${encodeURIComponent(question)}`;
 
 /** The address of a moment on the timeline: a chat claim links here. */
 export const timelineHref = (link: string): string => `#/timeline?at=${encodeURIComponent(link)}`;

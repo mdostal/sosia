@@ -114,7 +114,7 @@ const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" 
 
 function Screen({ route, onSessionEnded, onChanged }: { route: Route; onSessionEnded: () => void; onChanged: () => void }) {
   if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
-  if (route.screen === "talk") return <Chat onSessionEnded={onSessionEnded} />;
+  if (route.screen === "talk") return <Chat ask={route.ask} onSessionEnded={onSessionEnded} />;
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
   if (route.screen === "add") return <Add onSessionEnded={onSessionEnded} />;
   if (route.screen === "waiting") return <Waiting onSessionEnded={onSessionEnded} />;
