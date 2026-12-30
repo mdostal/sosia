@@ -30,7 +30,7 @@ stories:
   title: Words and the card store
   slice: 1a
   depends_on: []
-  status: pending
+  status: done
 - id: vt-02
   title: Invented messages, written by two voices
   slice: 1a

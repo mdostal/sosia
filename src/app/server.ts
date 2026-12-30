@@ -6,7 +6,9 @@
 // the twin, and only through src/record.ts. The owner's sides (so-17) are written to
 // choices.db beside it, which an import never touches. Chats are kept in
 // chats.db (chats.ts, ap-18), each with the links it sent to the model and the
-// side it is in; the owner's typed words go to writing.db.
+// side it is in; the owner's typed words go to writing.db. The cards about how
+// the owner sounds (vt-01) write voice.db only (src/voice/); which voice wrote
+// a version is not sent before its round has ended.
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
@@ -32,23 +34,27 @@ import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
+import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { find, open, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
 import { claudeClient, type ClaudeCommand } from "../model/claude-here.ts";
-import { explain, heimdallMessage, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
+import { explain, heimdallMessage, ModelError, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
 import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
+import { answerCard, ANSWERS, CardError, CHANGES, changeAnswer, earlierAnswers, fixCard, keepTyping, MAX_WORDS, roundNow, startRound, undoStep } from "../voice/cards.ts";
+import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
 import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
 import { chooseSide, isSource, letCross, pieceSideView, sideLimit, sidesView, sourcePieces, SOURCES } from "../sides.ts";
 import { makeCopy, planCopy, PublicCopyError, setAbout } from "../public-copy.ts";
 import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "../for-others.ts";
 import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
+import { dropSiteLink, fetchWaiting, readSiteLink, removeWaiting, saveSiteLink, SiteFetchError, SiteLinkError, SiteLinkInput, viewOfLink } from "../site-link.ts";
 import { checkKey, checkPlace } from "./guard.ts";
 import type { Session } from "./launch.ts";
 
@@ -69,7 +75,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "internal";
+export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | "internal";
 
 class AppError extends Error {
   readonly status: number;
@@ -648,6 +654,46 @@ async function publicRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   }
 }
 
+/**
+ * The website routes (story ap-31). The owner's site keeps what it could not
+ * answer; the app fetches it, and the website never calls this computer.
+ * - GET /api/site: the linked address, never the token.
+ * - PUT /api/site {address, token?}: links the site; DELETE unlinks it.
+ * - GET /api/site/waiting: the questions and messages waiting on the site.
+ * - DELETE /api/site/waiting/(question|message)/<id>: deletes one on the site.
+ */
+async function siteRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  try {
+    if (pathname === "/api/site" && req.method === "GET") return json(res, 200, { site: viewOfLink(readSiteLink(opts.home)) });
+    if (pathname === "/api/site" && req.method === "PUT") {
+      const input = SiteLinkInput.safeParse(await readJson(req, 2048, "your website's address"));
+      if (!input.success) return fail(res, 400, "bad_request", "Give your website's address and the owner token from site.json.");
+      return json(res, 200, { site: viewOfLink(saveSiteLink(opts.home, input.data)) });
+    }
+    if (pathname === "/api/site" && req.method === "DELETE") {
+      dropSiteLink(opts.home);
+      return json(res, 200, { site: null });
+    }
+    const link = readSiteLink(opts.home);
+    const fetchOpts = opts.siteFetch ? { fetch: opts.siteFetch } : {};
+    if (pathname === "/api/site/waiting" && req.method === "GET") {
+      if (!link) return fail(res, 409, "no_link", "Your website is not linked yet.");
+      return json(res, 200, await fetchWaiting(link, fetchOpts));
+    }
+    const one = /^\/api\/site\/waiting\/(question|message)\/([0-9a-f-]{36})$/.exec(pathname);
+    if (one && req.method === "DELETE") {
+      if (!link) return fail(res, 409, "no_link", "Your website is not linked yet.");
+      await removeWaiting(link, one[1] as "question" | "message", one[2]!, fetchOpts);
+      return json(res, 200, { removed: true });
+    }
+    return fail(res, 404, "not_found", "Nothing is here.");
+  } catch (error) {
+    if (error instanceof SiteLinkError) return fail(res, 400, "bad_request", error.message);
+    if (error instanceof SiteFetchError) return fail(res, 502, error.code === "no_link" ? "no_link" : "site", error.message);
+    throw error;
+  }
+}
+
 const ChatInput = z.object({ id: z.string().uuid().optional(), text: z.string().trim().min(1).max(8000), pasted: z.boolean().optional(), side: sideId.optional(), draft: z.boolean().optional() });
 /** The chats answering right now, per server. Two answers never run in one chat. */
 const busyOf = new WeakMap<ServerOptions, Set<string>>();
@@ -875,6 +921,7 @@ const LinesInput = z.object({ from: z.number().int().positive(), to: z.number().
 const SpeakerInput = z.object({ speaker: z.string().trim().min(1).max(400) }).strict();
 const RECORDING_CHOICE = /^\/api\/recordings\/(\d+)\/(speaker|unname|release|hold)$/;
 const DOCUMENT_LINES = /^\/api\/documents\/(\d+)\/suggest$/;
+const DOCUMENT_READ = /^\/api\/documents\/(\d+)\/read$/;
 
 /** Reads the request's body as bytes, at most `max`. Null when it was too big. */
 function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
@@ -904,6 +951,7 @@ function addError(error: unknown): AppError {
  *   not a Word file is a LinkedIn export (ap-22): its roles, skills, education and publications become suggestions.
  * - POST /api/documents/text: pasted text, {name, text, as}.
  * - POST /api/documents/<id>/suggest: lines the owner marked, {from, to, change}, as a suggestion.
+ * - POST /api/documents/<id>/read: the owner's model reads it and suggests (ap-21); `{ ok: false, error }` when it cannot.
  * - POST /api/recordings/<id>/speaker|unname {speaker}, /release, /hold: the owner's choices on a recording.
  * - GET /api/documents/<id>: the whole document, line by line, for marking. Documents open at a line through /api/open.
  * Nothing here makes a fact; a suggestion waits for the owner's yes.
@@ -934,6 +982,18 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
       const said = suggestFromLines(opts.home, { document: Number(lines[1]), from: input.data.from, ...(input.data.to ? { to: input.data.to } : {}), change: input.data.change });
       if (said === "refused") return fail(res, 400, "bad_request", "Those lines are not in that document.");
       return json(res, 200, { state: said });
+    }
+    const reading = DOCUMENT_READ.exec(pathname);
+    if (reading) {
+      const { setting, problem } = savedModel(opts.home);
+      // Without a model, marking lines by hand still works.
+      if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one in the settings, or mark the lines yourself." } });
+      try {
+        return json(res, 200, { ok: true, ...(await modelReads(opts.home, Number(reading[1]), clientFor(opts, setting))) });
+      } catch (error) {
+        if (!(error instanceof ModelError)) throw error;
+        return json(res, 200, { ok: false, error: await heimdallElse({ code: error.code, message: error.message }, setting, opts) });
+      }
     }
     const choice = RECORDING_CHOICE.exec(pathname);
     if (choice) {
@@ -1200,6 +1260,98 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
   return undefined;
 }
 
+/** voice.db for one request, or null when it was never made and `make` is false. Errors name no path. */
+function voiceFor(home: string, make: boolean): DatabaseSync | null {
+  if (!make && !fs.existsSync(voicePath(home))) return null;
+  try {
+    return openVoice(home);
+  } catch (error) {
+    if (error instanceof VoiceStoreError) {
+      if (error.newer) throw new AppError(409, "newer_format", "Your cards were kept by a newer Sosia. Update Sosia to use them.");
+      throw new AppError(409, "bad_request", "The cards file in the twin's folder is not one Sosia wrote.");
+    }
+    throw error;
+  }
+}
+
+const cardId = z.number().int().positive();
+const VOICE_INPUT = {
+  answer: z.object({ card: cardId, answer: z.enum(ANSWERS) }),
+  fix: z.object({ card: cardId, words: z.string().max(MAX_WORDS) }),
+  typing: z.object({ card: cardId, words: z.string().max(MAX_WORDS) }),
+  change: z.object({ card: cardId, answer: z.enum(CHANGES), words: z.string().max(MAX_WORDS).nullable().optional() }),
+};
+const VOICE_BODY = 2 * MAX_WORDS * 4 + 1024;
+
+/**
+ * The cards about how the owner sounds (story vt-01). They write voice.db
+ * only; the twin is never opened. Every answer is stored before the reply.
+ * - GET /api/voice/round: the latest round where it was left ({round: null} before the first).
+ * - POST /api/voice/round: deals the next five when the latest round has ended.
+ * - POST /api/voice/answer {card, answer: first | second | neither | later}
+ * - POST /api/voice/fix {card, words}: the owner's own words are the answer.
+ * - PUT /api/voice/typing {card, words}: the words of a fix while they are typed.
+ * - POST /api/voice/undo: takes back the latest step.
+ * - POST /api/voice/change {card, answer, words?}: changes an earlier answer.
+ * - GET /api/voice/earlier: earlier answers, the latest first.
+ * Voices and test cards are named only for rounds that have ended.
+ */
+async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const where = `${req.method} ${pathname}`;
+  const body = async <T extends z.ZodType>(schema: T): Promise<z.infer<T>> => {
+    const parsed = schema.safeParse(await readJson(req, VOICE_BODY, "an answer"));
+    if (!parsed.success) throw badRequest();
+    return parsed.data;
+  };
+  const known = new Set(["GET /api/voice/round", "POST /api/voice/round", "POST /api/voice/answer", "POST /api/voice/fix", "PUT /api/voice/typing", "POST /api/voice/undo", "POST /api/voice/change", "GET /api/voice/earlier"]);
+  if (!known.has(where)) return fail(res, 404, "not_found", "Nothing is here.");
+  const input =
+    where === "POST /api/voice/answer" ? await body(VOICE_INPUT.answer)
+    : where === "POST /api/voice/fix" ? await body(VOICE_INPUT.fix)
+    : where === "PUT /api/voice/typing" ? await body(VOICE_INPUT.typing)
+    : where === "POST /api/voice/change" ? await body(VOICE_INPUT.change)
+    : null;
+  const reading = req.method === "GET";
+  // Nothing is made before a deck came in: with no voice.db there is no card to answer.
+  const db = voiceFor(opts.home, !reading && where !== "POST /api/voice/round");
+  if (!db) return json(res, 200, reading && where === "GET /api/voice/earlier" ? { items: [] } : { round: null, waiting: 0 });
+  try {
+    const none = () => ({ round: null, waiting: 0 });
+    switch (where) {
+      case "GET /api/voice/round":
+        return json(res, 200, roundNow(db) ?? none());
+      case "POST /api/voice/round":
+        return json(res, 200, startRound(db) ?? none());
+      case "GET /api/voice/earlier":
+        return json(res, 200, { items: earlierAnswers(db) });
+      case "POST /api/voice/undo":
+        return json(res, 200, undoStep(db));
+      case "POST /api/voice/answer": {
+        const { card, answer } = input as z.infer<typeof VOICE_INPUT.answer>;
+        return json(res, 200, answerCard(db, card, answer));
+      }
+      case "POST /api/voice/fix": {
+        const { card, words } = input as z.infer<typeof VOICE_INPUT.fix>;
+        return json(res, 200, fixCard(db, card, words));
+      }
+      case "PUT /api/voice/typing": {
+        const { card, words } = input as z.infer<typeof VOICE_INPUT.typing>;
+        keepTyping(db, card, words);
+        return json(res, 200, { kept: words.length > 0 });
+      }
+      default: {
+        const { card, answer, words } = input as z.infer<typeof VOICE_INPUT.change>;
+        return json(res, 200, changeAnswer(db, card, answer, words ?? null));
+      }
+    }
+  } catch (error) {
+    if (error instanceof CardError) throw error.kind === "not_found" ? notFound(error.message) : new AppError(error.kind === "bad" ? 400 : 409, "bad_request", error.message);
+    throw error;
+  } finally {
+    db.close();
+  }
+}
+
 const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening"]);
 
 async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking): Promise<void> {
@@ -1248,10 +1400,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
   if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
+  if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/public" || pathname === "/api/public/about") return publicRoute(req, res, opts, pathname);
+  if (pathname === "/api/site" || pathname.startsWith("/api/site/")) return siteRoute(req, res, opts, pathname);
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
@@ -1300,6 +1454,8 @@ export interface ServerOptions {
   ollamaAddress?: string;
   /** Where Heimdall is looked for; 127.0.0.1:4870 by default. */
   heimdallAddress?: string;
+  /** In place of the global fetch for the owner's website (ap-31), for tests. */
+  siteFetch?: typeof globalThis.fetch;
   /** In place of the global fetch for models, for tests. */
   fetch?: typeof globalThis.fetch;
   /** Makes the client for a saved setting; for tests, a scripted model. */
