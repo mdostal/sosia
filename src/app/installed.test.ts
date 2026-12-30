@@ -31,13 +31,13 @@ it("opens the chosen twin now and on restart without changing its files or reusi
     const call = (route: string, method = "GET") => fetch(server.url + "api/" + route, { method, headers: { Origin: new URL(server.url).origin, Authorization: "Bearer " + key } });
     try {
       if (first) {
-        expect((await (await call("status")).json()).twin).toBeNull();
-        const answer = await (await call("desktop/pick", "POST")).json();
+        expect(await (await call("status")).json()).toMatchObject({ twin: null });
+        const answer = await (await call("desktop/pick", "POST")).json() as { key: string };
         expect((await call("status")).status).toBe(401);
         key = answer.key;
       }
-      expect((await (await call("desktop")).json()).home).toBe(other);
-      expect((await (await call("status")).json()).twin.mode).toBe("own");
+      expect(await (await call("desktop")).json()).toMatchObject({ home: other });
+      expect(await (await call("status")).json()).toMatchObject({ twin: { mode: "own" } });
     } finally { await server.close(); }
     expect(fs.readdirSync(other)).toEqual(["twin.db"]);
     expect(fs.readFileSync(twinDbPath(other)).equals(bytes)).toBe(true);
