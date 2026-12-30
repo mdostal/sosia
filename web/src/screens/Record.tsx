@@ -63,6 +63,8 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
   const sorted = sortOf(sort);
   const notYet = only === NOT_YET;
   const [open, setOpen] = useState<string | null>(asked);
+  const [revision, setRevision] = useState(0);
+  const [query, setQuery] = useState<{ q: string; kind: string | undefined } | null>(null);
   const [searched, setSearched] = useState<Searched>(null);
   const opener = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -103,18 +105,36 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
   const close = useCallback(() => {
     setOpen(null);
     if (location.hash.startsWith("#/record?")) history.replaceState(null, "", recordHref(shown));
-    (opener.current ?? heading.current)?.focus();
+    (opener.current?.isConnected ? opener.current : heading.current)?.focus();
   }, [shown]);
 
   const search = (form: HTMLFormElement) => {
     const data = new FormData(form);
     const q = String(data.get("q") ?? "").trim();
     const kind = String(data.get("kind") ?? "") || undefined;
-    if (!q) return setSearched(null);
-    get<Found>("/api/search", { q, kind, limit: 50 })
-      .then((found) => setSearched({ q, found }))
-      .catch((error: unknown) => failed(error, () => setSearched({ q, failed: true })));
+    setQuery(q ? { q, kind } : null);
+    setSearched(null);
   };
+
+  const refresh = () => {
+    setSearched(null);
+    setRevision((value) => value + 1);
+  };
+
+  // Re-run the submitted search, even if the owner has since edited the form.
+  useEffect(() => {
+    if (!query) return;
+    let live = true;
+    const { q, kind } = query;
+    get<Found>("/api/search", { q, kind, limit: 50 })
+      .then((found) => live && setSearched({ q, found }))
+      .catch((error: unknown) => {
+        if (live) failed(error, () => setSearched({ q, failed: true }));
+      });
+    return () => {
+      live = false;
+    };
+  }, [query, revision, failed]);
 
   const mirror = twin.state === "ready" && twin.twin.mode === "mirror";
   return (
@@ -162,13 +182,13 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
               </button>
             </div>
           </form>
-          {searched ? (
-            <Results searched={searched} onOpen={onOpen} onClear={() => setSearched(null)} />
+          {query ? (
+            searched ? <Results searched={searched} onOpen={onOpen} onClear={() => setQuery(null)} /> : <p role="status">Searching…</p>
           ) : (
             <>
               <Tabs label="Show" tabs={VIEWS} on={view} onPick={(id) => show({ view: id === "skills" ? null : id, sort: null, only: null })} />
               <View
-                key={view}
+                key={`${view}-${revision}`}
                 view={view}
                 sorted={sorted}
                 notYet={notYet}
@@ -182,7 +202,7 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
         </div>
       )}
-      {open && <SourcePanel link={open} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} onForgotten={refresh} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
