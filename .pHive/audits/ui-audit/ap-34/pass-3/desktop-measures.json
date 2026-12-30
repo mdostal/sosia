@@ -1,0 +1,6242 @@
+{
+  "measuresVersion": 1,
+  "snapshotId": "sosia-owner-desktop-20261230T054016Z",
+  "target": "sosia",
+  "role": "owner",
+  "viewport": "desktop",
+  "contrastThemes": [
+    "light",
+    "dark"
+  ],
+  "config": {
+    "weights": {
+      "controls": 3,
+      "controlsAboveFold": 1,
+      "words": 2,
+      "sections": 1,
+      "fields": 2,
+      "requiredFields": 1,
+      "depth": 1,
+      "modals": 1,
+      "linksOut": 0.5,
+      "contrastFailures": 2
+    },
+    "scales": {
+      "controls": 60,
+      "controlsAboveFold": 25,
+      "words": 600,
+      "sections": 8,
+      "fields": 6,
+      "requiredFields": 4,
+      "depth": 3,
+      "modals": 2,
+      "linksOut": 10,
+      "contrastFailures": 5
+    },
+    "thresholds": {
+      "screen": {
+        "score": 55,
+        "controls": 100,
+        "controlsAboveFold": 40,
+        "words": 1500,
+        "fields": 12,
+        "contrastFailures": 10
+      },
+      "flow": {
+        "steps": 10,
+        "clicks": 10,
+        "typingFields": 8,
+        "screens": 6,
+        "resultMs": 3000
+      }
+    },
+    "flows": [
+      {
+        "name": "ask and open a source",
+        "description": "A source opened beside what the twin says (the crawl does not type a question; asking is one typed field more).",
+        "goal": {
+          "heading": "^Source$"
+        }
+      },
+      {
+        "name": "add a document",
+        "description": "Home to adding a document.",
+        "goal": {
+          "route": "#/add$"
+        }
+      },
+      {
+        "name": "say yes",
+        "description": "Home to what waits for a yes.",
+        "goal": {
+          "route": "#/waiting$"
+        }
+      },
+      {
+        "name": "find a skill on the map",
+        "description": "Home to one skill (TypeScript) opened on the map.",
+        "goal": {
+          "route": "#/map",
+          "heading": "^TypeScript$"
+        }
+      },
+      {
+        "name": "write a message",
+        "description": "Home to Talk, with the draft checker open.",
+        "steps": [
+          "\"Talk\"$",
+          "\"Check a draft you wrote\"$"
+        ]
+      }
+    ],
+    "laws": {
+      "primaryActionsTarget": 1,
+      "primaryMinRatio": 3,
+      "accentMinChroma": 0.06,
+      "accentMaxShare": 0.15,
+      "progressMinSteps": 3
+    }
+  },
+  "screens": [
+    {
+      "stateId": "7069f300c78fc729",
+      "route": "/",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 17,
+      "controlsAboveFold": 15,
+      "controlsHidden": 0,
+      "words": 128,
+      "wordsEstimated": false,
+      "sections": 4,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 0,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 11.9,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 17,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.22077922077922077,
+          "points": 4.567845947156292
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 15,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.375,
+          "points": 2.586206896551724
+        },
+        {
+          "measure": "words",
+          "value": 128,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.17582417582417584,
+          "points": 2.425161045850701
+        },
+        {
+          "measure": "sections",
+          "value": 4,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.3333333333333333,
+          "points": 2.2988505747126435
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "depth",
+          "value": 0,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "217cb42899bcaa67",
+      "route": "/#/",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 17,
+      "controlsAboveFold": 15,
+      "controlsHidden": 0,
+      "words": 128,
+      "wordsEstimated": false,
+      "sections": 4,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 15.8,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 17,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.22077922077922077,
+          "points": 5.298701298701299
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 15,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.375,
+          "points": 3
+        },
+        {
+          "measure": "words",
+          "value": 128,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.17582417582417584,
+          "points": 2.8131868131868134
+        },
+        {
+          "measure": "sections",
+          "value": 4,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.3333333333333333,
+          "points": 2.666666666666666
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 2
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "b0a1be78233f9f29",
+      "route": "/#/talk",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 16,
+      "controlsAboveFold": 16,
+      "controlsHidden": 2,
+      "words": 143,
+      "wordsEstimated": false,
+      "sections": 5,
+      "fields": 3,
+      "requiredFields": 0,
+      "optionalFields": 3,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 18.7,
+      "terms": [
+        {
+          "measure": "fields",
+          "value": 3,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.3333333333333333,
+          "points": 4.597701149425287
+        },
+        {
+          "measure": "controls",
+          "value": 16,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.21052631578947367,
+          "points": 4.3557168784029034
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 16,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.3902439024390244,
+          "points": 2.6913372582001682
+        },
+        {
+          "measure": "words",
+          "value": 143,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.19246298788694483,
+          "points": 2.654661901888894
+        },
+        {
+          "measure": "sections",
+          "value": 5,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.38461538461538464,
+          "points": 2.6525198938992047
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 1.7241379310344827
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "113a6d0cabc78118",
+      "route": "/#/timeline",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 23,
+      "controlsAboveFold": 23,
+      "controlsHidden": 0,
+      "words": 210,
+      "wordsEstimated": false,
+      "sections": 5,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 22,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 23,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.27710843373493976,
+          "points": 6.650602409638554
+        },
+        {
+          "measure": "words",
+          "value": 210,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.25925925925925924,
+          "points": 4.148148148148148
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 23,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4791666666666667,
+          "points": 3.833333333333334
+        },
+        {
+          "measure": "sections",
+          "value": 5,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.38461538461538464,
+          "points": 3.0769230769230775
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 2.2857142857142856
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 2
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "bbc89e25eb1d9dd9",
+      "route": "/#/record",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 28,
+      "controlsAboveFold": 28,
+      "controlsHidden": 0,
+      "words": 148,
+      "wordsEstimated": false,
+      "sections": 3,
+      "fields": 2,
+      "requiredFields": 0,
+      "optionalFields": 2,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 23.2,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 28,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.3181818181818182,
+          "points": 7.636363636363637
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 28,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.5283018867924528,
+          "points": 4.226415094339623
+        },
+        {
+          "measure": "fields",
+          "value": 2,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.25,
+          "points": 4
+        },
+        {
+          "measure": "words",
+          "value": 148,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.19786096256684493,
+          "points": 3.165775401069519
+        },
+        {
+          "measure": "sections",
+          "value": 3,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2727272727272727,
+          "points": 2.1818181818181817
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 2
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "ccb95aa3b32e6a64",
+      "route": "/#/map",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 25,
+      "controlsAboveFold": 24,
+      "controlsHidden": 1,
+      "words": 165,
+      "wordsEstimated": false,
+      "sections": 3,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 20.9,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 25,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.29411764705882354,
+          "points": 7.0588235294117645
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 24,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4897959183673469,
+          "points": 3.9183673469387754
+        },
+        {
+          "measure": "words",
+          "value": 165,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.21568627450980393,
+          "points": 3.450980392156863
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 2.2857142857142856
+        },
+        {
+          "measure": "sections",
+          "value": 3,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2727272727272727,
+          "points": 2.1818181818181817
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 2
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "41c867a164f9da9b",
+      "route": "/#/add",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 24,
+      "controlsAboveFold": 20,
+      "controlsHidden": 0,
+      "words": 155,
+      "wordsEstimated": false,
+      "sections": 5,
+      "fields": 4,
+      "requiredFields": 2,
+      "optionalFields": 2,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 27.8,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 24,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.2857142857142857,
+          "points": 6.857142857142857
+        },
+        {
+          "measure": "fields",
+          "value": 4,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.4,
+          "points": 6.4
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 20,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4444444444444444,
+          "points": 3.5555555555555554
+        },
+        {
+          "measure": "words",
+          "value": 155,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.2052980132450331,
+          "points": 3.2847682119205297
+        },
+        {
+          "measure": "sections",
+          "value": 5,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.38461538461538464,
+          "points": 3.0769230769230775
+        },
+        {
+          "measure": "requiredFields",
+          "value": 2,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0.3333333333333333,
+          "points": 2.666666666666666
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 2
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "9d29990a0a433d94",
+      "route": "/#/waiting",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 32,
+      "controlsAboveFold": 16,
+      "controlsHidden": 0,
+      "words": 281,
+      "wordsEstimated": false,
+      "sections": 14,
+      "fields": 2,
+      "requiredFields": 2,
+      "optionalFields": 0,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 30.3,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 32,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.34782608695652173,
+          "points": 8.347826086956522
+        },
+        {
+          "measure": "words",
+          "value": 281,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.318955732122588,
+          "points": 5.103291713961408
+        },
+        {
+          "measure": "sections",
+          "value": 14,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.6363636363636364,
+          "points": 5.090909090909091
+        },
+        {
+          "measure": "fields",
+          "value": 2,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.25,
+          "points": 4
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 16,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.3902439024390244,
+          "points": 3.1219512195121952
+        },
+        {
+          "measure": "requiredFields",
+          "value": 2,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0.3333333333333333,
+          "points": 2.666666666666666
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 2
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "50752dc9d026b0ee",
+      "route": "/#/voice",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 10,
+      "controlsAboveFold": 10,
+      "controlsHidden": 0,
+      "words": 22,
+      "wordsEstimated": false,
+      "sections": 2,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 8.5,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 10,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.14285714285714285,
+          "points": 2.955665024630542
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 10,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.2857142857142857,
+          "points": 1.9704433497536944
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 1.7241379310344827
+        },
+        {
+          "measure": "sections",
+          "value": 2,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2,
+          "points": 1.3793103448275863
+        },
+        {
+          "measure": "words",
+          "value": 22,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.03536977491961415,
+          "points": 0.48785896440847104
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9849,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9849,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.984,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.984,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "9962f485d417c51a",
+      "route": "/#/settings",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 21,
+      "controlsAboveFold": 14,
+      "controlsHidden": 0,
+      "words": 327,
+      "wordsEstimated": false,
+      "sections": 9,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 23.3,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 21,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.25925925925925924,
+          "points": 6.222222222222221
+        },
+        {
+          "measure": "words",
+          "value": 327,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.35275080906148865,
+          "points": 5.644012944983818
+        },
+        {
+          "measure": "sections",
+          "value": 9,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.5294117647058824,
+          "points": 4.235294117647059
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 14,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.358974358974359,
+          "points": 2.871794871794872
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 2.2857142857142856
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 2
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "194302e1c15c529f",
+      "route": "/",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 21,
+      "controlsAboveFold": 19,
+      "controlsHidden": 0,
+      "words": 199,
+      "wordsEstimated": false,
+      "sections": 6,
+      "fields": 3,
+      "requiredFields": 0,
+      "optionalFields": 3,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 24.4,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 21,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.25925925925925924,
+          "points": 6.222222222222221
+        },
+        {
+          "measure": "fields",
+          "value": 3,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.3333333333333333,
+          "points": 5.333333333333332
+        },
+        {
+          "measure": "words",
+          "value": 199,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.2490613266583229,
+          "points": 3.9849812265331663
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 19,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4318181818181818,
+          "points": 3.4545454545454546
+        },
+        {
+          "measure": "sections",
+          "value": 6,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.42857142857142855,
+          "points": 3.4285714285714284
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 2
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "87b899af33b649e0",
+      "route": "/",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 18,
+      "controlsAboveFold": 16,
+      "controlsHidden": 0,
+      "words": 157,
+      "wordsEstimated": false,
+      "sections": 6,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 1,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 17.4,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 18,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.23076923076923078,
+          "points": 5.538461538461539
+        },
+        {
+          "measure": "sections",
+          "value": 6,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.42857142857142855,
+          "points": 3.4285714285714284
+        },
+        {
+          "measure": "words",
+          "value": 157,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.2073976221928666,
+          "points": 3.318361955085865
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 16,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.3902439024390244,
+          "points": 3.1219512195121952
+        },
+        {
+          "measure": "depth",
+          "value": 1,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.25,
+          "points": 2
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "873d18265ff7ab9e",
+      "route": "/#/",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 21,
+      "controlsAboveFold": 19,
+      "controlsHidden": 0,
+      "words": 199,
+      "wordsEstimated": false,
+      "sections": 6,
+      "fields": 3,
+      "requiredFields": 0,
+      "optionalFields": 3,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 25.6,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 21,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.25925925925925924,
+          "points": 6.222222222222221
+        },
+        {
+          "measure": "fields",
+          "value": 3,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.3333333333333333,
+          "points": 5.333333333333332
+        },
+        {
+          "measure": "words",
+          "value": 199,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.2490613266583229,
+          "points": 3.9849812265331663
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 19,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4318181818181818,
+          "points": 3.4545454545454546
+        },
+        {
+          "measure": "sections",
+          "value": 6,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.42857142857142855,
+          "points": 3.4285714285714284
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "894f07b9f87e714d",
+      "route": "/#/",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 18,
+      "controlsAboveFold": 16,
+      "controlsHidden": 0,
+      "words": 157,
+      "wordsEstimated": false,
+      "sections": 6,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 18.6,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 18,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.23076923076923078,
+          "points": 5.538461538461539
+        },
+        {
+          "measure": "sections",
+          "value": 6,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.42857142857142855,
+          "points": 3.4285714285714284
+        },
+        {
+          "measure": "words",
+          "value": 157,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.2073976221928666,
+          "points": 3.318361955085865
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 16,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.3902439024390244,
+          "points": 3.1219512195121952
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "42fbfed8f919dcde",
+      "route": "/#/talk",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 18,
+      "controlsAboveFold": 18,
+      "controlsHidden": 0,
+      "words": 146,
+      "wordsEstimated": false,
+      "sections": 6,
+      "fields": 4,
+      "requiredFields": 0,
+      "optionalFields": 4,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 25,
+      "terms": [
+        {
+          "measure": "fields",
+          "value": 4,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.4,
+          "points": 6.4
+        },
+        {
+          "measure": "controls",
+          "value": 18,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.23076923076923078,
+          "points": 5.538461538461539
+        },
+        {
+          "measure": "sections",
+          "value": 6,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.42857142857142855,
+          "points": 3.4285714285714284
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 18,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4186046511627907,
+          "points": 3.3488372093023258
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "words",
+          "value": 146,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.19571045576407506,
+          "points": 3.131367292225201
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "445ca59323da14a8",
+      "route": "/#/timeline",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 25,
+      "controlsAboveFold": 25,
+      "controlsHidden": 0,
+      "words": 286,
+      "wordsEstimated": false,
+      "sections": 5,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 24.8,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 25,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.29411764705882354,
+          "points": 7.0588235294117645
+        },
+        {
+          "measure": "words",
+          "value": 286,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.3227990970654628,
+          "points": 5.1647855530474045
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 25,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.5,
+          "points": 4
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "sections",
+          "value": 5,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.38461538461538464,
+          "points": 3.0769230769230775
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 2.2857142857142856
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "22bae1348d5f64d7",
+      "route": "/#/record",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 20,
+      "controlsAboveFold": 20,
+      "controlsHidden": 0,
+      "words": 65,
+      "wordsEstimated": false,
+      "sections": 3,
+      "fields": 2,
+      "requiredFields": 0,
+      "optionalFields": 2,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 20.5,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 20,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.25,
+          "points": 6
+        },
+        {
+          "measure": "fields",
+          "value": 2,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.25,
+          "points": 4
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 20,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4444444444444444,
+          "points": 3.5555555555555554
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "sections",
+          "value": 3,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2727272727272727,
+          "points": 2.1818181818181817
+        },
+        {
+          "measure": "words",
+          "value": 65,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.09774436090225563,
+          "points": 1.5639097744360901
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "2493f5ec81026661",
+      "route": "/#/record",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 32,
+      "controlsAboveFold": 28,
+      "controlsHidden": 0,
+      "words": 175,
+      "wordsEstimated": false,
+      "sections": 4,
+      "fields": 2,
+      "requiredFields": 0,
+      "optionalFields": 2,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 26.1,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 32,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.34782608695652173,
+          "points": 8.347826086956522
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 28,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.5283018867924528,
+          "points": 4.226415094339623
+        },
+        {
+          "measure": "fields",
+          "value": 2,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.25,
+          "points": 4
+        },
+        {
+          "measure": "words",
+          "value": 175,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.22580645161290322,
+          "points": 3.612903225806451
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "sections",
+          "value": 4,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.3333333333333333,
+          "points": 2.666666666666666
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "23bb938ed2c1c4b3",
+      "route": "/#/record",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 23,
+      "controlsAboveFold": 23,
+      "controlsHidden": 0,
+      "words": 82,
+      "wordsEstimated": false,
+      "sections": 4,
+      "fields": 2,
+      "requiredFields": 0,
+      "optionalFields": 2,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 22.3,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 23,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.27710843373493976,
+          "points": 6.650602409638554
+        },
+        {
+          "measure": "fields",
+          "value": 2,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.25,
+          "points": 4
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 23,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4791666666666667,
+          "points": 3.833333333333334
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "sections",
+          "value": 4,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.3333333333333333,
+          "points": 2.666666666666666
+        },
+        {
+          "measure": "words",
+          "value": 82,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.12023460410557185,
+          "points": 1.9237536656891496
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "dab025dd58d9bf15",
+      "route": "/#/record",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 23,
+      "controlsAboveFold": 23,
+      "controlsHidden": 0,
+      "words": 89,
+      "wordsEstimated": false,
+      "sections": 5,
+      "fields": 2,
+      "requiredFields": 0,
+      "optionalFields": 2,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 22.8,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 23,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.27710843373493976,
+          "points": 6.650602409638554
+        },
+        {
+          "measure": "fields",
+          "value": 2,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.25,
+          "points": 4
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 23,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4791666666666667,
+          "points": 3.833333333333334
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "sections",
+          "value": 5,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.38461538461538464,
+          "points": 3.0769230769230775
+        },
+        {
+          "measure": "words",
+          "value": 89,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.12917271407837447,
+          "points": 2.0667634252539915
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "5c3e42e7aa95ef9d",
+      "route": "/#/record",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 29,
+      "controlsAboveFold": 29,
+      "controlsHidden": 0,
+      "words": 197,
+      "wordsEstimated": false,
+      "sections": 5,
+      "fields": 2,
+      "requiredFields": 0,
+      "optionalFields": 2,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 26.3,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 29,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.3258426966292135,
+          "points": 7.820224719101123
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 29,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.5370370370370371,
+          "points": 4.296296296296297
+        },
+        {
+          "measure": "fields",
+          "value": 2,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.25,
+          "points": 4
+        },
+        {
+          "measure": "words",
+          "value": 197,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.24717691342534504,
+          "points": 3.9548306148055206
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "sections",
+          "value": 5,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.38461538461538464,
+          "points": 3.0769230769230775
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "1dbb83df6c6668e8",
+      "route": "/#/map",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 24,
+      "controlsAboveFold": 18,
+      "controlsHidden": 1,
+      "words": 274,
+      "wordsEstimated": false,
+      "sections": 3,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 22.9,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 24,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.2857142857142857,
+          "points": 6.857142857142857
+        },
+        {
+          "measure": "words",
+          "value": 274,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.3135011441647597,
+          "points": 5.016018306636155
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 18,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4186046511627907,
+          "points": 3.3488372093023258
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 2.2857142857142856
+        },
+        {
+          "measure": "sections",
+          "value": 3,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2727272727272727,
+          "points": 2.1818181818181817
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "c9e14a6802a10c37",
+      "route": "/#/map",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 31,
+      "controlsAboveFold": 26,
+      "controlsHidden": 1,
+      "words": 179,
+      "wordsEstimated": false,
+      "sections": 4,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 24.1,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 31,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.34065934065934067,
+          "points": 8.175824175824177
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 26,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.5098039215686274,
+          "points": 4.078431372549019
+        },
+        {
+          "measure": "words",
+          "value": 179,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.22978177150192555,
+          "points": 3.676508344030809
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "sections",
+          "value": 4,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.3333333333333333,
+          "points": 2.666666666666666
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 2.2857142857142856
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "c7788abb1374c5b3",
+      "route": "/#/map",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 30,
+      "controlsAboveFold": 23,
+      "controlsHidden": 1,
+      "words": 213,
+      "wordsEstimated": false,
+      "sections": 5,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 24.6,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 30,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.3333333333333333,
+          "points": 8
+        },
+        {
+          "measure": "words",
+          "value": 213,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.26199261992619927,
+          "points": 4.191881918819188
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 23,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4791666666666667,
+          "points": 3.833333333333334
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "sections",
+          "value": 5,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.38461538461538464,
+          "points": 3.0769230769230775
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 2.2857142857142856
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "38ff82d276ef431b",
+      "route": "/#/map",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 32,
+      "controlsAboveFold": 24,
+      "controlsHidden": 1,
+      "words": 237,
+      "wordsEstimated": false,
+      "sections": 6,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 22.2,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 32,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.34782608695652173,
+          "points": 7.19640179910045
+        },
+        {
+          "measure": "words",
+          "value": 237,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.2831541218637993,
+          "points": 3.905574094673094
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 24,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4897959183673469,
+          "points": 3.377902885292048
+        },
+        {
+          "measure": "sections",
+          "value": 6,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.42857142857142855,
+          "points": 2.955665024630542
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 2.7586206896551726
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 1.9704433497536944
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "a2ee213bcc099d7d",
+      "route": "/#/map",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 27,
+      "controlsAboveFold": 22,
+      "controlsHidden": 1,
+      "words": 213,
+      "wordsEstimated": false,
+      "sections": 6,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 20.9,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 27,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.3103448275862069,
+          "points": 6.420927467300833
+        },
+        {
+          "measure": "words",
+          "value": 213,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.26199261992619927,
+          "points": 3.6136913093268865
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 22,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.46808510638297873,
+          "points": 3.228173147468819
+        },
+        {
+          "measure": "sections",
+          "value": 6,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.42857142857142855,
+          "points": 2.955665024630542
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 2.7586206896551726
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 1.9704433497536944
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "efbbab705582edee",
+      "route": "/#/add",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 29,
+      "controlsAboveFold": 21,
+      "controlsHidden": 0,
+      "words": 173,
+      "wordsEstimated": false,
+      "sections": 6,
+      "fields": 8,
+      "requiredFields": 3,
+      "optionalFields": 5,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 34.3,
+      "terms": [
+        {
+          "measure": "fields",
+          "value": 8,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.5714285714285714,
+          "points": 9.142857142857142
+        },
+        {
+          "measure": "controls",
+          "value": 29,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.3258426966292135,
+          "points": 7.820224719101123
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 21,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.45652173913043476,
+          "points": 3.652173913043478
+        },
+        {
+          "measure": "words",
+          "value": 173,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.2238033635187581,
+          "points": 3.580853816300129
+        },
+        {
+          "measure": "sections",
+          "value": 6,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.42857142857142855,
+          "points": 3.4285714285714284
+        },
+        {
+          "measure": "requiredFields",
+          "value": 3,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0.42857142857142855,
+          "points": 3.4285714285714284
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "c39591e299c6b86f",
+      "route": "/#/waiting",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 33,
+      "controlsAboveFold": 17,
+      "controlsHidden": 0,
+      "words": 300,
+      "wordsEstimated": false,
+      "sections": 14,
+      "fields": 4,
+      "requiredFields": 3,
+      "optionalFields": 1,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 35.2,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 33,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.3548387096774194,
+          "points": 8.516129032258064
+        },
+        {
+          "measure": "fields",
+          "value": 4,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.4,
+          "points": 6.4
+        },
+        {
+          "measure": "words",
+          "value": 300,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.3333333333333333,
+          "points": 5.333333333333332
+        },
+        {
+          "measure": "sections",
+          "value": 14,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.6363636363636364,
+          "points": 5.090909090909091
+        },
+        {
+          "measure": "requiredFields",
+          "value": 3,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0.42857142857142855,
+          "points": 3.4285714285714284
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 17,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.40476190476190477,
+          "points": 3.238095238095238
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "2ae6b0748916b8e3",
+      "route": "/#/waiting",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 38,
+      "controlsAboveFold": 16,
+      "controlsHidden": 0,
+      "words": 389,
+      "wordsEstimated": false,
+      "sections": 17,
+      "fields": 5,
+      "requiredFields": 2,
+      "optionalFields": 3,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 32.2,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 38,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.3877551020408163,
+          "points": 8.022519352568613
+        },
+        {
+          "measure": "fields",
+          "value": 5,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.45454545454545453,
+          "points": 6.269592476489028
+        },
+        {
+          "measure": "words",
+          "value": 389,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.39332659251769464,
+          "points": 5.425194379554409
+        },
+        {
+          "measure": "sections",
+          "value": 17,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.68,
+          "points": 4.689655172413793
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 2.7586206896551726
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 16,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.3902439024390244,
+          "points": 2.6913372582001682
+        },
+        {
+          "measure": "requiredFields",
+          "value": 2,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0.3333333333333333,
+          "points": 2.2988505747126435
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "580e03ab4bf8a8f6",
+      "route": "/#/waiting",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 36,
+      "controlsAboveFold": 16,
+      "controlsHidden": 0,
+      "words": 352,
+      "wordsEstimated": false,
+      "sections": 17,
+      "fields": 5,
+      "requiredFields": 2,
+      "optionalFields": 3,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 31.6,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 36,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.375,
+          "points": 7.758620689655173
+        },
+        {
+          "measure": "fields",
+          "value": 5,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.45454545454545453,
+          "points": 6.269592476489028
+        },
+        {
+          "measure": "words",
+          "value": 352,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.3697478991596639,
+          "points": 5.099971022891916
+        },
+        {
+          "measure": "sections",
+          "value": 17,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.68,
+          "points": 4.689655172413793
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 2.7586206896551726
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 16,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.3902439024390244,
+          "points": 2.6913372582001682
+        },
+        {
+          "measure": "requiredFields",
+          "value": 2,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0.3333333333333333,
+          "points": 2.2988505747126435
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "5372fcfc381ebd25",
+      "route": "/#/waiting",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 33,
+      "controlsAboveFold": 16,
+      "controlsHidden": 0,
+      "words": 310,
+      "wordsEstimated": false,
+      "sections": 17,
+      "fields": 2,
+      "requiredFields": 2,
+      "optionalFields": 0,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 27.9,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 33,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.3548387096774194,
+          "points": 7.341490545050056
+        },
+        {
+          "measure": "words",
+          "value": 310,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.34065934065934067,
+          "points": 4.6987495263357335
+        },
+        {
+          "measure": "sections",
+          "value": 17,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.68,
+          "points": 4.689655172413793
+        },
+        {
+          "measure": "fields",
+          "value": 2,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.25,
+          "points": 3.4482758620689653
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 2.7586206896551726
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 16,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.3902439024390244,
+          "points": 2.6913372582001682
+        },
+        {
+          "measure": "requiredFields",
+          "value": 2,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0.3333333333333333,
+          "points": 2.2988505747126435
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "32c8feaebe0d841f",
+      "route": "/#/settings",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 25,
+      "controlsAboveFold": 16,
+      "controlsHidden": 0,
+      "words": 361,
+      "wordsEstimated": false,
+      "sections": 10,
+      "fields": 4,
+      "requiredFields": 1,
+      "optionalFields": 3,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 31.8,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 25,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.29411764705882354,
+          "points": 7.0588235294117645
+        },
+        {
+          "measure": "fields",
+          "value": 4,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.4,
+          "points": 6.4
+        },
+        {
+          "measure": "words",
+          "value": 361,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.3756503642039542,
+          "points": 6.010405827263267
+        },
+        {
+          "measure": "sections",
+          "value": 10,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.5555555555555556,
+          "points": 4.444444444444445
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 3.2
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 16,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.3902439024390244,
+          "points": 3.1219512195121952
+        },
+        {
+          "measure": "requiredFields",
+          "value": 1,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0.2,
+          "points": 1.6
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "b89c7bb30d8f22f1",
+      "route": "/#/sides",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 14,
+      "controlsAboveFold": 14,
+      "controlsHidden": 0,
+      "words": 63,
+      "wordsEstimated": false,
+      "sections": 4,
+      "fields": 2,
+      "requiredFields": 1,
+      "optionalFields": 1,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 17.6,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 14,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.1891891891891892,
+          "points": 3.91425908667288
+        },
+        {
+          "measure": "fields",
+          "value": 2,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.25,
+          "points": 3.4482758620689653
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 2.7586206896551726
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 14,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.358974358974359,
+          "points": 2.475685234305924
+        },
+        {
+          "measure": "sections",
+          "value": 4,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.3333333333333333,
+          "points": 2.2988505747126435
+        },
+        {
+          "measure": "requiredFields",
+          "value": 1,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0.2,
+          "points": 1.3793103448275863
+        },
+        {
+          "measure": "words",
+          "value": 63,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.09502262443438914,
+          "points": 1.310656888750195
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "14b8a0838c478b14",
+      "route": "/#/seen",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 20,
+      "controlsAboveFold": 19,
+      "controlsHidden": 0,
+      "words": 165,
+      "wordsEstimated": false,
+      "sections": 3,
+      "fields": 9,
+      "requiredFields": 0,
+      "optionalFields": 9,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 24,
+      "terms": [
+        {
+          "measure": "fields",
+          "value": 9,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.6,
+          "points": 8.275862068965518
+        },
+        {
+          "measure": "controls",
+          "value": 20,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.25,
+          "points": 5.172413793103448
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 19,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4318181818181818,
+          "points": 2.978056426332288
+        },
+        {
+          "measure": "words",
+          "value": 165,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.21568627450980393,
+          "points": 2.974983096686951
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 2.7586206896551726
+        },
+        {
+          "measure": "sections",
+          "value": 3,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2727272727272727,
+          "points": 1.8808777429467083
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "47d25e8b2ea883e8",
+      "route": "/#/public",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 16,
+      "controlsAboveFold": 15,
+      "controlsHidden": 0,
+      "words": 180,
+      "wordsEstimated": false,
+      "sections": 8,
+      "fields": 3,
+      "requiredFields": 0,
+      "optionalFields": 3,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 20.9,
+      "terms": [
+        {
+          "measure": "fields",
+          "value": 3,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.3333333333333333,
+          "points": 4.597701149425287
+        },
+        {
+          "measure": "controls",
+          "value": 16,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.21052631578947367,
+          "points": 4.3557168784029034
+        },
+        {
+          "measure": "sections",
+          "value": 8,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.5,
+          "points": 3.4482758620689653
+        },
+        {
+          "measure": "words",
+          "value": 180,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.23076923076923078,
+          "points": 3.183023872679045
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 2.7586206896551726
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 15,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.375,
+          "points": 2.586206896551724
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "c5a90635c28f94de",
+      "route": "/#/neighbours",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 20,
+      "controlsAboveFold": 17,
+      "controlsHidden": 0,
+      "words": 313,
+      "wordsEstimated": false,
+      "sections": 7,
+      "fields": 7,
+      "requiredFields": 1,
+      "optionalFields": 6,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 27.5,
+      "terms": [
+        {
+          "measure": "fields",
+          "value": 7,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.5384615384615384,
+          "points": 7.427055702917772
+        },
+        {
+          "measure": "controls",
+          "value": 20,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.25,
+          "points": 5.172413793103448
+        },
+        {
+          "measure": "words",
+          "value": 313,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.3428258488499452,
+          "points": 4.728632397930278
+        },
+        {
+          "measure": "sections",
+          "value": 7,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.4666666666666667,
+          "points": 3.2183908045977008
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 17,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.40476190476190477,
+          "points": 2.791461412151067
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 2.7586206896551726
+        },
+        {
+          "measure": "requiredFields",
+          "value": 1,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0.2,
+          "points": 1.3793103448275863
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "176f979165be7657",
+      "route": "/#/settings",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 22,
+      "controlsAboveFold": 14,
+      "controlsHidden": 0,
+      "words": 333,
+      "wordsEstimated": false,
+      "sections": 10,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 2,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 21.5,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 22,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.2682926829268293,
+          "points": 5.550883095037848
+        },
+        {
+          "measure": "words",
+          "value": 333,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.35691318327974275,
+          "points": 4.922940459030934
+        },
+        {
+          "measure": "sections",
+          "value": 10,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.5555555555555556,
+          "points": 3.8314176245210727
+        },
+        {
+          "measure": "depth",
+          "value": 2,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.4,
+          "points": 2.7586206896551726
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 14,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.358974358974359,
+          "points": 2.475685234305924
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 1.9704433497536944
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "9f780e28250adfd7",
+      "route": "/#/timeline",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 23,
+      "controlsAboveFold": 23,
+      "controlsHidden": 0,
+      "words": 588,
+      "wordsEstimated": false,
+      "sections": 5,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 3,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 23.9,
+      "terms": [
+        {
+          "measure": "words",
+          "value": 588,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.494949494949495,
+          "points": 6.826889585510275
+        },
+        {
+          "measure": "controls",
+          "value": 23,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.27710843373493976,
+          "points": 5.733277939343582
+        },
+        {
+          "measure": "depth",
+          "value": 3,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.5,
+          "points": 3.4482758620689653
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 23,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.4791666666666667,
+          "points": 3.3045977011494254
+        },
+        {
+          "measure": "sections",
+          "value": 5,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.38461538461538464,
+          "points": 2.6525198938992047
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 1.9704433497536944
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "413b0d9063eaced9",
+      "route": "/#/timeline",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 26,
+      "controlsAboveFold": 25,
+      "controlsHidden": 0,
+      "words": 320,
+      "wordsEstimated": false,
+      "sections": 5,
+      "fields": 1,
+      "requiredFields": 0,
+      "optionalFields": 1,
+      "depth": 3,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 22.6,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 26,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.3023255813953488,
+          "points": 6.255012028869286
+        },
+        {
+          "measure": "words",
+          "value": 320,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.34782608695652173,
+          "points": 4.797601199400299
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 25,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.5,
+          "points": 3.4482758620689653
+        },
+        {
+          "measure": "depth",
+          "value": 3,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.5,
+          "points": 3.4482758620689653
+        },
+        {
+          "measure": "sections",
+          "value": 5,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.38461538461538464,
+          "points": 2.6525198938992047
+        },
+        {
+          "measure": "fields",
+          "value": 1,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0.14285714285714285,
+          "points": 1.9704433497536944
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "2c7ad0fa2fee0e1a",
+      "route": "/#/recording/1",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 10,
+      "controlsAboveFold": 10,
+      "controlsHidden": 0,
+      "words": 93,
+      "wordsEstimated": false,
+      "sections": 2,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 3,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 11.6,
+      "terms": [
+        {
+          "measure": "depth",
+          "value": 3,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.5,
+          "points": 3.4482758620689653
+        },
+        {
+          "measure": "controls",
+          "value": 10,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.14285714285714285,
+          "points": 2.955665024630542
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 10,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.2857142857142857,
+          "points": 1.9704433497536944
+        },
+        {
+          "measure": "words",
+          "value": 93,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.1341991341991342,
+          "points": 1.8510225406777132
+        },
+        {
+          "measure": "sections",
+          "value": 2,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2,
+          "points": 1.3793103448275863
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "00f4dd1838de03fa",
+      "route": "/#/recording/2",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 10,
+      "controlsAboveFold": 10,
+      "controlsHidden": 0,
+      "words": 75,
+      "wordsEstimated": false,
+      "sections": 2,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 3,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 11.3,
+      "terms": [
+        {
+          "measure": "depth",
+          "value": 3,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.5,
+          "points": 3.4482758620689653
+        },
+        {
+          "measure": "controls",
+          "value": 10,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.14285714285714285,
+          "points": 2.955665024630542
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 10,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.2857142857142857,
+          "points": 1.9704433497536944
+        },
+        {
+          "measure": "words",
+          "value": 75,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.1111111111111111,
+          "points": 1.5325670498084292
+        },
+        {
+          "measure": "sections",
+          "value": 2,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2,
+          "points": 1.3793103448275863
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "aa6c0b2b7d680279",
+      "route": "/#/recording/3",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 11,
+      "controlsAboveFold": 11,
+      "controlsHidden": 0,
+      "words": 51,
+      "wordsEstimated": false,
+      "sections": 3,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 3,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 11.7,
+      "terms": [
+        {
+          "measure": "depth",
+          "value": 3,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.5,
+          "points": 3.4482758620689653
+        },
+        {
+          "measure": "controls",
+          "value": 11,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.15492957746478872,
+          "points": 3.2054395337542494
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 11,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.3055555555555556,
+          "points": 2.10727969348659
+        },
+        {
+          "measure": "sections",
+          "value": 3,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2727272727272727,
+          "points": 1.8808777429467083
+        },
+        {
+          "measure": "words",
+          "value": 51,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.07834101382488479,
+          "points": 1.0805657079294453
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "1fa9cb7ef388e2cb",
+      "route": "/#/recording/4",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 11,
+      "controlsAboveFold": 11,
+      "controlsHidden": 0,
+      "words": 52,
+      "wordsEstimated": false,
+      "sections": 3,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 3,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 11.7,
+      "terms": [
+        {
+          "measure": "depth",
+          "value": 3,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.5,
+          "points": 3.4482758620689653
+        },
+        {
+          "measure": "controls",
+          "value": 11,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.15492957746478872,
+          "points": 3.2054395337542494
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 11,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.3055555555555556,
+          "points": 2.10727969348659
+        },
+        {
+          "measure": "sections",
+          "value": 3,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2727272727272727,
+          "points": 1.8808777429467083
+        },
+        {
+          "measure": "words",
+          "value": 52,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.07975460122699386,
+          "points": 1.1000634651999155
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          },
+          "dark": {
+            "count": 0,
+            "actions": [],
+            "standout": null
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f4f6f5",
+                "share": 0.9853,
+                "chroma": 0.002
+              }
+            ],
+            "dominant": 0.9853,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#111917",
+                "share": 0.9844,
+                "chroma": 0.013
+              }
+            ],
+            "dominant": 0.9844,
+            "secondary": 0,
+            "accent": 0,
+            "accentColours": []
+          }
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "6d93de0fdb0a92c4",
+      "route": "/#/recording/3",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 10,
+      "controlsAboveFold": 10,
+      "controlsHidden": 0,
+      "words": 78,
+      "wordsEstimated": false,
+      "sections": 2,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 4,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 13.7,
+      "terms": [
+        {
+          "measure": "depth",
+          "value": 4,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.5714285714285714,
+          "points": 4.571428571428571
+        },
+        {
+          "measure": "controls",
+          "value": 10,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.14285714285714285,
+          "points": 3.4285714285714284
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 10,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.2857142857142857,
+          "points": 2.2857142857142856
+        },
+        {
+          "measure": "words",
+          "value": 78,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.11504424778761062,
+          "points": 1.8407079646017699
+        },
+        {
+          "measure": "sections",
+          "value": 2,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2,
+          "points": 1.6
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    },
+    {
+      "stateId": "fbb55cd6092f86f8",
+      "route": "/#/recording/4",
+      "title": "Sosia",
+      "dialogs": [],
+      "controls": 10,
+      "controlsAboveFold": 10,
+      "controlsHidden": 0,
+      "words": 77,
+      "wordsEstimated": false,
+      "sections": 2,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 4,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 0,
+      "contrast": {
+        "light": null,
+        "dark": null
+      },
+      "contrastFailures": null,
+      "score": 13.7,
+      "terms": [
+        {
+          "measure": "depth",
+          "value": 4,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0.5714285714285714,
+          "points": 4.571428571428571
+        },
+        {
+          "measure": "controls",
+          "value": 10,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.14285714285714285,
+          "points": 3.4285714285714284
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 10,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.2857142857142857,
+          "points": 2.2857142857142856
+        },
+        {
+          "measure": "words",
+          "value": 77,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.1137370753323486,
+          "points": 1.8197932053175776
+        },
+        {
+          "measure": "sections",
+          "value": 2,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.2,
+          "points": 1.6
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "linksOut",
+          "value": 0,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "uiLaws": {
+        "primaryActions": {
+          "light": null,
+          "dark": null
+        },
+        "colourShare": {
+          "light": null,
+          "dark": null
+        },
+        "flags": []
+      }
+    }
+  ],
+  "flows": [
+    {
+      "name": "ask and open a source",
+      "description": "A source opened beside what the twin says (the crawl does not type a question; asking is one typed field more).",
+      "found": true,
+      "reason": null,
+      "path": [
+        {
+          "from": "7069f300c78fc729",
+          "to": "194302e1c15c529f",
+          "label": "click button \"Bramblewick Cycles employer, level not set\"",
+          "type": "click",
+          "activated": true
+        }
+      ],
+      "states": [
+        "7069f300c78fc729",
+        "194302e1c15c529f"
+      ],
+      "steps": 1,
+      "clicks": 1,
+      "typingFields": 0,
+      "screens": 1,
+      "branches": 10,
+      "deadEnds": 0,
+      "deadEndStates": [],
+      "long": false,
+      "longReasons": [],
+      "resultStatus": "route-only",
+      "result": null,
+      "progress": {
+        "required": false,
+        "minSteps": 3,
+        "checked": [
+          "194302e1c15c529f"
+        ],
+        "indicators": {
+          "194302e1c15c529f": null
+        },
+        "missing": [
+          "194302e1c15c529f"
+        ],
+        "unknown": [],
+        "flagged": false
+      }
+    },
+    {
+      "name": "add a document",
+      "description": "Home to adding a document.",
+      "found": true,
+      "reason": null,
+      "path": [
+        {
+          "from": "7069f300c78fc729",
+          "to": "41c867a164f9da9b",
+          "label": "click link \"Add\"",
+          "type": "click",
+          "activated": true
+        }
+      ],
+      "states": [
+        "7069f300c78fc729",
+        "41c867a164f9da9b"
+      ],
+      "steps": 1,
+      "clicks": 1,
+      "typingFields": 0,
+      "screens": 2,
+      "branches": 10,
+      "deadEnds": 0,
+      "deadEndStates": [],
+      "long": false,
+      "longReasons": [],
+      "resultStatus": "route-only",
+      "result": null,
+      "progress": {
+        "required": false,
+        "minSteps": 3,
+        "checked": [
+          "41c867a164f9da9b"
+        ],
+        "indicators": {
+          "41c867a164f9da9b": null
+        },
+        "missing": [
+          "41c867a164f9da9b"
+        ],
+        "unknown": [],
+        "flagged": false
+      }
+    },
+    {
+      "name": "say yes",
+      "description": "Home to what waits for a yes.",
+      "found": true,
+      "reason": null,
+      "path": [
+        {
+          "from": "7069f300c78fc729",
+          "to": "9d29990a0a433d94",
+          "label": "click link \"Waiting\"",
+          "type": "click",
+          "activated": true
+        }
+      ],
+      "states": [
+        "7069f300c78fc729",
+        "9d29990a0a433d94"
+      ],
+      "steps": 1,
+      "clicks": 1,
+      "typingFields": 0,
+      "screens": 2,
+      "branches": 10,
+      "deadEnds": 0,
+      "deadEndStates": [],
+      "long": false,
+      "longReasons": [],
+      "resultStatus": "route-only",
+      "result": null,
+      "progress": {
+        "required": false,
+        "minSteps": 3,
+        "checked": [
+          "9d29990a0a433d94"
+        ],
+        "indicators": {
+          "9d29990a0a433d94": null
+        },
+        "missing": [
+          "9d29990a0a433d94"
+        ],
+        "unknown": [],
+        "flagged": false
+      }
+    },
+    {
+      "name": "find a skill on the map",
+      "description": "Home to one skill (TypeScript) opened on the map.",
+      "found": true,
+      "reason": null,
+      "path": [
+        {
+          "from": "7069f300c78fc729",
+          "to": "ccb95aa3b32e6a64",
+          "label": "click link \"Map\"",
+          "type": "click",
+          "activated": true
+        },
+        {
+          "from": "ccb95aa3b32e6a64",
+          "to": "c7788abb1374c5b3",
+          "label": "click button \"TypeScript: 3 moments, proven, strong\"",
+          "type": "click",
+          "activated": true
+        }
+      ],
+      "states": [
+        "7069f300c78fc729",
+        "ccb95aa3b32e6a64",
+        "c7788abb1374c5b3"
+      ],
+      "steps": 2,
+      "clicks": 2,
+      "typingFields": 0,
+      "screens": 2,
+      "branches": 23,
+      "deadEnds": 0,
+      "deadEndStates": [],
+      "long": false,
+      "longReasons": [],
+      "resultStatus": "route-only",
+      "result": null,
+      "progress": {
+        "required": false,
+        "minSteps": 3,
+        "checked": [
+          "ccb95aa3b32e6a64",
+          "c7788abb1374c5b3"
+        ],
+        "indicators": {
+          "ccb95aa3b32e6a64": null,
+          "c7788abb1374c5b3": null
+        },
+        "missing": [
+          "ccb95aa3b32e6a64",
+          "c7788abb1374c5b3"
+        ],
+        "unknown": [],
+        "flagged": false
+      }
+    },
+    {
+      "name": "write a message",
+      "description": "Home to Talk, with the draft checker open.",
+      "found": true,
+      "reason": null,
+      "path": [
+        {
+          "from": "7069f300c78fc729",
+          "to": "b0a1be78233f9f29",
+          "label": "click link \"Talk\"",
+          "type": "click",
+          "activated": true
+        },
+        {
+          "from": "b0a1be78233f9f29",
+          "to": "42fbfed8f919dcde",
+          "label": "click button \"Check a draft you wrote\"",
+          "type": "click",
+          "activated": true
+        }
+      ],
+      "states": [
+        "7069f300c78fc729",
+        "b0a1be78233f9f29",
+        "42fbfed8f919dcde"
+      ],
+      "steps": 2,
+      "clicks": 2,
+      "typingFields": 0,
+      "screens": 2,
+      "branches": 19,
+      "deadEnds": 0,
+      "deadEndStates": [],
+      "long": false,
+      "longReasons": [],
+      "resultStatus": "route-only",
+      "result": null,
+      "progress": {
+        "required": false,
+        "minSteps": 3,
+        "checked": [
+          "b0a1be78233f9f29",
+          "42fbfed8f919dcde"
+        ],
+        "indicators": {
+          "b0a1be78233f9f29": null,
+          "42fbfed8f919dcde": null
+        },
+        "missing": [
+          "b0a1be78233f9f29",
+          "42fbfed8f919dcde"
+        ],
+        "unknown": [],
+        "flagged": false
+      }
+    }
+  ],
+  "deadEnds": []
+}
