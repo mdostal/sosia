@@ -44,12 +44,13 @@ async function app(name: string) {
     expect(reply.status).toBe(200);
     return reply.data;
   };
-  return { entry, call, owner, home };
+  return { entry, call, owner, home, session };
 }
 
 it("discovers a late start, waits for yes and uses the pair on new ports", async () => {
   let a = await app("finch");
   expect((await a.owner()).local).toEqual([]);
+  expect(Array.isArray((await a.call("/api/connections", undefined, a.session.key)).data)).toBe(true);
   let b = await app("reed");
   const { id } = b.entry;
   expect((await a.owner()).local).toMatchObject([{ id, name: "reed" }]);
@@ -120,4 +121,16 @@ it("requires a single-use code off the list and still requires consent", async (
   expect((await send()).status).toBe(403);
   await b.owner({ action: "deny", id: data.ask_id });
   expect((await b.call("/connect/asks/" + data.ask_id, undefined, data.poll_token)).data.status).toBe("denied");
+});
+
+it("keeps the install id and held secrets out of a portable backup", async () => {
+  const a = await app("finch");
+  const { makeBackup } = await import("../backup.ts");
+  const { save, store } = await import("../app/connection-store.ts");
+  const key = crypto.randomUUID();
+  store(a.home, db => save(db, { id: "reed", name: "reed", seen: Date.now(), held: { key, scopes: ["twin.status"], paused: false } }));
+  const made = await makeBackup({ home: a.home, to: path.join(dir, "sample.sosia") });
+  const bytes = fs.readFileSync(made.file);
+  expect(bytes.includes(key)).toBe(false);
+  expect(bytes.includes(a.entry.id)).toBe(false);
 });
