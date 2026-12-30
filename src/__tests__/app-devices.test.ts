@@ -65,6 +65,7 @@ function rawRequest(
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const req = http.request(
       {
+        agent: false, // Each request survives an intentional server restart on the same port.
         host: "127.0.0.1",
         port,
         method,
