@@ -114,7 +114,7 @@ export function AppConnections({ labels, reload, ended }: { labels: Labels; relo
     </div>
   );
   return (
-    <div style={{ overflowWrap: "anywhere" }}>
+    <div className="app-connections">
       <section aria-labelledby="app-asks">
         <h2 id="app-asks">Asks for you</h2>
         {!view.asks.length && <small className="soft">No requests waiting.</small>}
@@ -142,7 +142,7 @@ export function AppConnections({ labels, reload, ended }: { labels: Labels; relo
           void change("connect", { address: data.get("address"), code: data.get("code") });
           event.currentTarget.reset();
         }}>
-          <label>Address including #app-id<input name="address" type="url" placeholder="https://reed.example/#app-id" required /></label>
+          <label>Address including #app-id<input name="address" type="url" placeholder="Paste the private address and app ID" required /></label>
           <label>One-time code<input name="code" type="password" required autoComplete="off" /></label>
           <button className="btn mo-press">Ask to connect</button>
         </form>
