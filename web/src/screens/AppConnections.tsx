@@ -54,7 +54,7 @@ export function AppConnections({ labels, reload, ended }: { labels: Labels; relo
   const [count, setCount] = useState<{ id: string; value: number }>();
   const [message, setMessage] = useState("");
   const [failure, setFailure] = useState("");
-  const [invite, setInvite] = useState<{ code: string; id: string; expires: number }>();
+  const [invite, setInvite] = useState<{ code: string; id: string; address?: string; expires: number }>();
   const [revision, refresh] = useState(0);
   const previous = useRef("");
   useEffect(() => {
@@ -86,8 +86,8 @@ export function AppConnections({ labels, reload, ended }: { labels: Labels; relo
     setMessage("");
     setCount(undefined);
     try {
-      const result = await send<{ code?: string; id: string; expires: number; answer?: number }>("POST", route, { action, ...data });
-      if (result.code) setInvite({ code: result.code, id: result.id, expires: result.expires });
+      const result = await send<{ code?: string; id: string; address?: string; expires: number; answer?: number }>("POST", route, { action, ...data });
+      if (result.code) setInvite({ code: result.code, id: result.id, address: result.address, expires: result.expires });
       if (result.answer !== undefined) setCount({ id: String(data?.id), value: result.answer });
       if (action === "allow") setMessage("Allowed. The app can collect its key now.");
       if (action === "deny") setMessage("Request declined.");
@@ -148,7 +148,7 @@ export function AppConnections({ labels, reload, ended }: { labels: Labels; relo
         </form>
         <p>Only use an HTTPS address you already set up for the connection routes. Sosia won’t open your network.</p>
         <button className="btn mo-press" onClick={() => void change("code")}>Let an app on another computer connect</button>
-        {invite && invite.expires > Date.now() && <p role="status">Add <code>#{invite.id}</code> to your HTTPS address. Give the other owner this code once, within ten minutes. <code>{invite.code}</code> You still choose what to allow.</p>}
+        {invite && invite.expires > Date.now() && <p role="status">{invite.address ? <code>{invite.address}</code> : <>Add <code>#{invite.id}</code> to your HTTPS address.</>} Give the other owner this code once, within ten minutes. <code>{invite.code}</code> You still choose what to allow.</p>}
       </section>
       <p role="status">{message}</p>
       {failure && <p role="alert">{failure}</p>}

@@ -1,3 +1,5 @@
+import http from "node:http";
+import { setTailnetConfig } from "../app/devices.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -147,4 +149,22 @@ it("reflects the other owner's pause and forgets a revoked bearer", async () => 
   expect((await a.owner()).connected[0].pausedThere).toBe(true);
   await b.owner({ action: "disconnect", id: a.entry.id });
   expect((await a.owner()).connected).toEqual([]);
+});
+
+it("requires a code over an enabled private hostname even for a listed app id", async () => {
+  const a = await app("finch"), b = await app("reed");
+  const host = "reed.example.test";
+  setTailnetConfig(b.home, { enabled: true, hostname: host });
+  const ask = (code?: string) => new Promise<number>((resolve, reject) => {
+    const req = http.request(b.entry.url + "/connect/asks", {
+      method: "POST", headers: { host, "content-type": "application/json" },
+    }, res => { res.resume(); resolve(res.statusCode!); });
+    req.on("error", reject);
+    req.end(JSON.stringify({ from: a.entry, asks: [{ scope: "twin.status" }], code }));
+  });
+  expect(await ask()).toBe(403);
+  const invite = await b.owner({ action: "code" });
+  expect(invite.address).toBe("https://" + host + "/#" + b.entry.id);
+  expect(await ask(invite.code)).toBe(202);
+  expect(await ask(invite.code)).toBe(403);
 });

@@ -64,7 +64,7 @@ export function appConnections(dir: string, self: Peer) {
     for (const [key, ask] of asks) if (ask.expires <= Date.now()) asks.delete(key);
     for (const [key, ask] of waiting) if (ask.expires <= Date.now()) waiting.delete(key);
   }
-  async function external(home: string, method: string, path: string, headers: IncomingHttpHeaders, body: unknown) {
+  async function external(home: string, method: string, path: string, headers: IncomingHttpHeaders, body: unknown, offComputer: boolean) {
     expire();
     const key = headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? "";
     const caller = headers["x-app-id"];
@@ -73,7 +73,7 @@ export function appConnections(dir: string, self: Peer) {
       if (!input.success || input.data.from.id === self.id) return error(400, "bad_ask");
       const { from, code } = input.data;
       const local = apps().get(from.id);
-      const remote = !!code || !local || local.name !== from.name;
+      const remote = offComputer || !!code || !local || local.name !== from.name;
       const items: Ask["items"] = [];
       for (const item of input.data.asks) {
         const read = scopes.find(r => scope(r) === item.scope);
@@ -199,7 +199,7 @@ export function appConnections(dir: string, self: Peer) {
     id: id.optional(), reads: z.array(z.enum(scopes)).optional(), paused: z.boolean().optional(),
     address: z.string().max(300).optional(), code: z.string().min(1).max(256).optional(),
   });
-  async function owner(home: string, body: unknown) {
+  async function owner(home: string, body: unknown, addressHere: string | null) {
     expire();
     const invalid = () => error(400, "bad_request");
     const unavailable = () => error(409, "unavailable");
@@ -237,7 +237,7 @@ export function appConnections(dir: string, self: Peer) {
     const { action: kind, id: target, reads, paused, address, code } = parsed.data;
     if (kind === "code") {
       invitation = { code: randomBytes(10).toString("hex"), expires: Date.now() + 600000 };
-      return ok({ ...invitation, id: self.id });
+      return ok({ ...invitation, id: self.id, address: addressHere && addressHere + "/#" + self.id });
     }
     if (kind === "connect") {
       let app: Peer | undefined;

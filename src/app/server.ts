@@ -68,6 +68,7 @@ import {
   renameDevice,
   setTailnetConfig,
   tailnetAddress,
+  tailnetHostMatch,
   toPublicDevice,
   verifyDeviceKey,
 } from "./devices.ts";
@@ -1600,7 +1601,7 @@ async function handle(
   if (pathname.startsWith("/connect/") && opts.links && !looking.on) {
     if (!fs.existsSync(twinDbPath(opts.home)) || lockHolder(opts.home)) return json(res, 409, { error: "unavailable" });
     const body = req.method === "POST" && pathname !== "/connect/end" ? await readJson(req, 8192, "a request") : undefined;
-    const reply = await opts.links.external(opts.home, req.method ?? "", pathname, req.headers, body);
+    const reply = await opts.links.external(opts.home, req.method ?? "", pathname, req.headers, body, tailnetHostMatch(devicesConfig, req.headers.host));
     return json(res, reply.status, reply.body);
   }
   const api = pathname === "/api" || pathname.startsWith("/api/");
@@ -1726,7 +1727,7 @@ async function handle(
   if (pathname === "/api/site" || pathname.startsWith("/api/site/")) return siteRoute(req, res, opts, pathname);
   if (pathname === "/api/neighbours/connections" && opts.links && !looking.on && (req.method === "GET" || req.method === "POST")) {
     const body = req.method === "POST" ? await readJson(req, 4096, "a connection") : undefined;
-    const result = await opts.links.owner(opts.home, body);
+    const result = await opts.links.owner(opts.home, body, tailnetAddress(devicesConfig));
     if (result.status >= 400) return fail(res, result.status, "bad_request", "Couldn’t connect. Check the app, address and permissions and try again.");
     return json(res, result.status, result.body);
   }

@@ -529,8 +529,8 @@ for `twin.status`. Both transports share the neighbour gate and held-piece
 filter. Incoming grants point at neighbour rows. Outgoing keys stay in
 the private neighbours database and are stripped from backups.
 
-For another computer, expose only the connection routes through a private
-HTTPS proxy configured separately. Keep the local Host header valid.
+For another computer, use the private HTTPS address from Other devices.
+A request through that address always needs a code, even for a listed ID.
 Use the HTTPS origin with the receiving install ID as its fragment and
 the single-use code from that window. The code expires after ten minutes.
 No listener is opened. Discovery and the code only allow a request.
