@@ -378,11 +378,19 @@ it("shows the breaking change and agrees to the displayed version only", async (
   const { calls } = fakeServer({
     "/api/model": { body: nothing },
     "/api/update": (_, init) => ({ body: init.method === "POST" ? { on: true, say: "Installed." } : {
-      on: true, waiting: true, offer: { version: "9.0.0", kind: "breaking", breaks: [{ plain: "New format" }] },
+      on: true, waiting: true, offer: {
+        version: "9.0.0", kind: "breaking", summary: "Demo check.",
+        changes: ["Demo check.", "Demo search is faster.", "Demo opens faster."],
+        breaks: [{ plain: "New format" }],
+      },
     } }),
   });
   render(<Settings onSessionEnded={() => {}} />);
   await screen.findByText("New format");
+  const updates = within(screen.getByRole("region", { name: "Updates" }));
+  expect(updates.getByText("9.0.0, breaking. Demo check.")).toBeTruthy();
+  expect(within(updates.getByRole("list")).getAllByRole("listitem").map(item => item.textContent))
+    .toEqual(["Demo search is faster.", "Demo opens faster."]);
   expect(calls.some(c => c.init.method === "POST")).toBe(false);
   await userEvent.click(await option(/Install this update/));
   await screen.findByText("Installed.");
