@@ -37,7 +37,7 @@ export const BACKUP_SUFFIX = ".sosia";
 
 /** The short named list: what a backup never holds, and why. Everything else in the folder goes in. */
 export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
-  { what: "the model key", why: "a key belongs to this computer's owner and company account; model.json goes in without it, and the key is typed again after a restore" },
+  { what: "the model key", why: "a key, or its name in Portunus, belongs to this computer's owner and company account; model.json goes in without it, and the key is given again after a restore" },
   { what: "keys from other apps", why: "they belong to this install and stay on this computer" },
   { what: "the owner token", why: "it lets the owner's own chat read everything through sosia mcp; neighbours.db goes in without it, rebuilt so not even its bytes are left, and a restore makes a new one" },
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
@@ -122,11 +122,13 @@ function fsyncDir(dir: string): void {
   }
 }
 
-function readKey(home: string): { provider: string; address: string | null; key: string } | null {
+/** The key this computer has for its model: the key itself, or its name in Portunus. */
+function readKey(home: string): { provider: string; address: string | null; given: { key: string } | { keyFrom: string } } | null {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(home, MODEL_FILE), "utf8")) as Record<string, unknown>;
-    if (typeof raw.key !== "string" || !raw.key) return null;
-    return { provider: String(raw.provider), address: typeof raw.address === "string" ? raw.address : null, key: raw.key };
+    const given = typeof raw.key === "string" && raw.key ? { key: raw.key } : typeof raw.keyFrom === "string" && raw.keyFrom ? { keyFrom: raw.keyFrom } : null;
+    if (!given) return null;
+    return { provider: String(raw.provider), address: typeof raw.address === "string" ? raw.address : null, given };
   } catch {
     return null;
   }
@@ -182,7 +184,8 @@ export async function makeBackup(input: {
     meta.run("made_at", now.toISOString());
     meta.run("twin_format", String(TWIN_FORMAT));
     const insert = db.prepare("INSERT INTO files (path, kind, mode, size, sha256, data) VALUES (?, ?, ?, ?, ?, ?)");
-    const key = readKey(home)?.key ?? null;
+    const has = readKey(home)?.given;
+    const key = has && "key" in has ? has.key : null;
     const owner = keptOwnerToken(home);
     const skipped: BackupReport["skipped"] = [];
     let files = 0;
@@ -236,7 +239,7 @@ export async function makeBackup(input: {
           }
         } else if (rel === MODEL_FILE) {
           try {
-            const { key: _left, ...rest } = JSON.parse(fs.readFileSync(full, "utf8")) as Record<string, unknown>;
+            const { key: _left, keyFrom: _name, ...rest } = JSON.parse(fs.readFileSync(full, "utf8")) as Record<string, unknown>;
             data = Buffer.from(`${JSON.stringify(rest, null, 2)}\n`);
           } catch {
             skipped.push({ path: rel, why: "it cannot be read, and may hold the model key" });
@@ -421,7 +424,7 @@ export async function restoreBackup(input: {
       if (model && (KEYED as readonly string[]).includes(String(model.provider))) {
         const here = readKey(home);
         if (here && here.provider === model.provider && here.address === (typeof model.address === "string" ? model.address : null)) {
-          fs.writeFileSync(stagedModel, `${JSON.stringify({ ...model, key: here.key }, null, 2)}\n`, { mode: 0o600 });
+          fs.writeFileSync(stagedModel, `${JSON.stringify({ ...model, ...here.given }, null, 2)}\n`, { mode: 0o600 });
           fs.chmodSync(stagedModel, 0o600);
         } else keyNeeded = true;
       }

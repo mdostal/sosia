@@ -374,6 +374,8 @@ export interface ModelView {
   model: string;
   address: string | null;
   hasKey: boolean;
+  /** The key's name in Portunus, when it comes from there. */
+  keyFrom?: string | null;
   online: boolean;
   to: string;
   sends: string | null;
@@ -382,7 +384,7 @@ export interface ModelView {
 export interface ModelAnswer {
   model: ModelView | null;
   /** heimdall is missing from an older Sosia server: then it is not offered. */
-  here: { ollama: { running: boolean; address: string; models: string[] }; claude: { installed: boolean; signedIn: boolean }; heimdall?: HeimdallHere };
+  here: { ollama: { running: boolean; address: string; models: string[] }; claude: { installed: boolean; signedIn: boolean }; heimdall?: HeimdallHere; portunus?: boolean };
   problem?: string;
 }
 

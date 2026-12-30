@@ -51,7 +51,8 @@ export class TailnetNode {
   #view: NodeView = { state: "stopped" };
   #pending: Promise<NodeView> | null = null;
   #name: string;
-  #stopping = false;
+  /** The stop in flight. A start waits for it, so the stop never takes away the new start's folder and lock. */
+  #stopping: Promise<void> | null = null;
   /** The process may end before a slow stop is through: its folder and lock go all the same. */
   #onExit = (): void => this.#cleanup();
   constructor(opts: { directory: string; name: string; runner?: TailscaleRunner; spawn?: NodeSpawner }) {
@@ -81,6 +82,7 @@ export class TailnetNode {
     } catch { return this.#view = { state: "error", message: "The private node returned an unreadable status." }; }
   }
   async start(login: boolean): Promise<NodeView> {
+    while (this.#stopping) await this.#stopping;
     if (this.#pending) return this.#pending;
     this.#pending = this.#start(login).finally(() => { this.#pending = null; });
     return this.#pending;
@@ -134,6 +136,8 @@ export class TailnetNode {
       }
       const status = await this.status();
       if (status.state !== "ready" && login) {
+        // Stopped meanwhile: nobody is asked to sign in any more.
+        if (this.#stopping) throw new Error("stopped while starting");
         const result = await this.runner(["up", `--hostname=${this.#name}`, "--accept-dns=false", "--accept-routes=false", "--timeout=3s"]);
         const match = `${result.stdout}\n${result.stderr}`.match(/https:\/\/login\.tailscale\.com\/[^\s]+/);
         const authUrl = safeAuthUrl(match?.[0]);
@@ -155,15 +159,15 @@ export class TailnetNode {
     this.#runtime = null;
     this.#lock = null;
   }
-  async stop(): Promise<void> {
-    this.#stopping = true;
-    try {
-      await this.#pending;
-      await this.#process?.stop();
-      this.#process = null;
-      this.#cleanup();
-      this.#view = { state: "stopped" };
-    } finally { this.#stopping = false; }
+  stop(): Promise<void> {
+    return this.#stopping ??= this.#stop().finally(() => { this.#stopping = null; });
+  }
+  async #stop(): Promise<void> {
+    await this.#pending;
+    await this.#process?.stop();
+    this.#process = null;
+    this.#cleanup();
+    this.#view = { state: "stopped" };
   }
 }
 function safeAuthUrl(value: unknown): string | undefined {

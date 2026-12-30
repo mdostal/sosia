@@ -3,10 +3,12 @@
 ## Unreleased
 
 - A neighbour such as Cardea or GigRadar can ask for a reply drafted in the tone of the side you gave it, and hand back the version you approved. Off until you allow it. Sosia learns from your edit only after your own yes under Settings, Neighbours. It needs a model with a key or a local one; your own Claude answers only you.
+- A key can come from Portunus: when it is on your computer, Settings has "Use a key from Portunus" for Heimdall's token and for your own key. You pick it by name. Sosia keeps the name only and asks for the key when it needs it.
 - Home's empty twin points to Add in the window for your own writing.
 - A skill marked in one document counts as one source, however many lines you marked.
 - "Missing from" names LinkedIn once, by its newest export.
 - The first-run buttons no longer touch each other.
+- When a restart for an update cannot happen because the app's file was moved, Settings says so at once.
 
 ## 0.7.0: on your own network
 

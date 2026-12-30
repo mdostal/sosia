@@ -24,6 +24,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { draftPairs, decideDraftPair } from "../neighbour-drafts.ts";
 import { buildServer } from "../mcp.ts";
 import { neighbourForToken, noteAsked } from "../neighbours.ts";
+import { findKeys, portunusCommand, PortunusError } from "../portunus.ts";
 
 import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
@@ -301,6 +302,8 @@ function savedModel(home: string): { setting: ModelSetting | null; problem: stri
   }
 }
 
+const KEYS_HERE_ONLY = "A key from Portunus is chosen at the computer Sosia runs on.";
+
 /** Looks for what runs on this computer, where the options say to look. */
 const look = (opts: ServerOptions) =>
   lookHere({
@@ -328,11 +331,23 @@ async function heimdallElse<T extends { code: ModelErrorCode; message: string }>
  * model. None of them works on the twin, and none ever answers with the key or
  * repeats what was sent.
  */
-async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, url: URL, remote: boolean): Promise<void> {
+  const { pathname } = url;
   if (pathname === "/api/model" && req.method === "GET") {
     const { setting, problem } = savedModel(opts.home);
     const here = await look(opts);
-    return json(res, 200, { model: setting ? viewOf(setting) : null, here, ...(problem ? { problem } : {}) });
+    return json(res, 200, { model: setting ? viewOf(setting) : null, here: { ...here, portunus: !remote && portunusCommand() !== null }, ...(problem ? { problem } : {}) });
+  }
+  // Names of keys in Portunus (PANT-4636). At this computer only: a lost phone must not look through them,
+  // nor name one and send it to an address of its own.
+  if (pathname === "/api/model/keys" && req.method === "GET") {
+    if (remote) return fail(res, 403, "forbidden", KEYS_HERE_ONLY);
+    try {
+      return json(res, 200, { keys: await findKeys(url.searchParams.get("words") ?? "") });
+    } catch (error) {
+      if (error instanceof PortunusError) return fail(res, 409, "bad_request", error.message);
+      throw error;
+    }
   }
   if (pathname === "/api/model" && req.method === "PUT") {
     if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the setting as JSON.");
@@ -347,6 +362,7 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
     const input = SettingInput.safeParse(raw);
     // zod's own message may repeat what was sent, the key included: say it in Sosia's words.
     if (!input.success) return fail(res, 400, "bad_request", "That is not a model setting. Choose a kind and say which model.");
+    if (remote && input.data.keyFrom) return fail(res, 403, "forbidden", KEYS_HERE_ONLY);
     try {
       // Ollama is saved at the address it was found at.
       const chosen = input.data.provider === "ollama" && !input.data.address && opts.ollamaAddress ? { ...input.data, address: opts.ollamaAddress } : input.data;
@@ -1290,7 +1306,11 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
   const restart = async (automatic: boolean) => {
     beginRestart(true);
     const accepted = await opts.onUpdateRestart?.(automatic).catch(() => false);
-    if (!accepted) beginRestart(false);
+    if (!accepted) {
+      beginRestart(false);
+      // The shell says no to the owner's own press only when the file it would start is gone.
+      if (!automatic) latest = { ...latest, how: "Sosia did not restart: its file is not where it was when it started. Put it back, or quit Sosia and open it from where it is now. It keeps working until then." };
+    }
     else route.close();
   };
   const quiet = setInterval(() => {
@@ -1317,7 +1337,7 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
         if (busy(1)) return fail(res, 409, "busy", "Something is still running. Try restarting when it is done.");
         beginRestart(true);
         res.once("finish", () => { void restart(false); });
-        return json(res, 200, { ...latest, say: "Restarting Sosia…" });
+        return json(res, 200, { ...latest, say: "Restarting Sosia…", how: undefined });
       }
       if (pending && body?.agree === true && body.version === pending.version) {
         const accepted = pending;
@@ -1868,7 +1888,7 @@ async function handle(
   if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res);
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
-  if (pathname === "/api/model" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
+  if (pathname === "/api/model" || pathname === "/api/model/keys" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, url, Boolean(remote));
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);

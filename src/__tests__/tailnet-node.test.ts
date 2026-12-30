@@ -70,3 +70,37 @@ it("stops at once while it is still starting, and leaves no folder or lock behin
   expect(process.listenerCount("exit")).toBe(before);
   expect((await node.status()).state).toBe("stopped");
 });
+it("a start during a stop waits for it, then starts once and keeps its lock", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-node-test-")); dirs.push(directory);
+  let starts = 0; let letGo = (): void => {};
+  const node = new TailnetNode({ directory, name: "sosia", runner: async () => ({ ok: true, stderr: "", stdout: JSON.stringify({ BackendState: "Running", Self: { DNSName: "sosia.tail.test." } }) }), spawn: async () => {
+    starts++; let alive = true; const first = starts === 1;
+    return { alive: () => alive, stop: async () => { if (first) await new Promise<void>((resolve) => { letGo = resolve; }); alive = false; } };
+  } }); nodes.push(node);
+  await node.start(false);
+  const stopping = node.stop();
+  const again = [node.start(false), node.start(false)];
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(starts).toBe(1);
+  letGo();
+  await stopping;
+  for (const one of again) expect((await one).state).toBe("ready");
+  expect(starts).toBe(2);
+  expect(node.running).toBe(true);
+  expect(fs.readFileSync(path.join(directory, "owner.lock"), "utf8")).toBe(String(process.pid));
+  expect(fs.existsSync(path.dirname(node.socket))).toBe(true);
+});
+it("never asks for a sign-in once it is being stopped", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-node-test-")); dirs.push(directory);
+  const asked: string[] = []; let alive = false; let stopping: Promise<void> | undefined;
+  const node: TailnetNode = new TailnetNode({ directory, name: "sosia", runner: async (args) => {
+    asked.push(args[1]!);
+    // The stop comes while the last look before the sign-in is under way.
+    if (asked.length === 2) stopping = node.stop();
+    return { ok: true, stderr: "", stdout: JSON.stringify({ BackendState: "NeedsLogin" }) };
+  }, spawn: async () => { alive = true; return { alive: () => alive, stop: async () => { alive = false; } }; } }); nodes.push(node);
+  await node.start(true);
+  await stopping;
+  expect(asked).not.toContain("up");
+  expect((await node.status()).state).toBe("stopped");
+});

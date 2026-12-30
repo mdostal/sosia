@@ -10,6 +10,8 @@ import path from "node:path";
 
 import { z } from "zod";
 
+import { KEY_NAME } from "../portunus.ts";
+
 export const MODEL_FILE = "model.json";
 
 /**
@@ -39,6 +41,8 @@ export interface ModelSetting {
   /** For `address`, `ollama` and `heimdall` only. */
   address?: string;
   key?: string;
+  /** In place of a key: its name in the owner's Portunus. The value is asked for when a request goes out. */
+  keyFrom?: string;
 }
 
 /** The setting as the window sees it: never the key. */
@@ -47,6 +51,8 @@ export interface ModelView {
   model: string;
   address: string | null;
   hasKey: boolean;
+  /** The key's name in Portunus, when it comes from there. */
+  keyFrom: string | null;
   /** True when what the twin finds leaves this computer. */
   online: boolean;
   /** Who gets it: a company, a host, or "this computer". */
@@ -123,7 +129,8 @@ export function viewOf(setting: ModelSetting): ModelView {
     provider: setting.provider,
     model: setting.model,
     address: setting.address ?? null,
-    hasKey: Boolean(setting.key),
+    hasKey: Boolean(setting.key ?? setting.keyFrom),
+    keyFrom: setting.keyFrom ?? null,
     online,
     to,
     sends: online ? (setting.provider === "heimdall" ? HEIMDALL_SENDS : sendsSentence(to)) : null,
@@ -135,6 +142,7 @@ const stored = z.object({
   model: z.string().min(1).max(200),
   address: z.string().min(1).max(500).optional(),
   key: z.string().min(1).max(1000).optional(),
+  keyFrom: z.string().regex(KEY_NAME).optional(),
 });
 
 /** What the window sends to save a setting. A missing key keeps the old one only for the same provider and address. */
@@ -143,6 +151,7 @@ export const SettingInput = z.object({
   model: z.string().trim().min(1).max(200),
   address: z.string().trim().max(500).optional(),
   key: z.string().trim().max(1000).optional(),
+  keyFrom: z.string().regex(KEY_NAME).optional(),
 });
 export type SettingInput = z.infer<typeof SettingInput>;
 
@@ -199,10 +208,13 @@ export function saveModel(home: string, input: SettingInput): ModelSetting {
   const typed = input.key?.trim() || undefined;
   // For Heimdall the "key" is the app token the owner made in Heimdall for Sosia, never a provider key.
   // Ollama and the claude command take no key. Otherwise a key is the one typed now, or the old one for the very same place.
-  const key = provider === "ollama" || provider === "claude" ? undefined : (typed ?? (same ? previous?.key : undefined));
-  if ((KEYED as readonly string[]).includes(provider) && !key) throw new ModelSettingError(`${COMPANY[provider as (typeof KEYED)[number]]} needs your own key.`);
+  const takesKey = provider !== "ollama" && provider !== "claude";
+  // One or the other: the key typed now, the name chosen now, or what was there for the very same place.
+  const keyFrom = !takesKey || typed ? undefined : (input.keyFrom ?? (same ? previous?.keyFrom : undefined));
+  const key = !takesKey || keyFrom ? undefined : (typed ?? (same ? previous?.key : undefined));
+  if ((KEYED as readonly string[]).includes(provider) && !key && !keyFrom) throw new ModelSettingError(`${COMPANY[provider as (typeof KEYED)[number]]} needs your own key.`);
 
-  const setting: ModelSetting = { provider, model, ...(address ? { address } : {}), ...(key ? { key } : {}) };
+  const setting: ModelSetting = { provider, model, ...(address ? { address } : {}), ...(key ? { key } : {}), ...(keyFrom ? { keyFrom } : {}) };
   write(filePath(home), setting);
   return setting;
 }

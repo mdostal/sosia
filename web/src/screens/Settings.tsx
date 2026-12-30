@@ -14,6 +14,7 @@ import { OtherDevices } from "../parts/OtherDevices.tsx";
 import { DataFlow } from "../parts/DataFlow.tsx";
 import { lessMotion, Opening } from "../parts/Opening.tsx";
 import { ApiError, backUp, get, restore, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer, type VoiceStyle } from "../api.ts";
+import { KeyPick } from "../parts/KeyPick.tsx";
 import { Tabs, type Tab } from "../parts/Tabs.tsx";
 import { ToneRules } from "../parts/ToneRules.tsx";
 import { switchTheme, type Theme } from "../theme.ts";
@@ -102,6 +103,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
   const ollama = here.ollama;
   const claude = here.claude;
   const heimdall = here.heimdall;
+  const portunus = here.portunus === true;
   // Offered only when it can carry a request. One already in use stays visible, so it can be changed.
   const showHeimdall = Boolean(heimdall?.offered) || pickedFor(model) === "heimdall";
   const inUse = (which: Picked) => pickedFor(model) === which;
@@ -145,8 +147,8 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         <Tabs label="Who thinks with your twin" tabs={modelTabs} on={picked} onPick={setPicked} />
         {picked === "ollama" && <OllamaPart found={ollama} model={model} onSaved={saved} ended={ended} />}
         {picked === "claude" && <ClaudePart found={claude} model={model} onSaved={saved} ended={ended} />}
-        {picked === "heimdall" && <HeimdallPart found={heimdall} model={model} onSaved={saved} ended={ended} />}
-        {picked === "own" && <OwnPart model={model} onSaved={saved} ended={ended} />}
+        {picked === "heimdall" && <HeimdallPart found={heimdall} model={model} portunus={portunus} onSaved={saved} ended={ended} />}
+        {picked === "own" && <OwnPart model={model} portunus={portunus} onSaved={saved} ended={ended} />}
         {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} stopped={inUse("ollama") && !ollama.running} ended={ended} />}
         <DataFlow model={model} />
       </section>
@@ -233,8 +235,19 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
   const act = (action: "look" | "restart") => {
     setError(null);
     send<UpdateAnswer>("POST", "/api/update", { [action]: true })
-      .then(setView)
+      .then((found) => {
+        setView(found);
+        if (action === "restart") hearBack(8);
+      })
       .catch((err: unknown) => setError(ended(err)));
+  };
+  // A restart ends this page. While it is still here, it asks how that went: a refusal is said at once.
+  const again = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(again.current), []);
+  const hearBack = (times: number) => {
+    again.current = window.setTimeout(() => {
+      get<UpdateAnswer>("/api/update").then(setView, () => times > 1 && hearBack(times - 1));
+    }, 1000);
   };
   const offer = view?.offer;
   const changes = offer?.changes.filter(change => change !== offer.summary) ?? [];
@@ -695,15 +708,16 @@ function ClaudePart({ found, model, onSaved, ended }: { found: ModelAnswer["here
   );
 }
 
-function HeimdallPart({ found, model, onSaved, ended }: { found: HeimdallHere | undefined; model: ModelView | null; onSaved: (m: ModelView) => void; ended: Ended }) {
-  const ids = { model: useId(), token: useId(), hint: useId() };
+function HeimdallPart({ found, model, portunus, onSaved, ended }: { found: HeimdallHere | undefined; model: ModelView | null; portunus: boolean; onSaved: (m: ModelView) => void; ended: Ended }) {
+  const ids = { model: useId() };
   const mine = model?.provider === "heimdall" ? model : null;
   const [name, setName] = useState(mine?.model ?? "auto");
   const [token, setToken] = useState("");
+  const [keyName, setKeyName] = useState(mine?.keyFrom ?? null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const address = found?.offered && found.address ? found.address : (mine?.address ?? null);
-  const tokenKept = Boolean(mine?.hasKey && mine.address === address);
+  const tokenKept = Boolean(mine?.hasKey && !mine.keyFrom && mine.address === address);
 
   if (!address) {
     return (
@@ -717,7 +731,7 @@ function HeimdallPart({ found, model, onSaved, ended }: { found: HeimdallHere | 
     setBusy(true);
     setError(null);
     try {
-      const body = { provider: "heimdall", model: name, address, ...(token.trim() ? { key: token } : {}) };
+      const body = { provider: "heimdall", model: name, address, ...(keyName ? { keyFrom: keyName } : token.trim() ? { key: token } : {}) };
       const saved = (await send<{ model: ModelView }>("PUT", "/api/model", body)).model;
       setToken("");
       onSaved(saved);
@@ -743,21 +757,17 @@ function HeimdallPart({ found, model, onSaved, ended }: { found: HeimdallHere | 
       <p className="soft">auto lets Heimdall choose. Each answer says which model it came from.</p>
       {(found?.tokenRequired ?? true) && (
         <>
-          <label htmlFor={ids.token}>Heimdall&rsquo;s app token for Sosia</label>
-          <input
-            id={ids.token}
-            type="password"
-            value={token}
-            onChange={(event) => setToken(event.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={1000}
-            aria-describedby={ids.hint}
+          <KeyPick
+            label="Heimdall’s app token for Sosia"
+            hint={`${tokenKept ? "A token is kept for this Heimdall. Leave the field empty to keep it. " : ""}Make one for Sosia in Heimdall and paste it here. It is kept in model.json beside your twin, readable by you only, and sent only to Heimdall.`}
+            typed={token}
+            onType={setToken}
+            name={keyName}
+            onName={setKeyName}
+            words="heimdall"
+            portunus={portunus}
+            ended={ended}
           />
-          <p className="soft" id={ids.hint}>
-            {tokenKept ? "A token is kept for this Heimdall. Leave the field empty to keep it. " : ""}
-            Make one for Sosia in Heimdall and paste it here. It is kept in model.json beside your twin, readable by you only, and sent only to Heimdall.
-          </p>
         </>
       )}
       <p className="sends">What your twin finds for a question is sent through Heimdall to the company of whichever of your plans it picks; held pieces never are.</p>
@@ -777,25 +787,26 @@ const GET_A_KEY: Record<Own, string | null> = {
   address: null,
 };
 
-function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: (m: ModelView) => void; ended: Ended }) {
-  const ids = { provider: useId(), model: useId(), address: useId(), key: useId(), keyHint: useId() };
+function OwnPart({ model, portunus, onSaved, ended }: { model: ModelView | null; portunus: boolean; onSaved: (m: ModelView) => void; ended: Ended }) {
+  const ids = { provider: useId(), model: useId(), address: useId() };
   const own = model && model.provider !== "ollama" && model.provider !== "claude" && model.provider !== "heimdall" ? model : null;
   const [provider, setProvider] = useState<Own>((own?.provider as Own | undefined) ?? "anthropic");
   const [name, setName] = useState(own?.model ?? "");
   const [address, setAddress] = useState(own?.address ?? "");
   const [key, setKey] = useState("");
+  const [keyName, setKeyName] = useState(own?.keyFrom ?? null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // A kept key belongs to one provider and address; changing either drops it.
-  const keyKept = Boolean(own?.hasKey && own.provider === provider && (provider !== "address" || (own.address ?? "") === address.trim().replace(/\/+$/, "")));
+  const keyKept = Boolean(own?.hasKey && !own.keyFrom && own.provider === provider && (provider !== "address" || (own.address ?? "") === address.trim().replace(/\/+$/, "")));
   const to = receiver(provider, address);
 
   const save = async () => {
     setBusy(true);
     setError(null);
     try {
-      const body = { provider, model: name, ...(provider === "address" ? { address } : {}), ...(key.trim() ? { key } : {}) };
+      const body = { provider, model: name, ...(provider === "address" ? { address } : {}), ...(keyName ? { keyFrom: keyName } : key.trim() ? { key } : {}) };
       const saved = (await send<{ model: ModelView }>("PUT", "/api/model", body)).model;
       setKey("");
       onSaved(saved);
@@ -816,7 +827,13 @@ function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: 
       }}
     >
       <label htmlFor={ids.provider}>Who</label>
-      <select id={ids.provider} value={provider} onChange={(event) => setProvider(event.target.value as Own)}>
+      <select id={ids.provider} value={provider} onChange={(event) => {
+          const next = event.target.value as Own;
+          setProvider(next);
+          // A key is for one company: another one needs its own.
+          setKey("");
+          setKeyName(own?.provider === next ? (own.keyFrom ?? null) : null);
+        }}>
         {OWN.map((o) => (
           <option key={o.id} value={o.id}>
             {o.label}
@@ -843,21 +860,18 @@ function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: 
           <p className="soft">It must speak OpenAI&rsquo;s format. An address on another computer must start with https://.</p>
         </>
       )}
-      <label htmlFor={ids.key}>{provider === "address" ? "Key, if it needs one" : "Your key"}</label>
-      <input
-        id={ids.key}
-        type="password"
-        value={key}
-        onChange={(event) => setKey(event.target.value)}
-        autoComplete="off"
-        spellCheck={false}
-        maxLength={1000}
-        aria-describedby={ids.keyHint}
+      <KeyPick
+        key={provider}
+        label={provider === "address" ? "Key, if it needs one" : "Your key"}
+        hint={`${keyKept ? "A key is kept for this one. Leave the field empty to keep it. " : ""}The key is kept in model.json beside your twin, readable by you only, and sent only to the one it is for. Sosia never shows it again.`}
+        typed={key}
+        onType={setKey}
+        name={keyName}
+        onName={setKeyName}
+        words={provider === "address" ? "" : provider}
+        portunus={portunus}
+        ended={ended}
       />
-      <p className="soft" id={ids.keyHint}>
-        {keyKept ? "A key is kept for this one. Leave the field empty to keep it. " : ""}
-        The key is kept in model.json beside your twin, readable by you only, and sent only to the one it is for. Sosia never shows it again.
-      </p>
       {to && <p className="sends">{sends(to)}</p>}
       <button type="submit" className="btn mo-press" disabled={busy}>
         Use this model

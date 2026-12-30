@@ -245,13 +245,31 @@ for (const scheme of ["light", "dark"] as const) {
     await counts(page);
     await openSettings(page);
     await page.getByRole("button", { name: /Your own key/ }).click();
-    await expect(page.getByRole("form", { name: "Your own key" })).toBeVisible();
+    const form = page.getByRole("form", { name: "Your own key" });
+    await form.getByRole("button", { name: "Use a key from Portunus" }).click();
+    await expect(form.getByRole("list", { name: "Found in Portunus" }).getByRole("button")).toHaveCount(2);
     await still(page);
     const { violations } = await new AxeBuilder({ page }).analyze();
     const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
   });
 }
+
+test("a key from Portunus is picked by its name, and only the name is kept", async ({ page, serve }) => {
+  await openWindow(page, await serve("models"));
+  await counts(page);
+  await openSettings(page);
+  await page.getByRole("button", { name: /Your own key/ }).click();
+  const form = page.getByRole("form", { name: "Your own key" });
+  await form.getByLabel("Model").fill("made-up-model");
+  await form.getByRole("button", { name: "Use a key from Portunus" }).click();
+  await form.getByRole("button", { name: /^made-up-anthropic For/ }).click();
+  await expect(form).toContainText("Sosia keeps this name only");
+  await form.getByRole("button", { name: "Use this model" }).click();
+  await expect(page.getByRole("group", { name: "In use" })).toContainText("made-up-model");
+  await page.reload();
+  await expect(page.getByRole("form", { name: "Your own key" })).toContainText("The key made-up-anthropic from Portunus.");
+});
 
 test("a running Ollama's models are offered without a key, and answer once chosen", async ({ page, serve }) => {
   await openWindow(page, await serve("models"));
