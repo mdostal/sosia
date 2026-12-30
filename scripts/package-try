@@ -37,7 +37,7 @@ import -window root /tmp/shot.png
 [ "$(windows)" = 1 ] || fail "no window"
 [ "$(servers)" = 1 ] || fail "the window is open but its server is not running"
 first=$(xdotool search --onlyvisible --name "^Sosia$")
-xdotool windowminimize --sync "$first"
+timeout 5 xdotool windowminimize --sync "$first"
 [ "$(windows)" = 0 ] || fail "could not minimize the first window"
 timeout 20 "$@" >~/second.txt 2>&1 || fail "the second start did not end by itself"
 sleep 1
