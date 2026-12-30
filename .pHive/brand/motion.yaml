@@ -335,6 +335,7 @@ moments:
     less_motion: "Fades in place; the back card lies straight, still 28 px aside"
     why: "Both versions start on the same line, so the eye can compare."
     build: "Deck.tsx, element.animate"
+    other_ways: "vt-06: on Both on one card and One card yes or no there is no back card; the words change in place with a quick fade (Deck appear()), the same with less motion. A sideways throw there answers (card-throw) instead of swapping."
   - id: round-end
     name: "The end of a round"
     trigger: "The fifth answer"
