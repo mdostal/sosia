@@ -147,6 +147,36 @@ describe("the Add screen", () => {
     expect(body(post.init)).toEqual({ from: 2, to: 3, change: { do: "fact", kind: "skill", name: "Glaze mixing" } });
   });
 
+  it("has the owner's model read a document: what it suggests waits for a yes, and what is not in it is dropped", async () => {
+    let read = false;
+    const { calls } = fakeServer({
+      "/api/added": () => ({ body: { items: [doc(3, "notes.txt", read ? { suggestions: { waiting: 2, kept: 0 } } : {})] } }),
+      "/api/documents/3/read": () => {
+        read = true;
+        return { body: { ok: true, document: 3, suggestions: [{}, {}], dropped: 1, repeats: 0, unreadable: 0, asked: 1 } };
+      },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Read it for me" }));
+    expect(await screen.findByText("2 suggestions wait for your yes in Waiting. 1 was dropped: its words are not in the document.")).toBeTruthy();
+    expect(await screen.findByText("2 suggestions, 0 kept")).toBeTruthy();
+    expect(calls.filter((call) => call.url.pathname === "/api/documents/3/read")).toHaveLength(1);
+  });
+
+  it("says when no model is chosen, and the lines can still be marked by hand", async () => {
+    fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": { body: { items: [doc(3, "notes.txt"), doc(4, "scan.pdf", { note: "no text", lineCount: 0 })] } },
+      "/api/documents/3/read": { body: { ok: false, error: { code: "no_model", message: "No model is chosen yet. Choose one in the settings, or mark the lines yourself." } } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    const buttons = await screen.findAllByRole("button", { name: "Read it for me" });
+    expect(buttons).toHaveLength(1);
+    await userEvent.click(buttons[0]!);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/No model is chosen yet/);
+    expect(screen.getByRole("button", { name: "Read and mark" })).toBeTruthy();
+  });
+
   it("holds a recording with Speaker 1 until the owner says that is them", async () => {
     let named = false;
     const { calls } = fakeServer({

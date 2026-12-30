@@ -633,6 +633,11 @@ export async function addFile(file: Blob, name: string, as?: AddAs): Promise<Add
   return answer<Added>(res);
 }
 
+/** What the owner's model made of a document (POST /api/documents/<id>/read, ap-21). Every suggestion waits for the owner's yes. */
+export type ReadByModel =
+  | { ok: true; document: number; suggestions: Array<{ source: string; passage: string; place: string }>; dropped: number; repeats: number; unreadable: number; asked: number }
+  | { ok: false; error: { code: string; message: string } };
+
 /** An opened document (GET /api/open with a sosia:document link). */
 export interface OpenedDocument {
   link: string;
@@ -717,3 +722,9 @@ export interface PublicPlan {
   } | null;
   copies: PublicCopyState[];
 }
+
+/** The owner's website (ap-31): its address, never the token, and what waits there. */
+export type SiteView = { address: string; token: true } | null;
+export type SiteQuestion = { id: string; chat: string | null; question: string; at: string };
+export type SiteMessage = { id: string; chat: string | null; name: string | null; reach: string; text: string; at: string };
+export type SiteWaiting = { questions: SiteQuestion[]; messages: SiteMessage[] };
