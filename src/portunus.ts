@@ -105,6 +105,10 @@ export function keyFromPortunus(name: string): Promise<string> {
   const value = resolveKey(name);
   const entry: { value: Promise<string>; until: number; known?: string } = { value, until: Date.now() + KEEP_MS };
   kept.set(name, entry);
+  // Gone after ten minutes, also when nobody asks for it again.
+  setTimeout(() => {
+    if (kept.get(name) === entry) kept.delete(name);
+  }, KEEP_MS).unref();
   value.then(
     (key) => (entry.known = key),
     // A refusal is not kept: the next request asks again.

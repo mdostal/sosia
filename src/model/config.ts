@@ -10,7 +10,7 @@ import path from "node:path";
 
 import { z } from "zod";
 
-import { KEY_NAME } from "../portunus.ts";
+import { KEY_NAME, letKeyGo } from "../portunus.ts";
 
 export const MODEL_FILE = "model.json";
 
@@ -151,7 +151,8 @@ export const SettingInput = z.object({
   model: z.string().trim().min(1).max(200),
   address: z.string().trim().max(500).optional(),
   key: z.string().trim().max(1000).optional(),
-  keyFrom: z.string().regex(KEY_NAME).optional(),
+  /** Null: no key from Portunus any more, also for the same place. */
+  keyFrom: z.string().regex(KEY_NAME).nullable().optional(),
 });
 export type SettingInput = z.infer<typeof SettingInput>;
 
@@ -210,12 +211,13 @@ export function saveModel(home: string, input: SettingInput): ModelSetting {
   // Ollama and the claude command take no key. Otherwise a key is the one typed now, or the old one for the very same place.
   const takesKey = provider !== "ollama" && provider !== "claude";
   // One or the other: the key typed now, the name chosen now, or what was there for the very same place.
-  const keyFrom = !takesKey || typed ? undefined : (input.keyFrom ?? (same ? previous?.keyFrom : undefined));
+  const keyFrom = !takesKey || typed ? undefined : (input.keyFrom ?? (same && input.keyFrom !== null ? previous?.keyFrom : undefined));
   const key = !takesKey || keyFrom ? undefined : (typed ?? (same ? previous?.key : undefined));
   if ((KEYED as readonly string[]).includes(provider) && !key && !keyFrom) throw new ModelSettingError(`${COMPANY[provider as (typeof KEYED)[number]]} needs your own key.`);
 
   const setting: ModelSetting = { provider, model, ...(address ? { address } : {}), ...(key ? { key } : {}), ...(keyFrom ? { keyFrom } : {}) };
   write(filePath(home), setting);
+  if (previous?.keyFrom && previous.keyFrom !== keyFrom) letKeyGo(previous.keyFrom);
   return setting;
 }
 

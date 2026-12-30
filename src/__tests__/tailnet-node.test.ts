@@ -104,3 +104,18 @@ it("never asks for a sign-in once it is being stopped", async () => {
   expect(asked).not.toContain("up");
   expect((await node.status()).state).toBe("stopped");
 });
+it("a look that answers after the stop does not call the stopped node ready", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-node-test-")); dirs.push(directory);
+  let alive = false; let slow: Promise<void> | null = null;
+  const ready = { ok: true, stderr: "", stdout: JSON.stringify({ BackendState: "Running", Self: { DNSName: "sosia.made-up.example.test." } }) };
+  const node = new TailnetNode({ directory, name: "sosia", runner: async () => { await slow; return ready; }, spawn: async () => { alive = true; return { alive: () => alive, stop: async () => { alive = false; } }; } }); nodes.push(node);
+  expect((await node.start(false)).state).toBe("ready");
+  let answer!: () => void; slow = new Promise((resolve) => { answer = resolve; });
+  const look = node.status();
+  // The stop asks the node nothing, or asks and waits: either way the look answers last.
+  const stopping = node.stop();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  answer();
+  await Promise.all([look, stopping]);
+  expect((await node.status()).state).toBe("stopped");
+});

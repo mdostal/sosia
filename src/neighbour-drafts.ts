@@ -56,7 +56,6 @@ function quotes(text: string, prints: Set<string>, size: number): boolean {
 }
 function prune() {
   for (const [id, value] of pending) if (Date.now() - value.at > TTL) pending.delete(id);
-  while (pending.size >= 100) pending.delete(pending.keys().next().value!);
 }
 
 export async function neighbourDraft(home: string, name: string, token: string | undefined, input: z.infer<typeof DraftInput>) {
@@ -80,6 +79,8 @@ export async function neighbourDraft(home: string, name: string, token: string |
   const unlock = takeLock(home, "record");
   try {
     prune();
+    // Room for this one: the oldest goes.
+    while (pending.size >= 100) pending.delete(pending.keys().next().value!);
     const id = randomUUID();
     const model = answer.model ?? setting.model;
     pending.set(id, { binding: binding(home, token!), sideId: current.neighbour.side, side: current.side.name, tone: current.side.tone, neighbour: current.neighbour.name, draft, model, incomingPrints, incomingSize, at: Date.now() });

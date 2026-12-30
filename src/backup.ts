@@ -421,12 +421,15 @@ export async function restoreBackup(input: {
       } catch {
         model = null;
       }
-      if (model && (KEYED as readonly string[]).includes(String(model.provider))) {
+      if (model && typeof model === "object") {
+        // Sosia puts no key and no key's name in a backup. A file that has one was made to send this
+        // computer's key somewhere: what it says is never taken over, whoever restores it.
+        const { key: _key, keyFrom: _keyFrom, ...rest } = model;
         const here = readKey(home);
-        if (here && here.provider === model.provider && here.address === (typeof model.address === "string" ? model.address : null)) {
-          fs.writeFileSync(stagedModel, `${JSON.stringify({ ...model, ...here.given }, null, 2)}\n`, { mode: 0o600 });
-          fs.chmodSync(stagedModel, 0o600);
-        } else keyNeeded = true;
+        const same = here !== null && here.provider === rest.provider && here.address === (typeof rest.address === "string" ? rest.address : null);
+        fs.writeFileSync(stagedModel, `${JSON.stringify({ ...rest, ...(same ? here.given : {}) }, null, 2)}\n`, { mode: 0o600 });
+        fs.chmodSync(stagedModel, 0o600);
+        keyNeeded = !same && (KEYED as readonly string[]).includes(String(rest.provider));
       }
     }
 

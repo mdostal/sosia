@@ -24,7 +24,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { draftPairs, decideDraftPair } from "../neighbour-drafts.ts";
 import { buildServer } from "../mcp.ts";
 import { neighbourForToken, noteAsked } from "../neighbours.ts";
-import { findKeys, portunusCommand, PortunusError } from "../portunus.ts";
+import { findKeys, letKeyGo, portunusCommand, PortunusError } from "../portunus.ts";
 
 import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
@@ -1336,7 +1336,16 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
         if (!installed || !opts.onUpdateRestart) return fail(res, 409, "bad_request", "This copy cannot restart itself.");
         if (busy(1)) return fail(res, 409, "busy", "Something is still running. Try restarting when it is done.");
         beginRestart(true);
-        res.once("finish", () => { void restart(false); });
+        // Also when the window is gone before the answer: otherwise Sosia would say "restarting" and never do it.
+        let begun = false;
+        const begin = () => {
+          if (begun) return;
+          begun = true;
+          void restart(false);
+        };
+        res.once("finish", begin);
+        res.once("close", begin);
+        if (res.destroyed) begin();
         return json(res, 200, { ...latest, say: "Restarting Sosia…", how: undefined });
       }
       if (pending && body?.agree === true && body.version === pending.version) {
@@ -1402,6 +1411,7 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
     if (!(await bodyToFile(req, incoming, MAX_RESTORE_BYTES))) return fail(res, 413, "bad_request", "That file is too big to be a Sosia backup.");
     let report: Awaited<ReturnType<typeof restoreBackup>>;
     try {
+      letKeyGo();
       report = await restoreBackup({ file: incoming, home: opts.home, replace: flag.parse(searchParams.get("replace") ?? undefined) ?? false });
     } catch (error) {
       throw backupError(error);
@@ -1841,6 +1851,7 @@ async function handle(
         setTailnetConfig(current.home, { enabled: false });
         current.tailnetNode = new TailnetNode({ directory: path.join(home, TAILNET_NODE_DIR), name: "sosia" });
         current.home = home;
+        letKeyGo();
         if (current.links && localName) current.links = appConnections(current.localNamesDir ?? registryDir(), { id: current.links.self.id, name: localName, version: packageVersion() });
         current.session = new Session();
         looking.on = false;
@@ -1907,11 +1918,22 @@ async function handle(
   if (draftPair && req.method === "POST") {
     const input = z.object({ decision: z.enum(["yes", "no"]) }).safeParse(await readJson(req, 1024, "a decision"));
     if (!input.success) return fail(res, 400, "bad_request", "Choose yes or no.");
-    if (!decideDraftPair(opts.home, draftPair[1]!, input.data.decision)) throw notFound("That draft pair is no longer there.");
+    let decided: boolean;
+    try {
+      decided = decideDraftPair(opts.home, draftPair[1]!, input.data.decision);
+    } catch (error) {
+      throw decisionError(error);
+    }
+    if (!decided) throw notFound("That draft pair is no longer there.");
     return json(res, 200, { pairs: draftPairs(opts.home) });
   }
   if (draftPair && req.method === "DELETE") {
-    forget(opts.home, `sosia:draft/${draftPair[1]}`);
+    try {
+      forget(opts.home, `sosia:draft/${draftPair[1]}`);
+    } catch (error) {
+      if (error instanceof ForgetError) throw notFound("That draft pair is no longer there.");
+      throw decisionError(error);
+    }
     return json(res, 200, { pairs: draftPairs(opts.home) });
   }
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);

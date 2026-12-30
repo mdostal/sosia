@@ -236,6 +236,50 @@ describe("settings", () => {
     expect(form.textContent).toMatch(/The key made-up-openai from Portunus/);
   });
 
+  it("a key from Portunus stays with the address it was chosen for, and can be let go", async () => {
+    const mine = view({ provider: "address", model: "m", to: "models.example.test", address: "https://models.example.test/v1", keyFrom: "made-up-key" });
+    const { calls } = fakeServer({ "/api/model": (_url, init): Reply => (init.method === "PUT" ? { body: { model: mine } } : { body: { ...nothing, model: mine, here: { ...nothing.here, portunus: true } } }) });
+    render(<Settings onSessionEnded={() => {}} />);
+    const form = await screen.findByRole("form", { name: "Your own key" });
+    const address = within(form).getByLabelText("Address");
+    expect(form.textContent).toMatch(/The key made-up-key from Portunus/);
+    await userEvent.clear(address);
+    await userEvent.type(address, "https://elsewhere.example.test/v1");
+    expect(form.textContent).not.toMatch(/made-up-key/);
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "openai");
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "address");
+    expect(form.textContent).not.toMatch(/made-up-key/);
+    await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
+    expect(JSON.parse(String(calls.find((c) => c.init.method === "PUT")!.init.body))).toEqual({ provider: "address", model: "m", address: "https://elsewhere.example.test/v1", keyFrom: null });
+  });
+
+  it("moves the focus along in the key picker, and Escape or Close puts it away", async () => {
+    fakeServer({
+      "/api/model": { body: { ...nothing, here: { ...nothing.here, portunus: true } } },
+      "/api/model/keys": { body: { keys: [{ name: "made-up-openai", about: "", provider: "" }] } },
+    });
+    render(<Settings onSessionEnded={() => {}} />);
+    await userEvent.click(await option(/Your own key/));
+    const form = screen.getByRole("form", { name: "Your own key" });
+    const offer = () => within(form).getByRole("button", { name: "Use a key from Portunus" });
+    await userEvent.click(offer());
+    expect(document.activeElement).toBe(within(form).getByLabelText("Look for a key in Portunus"));
+    await userEvent.keyboard("{Escape}");
+    expect(document.activeElement).toBe(offer());
+    await userEvent.click(offer());
+    await userEvent.click(within(form).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(offer());
+    await userEvent.selectOptions(within(form).getByLabelText("Who"), "address");
+    await userEvent.click(offer());
+    expect(within(form).queryByRole("list", { name: "Found in Portunus" })).toBeNull();
+    await userEvent.keyboard("made{Enter}");
+    await userEvent.click(await within(form).findByRole("button", { name: /made-up-openai/ }));
+    const typeOne = within(form).getByRole("button", { name: "Type a key instead" });
+    expect(document.activeElement).toBe(typeOne);
+    await userEvent.click(typeOne);
+    expect(document.activeElement).toBe(within(form).getByLabelText("Key, if it needs one"));
+  });
+
   it("without Portunus the key field is as it was", async () => {
     fakeServer({ "/api/model": { body: nothing } });
     render(<Settings onSessionEnded={() => {}} />);
