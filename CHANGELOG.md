@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On the Map, the lines between words are easy to pick with the mouse: words keep more room between them, and the line can be pressed anywhere in that room. The map is a little taller for it.
 - On the Map, the outline now says only how strong the evidence is: solid when you said it or there is something to show, dashed when it is weaker. Your yes has its own tick on the word, so a skill you confirmed no longer looks unconfirmed. The legend names both.
 - Waiting: a fact that waits for your yes now has Yes and No, like a suggested skill. Yes puts it on your record as it stands; No takes it off, and it does not come back with the next import. Before, the window could only open where it came from.
 - Settings has Light and dark: System, Light or Dark. The choice is kept with your twin, so the window looks the same at every start.
