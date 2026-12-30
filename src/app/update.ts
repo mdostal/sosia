@@ -239,7 +239,7 @@ function startListens(file: string, home: string): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn(file, ["--no-window"], {
       stdio: ["ignore", "pipe", "ignore"],
-      env: { ...process.env, SOSIA_HOME: home, SOSIA_UPDATE_PROBE: "1" },
+      env: { ...process.env, SOSIA_HOME: home, SOSIA_UPDATE_PROBE: "1", SOSIA_RESTART_PORT: undefined, SOSIA_RESTART_HIDDEN: undefined },
       // A group of its own: without FUSE an AppImage unpacks itself and starts
       // the app as a second process, and a signal to the first never reaches it.
       detached: process.platform !== "win32",
@@ -300,6 +300,8 @@ export async function installRelease(options: {
   get: Get;
   address: string;
   start?: (file: string) => Promise<boolean>;
+  /** Rechecked immediately before swapping, e.g. when the app has closed. */
+  stillWanted?: () => boolean;
 }): Promise<InstallOutcome> {
   const { offer } = options;
   if (offer.manifest.checks.gate !== "passed") throw new UpdateError("not_accepted", "This release was not accepted");
@@ -340,6 +342,7 @@ export async function installRelease(options: {
       if (options.start && home) fs.cpSync(snapshot, home, { recursive: true });
       return { installed: false, returned: true, version: offer.version, say: "The new version did not start. The previous version and your data are back." };
     }
+    if (options.stillWanted?.() === false) throw new UpdateError("not_accepted", "The app is closing.");
     if (home && !updatesOn(home)) throw new UpdateError("not_accepted", "Updates are off.");
     if (options.kind === "app") {
       // A non-empty directory cannot be replaced by rename. Keep the original

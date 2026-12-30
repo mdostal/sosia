@@ -26,7 +26,9 @@ pub fn choose_folder() {
 #[cfg(target_os = "linux")]
 fn has_tray() -> bool {
     // Without a StatusNotifier host a hidden window could be unreachable.
-    let host = Command::new("/usr/bin/gdbus")
+    let mut host = Command::new("/usr/bin/gdbus");
+    outside(&mut host);
+    let host = host
         .args([
             "call",
             "--session",
@@ -61,6 +63,35 @@ fn has_tray() -> bool {
                 true
             }
         })
+}
+
+/// What is left of a variable without the entries that point into the mounted AppImage.
+fn without_package(value: &str, package: &str) -> Option<String> {
+    let kept: Vec<&str> = value
+        .split(':')
+        .filter(|entry| !entry.is_empty() && !std::path::Path::new(entry).starts_with(package))
+        .collect();
+    (!kept.is_empty()).then(|| kept.join(":"))
+}
+
+/// A program from the system must not load the AppImage's own, often older, libraries,
+/// Python or GTK modules: it then stops at its first missing symbol. The AppImage's start
+/// script sets those for this window only, so everything started from here goes without.
+pub fn outside(command: &mut Command) {
+    let Some(package) = std::env::var("APPDIR").ok().filter(|dir| dir.starts_with('/') && dir.len() > 1) else {
+        return;
+    };
+    command.env_remove("ARGV0");
+    for (name, value) in std::env::vars_os() {
+        let (Some(key), Some(value)) = (name.to_str(), value.to_str()) else { continue };
+        if key == "APPDIR" || key.starts_with("SOSIA_") || !value.contains(&package) {
+            continue;
+        }
+        match without_package(value, &package) {
+            Some(rest) => command.env(key, rest),
+            None => command.env_remove(key),
+        };
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -114,4 +145,19 @@ fn tray(handle: &AppHandle) -> tauri::Result<()> {
     }
     builder.build(handle)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_package;
+
+    #[test]
+    fn a_system_program_keeps_only_what_is_not_the_appimage() {
+        let package = "/tmp/.mount_Sosia.abc";
+        let kept = |value: &str| without_package(value, package);
+        assert_eq!(kept("/tmp/.mount_Sosia.abc/usr/lib/:/tmp/.mount_Sosia.abc/lib/:"), None);
+        assert_eq!(kept("/tmp/.mount_Sosia.abc/usr/bin/:/usr/local/bin:/usr/bin").as_deref(), Some("/usr/local/bin:/usr/bin"));
+        assert_eq!(kept("/tmp/.mount_Sosia.abc//usr/lib/gtk-3.0"), None);
+        assert_eq!(kept("/tmp/.mount_Sosia.abcdef/usr/lib").as_deref(), Some("/tmp/.mount_Sosia.abcdef/usr/lib"));
+    }
 }

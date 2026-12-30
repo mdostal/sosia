@@ -17,6 +17,22 @@ const DESK = { id: 2, name: "Harbor Desk", reads: ["status"], on: false, side: n
 const MADE_UP_TOKEN = "made-up-token-for-tests-only";
 
 describe("neighbours", () => {
+  it("copies client setups for the tailnet or this computer without embedding a token", async () => {
+    const user = userEvent.setup();
+    fakeServer({
+      "/api/neighbours": { body: { names: false, neighbours: [] } },
+      "/api/neighbours/mcp": { body: { local: "http://127.0.0.1:4312/mcp", tailnet: "https://made-up.example.test/mcp" } },
+    });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Copy the set-up for Claude Code" }));
+    expect(JSON.parse(await navigator.clipboard.readText()).mcpServers.sosia).toEqual({ type: "http", url: "https://made-up.example.test/mcp", headers: { Authorization: "Bearer ${SOSIA_TOKEN}" } });
+    await user.click(screen.getByRole("button", { name: "Copy the set-up for Codex" }));
+    expect(await navigator.clipboard.readText()).toContain('bearer_token_env_var = "SOSIA_TOKEN"');
+    await user.click(screen.getByRole("checkbox", { name: "Set up a program on this computer" }));
+    await user.click(screen.getByRole("button", { name: "Copy the set-up for Plain MCP client" }));
+    expect(JSON.parse(await navigator.clipboard.readText()).url).toBe("http://127.0.0.1:4312/mcp");
+  });
+
   it("lives at #/neighbours", () => {
     expect(readRoute("#/neighbours")).toEqual({ screen: "neighbours" });
   });

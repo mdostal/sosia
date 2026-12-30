@@ -1,6 +1,6 @@
 # Installing Sosia
 
-Sosia comes as a download for Linux and for Macs with an Apple chip, on the [releases page](https://github.com/mdostal/sosia/releases). It holds everything it needs, Node included: you install nothing else.
+Sosia comes as a download for Linux and for Macs with an Apple chip, on the [releases page](https://github.com/mdostal/sosia/releases). It holds everything it needs, Node included: you install nothing else. Only the optional connection to your other devices needs Tailscale, which you install yourself.
 
 The app is **not signed** with a paid developer account. Your computer cannot tell who made it, so it warns you the first time. That warning is expected; this page says what it looks like and how to open Sosia anyway. If you would rather not, you can build it yourself from this repo (`scripts/package`, see [CONTRIBUTING.md](../CONTRIBUTING.md#making-a-release)).
 
@@ -13,6 +13,16 @@ By default the app uses the same folder as the command line, `$SOSIA_HOME` if yo
 Already have a twin? Choose **Use a twin on this computer** at first run, or **Settings → On this computer → Change folder** later. Pick the folder containing `twin.db`. Sosia opens it in place and remembers the path outside your twin. It never combines the folders. Use a twin from the same database version. If the saved folder is unavailable at startup, Sosia falls back to the default folder. An explicit `SOSIA_HOME` always wins.
 
 **Start at login** and **Keep running when the window is closed** both start off. With the second on, use the Sosia icon in the tray or menu bar to **Open** the window or **Quit** the app. The switch only appears when the system supports the icon. Opening Sosia again also brings the window back.
+
+## On your other devices
+
+In **Settings → On my other devices**, choose **Give Sosia its own address**. Read the explanation, approve adding the separate device, and follow the Tailscale sign-in link. Return to Settings and choose **I've signed in** or **Finish connecting**. Settings shows the actual assigned address; if `sosia` was taken, it explains the different name. Use **Pair a device** to open that address from another device on your tailnet. Nothing is enabled by opening Settings alone.
+
+This separate connection currently works on macOS and Linux with both `tailscale` and `tailscaled` available on the `PATH` seen by Sosia. They are not included in the Sosia download. An installed desktop Tailscale app alone may not provide both executables. The isolated daemon runs without administrator access and does not change the computer's existing Tailscale connection.
+
+**Cancel setup** stops a pending connection. **Turn off** stops the separate node while keeping its private identity for next time; that identity is excluded from Sosia backups. If a dependency is missing or setup fails, Settings explains the problem. **Use this computer's address instead** offers the previous HTTPS-port connection with a separate confirmation. This is also the available option on Windows, where the isolated-node adapter is not yet supported. Sosia never enables Funnel.
+
+The separate node has been tried without signing in; live enrollment, remote HTTPS access and packaged-app behavior still need release validation. Developers can see the measurements and integration contract in [the trial record](tailnet-node-trial.md).
 
 ## Linux
 

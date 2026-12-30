@@ -41,6 +41,42 @@ const READY_PREFIX: &str = "SOSIA_DESKTOP_READY ";
 const SERVER_LOG: &str = "server.log";
 
 struct Server(Mutex<Option<Child>>);
+struct Restart(Mutex<Option<(u16, bool)>>);
+
+fn restart_package() -> Option<PathBuf> {
+    if !cfg!(target_os = "linux") || std::env::var_os("SOSIA_ENTRY").is_some() || std::env::var_os("SOSIA_NODE").is_some() {
+        return None;
+    }
+    std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file())
+}
+
+/// The AppImage may have been moved or deleted since the start: then there is nothing to restart into.
+fn may_restart(package: bool, automatic: bool, hidden: bool) -> bool {
+    package && (!automatic || hidden)
+}
+
+fn parse_restart(line: &str) -> Option<(u16, bool)> {
+    let (value, mode) = line.strip_prefix("SOSIA_DESKTOP_RESTART ")?.split_once(' ')?;
+    if mode != "auto" && mode != "manual" { return None; }
+    if !value.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    value.parse::<u16>().ok().filter(|p| *p > 0).map(|port| (port, mode == "auto"))
+}
+
+fn restart_app(package: &Path, port: u16, hidden: bool) -> Result<(), String> {
+    let mut command = Command::new(package);
+    integration::outside(&mut command);
+    command.env("SOSIA_RESTART_PORT", port.to_string())
+        .env("SOSIA_RESTART_HIDDEN", if hidden { "1" } else { "0" })
+        // Never reuse the old image's mount or dynamic libraries after replacement.
+        .env_remove("APPDIR").env_remove("APPIMAGE");
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        return Err(format!("cannot restart the installed AppImage: {}", command.exec()));
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err("restart is unavailable for this package".into())
+}
 
 /// The address and code from the server's line; only a loopback address is taken.
 fn parse_ready(line: &str) -> Option<String> {
@@ -130,7 +166,9 @@ fn package_env() -> Vec<(String, String)> {
 
 fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHandle>) -> Result<Child, String> {
     let mut command = Command::new(node);
+    integration::outside(&mut command);
     if let Some(handle) = handle { integration::configure(&mut command, handle)?; }
+    command.env("SOSIA_RESTART_SUPPORTED", if handle.is_some() && restart_package().is_some() { "1" } else { "0" });
     command
         .arg(entry)
         .arg("app")
@@ -138,7 +176,7 @@ fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHan
         .env("SOSIA_PARENT_PID", std::process::id().to_string())
         .env("SOSIA_BROWSER", "none")
         .envs(package_env())
-        .stdin(Stdio::null())
+        .stdin(if handle.is_some() && restart_package().is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(log);
 
@@ -172,12 +210,44 @@ fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHan
         .map_err(|e| format!("cannot start Sosia with {} (set SOSIA_NODE to a Node 24): {e}", node.display()))
 }
 
+/// Presence snapshots may be dropped, but a rejection must eventually unfreeze the server.
+fn reply_restart(handle: &AppHandle, accepted: bool) {
+    // One write smaller than PIPE_BUF is atomic, including on the nonblocking pipe.
+    let line = format!("SOSIA_DESKTOP_RESTART_{}\n", if accepted { "ACCEPTED" } else { "REJECTED" });
+    loop {
+        let retry = if let Ok(mut server) = handle.state::<Server>().0.lock() {
+            if let Some(child) = server.as_mut() {
+                if !matches!(child.try_wait(), Ok(None)) { return; }
+                child.stdin.as_mut().is_some_and(|stdin| {
+                    matches!(stdin.write_all(line.as_bytes()), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock || error.kind() == std::io::ErrorKind::Interrupted)
+                })
+            } else { false }
+        } else { false };
+        if !retry { return; }
+        // Release Server between attempts so shutdown is never blocked by backpressure.
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// Reads the server's stdout until its ready line; the rest is drained so the pipe never fills.
-fn wait_ready(stdout: ChildStdout, child_alive: impl Fn() -> bool) -> Result<String, String> {
+fn wait_ready(stdout: ChildStdout, child_alive: impl Fn() -> bool, handle: Option<AppHandle>) -> Result<String, String> {
     let (tx, rx) = mpsc::channel::<String>();
     thread::spawn(move || {
         let mut sent = false;
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if sent {
+                if let (Some((port, automatic)), Some(handle)) = (parse_restart(&line), handle.as_ref()) {
+                    let hidden = handle.get_webview_window("main").is_some_and(|w| w.is_visible().is_ok_and(|visible| !visible));
+                    let accepted = may_restart(restart_package().is_some(), automatic, hidden);
+                    // The server refuses all work until it hears an answer, so a no is always said.
+                    reply_restart(handle, accepted);
+                    if !accepted { continue; }
+                    if let Ok(mut restart) = handle.state::<Restart>().0.lock() {
+                        *restart = Some((port, hidden));
+                    }
+                    handle.exit(0);
+                }
+            }
             if !sent {
                 if let Some(address) = parse_ready(&line) {
                     let _ = tx.send(address);
@@ -228,12 +298,23 @@ fn stop_server(child: &mut Child) {
 
 fn start(server: &Mutex<Option<Child>>, entry: &Path, log_dir: Option<PathBuf>, handle: Option<&AppHandle>) -> Result<String, String> {
     let mut child = spawn_server(&node_program(), entry, open_log(log_dir)?, handle)?;
+    #[cfg(unix)]
+    if let Some(stdin) = child.stdin.as_ref() {
+        use std::os::fd::AsRawFd;
+        // Presence is a snapshot: skip a full pipe instead of blocking shutdown on a stuck Node.
+        let fd = stdin.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+            stop_server(&mut child);
+            return Err("cannot configure the shell control pipe".into());
+        }
+    }
     println!("SOSIA_DESKTOP_CHILD {}", child.id());
     let _ = std::io::stdout().flush();
     let stdout = child.stdout.take().ok_or("no pipe from the server")?;
     *server.lock().map_err(|_| "the server state is poisoned")? = Some(child);
     let alive = || server.lock().ok().and_then(|mut g| g.as_mut().map(|c| matches!(c.try_wait(), Ok(None)))).unwrap_or(false);
-    wait_ready(stdout, alive)
+    wait_ready(stdout, alive, handle.cloned())
 }
 
 fn take_and_stop(server: &Mutex<Option<Child>>) {
@@ -281,6 +362,7 @@ fn open_window(handle: &AppHandle, address: &str) -> Result<(), String> {
         .title("Sosia")
         .inner_size(1200.0, 820.0)
         .min_inner_size(720.0, 520.0)
+        .visible(!(std::env::var("SOSIA_RESTART_HIDDEN").as_deref() == Ok("1") && integration::keep_running(handle)))
         .build()
         .map_err(|e| format!("cannot open the window: {e}"))?;
     Ok(())
@@ -308,6 +390,7 @@ pub fn run() {
             }
         })
         .manage(Server(Mutex::new(None)))
+        .manage(Restart(Mutex::new(None)))
         .setup(|app| {
             let handle = app.handle().clone();
             let on_signal = handle.clone();
@@ -325,7 +408,14 @@ pub fn run() {
                 // PR_SET_PDEATHSIG counts from this thread, not from the program: when it ends, Linux
                 // stops the server under the open window. So it stays for as long as Sosia runs.
                 loop {
-                    thread::park();
+                    let visible = handle.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(true);
+                    if let Ok(mut server) = handle.state::<Server>().0.lock() {
+                        if let Some(stdin) = server.as_mut().and_then(|child| child.stdin.as_mut()) {
+                            let line = if visible { b"SOSIA_DESKTOP_VISIBILITY visible\n".as_slice() } else { b"SOSIA_DESKTOP_VISIBILITY hidden\n".as_slice() };
+                            let _ = stdin.write_all(line);
+                        }
+                    }
+                    thread::sleep(Duration::from_millis(250));
                 }
             });
             Ok(())
@@ -336,13 +426,34 @@ pub fn run() {
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
             take_and_stop(&handle.state::<Server>().inner().0);
+            let restart = handle.state::<Restart>().0.lock().ok().and_then(|mut value| value.take());
+            if let (Some(package), Some((port, hidden))) = (restart_package(), restart) {
+                if let Err(reason) = restart_app(&package, port, hidden) { eprintln!("sosia-desktop: {reason}"); }
+            }
         }
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_ready;
+    use super::{may_restart, parse_ready, parse_restart};
+
+    #[test]
+    fn restarts_only_into_a_package_that_is_there_and_never_over_an_open_window() {
+        assert!(may_restart(true, false, false));
+        assert!(may_restart(true, true, true));
+        assert!(!may_restart(true, true, false));
+        assert!(!may_restart(false, false, false));
+        assert!(!may_restart(false, true, true));
+    }
+
+    #[test]
+    fn restart_accepts_only_a_real_port() {
+        assert_eq!(parse_restart("SOSIA_DESKTOP_RESTART 4567 auto"), Some((4567, true)));
+        for value in ["0", "65536", "-1", "12 junk", ""] {
+            assert_eq!(parse_restart(&format!("SOSIA_DESKTOP_RESTART {value} manual")), None);
+        }
+    }
 
     #[test]
     fn takes_only_a_loopback_address_with_a_code() {

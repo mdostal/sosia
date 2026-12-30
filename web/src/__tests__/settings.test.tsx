@@ -25,43 +25,45 @@ describe("settings: the owner's claude command (ap-24)", () => {
       "/api/model": (_url, init): Reply => (init.method === "PUT" ? { body: { model: claudeView } } : { body: withClaude({ installed: true, signedIn: true }) }),
     });
     render(<Settings onSessionEnded={() => {}} />);
-    const claude = await option(/Your claude command/);
-    expect(claude.textContent).toMatch(/Signed in on this computer/);
-    await userEvent.click(claude);
-    const form = screen.getByRole("form", { name: "Your claude command" });
+    const claude = await option(/Claude on this computer/);
+    expect(claude.textContent).toMatch(/you are signed in/);
+    // Ready and nothing chosen: first in the list, with its button already there.
+    expect(claude.getAttribute("aria-pressed")).toBe("true");
+    expect(claude.parentElement!.firstElementChild).toBe(claude);
+    const form = screen.getByRole("form", { name: "Claude on this computer" });
     expect(within(form).queryByLabelText(/key/i)).toBeNull();
     expect(form.textContent).toMatch(/never sees your sign-in/);
     expect(form.textContent).toMatch(/sent to Anthropic/);
     expect(form.textContent).toMatch(/never a neighbour or a caller/);
     expect(calls.filter((c) => c.init.method === "PUT")).toHaveLength(0);
-    await userEvent.click(within(form).getByRole("button", { name: "Use this command" }));
+    await userEvent.click(within(form).getByRole("button", { name: "Use Claude" }));
     const put = calls.find((c) => c.init.method === "PUT")!;
     expect(JSON.parse(String(put.init.body))).toEqual({ provider: "claude", model: "default" });
     expect((await screen.findByRole("group", { name: "In use" })).textContent).toMatch(/your claude command, at Anthropic/);
-    expect((await option(/Your claude command/)).textContent).toMatch(/In use/);
+    expect((await option(/Claude on this computer/)).textContent).toMatch(/In use/);
   });
 
   it("when claude is not signed in, says to run claude and sign in there, and offers no sign-in of its own", async () => {
     const { calls } = fakeServer({ "/api/model": { body: withClaude({ installed: true, signedIn: false }) } });
     render(<Settings onSessionEnded={() => {}} />);
-    const claude = await option(/Your claude command/);
+    const claude = await option(/Claude on this computer/);
     expect(claude.textContent).toMatch(/not signed in/);
     await userEvent.click(claude);
-    const group = screen.getByRole("group", { name: "Your claude command" });
+    const group = screen.getByRole("group", { name: "Claude on this computer" });
     expect(group.textContent).toMatch(/Run claude in a terminal and sign in there/);
     expect(within(group).queryByRole("button")).toBeNull();
     expect(within(group).queryByRole("textbox")).toBeNull();
-    expect(screen.queryByRole("form", { name: "Your claude command" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Claude on this computer" })).toBeNull();
     expect(calls.some((c) => c.init.method === "PUT")).toBe(false);
   });
 
   it("when there is no claude command, says so and points to the other choices", async () => {
     fakeServer({ "/api/model": { body: nothing } });
     render(<Settings onSessionEnded={() => {}} />);
-    const claude = await option(/Your claude command/);
+    const claude = await option(/Claude on this computer/);
     expect(claude.textContent).toMatch(/Not found on this computer/);
     await userEvent.click(claude);
-    expect(screen.getByRole("group", { name: "Your claude command" }).textContent).toMatch(/Ollama or your own key/);
+    expect(screen.getByRole("group", { name: "Claude on this computer" }).textContent).toMatch(/Ollama or your own key/);
   });
 });
 
@@ -407,4 +409,20 @@ it("shows a summary-only update without an empty list", async () => {
   render(<Settings onSessionEnded={() => {}} />);
   await screen.findByText("9.0.0, easy. Demo check.");
   expect(within(screen.getByRole("region", { name: "Updates" })).queryByRole("list")).toBeNull();
+});
+
+
+it("looks now and offers a restart only for a supported installed release", async () => {
+  const { calls } = fakeServer({
+    "/api/model": { body: nothing },
+    "/api/update": (_, init) => ({ body: init.method === "POST" ? {
+      on: true, installed: true, restartAvailable: true, say: "Restart to use 9.0.0",
+      offer: { version: "9.0.0", kind: "easy", summary: "Demo check.", changes: [], breaks: [] },
+    } : { on: true, say: "Up to date." } }),
+  });
+  render(<Settings onSessionEnded={() => {}} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Look now" }));
+  expect(JSON.parse(String(calls.find(c => c.init.method === "POST")?.init.body))).toEqual({ look: true });
+  await userEvent.click(await screen.findByRole("button", { name: "Restart to use 9.0.0" }));
+  expect(calls.filter(c => c.init.method === "POST").map(c => JSON.parse(String(c.init.body)))).toEqual([{ look: true }, { restart: true }]);
 });

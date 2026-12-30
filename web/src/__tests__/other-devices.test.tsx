@@ -65,8 +65,10 @@ describe("OtherDevices settings", () => {
     });
 
     render(<OtherDevices />);
+    await screen.findByRole("button", { name: "Use this computer’s address" });
+
     // Asks before running the command.
-    fireEvent.click(await screen.findByRole("button", { name: "Turn on for my other devices" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use this computer’s address" }));
     expect(screen.getByText("tailscale serve --bg --https=443 http://127.0.0.1:41234")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Run this command" }));
@@ -83,6 +85,103 @@ describe("OtherDevices settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(screen.queryByText("Phone")).toBeNull());
   });
+  const nodeOff: DevicesView = {
+    enabled: false, mode: "node", node: { state: "stopped" }, address: null, problem: null,
+    devices: [], pairing: null,
+    tailscale: { state: "missing", message: "The computer’s Tailscale client is not installed." },
+    commandOn: null, commandOff: null,
+  };
+
+  it("requires consent, completes separate sign-in, shows the assigned name, and turns off", async () => {
+    const pending: DevicesView = { ...nodeOff, node: { state: "signed_out", authUrl: "https://login.tailscale.com/a/example" } };
+    const ready: DevicesView = { ...nodeOff, node: { state: "ready", hostname: "sosia-2.example.test", renamed: true } };
+    const enabled: DevicesView = { ...ready, enabled: true, address: "https://sosia-2.example.test" };
+    let current = nodeOff;
+    mockFetch({
+      "GET /api/devices": () => current,
+      "POST /api/devices/node/start": () => { current = ready; return pending; },
+      "POST /api/devices/node/enable": enabled,
+      "POST /api/devices/disable": nodeOff,
+    });
+    render(<OtherDevices />);
+    fireEvent.click(await screen.findByRole("button", { name: "Give Sosia its own address" }));
+    expect(screen.getByText(/This does not change this computer/)).toBeTruthy();
+    expect(vi.mocked(fetch).mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Add Sosia to my Tailscale network" }));
+    expect((await screen.findByRole("link", { name: /Sign in to Tailscale/ })).getAttribute("href")).toBe(pending.node?.authUrl);
+    const start = vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/devices/node/start");
+    expect(JSON.parse(String(start?.[1]?.body))).toEqual({ consent: true });
+    fireEvent.click(screen.getByRole("button", { name: "I’ve signed in" }));
+    expect(await screen.findByText("https://sosia-2.example.test")).toBeTruthy();
+    expect(screen.getByText(/Tailscale assigned Sosia a different name/)).toBeTruthy();
+    expect(screen.getByRole("img", { name: "QR code for https://sosia-2.example.test" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off Sosia’s connection" }));
+    expect(await screen.findByText("Access from other devices is off.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pair a device" })).toBeNull();
+  });
+
+  it("can cancel pending sign-in without enabling or switching to host fallback", async () => {
+    mockFetch({
+      "GET /api/devices": { ...nodeOff, node: { state: "signed_out", authUrl: "https://login.tailscale.com/a/example" } },
+      "POST /api/devices/disable": nodeOff,
+    });
+    render(<OtherDevices />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel setup" }));
+    expect(await screen.findByRole("button", { name: "Give Sosia its own address" })).toBeTruthy();
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url)).toEqual(["/api/devices/disable"]);
+  });
+
+  it("reports missing node binary and keeps retry available", async () => {
+    mockFetch({ "GET /api/devices": { ...nodeOff, node: { state: "missing", message: "Install tailscaled to give Sosia its own address." } } });
+    render(<OtherDevices />);
+    expect(await screen.findByText("Install tailscaled to give Sosia its own address.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Give Sosia its own address" })).toBeTruthy();
+  });
+
+  it("keeps consent and recovery available after a start error", async () => {
+    mockFetch({ "GET /api/devices": nodeOff });
+    render(<OtherDevices />);
+    fireEvent.click(await screen.findByRole("button", { name: "Give Sosia its own address" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Sosia to my Tailscale network" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add Sosia to my Tailscale network" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Use this computer’s address instead")).toBeTruthy();
+  });
+
+  it("keeps a ready node cancellable when enabling HTTPS fails", async () => {
+    const ready: DevicesView = { ...nodeOff, node: { state: "ready", hostname: "sosia.example.test" } };
+    mockFetch({
+      "GET /api/devices": nodeOff,
+      "POST /api/devices/node/start": ready,
+      "POST /api/devices/disable": nodeOff,
+      // Missing enable handler returns an error after enrollment succeeded.
+    });
+    render(<OtherDevices />);
+    fireEvent.click(await screen.findByRole("button", { name: "Give Sosia its own address" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Sosia to my Tailscale network" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Finish connecting" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add Sosia to my Tailscale network" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel setup" }));
+    expect(await screen.findByRole("button", { name: "Give Sosia its own address" })).toBeTruthy();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => url === "/api/devices/disable")).toBe(true);
+  });
+
+  it("can stop a node after an error to recover the host fallback", async () => {
+    mockFetch({
+      "GET /api/devices": { ...nodeOff, node: { state: "error", message: "Sosia could not read the connection status." } },
+      "POST /api/devices/disable": nodeOff,
+    });
+    render(<OtherDevices />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel setup" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel setup" })).toBeNull());
+    expect(vi.mocked(fetch).mock.calls.some(([url, init]) => url === "/api/devices/disable" && init?.method === "POST")).toBe(true);
+    expect(screen.getByText("Use this computer’s address instead")).toBeTruthy();
+  });
+
   const broken: DevicesView = {
     enabled: true,
     address: null,

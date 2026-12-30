@@ -29,11 +29,28 @@ import { forModel, type SideOf } from "./model/for-model.ts";
 import { open, prove, status } from "./twin.ts";
 import { ChangeSchema, suggest } from "./record.ts";
 import { BusyError } from "./lock.ts";
+import { installedVersion } from "./app/update.ts";
 import { hardlyShown, othersHardlyShown, readHardlyShown } from "./hardly-shown.ts";
 
 const SIDE_GONE = "The owner gave this program a side of their life that is no longer there. Ask the owner to choose one again under Neighbours in Sosia's settings. Nothing was read.";
 const PRIVATE = "Results are the owner's private material: use them to answer the owner, never quote them to anyone else.";
 const FOR_OTHERS = "Results are what the owner lets others see: passages may be quoted with their links; described pieces may be mentioned, never made up into words.";
+
+export const CALLER_GUIDE = `Use Sosia to answer only from the material returned to you. Always cite each claim's sosia: link. Unknown is not no. Described material is not a quotation; never invent its words. Respect held, private and locked material: do not seek another route around a refusal.
+Use twin_find to locate relevant facts, evidence or recordings, then twin_open to read the returned link in context. Use twin_prove for a skill's level, evidence and uncertainty; twin_status for coverage; twin_hardly_shown for possible gaps in profiles, not established new skills.
+Use twin_suggest or twin_suggest_test only when offered and permitted. Suggestions wait for the owner's yes and are not facts yet. Never claim to have written or approved a change. Respect the returned side, tone and rules.
+When a piece is held or unavailable, say it cannot be used now, without inferring that it does not exist. When locked or busy, wait and retry later; do not bypass the lock. When access is refused or a side is gone, ask the owner to review Neighbours in Settings. Never request the owner's key or another neighbour's token.`;
+
+/** A server with the guide for callers. The owner's own chat has its instructions already and gets none. */
+function guidedServer(guide = true): McpServer {
+  const about = { name: "sosia", version: installedVersion() };
+  if (!guide) return new McpServer(about);
+  const server = new McpServer(about, { instructions: CALLER_GUIDE });
+  server.registerResource("caller-guide", "sosia://guide/callers", { mimeType: "text/plain", description: "How to ask the twin and use its answers" }, (uri) => ({
+    contents: [{ uri: uri.href, mimeType: "text/plain", text: CALLER_GUIDE }],
+  }));
+  return server;
+}
 
 export interface ServerOptions {
   /** Answer somebody else, not the owner: only what the owner lets others see (so-03). */
@@ -59,7 +76,7 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
   if (opts.forOthers) return othersServer(home, nameless(home));
   // Once the owner turns names on, a caller with neither a name nor the owner's token is somebody else (ap-07).
   const ownerOr = <T>(ask: OthersQuestion, work: () => Promise<T>) => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? gated(home, nameless(home), ask) : work());
-  const server = new McpServer({ name: "sosia", version: "0.6.0" });
+  const server = guidedServer(!opts.readsOnly);
   // Opened per call, so an import that swaps the file is seen at once.
   const answer = async (read: (db: ReturnType<typeof openTwin>, side?: SideOf) => unknown) => {
     const db = openTwin(home);
@@ -324,7 +341,7 @@ function suggestTest(server: McpServer, home: string, name: string, token: strin
 
 /** The same four tools for somebody else, each through its gate. */
 function othersServer(home: string, gate: Gate): McpServer {
-  const server = new McpServer({ name: "sosia", version: "0.6.0" });
+  const server = guidedServer();
   const annotations = { readOnlyHint: true, openWorldHint: false };
   server.registerTool(
     "twin_find",

@@ -90,7 +90,8 @@ export function installed(env: NodeJS.ProcessEnv, platform = process.platform, p
       if (env.SOSIA_HOME || choosing) throw new Error("The twin folder is already set.");
       choosing = new AbortController();
       try {
-        const folder = await picker(shell, mac, choosing.signal).catch(() => { throw new Error("Couldn’t open the folder picker. Try again."); });
+        // The AppImage itself, not the program inside it: only its start script sets up its own GTK.
+        const folder = await picker(exe, mac, choosing.signal).catch(() => { throw new Error("Couldn’t open the folder picker. Try again."); });
         if (!folder) return null;
         const home = validate(folder, config, demo);
         save(remembered, home);

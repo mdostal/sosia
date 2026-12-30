@@ -23,3 +23,15 @@ export function parseReady(line: string): { url: string; code: string } | null {
   const match = new RegExp(`^${READY_PREFIX} (http://127\\.0\\.0\\.1:\\d{1,5}/)#([A-Za-z0-9_-]+)$`).exec(line.trim());
   return match ? { url: match[1]!, code: match[2]! } : null;
 }
+
+/** Only the shell's private inherited environment may request the old listening port. */
+export function restartPort(env: Record<string, string | undefined>): number | undefined {
+  if (!isDesktop(env) || !env.SOSIA_RESTART_PORT) return undefined;
+  const value = env.SOSIA_RESTART_PORT;
+  if (!/^[1-9][0-9]{0,4}$/.test(value) || Number(value) > 65535) throw new Error("Invalid desktop restart port.");
+  return Number(value);
+}
+
+/** Unknown or lost shell presence never means that the window is safely unattended. */
+export const windowVisible = (line: string): boolean => line !== "SOSIA_DESKTOP_VISIBILITY hidden";
+export const restartLine = (port: number, automatic: boolean): string => `SOSIA_DESKTOP_RESTART ${port} ${automatic ? "auto" : "manual"}`;

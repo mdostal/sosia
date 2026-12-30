@@ -309,6 +309,16 @@ export function whoAsks(home: string, name: string, token: string | undefined, a
   });
 }
 
+/** HTTP identifies an existing neighbour by its bearer token, never an owner or device key, nor a paired app's token without its app id. */
+export function neighbourForToken(home: string, token: string | undefined): Neighbour | null {
+  if (!token) return null;
+  return whenThere(home, null, (db) => {
+    const row = db.prepare(`SELECT ${COLUMNS} FROM neighbours WHERE token_hash = ?`).get(print(token)) as Row | undefined;
+    if (!row || db.prepare("SELECT 1 FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') = ?").get(row.id)) return null;
+    return neighbourOf(db, row);
+  });
+}
+
 /** Writes when a known neighbour last asked, and what it got. A busy file is let go: the answer matters more than the note. */
 export function noteAsked(home: string, id: number, answer: string): void {
   try {

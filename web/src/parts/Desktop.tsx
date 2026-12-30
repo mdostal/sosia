@@ -39,7 +39,7 @@ export function Desktop({ first = false }: { first?: boolean }) {
   </>;
   if (first) return <div>{folder}</div>;
   const toggle = (name: "login" | "background", label: string) => view[name] !== undefined &&
-    <p><label><input type="checkbox" role="switch" checked={view[name]} disabled={busy} onChange={() => act(name)} /> {label}</label></p>;
+    <p><label className="tick"><input type="checkbox" role="switch" checked={view[name]} disabled={busy} onChange={() => act(name)} /> {label}</label></p>;
   return (
     <section aria-labelledby="desktop">
       <h2 id="desktop">On this computer</h2>

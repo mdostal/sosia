@@ -1,3 +1,4 @@
+import { updateSchedule } from "./update-schedule.ts";
 // The local server behind the window. Node's own http, on 127.0.0.1 with a
 // port the system picks. Every request passes the guard (guard.ts) first. The
 // twin is opened read-only per request and closed again, so an import that
@@ -14,10 +15,14 @@ import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { buildServer } from "../mcp.ts";
+import { neighbourForToken, noteAsked } from "../neighbours.ts";
 
 import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
@@ -76,7 +81,8 @@ import { checkKey, checkPlace } from "./guard.ts";
 import type { installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
-import { formatTailscaleCommand, inspectTailscale, runTailscaleServe, type TailscaleRunner, type TailscaleStatus } from "./tailscale.ts";
+import { TailnetNode, TAILNET_NODE_DIR } from "./tailnet-node.ts";
+import { formatTailscaleCommand, inspectTailscale, parseServeStatus, runTailscaleServe, type TailscaleRunner, type TailscaleStatus } from "./tailscale.ts";
 
 export const ADDRESS = "127.0.0.1";
 /** The built window (ap-16). Until it exists, a page of the server's own. */
@@ -1234,57 +1240,101 @@ function updateSay(found: Look | { looked: false; why: "unreachable" }, version:
   return { looked: true, upToDate: false, version, say: offer.kind === "breaking" ? `Sosia ${offer.version} changes how things work.` : `Sosia ${offer.version} is out.`, offer: { version: offer.version, kind: offer.kind, summary: offer.summary, changes: offer.changes, breaks: offer.breaks.map((b) => ({ plain: b.plain })) } };
 }
 
-/** One startup check per installed copy. Settings observes the same operation,
- * including its result, and may approve only the pending signed offer. */
-function desktopUpdates(opts: ServerOptions) {
+/** The result and the work in flight are separate: a failed look can be tried
+ * tomorrow, while an installed release stays visible until this process ends. */
+function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean, beginRestart: (value: boolean) => void) {
   const current = opts.updates?.current ?? process.env.SOSIA_PACKAGE;
   const kind = packageKindOf(current, process.env.SOSIA_PACKAGE_KIND);
   const address = opts.updates?.address ?? process.env.SOSIA_RELEASES ?? RELEASES;
   const get: Get = opts.updates?.get ?? ((url) => fetch(url, { signal: AbortSignal.timeout(120_000) }));
   let pending: Offer | undefined;
-  let result: Promise<object> | undefined;
-
-  async function check(approved?: Offer): Promise<object> {
-    const version = installedVersion();
-    const on = updatesOn(opts.home);
-    const base = { on, package: kind };
-    try {
-      const found: Look = approved && on ? { looked: true, upToDate: false, offer: approved }
-        : await lookForRelease({ installed: version, on, key: opts.updates?.key ?? readUpdateKey(), get, address });
-      const view = { ...base, ...updateSay(found, version) };
-      if (!found.looked || found.upToDate || !updatesOn(opts.home)) return view;
-      const outcome = await installRelease({
-        offer: found.offer, agreed: !!approved, kind, current, dataDir: opts.home, get, address,
-      });
-      if (outcome.waiting) pending = found.offer;
-      return { ...view, ...outcome };
-    } catch (error) {
-      if (error instanceof UpdateError && error.code === "unreachable") {
-        return { ...base, ...updateSay({ looked: false, why: "unreachable" }, version) };
+  let approved: Offer | undefined;
+  let installed = false;
+  let latest: Record<string, unknown> | undefined;
+  let closed = false;
+  let presentUntil = 0;
+  const schedule = updateSchedule({
+    home: opts.home,
+    automatic: kind !== "none" && !process.env.SOSIA_UPDATE_PROBE,
+    enabled: () => !installed && updatesOn(opts.home),
+    check: async () => {
+      const version = installedVersion();
+      const base = { on: updatesOn(opts.home), package: kind };
+      const approval = approved;
+      approved = undefined;
+      try {
+        const found: Look = approval && base.on ? { looked: true, upToDate: false, offer: approval }
+          : await lookForRelease({ installed: version, on: base.on, key: opts.updates?.key ?? readUpdateKey(), get, address });
+        const view = { ...base, ...updateSay(found, version) };
+        if (!found.looked || found.upToDate || closed || !updatesOn(opts.home)) return latest = view;
+        const outcome = await installRelease({
+          offer: found.offer, agreed: !!approval, kind, current, dataDir: opts.home, get, address, stillWanted: () => !closed,
+        });
+        pending = outcome.waiting ? found.offer : undefined;
+        installed = outcome.installed;
+        return latest = { ...view, ...outcome, ...(installed ? {
+          say: `Restart to use ${found.offer.version}`,
+          restartAvailable: !!opts.onUpdateRestart,
+          ...(!opts.onUpdateRestart ? { how: "Quit Sosia and open the installed copy to use this version. This process cannot restart itself." } : {}),
+        } : {}) };
+      } catch (error) {
+        if (error instanceof UpdateError && error.code === "unreachable") {
+          return latest = { ...base, ...updateSay({ looked: false, why: "unreachable" }, version) };
+        }
+        return latest = { ...base, version, say: "Sosia could not install this release. It will try again later." };
       }
-      return { ...base, version, say: "Sosia could not install this release." };
+    },
+  });
+  if (kind !== "none" && !process.env.SOSIA_UPDATE_PROBE) void schedule.run();
+  const restart = async (automatic: boolean) => {
+    beginRestart(true);
+    const accepted = await opts.onUpdateRestart?.(automatic).catch(() => false);
+    if (!accepted) beginRestart(false);
+    else route.close();
+  };
+  const quiet = setInterval(() => {
+    if (installed && updatesOn(opts.home) && opts.onUpdateRestart && opts.updateWindowVisible?.() === false && Date.now() >= presentUntil && !busy(0)) {
+      void restart(true);
     }
-  }
-
-  if (kind !== "none" && !process.env.SOSIA_UPDATE_PROBE) result = check();
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  }, 30_000);
+  quiet.unref();
+  const route = async (req: IncomingMessage, res: ServerResponse) => {
     if (req.method === "PUT") {
       const body = await readJson(req, 200, "the update switch") as { on?: unknown } | null;
       if (typeof body?.on !== "boolean") return fail(res, 400, "bad_request", "Say on, true or false.");
       setUpdates(opts.home, body.on);
       pending = undefined;
-      result = check();
+      if (body.on) await schedule.run();
     } else if (req.method === "POST") {
-      const body = await readJson(req, 200, "whether you agree") as { agree?: unknown; version?: unknown } | null;
-      if (pending && body?.agree === true && body.version === pending.version) {
-        const approved = pending;
-        pending = undefined;
-        result = check(approved);
+      const body = await readJson(req, 200, "the update action") as { agree?: unknown; version?: unknown; look?: unknown; restart?: unknown; present?: unknown } | null;
+      if (body?.present === true) {
+        presentUntil = Date.now() + 90_000;
+        return json(res, 200, { present: true });
       }
+      if (body?.restart === true) {
+        if (!installed || !opts.onUpdateRestart) return fail(res, 409, "bad_request", "This copy cannot restart itself.");
+        if (busy(1)) return fail(res, 409, "busy", "Something is still running. Try restarting when it is done.");
+        beginRestart(true);
+        res.once("finish", () => { void restart(false); });
+        return json(res, 200, { ...latest, say: "Restarting Sosia…" });
+      }
+      if (pending && body?.agree === true && body.version === pending.version) {
+        const accepted = pending;
+        await schedule.run();
+        approved = accepted;
+        pending = undefined;
+        await schedule.run(true);
+      } else if (body?.look === true) await schedule.run(true);
     }
-    result ??= check();
-    return json(res, 200, await result);
+    if (req.method === "GET" && kind !== "none") await schedule.run();
+    const on = updatesOn(opts.home);
+    return json(res, 200, { ...(latest ?? {
+      looked: false, version: installedVersion(),
+      say: kind === "none" ? "This copy runs from the command line or a checkout. Look now to see releases; install and restart it yourself." : "The next automatic release check is due within a day.",
+    }), ...(!on && !installed ? { say: "Updates are off.", offer: undefined, waiting: false } : {}), on, package: kind });
   };
+  route.close = () => { closed = true; schedule.stop(); clearInterval(quiet); };
+  return route;
 }
 
 /** POST /api/backup: a backup of the whole folder but the left-out list (backup.ts), kept in its backups folder and sent as a download. */
@@ -1558,6 +1608,9 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
 
 const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening", "/api/theme"]);
 
+const NO_SERVE = { enabled: false, port: null, servePort: null };
+const NODE_DOWN = "Your other devices cannot reach Sosia now: its own connection to Tailscale is not up.";
+
 /** Why the other devices cannot reach Sosia now though it is turned on; null when they can. */
 function devicesProblem(tailscale: TailscaleStatus): string | null {
   if (tailscale.state !== "ready") return `Your other devices cannot reach Sosia now. ${tailscale.message}`;
@@ -1567,20 +1620,28 @@ function devicesProblem(tailscale: TailscaleStatus): string | null {
   return null;
 }
 
-async function devicesView(home: string, port: number, pairing: PairingManager, runner?: TailscaleRunner) {
+async function devicesView(home: string, port: number, pairing: PairingManager, runner?: TailscaleRunner, node?: TailnetNode) {
   const config = readDevices(home);
-  const tailscale = await inspectTailscale(port, config, runner);
-  const problem = config.enabled ? devicesProblem(tailscale) : null;
+  const nodeView = node ? await node.status() : { state: "stopped" as const };
+  const onNode = config.enabled && config.mode === "node";
+  const tailscale = onNode
+    ? nodeView.state === "ready" ? await inspectTailscale(port, config, node!.runner) : { state: "signed_out" as const, message: NODE_DOWN }
+    : node?.running
+      ? { state: "signed_out" as const, message: "Cancel Sosia's own address first to use this computer's." }
+      : await inspectTailscale(port, config, runner);
+  const problem = !config.enabled ? null : onNode && nodeView.state !== "ready" ? NODE_DOWN : devicesProblem(tailscale);
   return {
     enabled: config.enabled,
+    mode: config.mode ?? "host",
+    node: nodeView,
     // An address is only shown while it leads here.
     address: problem ? null : tailnetAddress(config),
     problem,
     devices: config.devices.map(toPublicDevice),
     pairing: pairing.active(),
     tailscale,
-    commandOn: tailscale.state === "ready" ? formatTailscaleCommand(tailscale.commandOn) : null,
-    commandOff: tailscale.state === "ready" && tailscale.commandOff ? formatTailscaleCommand(tailscale.commandOff) : null,
+    commandOn: !onNode && tailscale.state === "ready" ? formatTailscaleCommand(tailscale.commandOn) : null,
+    commandOff: !onNode && tailscale.state === "ready" && tailscale.commandOff ? formatTailscaleCommand(tailscale.commandOff) : null,
   };
 }
 
@@ -1600,8 +1661,6 @@ async function handle(
   ownOpts = { ...current };
   const opts = looking.on ? { ...ownOpts, home: looking.demo } : ownOpts;
   const devicesConfig = readDevices(ownOpts.home);
-  const refused = checkPlace(req, port, localName, devicesConfig);
-  if (refused) return fail(res, refused.status, refused.code, refused.message);
   let url: URL;
   try {
     url = new URL(req.url ?? "/", `http://${ADDRESS}:${port}`);
@@ -1609,6 +1668,35 @@ async function handle(
     return fail(res, 400, "bad_request", "That address is not one Sosia understands.");
   }
   const { pathname, searchParams } = url;
+  // Native MCP clients need not send Origin; a supplied Origin is still checked.
+  const refused = checkPlace(req, port, localName, devicesConfig, pathname === "/mcp");
+  if (refused) return fail(res, refused.status, refused.code, refused.message);
+  if (pathname === "/mcp") {
+    for (const [name, value] of Object.entries(SAFETY_HEADERS)) res.setHeader(name, value);
+    const token = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? "")?.[1];
+    const neighbour = neighbourForToken(opts.home, token);
+    if (!neighbour || !neighbour.on) {
+      if (neighbour) noteAsked(opts.home, neighbour.id, "HTTP: switched off, nothing was read");
+      return fail(res, 401, "forbidden", "An enabled neighbour's bearer token is required.");
+    }
+    if (req.method !== "POST") {
+      res.setHeader("Allow", "POST");
+      return fail(res, 405, "bad_request", "Use MCP Streamable HTTP POST requests.");
+    }
+    const holder = lockHolder(opts.home);
+    if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
+    const body = await readJson(req, 64 * 1024, "the MCP request");
+    const server = buildServer(opts.home, undefined, { as: neighbour.name, token });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    noteAsked(opts.home, neighbour.id, "HTTP: connected");
+    try {
+      await server.connect(transport);
+      await transport.handleRequest(req, res, body);
+    } finally {
+      await server.close();
+    }
+    return;
+  }
   if (req.method === "GET" && pathname === "/healthz") return json(res, 200, { ok: true });
   if (pathname.startsWith("/connect/") && opts.links && !looking.on) {
     if (!fs.existsSync(twinDbPath(opts.home)) || lockHolder(opts.home)) return json(res, 409, { error: "unavailable" });
@@ -1635,30 +1723,68 @@ async function handle(
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
   // A lost phone must not be able to pair another device, or to look which there are, before the owner removes it.
   if (remote && (pathname === "/api/devices" || pathname.startsWith("/api/devices/"))) return fail(res, 403, "forbidden", "Your devices are managed on the computer Sosia runs on.");
+  if (pathname === "/api/neighbours/mcp" && req.method === "GET") {
+    const tailnet = tailnetAddress(devicesConfig);
+    return json(res, 200, { local: `http://127.0.0.1:${port}/mcp`, tailnet: tailnet ? `${tailnet}/mcp` : null });
+  }
   if (pathname === "/api/devices" && req.method === "GET") {
-    return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
+    return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale, ownOpts.tailnetNode));
+  }
+  if (pathname.startsWith("/api/devices/node/") && req.method === "POST") {
+    const node = ownOpts.tailnetNode!;
+    if (pathname === "/api/devices/node/start") {
+      const body = await readJson(req, 4096, "your agreement") as { consent?: unknown } | null;
+      if (body?.consent !== true) return fail(res, 400, "bad_request", "Agree to connect a private Tailscale node first.");
+      const config = readDevices(ownOpts.home);
+      if (config.enabled && config.mode !== "node") return fail(res, 409, "bad_request", "Turn off the computer connection before starting a private node.");
+      await node.start(true);
+      return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale, node));
+    }
+    if (pathname === "/api/devices/node/enable") {
+      const config = readDevices(ownOpts.home);
+      if (config.enabled && config.mode !== "node") return fail(res, 409, "bad_request", "Turn off the computer connection first.");
+      const state = await node.status();
+      if (state.state !== "ready") return fail(res, 409, "bad_request", "Sign in to the private node first.");
+      const why = await serveOnNode(ownOpts.home, port, node);
+      if (why) return fail(res, 502, "internal", why);
+      return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale, node));
+    }
   }
   if (pathname === "/api/devices/enable" && req.method === "POST") {
     const config = readDevices(ownOpts.home);
-    const ts = await inspectTailscale(port, config, ownOpts.tailscale);
+    if (config.enabled && config.mode === "node") return fail(res, 409, "bad_request", "Turn off the private node before using the computer connection.");
+    await ownOpts.tailnetNode?.stop();
+    const saved = config.mode === "node" ? NO_SERVE : config;
+    const ts = await inspectTailscale(port, saved, ownOpts.tailscale);
     if (ts.state !== "ready") return fail(res, 400, "bad_request", ts.message);
     const run = await runTailscaleServe(ts.commandOn, ownOpts.tailscale);
     if (!run.ok) return fail(res, 502, "internal", run.message ?? "Tailscale could not start serve.");
-    setTailnetConfig(ownOpts.home, { enabled: true, port, servePort: ts.servePort, hostname: ts.hostname });
+    setTailnetConfig(ownOpts.home, { enabled: true, mode: "host", port, servePort: ts.servePort, hostname: ts.hostname });
     // Moved to another address: Sosia's own old entry goes, and only that one.
-    if (ts.commandOff && ts.servePort !== config.servePort) await runTailscaleServe(ts.commandOff, ownOpts.tailscale);
-    return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
+    if (ts.commandOff && ts.servePort !== saved.servePort) await runTailscaleServe(ts.commandOff, ownOpts.tailscale);
+    return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale, ownOpts.tailnetNode));
   }
   if (pathname === "/api/devices/disable" && req.method === "POST") {
     const config = readDevices(ownOpts.home);
+    const view = () => devicesView(ownOpts.home, port, pairing, ownOpts.tailscale, ownOpts.tailnetNode);
     // Closed here first: from now on Sosia refuses the address, whatever Tailscale does.
     pairing.clear();
     setTailnetConfig(ownOpts.home, { enabled: false });
+    const node = ownOpts.tailnetNode;
+    if (!config.enabled || config.mode === "node") {
+      // The node is Sosia's alone: its entry goes, then the node. Cancelling a sign-in ends here too.
+      if (config.enabled && node?.running) {
+        const own = await inspectTailscale(port, config, node.runner);
+        if (own.state === "ready" && own.commandOff) await runTailscaleServe(own.commandOff, node.runner);
+      }
+      await node?.stop();
+      return json(res, 200, await view());
+    }
     const ts = await inspectTailscale(port, config, ownOpts.tailscale);
     // Only an entry that is Sosia's own is taken away; a "stuck" Tailscale did not say whose it is.
     const left = ts.state === "ready" ? (ts.commandOff ? !(await runTailscaleServe(ts.commandOff, ownOpts.tailscale)).ok : false) : config.servePort !== null;
     if (left) return fail(res, 502, "internal", `Sosia no longer answers your other devices, but could not take its address out of Tailscale. When Tailscale runs again, check it with: tailscale serve status`);
-    return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale));
+    return json(res, 200, await view());
   }
   if (pathname === "/api/devices/code" && req.method === "POST") {
     const config = readDevices(ownOpts.home);
@@ -1690,6 +1816,9 @@ async function handle(
       try {
         const home = await desktop.pick(looking.demo);
         if (!home) return json(res, 200, {});
+        await current.tailnetNode?.stop();
+        setTailnetConfig(current.home, { enabled: false });
+        current.tailnetNode = new TailnetNode({ directory: path.join(home, TAILNET_NODE_DIR), name: "sosia" });
         current.home = home;
         if (current.links && localName) current.links = appConnections(current.localNamesDir ?? registryDir(), { id: current.links.self.id, name: localName, version: packageVersion() });
         current.session = new Session();
@@ -1792,6 +1921,9 @@ async function handle(
 }
 
 export interface ServerOptions {
+  port?: number;
+  onUpdateRestart?: (automatic: boolean) => Promise<boolean>;
+  updateWindowVisible?: () => boolean;
   /** Signed release source for desktop integration tests. */
   updates?: { current: string; key: NonNullable<ReturnType<typeof readUpdateKey>>; get: Get; address: string };
   desktop?: ReturnType<typeof installed>;
@@ -1825,6 +1957,8 @@ export interface ServerOptions {
   links?: ReturnType<typeof appConnections>;
   /** Override the tailscale CLI runner (tests). */
   tailscale?: TailscaleRunner;
+  /** Private-node lifecycle override for tests. */
+  tailnetNode?: TailnetNode;
   /** Override the pairing manager (tests). */
   pairing?: PairingManager;
 }
@@ -1848,12 +1982,54 @@ function packageVersion(): string | null {
   }
 }
 
+/** Leads the node's own HTTPS address to Sosia, and keeps it. Says why when it cannot. */
+async function serveOnNode(home: string, port: number, node: TailnetNode): Promise<string | null> {
+  const saved = readDevices(home);
+  const look = () => inspectTailscale(port, saved.mode === "node" ? { enabled: saved.enabled, port: saved.port, servePort: 443 } : NO_SERVE, node.runner);
+  let ts = await look();
+  if (ts.state === "ready" && ts.servePort !== 443) {
+    // The node is Sosia's alone, so what is on 443 is Sosia's own from an earlier port. Never one that Funnel opened to the internet.
+    const serve = await node.runner(["serve", "status", "--json"]);
+    const found = serve.ok ? parseServeStatus(serve.stdout) : null;
+    if (found && !found.funnelPorts.has(443)) {
+      await runTailscaleServe(["serve", "--https=443", "off"], node.runner);
+      ts = await look();
+    }
+  }
+  if (ts.state !== "ready") return ts.message;
+  if (ts.servePort !== 443) return "The private node cannot safely use HTTPS port 443.";
+  const run = await runTailscaleServe(ts.commandOn, node.runner);
+  if (!run.ok) return run.message ?? "Tailscale could not start serve.";
+  setTailnetConfig(home, { enabled: true, mode: "node", port, servePort: 443, hostname: ts.hostname });
+  return null;
+}
+
+/**
+ * Brings the owner's node back after a start. Turning it on was the consent, so
+ * nothing is asked, and no sign-in is ever started here. The setting stays on
+ * while Tailscale is slow or offline; Settings says so until it is back.
+ */
+async function reconnectNode(home: string, port: number, node: TailnetNode, closing: AbortSignal): Promise<void> {
+  await node.start(false);
+  while (!closing.aborted && node.running) {
+    const { state } = await node.status();
+    if (state === "ready") {
+      const now = readDevices(home);
+      if (!closing.aborted && now.enabled && now.mode === "node") await serveOnNode(home, port, node);
+      return;
+    }
+    // A node on its way is there in a moment. A sign-in that ran out waits for the owner, so that is looked at rarely.
+    await sleep(state === "starting" ? 500 : 30_000, undefined, { signal: closing }).catch(() => undefined);
+  }
+}
+
 export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let port = 0;
   let activeName: string | null = null;
   const demo = path.resolve(opts.demoHome ?? demoHome());
   const initial = opts.home;
   opts = { ...opts, home: opts.desktop?.resolve(initial, demo) ?? initial };
+  opts.tailnetNode ??= new TailnetNode({ directory: path.join(opts.home, TAILNET_NODE_DIR), name: "sosia" });
   const own = path.resolve(opts.home);
   // Reject a nested configuration. Resolve links only on demo operations so a
   // broken or redirected demo never prevents opening an existing owner.
@@ -1861,16 +2037,29 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   // A twin stopped while it was being made leaves files beside twin.db; they go before anything is read.
   if (opts.home === initial) clearHalfMade(opts.home);
   const looking: Looking = { demo, on: false };
-  const updateRoute = desktopUpdates(opts);
+  let activeRequests = 0;
+  let restarting = false;
+  const busy = (allowed: number) => restarting || activeRequests > allowed || !!lockHolder(opts.home) || !!lockHolder(demo);
+  const updateRoute = desktopUpdates(opts, busy, (value) => { restarting = value; });
   const pairing = opts.pairing ?? new PairingManager();
+  let closing = false;
+  const stopReconnecting = new AbortController();
+  let mutations: Promise<void> = Promise.resolve();
   const server = http.createServer((req, res) => {
-    handle(req, res, opts, port, looking, activeName, updateRoute, pairing).catch((error: unknown) => {
+    if (closing) { res.writeHead(503); res.end(); return; }
+    if (restarting) return fail(res, 503, "busy", "Sosia is restarting.");
+    activeRequests += 1;
+    const run = () => handle(req, res, opts, port, looking, activeName, updateRoute, pairing);
+    const serial = req.method !== "GET" && /^\/api\/(devices|desktop)(?:\/|$)/.test(req.url ?? "");
+    const result = serial ? mutations.then(run) : run();
+    if (serial) mutations = result.catch(() => {});
+    result.catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
       if (isBusy(error)) return fail(res, 409, "busy", new BusyError(null).message);
       // Never the error's own text: it may hold a path or a record.
       fail(res, 500, "internal", "Something went wrong in Sosia.");
-    });
+    }).finally(() => { activeRequests -= 1; });
   });
   const savedDevices = readDevices(opts.home);
   const listenOn = (wanted: number) =>
@@ -1882,7 +2071,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
         resolve();
       });
     });
-  if (savedDevices.enabled && savedDevices.port) {
+  if (opts.port !== undefined) {
+    try { await listenOn(opts.port); } catch (error) { updateRoute.close(); throw error; }
+  } else if (savedDevices.enabled && savedDevices.port) {
     try {
       await listenOn(savedDevices.port);
     } catch {
@@ -1894,6 +2085,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   const address = server.address() as AddressInfo;
   port = address.port;
   const directOrigin = `http://${ADDRESS}:${port}`;
+  // The trial start of an update runs on a copy of the twin beside the running
+  // app: a second node with the same identity would push the first one off.
+  const reconnecting = savedDevices.enabled && savedDevices.mode === "node" && process.env.SOSIA_UPDATE_PROBE !== "1" ? reconnectNode(opts.home, port, opts.tailnetNode, stopReconnecting.signal).catch(() => undefined) : Promise.resolve();
 
   let entry: LocalNameEntry | null = null;
   let localNamesDir: string | undefined;
@@ -1933,16 +2127,22 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     get tailnetUrl(): string | null {
       return tailnetAddress(readDevices(opts.home));
     },
-    close: () =>
-      new Promise<void>((resolve) => {
-        if (cleanup) {
-          cleanup();
-          process.off("exit", cleanup);
-          cleanup = null;
-        }
-        opts.desktop?.close();
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
+    close: async () => {
+      closing = true;
+      stopReconnecting.abort();
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+      server.closeAllConnections();
+      await mutations;
+      await opts.tailnetNode?.stop();
+      await reconnecting;
+      if (cleanup) {
+        cleanup();
+        process.off("exit", cleanup);
+        cleanup = null;
+      }
+      updateRoute.close();
+      opts.desktop?.close();
+      await closed;
+    },
   };
 }
