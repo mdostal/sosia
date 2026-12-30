@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { z } from "zod";
 
+import { COMMIT, commitKey } from "./commit-link.ts";
 import { removeCareerNode } from "./graph/store.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { assertTwin } from "./home.ts";
@@ -156,6 +157,8 @@ function scoreCase(db: DatabaseSync, source: DatabaseSync, held: HeldBackCase, a
   return { id: held.id, right: right ? 1 : 0, link: link ? 1 : 0, voice: voice(say, held.ownerAnswer), letMeCheck: defers === !held.known && !(held.known === false && saysNo(say)) ? 1 : 0, answer: { say, links } };
 }
 
+const hasTable = (db: DatabaseSync, name: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name);
+
 /** Resolve against the intact copy so overlapping links cannot move a timestamp or mask a typo. */
 function withhold(db: DatabaseSync, links: string[]): void {
   const facts = new Set<number>();
@@ -182,6 +185,49 @@ function withhold(db: DatabaseSync, links: string[]): void {
       const selected = recordings.get(id) ?? new Set<number>();
       for (const turn of turns) selected.add(Number(turn.seq));
       recordings.set(id, selected);
+    }
+  }
+
+  // Words that leave the copy, gathered before anything is removed: other tables keep copies of them.
+  const words: string[] = [];
+  const sources = new Set<string>();
+  const evidenceRow = db.prepare("SELECT source, passage FROM career_evidence WHERE id = ?");
+  for (const id of evidence) {
+    const row = evidenceRow.get(id) as { source: string; passage: string };
+    words.push(row.passage);
+    sources.add(row.source);
+  }
+  for (const id of facts) {
+    for (const row of db.prepare("SELECT source, passage FROM career_evidence WHERE target = ?").all(`node:${id}`) as Array<{ source: string; passage: string }>) {
+      words.push(row.passage);
+      sources.add(row.source);
+    }
+  }
+  for (const [id, turns] of recordings) {
+    const turn = db.prepare("SELECT text FROM passages WHERE recording_id = ? AND seq = ?");
+    for (const seq of turns) words.push(String((turn.get(id, seq) as { text: string }).text));
+  }
+
+  // Suggestions are not true until the owner's yes, so the twin never answers from them; their passages and the
+  // undo of a yes repeat the evidence word for word.
+  if (hasTable(db, "suggestions")) db.exec("DELETE FROM suggestions");
+  if (hasTable(db, "documents")) {
+    // A document holds its passages word for word, the withheld ones too.
+    const plain = (text: string): string => text.replace(/\s+/g, " ").trim();
+    const held = words.map(plain).filter(Boolean);
+    const blank = db.prepare("UPDATE documents SET text = '' WHERE id = ?");
+    // Evidence names a document, or a line of it (sosia:document/<id>#line=<n>).
+    const documentSources = new Set([...sources].map((source) => /^sosia:document\/(\d+)(?:#.*)?$/.exec(source)?.[1]).filter((id) => id !== undefined).map(Number));
+    // A commit's record is a document too, found by its hash (sosia:commit/<hash>).
+    const commitRow = db.prepare("SELECT id FROM documents WHERE hash = ?");
+    for (const source of sources) {
+      const commit = COMMIT.exec(source);
+      const row = commit ? (commitRow.get(commitKey(commit[1]!)) as { id: number } | undefined) : undefined;
+      if (row) documentSources.add(Number(row.id));
+    }
+    for (const doc of db.prepare("SELECT id, text FROM documents").all() as Array<{ id: number; text: string }>) {
+      const text = plain(doc.text);
+      if (documentSources.has(doc.id) || held.some((passage) => text.includes(passage))) blank.run(doc.id);
     }
   }
 
@@ -281,7 +327,7 @@ export function doorAnswer(db: DatabaseSync, question: string): TwinAnswer {
   if (skill) {
     const proof = prove(db, skill);
     if (proof.answer === "unknown" || proof.answer === "withdrawn" || proof.answer === "disputed") return DEFER;
-    const pieces = proof.evidence.filter((item) => (proof.answer === "denied by the owner" ? item.stance === "denies" : item.stance !== "denies" && item.counts));
+    const pieces = proof.evidence.filter((item) => !item.setAside && (proof.answer === "denied by the owner" ? item.stance === "denies" : item.stance !== "denies" && item.counts));
     if (!pieces.length) return DEFER;
     return { say: pieces.map((item) => item.says.replace(/[\s.]*$/, ".")).join(" "), links: pieces.map((item) => item.link) };
   }

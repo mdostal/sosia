@@ -14,12 +14,15 @@
 // link with a print of the words; when the words behind a link change, the
 // piece is private until the owner looks again (the stricter choice wins).
 //
+// A neighbour the owner gives one side (so-13) sees only that side's pieces:
+// a piece from another side, or one waiting for a side, is private to it.
+//
 // This is about anybody but the owner. What the owner's own model sees is
 // forModel() in model/for-model.ts, with its side (so-17).
 import type { DatabaseSync } from "node:sqlite";
 
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
-import type { Passage } from "./model/for-model.ts";
+import type { Passage, SideOf } from "./model/for-model.ts";
 import { fromGigradar, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
 import { find, open, PROOF_MEANS, PROOF_OF, prove, status, type Hit, type Proof } from "./twin.ts";
 
@@ -322,9 +325,12 @@ function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: See
   };
 }
 
-/** What somebody else may see of one door answer, with every unnamed client's name taken out. */
-export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersCall): OthersAnswer {
-  const limit = seenLimit(db, choices);
+/** Narrows what may be seen to one side: anything that is not of it is private. Skills are of every side. */
+const withinSide = (limit: SeenLimit, side: SideOf): SeenLimit => (link) => (side(link) === "here" ? limit(link) : "private");
+
+/** What somebody else may see of one door answer, with every unnamed client's name taken out; with a side, of that side only. */
+export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersCall, side?: SideOf): OthersAnswer {
+  const limit = side ? withinSide(seenLimit(db, choices), side) : seenLimit(db, choices);
   let answer: OthersAnswer;
   switch (call.tool) {
     case "find":
@@ -352,11 +358,11 @@ export function namesUnnamedClient(db: DatabaseSync, choices: DatabaseSync, word
 }
 
 /** Calls the door and answers as somebody else may see it. */
-export function askForOthers(db: DatabaseSync, choices: DatabaseSync, ask: OthersAsk): OthersAnswer {
+export function askForOthers(db: DatabaseSync, choices: DatabaseSync, ask: OthersAsk, side?: SideOf): OthersAnswer {
   switch (ask.tool) {
     case "find":
       if (namesUnnamedClient(db, choices, ask.query)) return { passages: [], described: [] };
-      return forOthers(db, choices, { tool: "find", result: find(db, ask.query, ask.limit ? { limit: ask.limit } : {}) });
+      return forOthers(db, choices, { tool: "find", result: find(db, ask.query, ask.limit ? { limit: ask.limit } : {}) }, side);
     case "open": {
       let result: ReturnType<typeof open>;
       try {
@@ -364,13 +370,13 @@ export function askForOthers(db: DatabaseSync, choices: DatabaseSync, ask: Other
       } catch {
         result = null;
       }
-      return forOthers(db, choices, { tool: "open", result });
+      return forOthers(db, choices, { tool: "open", result }, side);
     }
     case "prove":
       if (namesUnnamedClient(db, choices, ask.skill)) return { answer: { skill: scrubText(ask.skill, unnamedClients(db, choices)), answer: "unknown", say: NOT_KNOWN }, passages: [], described: [] };
-      return forOthers(db, choices, { tool: "prove", result: prove(db, ask.skill) });
+      return forOthers(db, choices, { tool: "prove", result: prove(db, ask.skill) }, side);
     case "status":
-      return forOthers(db, choices, { tool: "status", result: status(db) });
+      return forOthers(db, choices, { tool: "status", result: status(db) }, side);
   }
 }
 
@@ -416,4 +422,28 @@ function scrub<T>(value: T, names: readonly string[]): T {
   if (Array.isArray(value)) return value.map((item) => scrub(item, names)) as T;
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrub(item, names)])) as T;
   return value;
+}
+
+/** The same answer for a caller that may not quote words (ap-07): each passage becomes a described piece. */
+export function withoutWords(db: DatabaseSync, answer: OthersAnswer): OthersAnswer {
+  const described = [...answer.described];
+  for (const passage of answer.passages) {
+    const item = describe(db, passage.link);
+    if (!described.some((have) => have.link === item.link)) described.push(item);
+  }
+  return {
+    ...answer,
+    ...(answer.answer && { answer: { ...answer.answer, ...(answer.answer.evidence && { evidence: answer.answer.evidence.map((item) => ({ ...item, words: false })) }) } }),
+    passages: [],
+    described,
+  };
+}
+
+/** The same answer with public pieces only (ap-07): for a caller without a name once the owner has turned names on. */
+export function publicOnly(answer: OthersAnswer): OthersAnswer {
+  return {
+    ...answer,
+    ...(answer.answer && { answer: { ...answer.answer, ...(answer.answer.evidence && { evidence: answer.answer.evidence.filter((item) => item.words) }) } }),
+    described: [],
+  };
 }

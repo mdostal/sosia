@@ -13,6 +13,7 @@ import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { buildServer } from "../mcp.ts";
 import * as owner from "../owner.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording, type Page } from "../owner.ts";
+import { addDocument, suggest } from "../record.ts";
 import { prove } from "../twin.ts";
 
 let dir: string;
@@ -21,10 +22,20 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-function demo(mode: "own" | "mirror" = "own"): DatabaseSync {
+function demo(mode: "own" | "mirror" = "own", before?: (home: string) => void): DatabaseSync {
   const home = path.join(dir, `demo-${mode}`);
   makeDemo({ home, mode });
+  before?.(home);
   return openTwin(home);
+}
+
+/** Made-up suggestions on the own demo: two for skills, one for a level, and one against Terraform. */
+function suggestSome(home: string): void {
+  const doc = addDocument(home, { name: "notes.txt", text: "I braze bike frames.\nFortran came back for the jig maths." }).link;
+  suggest(home, { source: doc, change: { do: "fact", kind: "skill", name: "Brazing" }, passage: "I braze bike frames.", place: "line 1" }, { now: "2026-07-01T10:00:00.000Z" });
+  suggest(home, { source: doc, change: { do: "level", kind: "skill", name: "Fortran", level: "intermediate" }, passage: "Fortran came back for the jig maths." }, { now: "2026-07-01T10:01:00.000Z" });
+  suggest(home, { source: "https://code.example/shop-site", change: { do: "evidence", kind: "skill", name: "Terraform", stance: "affirms" }, passage: "infra/main.tf, written by the owner" }, { now: "2026-07-01T10:02:00.000Z" });
+  suggest(home, { source: "https://notes.example/t", change: { do: "evidence", kind: "skill", name: "Terraform", stance: "denies" }, passage: "Never touched Terraform." }, { now: "2026-07-01T10:03:00.000Z" });
 }
 
 /** Every item of a list, a page at a time. */
@@ -70,6 +81,7 @@ describe("paging", () => {
     const db = demo();
     try {
       for (const limit of [1, 2, 3, 7]) {
+        // (the own demo gets suggestions in the test below; here the count covers both kinds)
         const facts = all((after) => listFacts(db, { limit, ...(after && { after }) }));
         const evidence = all((after) => listEvidence(db, { limit, ...(after && { after }) }));
         const recordings = all((after) => listRecordings(db, { limit, ...(after && { after }) }));
@@ -79,7 +91,7 @@ describe("paging", () => {
           [facts, count("SELECT count(*) AS n FROM career_nodes")],
           [evidence, count("SELECT count(*) AS n FROM career_evidence")],
           [recordings, count("SELECT count(*) AS n FROM episodes")],
-          [waiting, count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'")],
+          [waiting, count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'") + count("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'")],
         ] as const) {
           const links = list.items.map((item) => (item as { link: string }).link);
           expect(new Set(links).size).toBe(links.length);
@@ -244,8 +256,74 @@ describe("what waits for a yes", () => {
     try {
       const rows = listWaiting(db).items;
       expect(rows).toEqual([
-        { id: expect.any(Number), link: expect.stringMatching(/^suggestion\/\d+$/), kind: "skill", label: "Laser cutting", date: "2026-06-01T09:00:00.000Z", from: expect.stringMatching(/^sosia:recording\/\d+$/), held: null },
+        {
+          id: expect.any(Number),
+          type: "proposal",
+          link: expect.stringMatching(/^suggestion\/\d+$/),
+          kind: "skill",
+          label: "Laser cutting",
+          date: "2026-06-01T09:00:00.000Z",
+          from: expect.stringMatching(/^sosia:recording\/\d+$/),
+          fromName: null,
+          held: null,
+          passage: null,
+          place: null,
+          change: null,
+          against: [],
+        },
       ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("lists suggestions first, with their words, where they came from and what a yes writes; pages through both kinds", () => {
+    const db = demo("own", suggestSome);
+    try {
+      const rows = listWaiting(db).items;
+      expect(rows.map((row) => [row.type, row.label])).toEqual([
+        ["suggestion", "Brazing"],
+        ["suggestion", "Fortran, at intermediate level"],
+        ["suggestion", "Terraform"],
+        ["suggestion", "Not Terraform"],
+        ["proposal", "Laser cutting"],
+      ]);
+      expect(rows[0]).toMatchObject({ link: expect.stringMatching(/^sosia:suggestion\/\d+$/), from: expect.stringMatching(/^sosia:document\/\d+$/), fromName: "notes.txt", passage: "I braze bike frames.", place: "line 1", change: { do: "fact", name: "Brazing" }, against: [] });
+      for (const limit of [1, 2, 3]) expect(all((after) => listWaiting(db, { limit, ...(after && { after }) })).items).toEqual(rows);
+      expect(() => listWaiting(db, { after: "x1" })).toThrow();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("names a document source by its file and line, and nothing else by a name", () => {
+    const db = demo("own", (home) => {
+      const doc = addDocument(home, { name: "workshop-notes.txt", text: "Sanded the deck.\nI weld steel gates." }).link;
+      suggest(home, { source: `${doc}#line=2`, change: { do: "fact", kind: "skill", name: "Welding" }, passage: "I weld steel gates.", place: "line 2" });
+      suggest(home, { source: "https://notes.example/w", change: { do: "fact", kind: "skill", name: "Sanding" }, passage: "Sanded it." });
+    });
+    try {
+      const rows = listWaiting(db).items;
+      expect(rows.find((row) => row.label === "Welding")).toMatchObject({ from: expect.stringMatching(/^sosia:document\/\d+#line=2$/), fromName: "workshop-notes.txt, line 2" });
+      expect(rows.find((row) => row.label === "Sanding")).toMatchObject({ from: "https://notes.example/w", fromName: null });
+      expect(rows.find((row) => row.type === "proposal")!.fromName).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("puts what disagrees beside a suggestion: evidence on file that still counts, and the other waiting suggestion", () => {
+    const db = demo("own", suggestSome);
+    try {
+      const rows = listWaiting(db).items;
+      const yes = rows.find((row) => row.label === "Terraform")!;
+      const no = rows.find((row) => row.label === "Not Terraform")!;
+      // The demo's Terraform is disputed: something on file denies it, and something affirms it.
+      expect(yes.against.some((side) => side.link.startsWith("sosia:evidence/") && side.stance === "denies")).toBe(true);
+      expect(yes.against).toContainEqual(expect.objectContaining({ link: no.link, suggestion: no.id, stance: "denies", says: "Never touched Terraform." }));
+      expect(no.against).toContainEqual(expect.objectContaining({ link: yes.link, suggestion: yes.id, stance: "affirms" }));
+      expect(no.against.some((side) => side.link.startsWith("sosia:evidence/") && side.stance === "affirms")).toBe(true);
+      expect(rows.find((row) => row.label === "Brazing")!.against).toEqual([]);
     } finally {
       db.close();
     }

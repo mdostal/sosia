@@ -6,6 +6,7 @@
 //   scripts/release --publish                   the same, then tags it and puts it on GitHub
 //
 // The private key comes from SOSIA_RELEASE_KEY and never lives inside the repo.
+// It needs a passing scripts/check-answers run on the same src/ first.
 // See CONTRIBUTING.md, "Making a release".
 import { execFileSync } from "node:child_process";
 import { createPrivateKey } from "node:crypto";
@@ -14,6 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
+import { readPassedRun } from "../src/check/score.ts";
 import { BREAKING_SUBJECT, compareVersions, describeCommits, fileEntry, installedVersion, MANIFEST, newUpdateKey, PRODUCT, SCHEMA, SIGNATURE, signManifest, UPDATE_KEY_FILE } from "../src/app/update.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -64,6 +66,12 @@ const subjects = (from, to) => git("log", "--format=%s", from ? `${from}..${to}`
 const breakingVersions = tags.filter((tag, i) => subjects(tags[i - 1], tag).some((s) => BREAKING_SUBJECT.test(s))).map((t) => t.slice(1));
 const { kind, changes, breaks } = describeCommits(subjects(last, "HEAD"));
 if (kind === "breaking") breakingVersions.push(version);
+
+// The forty questions (ap-13) cost money, so they run by hand; a release needs a pass on this very source.
+const tree = git("rev-parse", "HEAD:src");
+const passed = readPassedRun(path.join(root, "release", "check-answers"), tree);
+if (!passed) fail("no passing scripts/check-answers run for this source; run it first (it says the price and asks)");
+console.error(`release: scripts/check-answers passed on this source (${passed.model}, judged by ${passed.judge}, ${passed.at})`);
 
 console.error("release: running scripts/verify");
 try {

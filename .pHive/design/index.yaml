@@ -5,3 +5,36 @@ designs:
   accepted: 2026-12-28
   brief: .pHive/design/app-look/brief.md
   tokens: web/src/tokens.css
+- id: voice-cards
+  story: vt-04-hand-of-cards
+  status: accepted
+  accepted: 2026-12-29
+  selected_rendition: 3
+  note: v3 is the default; v2, v1 and a mix are choices in Settings
+  brief: .pHive/design/voice-cards/brief.md
+  export_paths: [.pHive/design/voice-cards/v1.png, .pHive/design/voice-cards/v2.png, .pHive/design/voice-cards/v3.png]
+  recommended_rendition: 1
+  constraint_doc_path: .pHive/design/voice-cards/accessibility-constraints.md
+  animations_constraint_doc_path: .pHive/design/voice-cards/animations-constraints.md
+  source: standalone
+- id: phone-menu
+  story: PANT-4307
+  status: accepted
+  accepted: 2026-12-30
+  note: taken from voice-cards v3 (its 760 px rules and v3-phone.png), applied to every screen
+  brief: .pHive/design/phone-menu/brief.md
+  export_paths: [.pHive/design/voice-cards/v3-phone.png]
+  source: voice-cards
+- id: waiting-triage
+  story: PANT-4398
+  status: proposed
+  note: rows and keys for Waiting; waits for the owner's sign-off (wireframe-protocol touchpoints). One yes for many is not drawn, it conflicts with ap-23
+  brief: .pHive/design/waiting-triage/brief.md
+  wireframe_path: .pHive/design/waiting-triage/wireframe.txt
+  source: standalone
+- id: home-first-steps
+  story: PANT-4409
+  status: proposed
+  note: one rendition, headless; the owner's yes on the sample question is open
+  brief: .pHive/design/home-first-steps/brief.md
+  source: standalone

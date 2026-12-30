@@ -1,15 +1,18 @@
 // The map of skills and knowledge (ap-28): what the owner is made of, as words.
 // A bigger word comes up more, a thicker line means two meet more often, a solid
-// outline means proven and a dashed one not yet. Words stay where they are: the layout
+// outline means strong evidence (the owner said it, or something to show) and a dashed
+// one weaker, and a tick means the owner said yes. Words stay where they are: the layout
 // is worked out, never simulated. The list holds the same words, numbers and connections.
-// Read only: nothing here changes the twin. Unknown is "not on file", never "no".
+// Nothing here changes a fact. "Strong, but hardly shown" (ap-29) may make a suggestion that waits for the
+// owner's yes, or keep the owner's choices about the two lists. Unknown is "not on file", never "no".
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { ApiError, get, type Connection, type Reason, type Status, type Theme } from "../api.ts";
+import { ApiError, get, send, type Connection, type HardlyShown, type Reason, type Status, type Theme } from "../api.ts";
 import { fontSize, layout, MAX_WORDS, NARROW, pill, WIDE, WIDE_FROM, type Layout, type Placed } from "../parts/layout.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { Tabs } from "../parts/Tabs.tsx";
 import { day } from "../parts/Turns.tsx";
 import { openHref } from "../route.ts";
 
@@ -22,10 +25,15 @@ const OFF_MAP = new Set<Theme["answer"]>(["denied by the owner", "withdrawn"]);
 type Twin = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status };
 type Data = { state: "loading" } | { state: "failed" } | { state: "ready"; themes: Theme[]; connections: Connection[] };
 type Picked = { word: string } | { line: string } | null;
+type Hidden = { state: "loading" } | { state: "failed" } | { state: "ready"; list: HardlyShown };
 type OnOpen = (link: string, from: HTMLElement) => void;
 
 const weightOf = (theme: Theme): number => theme.moments.length;
 const proven = (theme: Theme): boolean => theme.answer === "proven";
+/** The outline shows how strong the evidence is, nothing else: the owner's yes has its own tick. */
+const strongEvidence = (theme: Theme): boolean => theme.proof >= 2;
+/** The outline in words, for the label: which outline, and the proof it stands for. Never "strong", which is isStrong(). */
+const outlineSays = (theme: Theme): string => `${strongEvidence(theme) ? "solid" : "dashed"} outline: ${PROOF_SAYS[theme.proof].toLowerCase()}`;
 const lineKey = (c: Connection): string => `${c.a.link} ${c.b.link}`;
 const together = (c: Connection): number => c.reasons.filter((r) => r.why !== "edge" && r.why !== "close in meaning").length;
 const year = (iso: string | null): string | null => (iso ? iso.slice(0, 4) : null);
@@ -71,6 +79,7 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [picked, setPicked] = useState<Picked>(null);
   const [centre, setCentre] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<Hidden>({ state: "loading" });
   const opener = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -108,6 +117,18 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
       live = false;
     };
   }, [ready, failed]);
+
+  useEffect(() => {
+    if (!ready) return;
+    let live = true;
+    get<HardlyShown>("/api/hardly-shown")
+      .then((list) => live && setHidden({ state: "ready", list }))
+      .catch((error: unknown) => live && failed(error, () => setHidden({ state: "failed" })));
+    return () => {
+      live = false;
+    };
+  }, [ready, failed]);
+  const hiddenLinks = useMemo(() => new Set(hidden.state === "ready" ? hidden.list.skills.map((s) => s.link) : []), [hidden]);
 
   // Going back in time asks again with `until`: only what was on file by then is counted.
   useEffect(() => {
@@ -167,8 +188,10 @@ export function SkillMap({ onSessionEnded }: { onSessionEnded: () => void }) {
               centre={centre}
               onCentre={setCentre}
               onOpen={onOpen}
+              hidden={hiddenLinks}
             />
           )}
+          <HardlyShownPanel hidden={hidden} mirror={mirror} onChange={(list) => setHidden({ state: "ready", list })} onOpen={onOpen} onSessionEnded={onSessionEnded} />
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
         </div>
       )}
@@ -189,9 +212,11 @@ interface DrawnProps {
   centre: string | null;
   onCentre: (link: string | null) => void;
   onOpen: OnOpen;
+  /** Strong, but hardly shown: these get the thick ink outline. */
+  hidden: ReadonlySet<string>;
 }
 
-function Drawn({ today, then, until, onUntil, view, onView, picked, onPick, centre, onCentre, onOpen }: DrawnProps) {
+function Drawn({ today, then, until, onUntil, view, onView, picked, onPick, centre, onCentre, onOpen, hidden }: DrawnProps) {
   const years = useMemo(() => yearsOf(today.themes), [today.themes]);
   // What is counted: today, or what was on file by the slider's year.
   const shown = until !== null && then?.state === "ready" ? then : today;
@@ -209,16 +234,18 @@ function Drawn({ today, then, until, onUntil, view, onView, picked, onPick, cent
 
   return (
     <>
-      <div className="views" role="group" aria-label="Show">
-        <button type="button" className="view mo-press" aria-pressed={view === "map"} onClick={() => onView("map")}>
-          Map
-        </button>
-        <button type="button" className="view mo-press" aria-pressed={view === "list"} onClick={() => onView("list")}>
-          List
-        </button>
-      </div>
+      <Tabs
+        label="Show"
+        tabs={[
+          { id: "map", label: "Map" },
+          { id: "list", label: "List" },
+        ]}
+        on={view}
+        onPick={onView}
+      />
       <p className="map-key">
-        <span>Bigger: comes up more</span> <span>Thicker line: they meet more often</span> <span>Solid outline: proven. Dashed: not yet</span>
+        <span>Bigger: comes up more</span> <span>Thicker line: they meet more often</span> <span>Solid outline: strong evidence. Dashed: weaker evidence</span> <span>Tick: you said yes</span>
+        {hidden.size > 0 && <span> Thick ink outline: strong, but hardly shown</span>}
       </p>
       {years.length > 0 ? (
         <TimeSlider years={years} until={until} onUntil={onUntil} />
@@ -229,7 +256,7 @@ function Drawn({ today, then, until, onUntil, view, onView, picked, onPick, cent
       {until !== null && then?.state === "failed" && <p role="alert">Sosia could not go back to {until} just now. This is today.</p>}
       {view === "map" ? (
         <>
-          <WordMap onMap={onMap} counted={shown} past={until !== null} picked={picked} onPick={onPick} centre={centre} />
+          <WordMap onMap={onMap} counted={shown} past={until !== null} picked={picked} onPick={onPick} centre={centre} hidden={hidden} />
           {pickedTheme && (
             <WordAbout
               theme={pickedTheme}
@@ -301,9 +328,10 @@ interface WordMapProps {
   picked: Picked;
   onPick: (picked: Picked) => void;
   centre: string | null;
+  hidden: ReadonlySet<string>;
 }
 
-function WordMap({ onMap, counted, past, picked, onPick, centre }: WordMapProps) {
+function WordMap({ onMap, counted, past, picked, onPick, centre, hidden }: WordMapProps) {
   const [box, width] = useLayoutWidth();
   const svg = useRef<SVGSVGElement>(null);
   const today = useMemo(() => new Map(onMap.map((t) => [t.link, t])), [onMap]);
@@ -377,7 +405,7 @@ function WordMap({ onMap, counted, past, picked, onPick, centre }: WordMapProps)
           const theme = today.get(p.id)!;
           if (!visible.has(p.id)) return null;
           const now = counts.get(p.id) ?? theme;
-          return <Word key={p.id} p={p} theme={now} heaviest={heaviest} width={width} past={past} picked={word === p.id} back={word !== null && word !== p.id && !near.has(p.id)} onPick={() => onPick(word === p.id ? null : { word: p.id })} />;
+          return <Word key={p.id} p={p} theme={now} hidden={hidden.has(p.id)} heaviest={heaviest} width={width} past={past} picked={word === p.id} back={word !== null && word !== p.id && !near.has(p.id)} onPick={() => onPick(word === p.id ? null : { word: p.id })} />;
         })}
       </svg>
     </div>
@@ -390,14 +418,14 @@ const pressed = (event: React.KeyboardEvent, act: () => void) => {
   act();
 };
 
-function Word({ p, theme, heaviest, width, past, picked, back, onPick }: { p: Placed; theme: Theme; heaviest: number; width: number; past: boolean; picked: boolean; back: boolean; onPick: () => void }) {
+function Word({ p, theme, hidden, heaviest, width, past, picked, back, onPick }: { p: Placed; theme: Theme; hidden: boolean; heaviest: number; width: number; past: boolean; picked: boolean; back: boolean; onPick: () => void }) {
   // In the past a word is drawn at that year's size, inside today's pill, so nothing moves.
   const size = past ? Math.min(p.fontSize, fontSize(weightOf(theme), heaviest, width)) : p.fontSize;
   const then = pill(theme.name, size, p.bold);
   const w = past ? Math.min(p.w, then.w) : p.w;
   const h = past ? Math.min(p.h, then.h) : p.h;
-  const cls = ["map-word", proven(theme) ? "proven" : "unproven", theme.strong ? "strong" : "", picked ? "picked" : "", back ? "back" : "", p.bold ? "bold" : ""].filter(Boolean).join(" ");
-  const label = `${theme.name}: ${plural(weightOf(theme), "moment")}, ${proven(theme) ? "proven" : "not proven yet"}${theme.strong ? ", strong" : ""}`;
+  const cls = ["map-word", strongEvidence(theme) ? "solid" : "dashed", theme.confirmed ? "confirmed" : "", theme.strong ? "strong" : "", hidden ? "hidden" : "", picked ? "picked" : "", back ? "back" : "", p.bold ? "bold" : ""].filter(Boolean).join(" ");
+  const label = `${theme.name}: ${plural(weightOf(theme), "moment")}, ${proven(theme) ? "proven" : "not proven yet"}, ${outlineSays(theme)}${theme.confirmed ? ", you said yes" : ""}${theme.strong ? ", strong" : ""}${hidden ? ", hardly shown" : ""}`;
   return (
     <g className={cls} role="button" tabIndex={0} aria-pressed={picked} aria-label={label} data-word={theme.name} onClick={onPick} onKeyDown={(event) => pressed(event, onPick)}>
       <rect className="map-word-hit" x={p.box.x} y={p.box.y} width={p.box.w} height={p.box.h} />
@@ -405,6 +433,13 @@ function Word({ p, theme, heaviest, width, past, picked, back, onPick }: { p: Pl
       <text x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central" fontSize={size} data-room={Math.max(1, w - 16)}>
         {theme.name}
       </text>
+      {theme.confirmed && (
+        // The owner's yes: a tick on the pill's corner, in the same shape as the "done" mark.
+        <g className="map-word-yes" transform={`translate(${p.x + w / 2 - 4} ${p.y - h / 2 + 3})`} aria-hidden="true">
+          <circle r={8} />
+          <path d="M-4 0.5l2.5 2.5 5-5" />
+        </g>
+      )}
     </g>
   );
 }
@@ -593,6 +628,8 @@ function WordList({ themes, onMapCount, connections, past, onOpen }: { themes: T
                 <span className="fact-name">{theme.name}</span>
                 <span>
                   {plural(weightOf(theme), "moment")} · <Mark tone={proven(theme) ? "ok" : "ask"}>{proven(theme) ? "Proven" : "Not proven yet"}</Mark>
+                  {` · ${PROOF_SAYS[theme.proof]}`}
+                  {theme.confirmed ? " · You said yes" : ""}
                   {theme.strong ? " · Strong" : ""}
                 </span>
                 <span className="soft">{meets.length ? `Meets ${meets.map(({ c, other }) => `${other.name} (${joined(c)})`).join(", ")}` : "Meets nothing on file yet"}</span>
@@ -631,5 +668,181 @@ function WordList({ themes, onMapCount, connections, past, onOpen }: { themes: T
         })}
       </ul>
     </>
+  );
+}
+
+const KIND_SAYS: Record<HardlyShown["publicSources"][number]["kind"], string> = { linkedin: "LinkedIn", site: "website", resume: "resume" };
+const sourceSays = (s: { kind: keyof typeof KIND_SAYS; name: string }) => (s.kind === "linkedin" ? `LinkedIn (${s.name})` : `${s.name}, your ${KIND_SAYS[s.kind]}`);
+
+interface HardlyShownPanelProps {
+  hidden: Hidden;
+  mirror: boolean;
+  onChange: (list: HardlyShown) => void;
+  onOpen: OnOpen;
+  onSessionEnded: () => void;
+}
+
+/**
+ * Strong, but hardly shown (ap-29): strong skills a public source on file leaves out, and words that come
+ * up often and are not on file as a skill. A word becomes a suggestion only when the owner asks, and a
+ * fact only with the owner's yes in the record. Nothing here writes profile text: GigRadar makes those.
+ */
+function HardlyShownPanel({ hidden, mirror, onChange, onOpen, onSessionEnded }: HardlyShownPanelProps) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (hidden.state === "loading") return <p role="status">Looking for what is hardly shown…</p>;
+  if (hidden.state === "failed") return <p className="soft">Sosia could not look for what is hardly shown just now. Nothing was changed.</p>;
+  const { list } = hidden;
+
+  const act = async (key: string, method: "POST" | "PUT", route: string, body: unknown, done: (answer: HardlyShown & { suggestion?: string }) => string) => {
+    setBusy(key);
+    setError(null);
+    setSaid(null);
+    try {
+      const answer = await send<HardlyShown & { suggestion?: string }>(method, route, body);
+      onChange(answer);
+      setSaid(done(answer));
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.code === "session_ended") return onSessionEnded();
+      setError(failure instanceof ApiError ? failure.message : "Nothing was changed. Try again in a moment.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <section className="hidden-panel mo-appear" aria-labelledby="hidden-title">
+      <h2 id="hidden-title">Strong, but hardly shown</h2>
+      {!list.known ? (
+        <div className="hidden-unknown">
+          <p>{list.say}</p>
+          {list.offer && (
+            <a className="btn mo-press" href={list.offer.to}>
+              {list.offer.label}
+            </a>
+          )}
+        </div>
+      ) : list.skills.length === 0 ? (
+        <p>Every strong skill is named in a public source on file.</p>
+      ) : (
+        <ul className="hidden-skills" aria-label="Strong, but hardly shown">
+          {list.skills.map((skill) => (
+            <li key={skill.link} className="hidden-skill">
+              <h3 className="fact-name">{skill.name}</h3>
+              <p className="soft">
+                {PROOF_SAYS[skill.proof as Theme["proof"]] ?? "Proven"}
+                {skill.level ? `, ${skill.level}` : ""}, in {plural(skill.sources, "source")}
+              </p>
+              <p>Missing from:</p>
+              <ul aria-label={`Where ${skill.name} is missing`}>
+                {skill.missingFrom.map((s) => (
+                  <li key={s.link}>
+                    <SourceLink link={s.link} onOpen={onOpen}>
+                      {sourceSays(s)}
+                    </SourceLink>
+                  </li>
+                ))}
+              </ul>
+              <p>What backs it:</p>
+              <ul className="map-moments" aria-label={`What backs ${skill.name}`}>
+                {skill.moments.slice(0, 6).map((m, i) => (
+                  <li key={`${m.link} ${i}`}>
+                    <SourceLink link={m.link} onOpen={onOpen}>
+                      {sourceName(m.source)}
+                    </SourceLink>
+                    <span className="soft"> · {m.date ? day(m.date) : "no date"}</span>
+                  </li>
+                ))}
+              </ul>
+              {!mirror && (
+                <button
+                  type="button"
+                  className="btn mo-press"
+                  disabled={busy !== null}
+                  onClick={() => void act(skill.link, "POST", "/api/hardly-shown/shown", { link: skill.link }, () => `${skill.name} is named in other words. It stays off this list.`)}
+                >
+                  It is there, in other words
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <h2 id="often-title">You talk about this often</h2>
+      <p className="soft">Words in at least 5 of your sources that are not on file as a skill. Suggesting one does not make it true: it waits for your yes in the record.</p>
+      {list.words.length === 0 ? (
+        <p>No word comes up that often yet.</p>
+      ) : (
+        <ul className="hidden-words" aria-labelledby="often-title">
+          {list.words.map((w) => (
+            <li key={w.word} className="hidden-word">
+              <span className="fact-name">{w.word}</span>
+              <span className="soft">
+                {" "}
+                in {plural(w.sources, "source")} ·{" "}
+                <SourceLink link={w.from.link} onOpen={onOpen}>
+                  where it came up
+                </SourceLink>
+              </span>
+              {w.state === "waiting" ? (
+                <p className="soft">Suggested. It waits for your yes in the record.</p>
+              ) : (
+                !mirror && (
+                  <div className="map-actions">
+                    <button type="button" className="btn mo-press" disabled={busy !== null} onClick={() => void act(w.word, "POST", "/api/hardly-shown/suggest", { word: w.word }, () => `${w.word} is a suggestion now. It is no skill until you say yes in the record.`)}>
+                      Suggest {w.word} as a skill
+                    </button>
+                    <button type="button" className="btn mo-press" disabled={busy !== null} onClick={() => void act(w.word, "POST", "/api/hardly-shown/refuse", { word: w.word }, () => `${w.word} will not be offered again.`)}>
+                      Never offer {w.word}
+                    </button>
+                  </div>
+                )
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {!mirror && list.documents.length > 0 && (
+        <details className="hidden-documents">
+          <summary className="mo-press">Which of your documents are public?</summary>
+          <p className="soft">A resume or a website counts as shown. Other documents stay private.</p>
+          <ul>
+            {list.documents.map((d) => (
+              <li key={d.link}>
+                <label>
+                  <span className="fact-name">{d.name}</span>{" "}
+                  <select
+                    value={d.as ?? ""}
+                    disabled={busy !== null}
+                    aria-label={`What ${d.name} is`}
+                    onChange={(event) => {
+                      const as = event.currentTarget.value === "" ? null : (event.currentTarget.value as "site" | "resume");
+                      void act(d.link, "PUT", "/api/hardly-shown/public", { document: d.link, as }, () => (as ? `${d.name} counts as your ${KIND_SAYS[as]}.` : `${d.name} is private again.`));
+                    }}
+                  >
+                    <option value="">Private</option>
+                    <option value="resume">My resume</option>
+                    <option value="site">My website</option>
+                  </select>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {said && (
+        <p role="status" className="mo-appear">
+          {said}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mo-appear">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }

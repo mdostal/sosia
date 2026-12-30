@@ -11,6 +11,7 @@ import { compareScores, doorAnswer, fingerprint, readCases, runCheck, voiceScore
 import { DEMO_CASES } from "../check-demo.ts";
 import { makeDemo } from "../demo.ts";
 import { openTwin, twinDbPath } from "../home.ts";
+import { accept, addDocument, listSuggestions, suggest } from "../record.ts";
 import { open, readHit } from "../twin.ts";
 
 let dir: string;
@@ -127,6 +128,26 @@ describe("withheld means withheld", () => {
     const held = { ...KNOWN, says: ["cut list"], withhold: ["sosia:recording/1#turn=3"] };
     const result = await runCheck(twinDbPath(home), [held], always({ say: "cut list", links: ["sosia:recording/1#t=91"] }));
     expect(result.scores.link).toBe(0);
+  });
+
+  it("a withheld passage does not come out through a suggestion, the undo of a yes, or a document", async () => {
+    const words = "I keep the shop's orders and parts in SQLite and write the reports by hand.";
+    const doc = addDocument(home, { name: "orders.txt", text: `Spring notes.\n${words}` }).link;
+    // One suggestion waits, quoting the words; a yes to another keeps the fact's evidence, as it was, for a take-back.
+    expect(suggest(home, { source: doc, change: { do: "evidence", kind: "skill", name: "SQL", stance: "affirms" }, passage: words })).toBe("added");
+    expect(suggest(home, { source: doc, change: { do: "level", kind: "skill", name: "SQL", level: "expert" }, passage: "Spring notes." })).toBe("added");
+    const db = openTwin(home);
+    const level = listSuggestions(db, "waiting").find((row) => row.change.do === "level")!.id;
+    db.close();
+    accept(home, [level]);
+    const seen: string[] = [];
+    await runCheck(twinDbPath(home), [{ ...KNOWN, withhold: ["sosia:evidence/3"] }], (copy) => {
+      for (const { name } of copy.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()) {
+        if (JSON.stringify(copy.prepare(`SELECT * FROM "${String(name).replaceAll('"', '""')}"`).all()).includes("parts in SQLite")) seen.push(String(name));
+      }
+      return { say: "SQLite.", links: [] };
+    });
+    expect(seen).toEqual([]);
   });
 
   it("removes a fact's evidence even when only the fact was named", async () => {

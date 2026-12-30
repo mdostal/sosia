@@ -33,7 +33,7 @@ node src/cli.ts import gigradar --db /path/to/gigs.db --owner "Your Name"   # as
 node src/cli.ts find "kiln controller"
 node src/cli.ts open "sosia:recording/1#turn=1"
 node src/cli.ts prove Soldering
-node src/cli.ts mcp      # the same four reads for agents: twin_find, twin_open, twin_prove, twin_status
+node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
 
 `find` searches by words. To search by meaning too, give Sosia a Mnemosyne instance of its own on this computer. Nothing goes to any other address, and the instance's embedder must run here (none, or Ollama):
@@ -48,6 +48,12 @@ node src/cli.ts meaning off      # words alone again
 ```
 
 Without it, or when it does not answer, `find` answers by words and says so.
+
+### Starting without GigRadar
+
+You need no GigRadar to have a twin. Start the window (`node src/cli.ts app`, see "The window" below). On the very first start a short film plays; any key, a press or Skip ends it at once on the logo, and with less motion asked for it does not play at all (Settings can play it again). Then the window asks one thing: the name your documents and transcripts use. That makes one empty twin of your own, and the window says what you can do next: choose who thinks with it, give it your own writing (`sosia writing add`) or bring your record in from GigRadar. No account, address or model is asked for first.
+
+"Look at a made-up one first" opens the made-up demo twin in a folder of its own, beside your twin's folder. "Leave it and make mine" goes back to the name and deletes the folder if it still holds only the demo database. Once your twin is there, the window opens it straight away. A first start that stopped half way is tidied up at the next start, so nothing is left half made.
 
 ### Checking the twin
 
@@ -87,9 +93,64 @@ node src/cli.ts app      # or with --home <folder>
 
 ![The record in the window, with the made-up demo person: skills with their level, proof, last use and the owner's yes, and one source open beside them](docs/pictures/record.png)
 
-The window shows everything on file: skills with their level, proof, last use and your yes side by side, roles, projects, evidence, recordings and what is held, with search. Any `sosia:` link opens in one source panel, a recording at the turn it names. A held piece shows why it is held, and its words only when you ask. "Timeline" draws your roles, projects and study by year and, below them, how often your five most frequent themes came up; pick a moment to read its words and open its source. A date not on file is never guessed. "Waiting" lists what waits for your yes; saying yes comes later. "Map" draws your skills as words, bigger when they come up more, joined by thicker lines when they meet more often, solid when proven and dashed when not yet; pick a word or a line to see why, drag back in time, or read the same in its list. In a mirror, each screen says GigRadar owns the twin. The picture comes from the demo twin: `SOSIA_PICTURES=1 npx playwright test -g "README picture"` in `web/`.
+The window shows everything on file: skills with their level, proof, last use and your yes side by side, roles, projects, evidence, recordings and what is held, with search. Any `sosia:` link opens in one source panel, a recording at the turn it names. A held piece shows why it is held, and its words only when you ask. "Timeline" draws your roles, projects and study by year and, below them, how often your five most frequent themes came up; pick a moment to read its words and open its source. A date not on file is never guessed. "Waiting" lists what waits for your yes, and you decide it there (below). "Map" draws your skills as words, bigger when they come up more, joined by thicker lines when they meet more often, with a solid outline when you said it or there is something to show and a dashed one when the evidence is weaker, and a tick when you said yes; pick a word or a line to see why, drag back in time, or read the same in its list. Under it, "Strong, but hardly shown" lists strong skills your LinkedIn export, website or resume leave out, with their proof and where they are missing (with none of those on file it says it cannot know yet), and "You talk about this often" lists words from at least 5 of your sources that are not on file as a skill: suggest one and it waits for your yes, or refuse it and it stays away. GigRadar can read both lists through `sosia mcp`; it makes the profiles. In a mirror, each screen says GigRadar owns the twin. The picture comes from the demo twin: `SOSIA_PICTURES=1 npx playwright test -g "README picture"` in `web/`.
 
 `sosia app` starts a server on this computer only (127.0.0.1, a port the system picks) and opens the window in your browser. It also prints a code: if no window opened, go to the address it shows and type the code. Each code works once, and a new start makes new ones. Ctrl-C stops it. Without a twin it still starts and says so. The window is built from `web/` (React and Vite) into plain files the server hands out; it loads nothing from anywhere else. Without `npm run build:web` the server still answers the same reads as the command line. To see it with the made-up person: `node src/cli.ts demo --home /tmp/sosia-demo`, then `node src/cli.ts app --home /tmp/sosia-demo`. `npm test -w web` runs the window's own tests and `npm run e2e -w web` drives it in a browser (Playwright's Chromium: `npx playwright install chromium` once). Set `SOSIA_BROWSER` to the browser to use, or to `none` to open nothing.
+
+To have the window judged the way release judges it, start it with the made-up demo twin only: `node web/e2e/audit-serve.ts <code>` builds the demo twin in a temporary folder (with things waiting for a yes and a scripted model, so no model is needed), serves the built window on 127.0.0.1, prints its address as one line of JSON and deletes the folder when stopped. It never reads `SOSIA_HOME`. `node web/e2e/audit-motion.ts <out.json>` opens it at 1440 and 390 wide, with and without less motion, and checks every moment in `.pHive/brand/motion.yaml` for its time and distance. `.pHive/audits/ui-audit/ap-34/run-pass.sh <label>` runs one Ariadne pass (crawl, contrast in light and dark, steps on the main paths) with the `ariadne-ui-overhaul` kit from dostal-tools; set `KIT`, `KIT_SCRATCH` and `ARIADNE_REPO` first. The numbers and the judges' scores of each pass are in `.pHive/audits/ui-audit/ap-34/`.
+
+### Adding documents and recordings
+
+**Add** in the window takes files you drop or choose: PDF, Word (`.docx`) or text, transcripts, and a LinkedIn export. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. A PDF with no text in it, such as a scan, is kept and the window says so. **Paste text** takes a document or a transcript you paste.
+
+Nothing in a document becomes true on its own. Open it with **Read and mark**, mark a line or a first and last line, and say which skill they show: that is a suggestion, and it waits for your yes in **Waiting** like any other. Once you say yes, its evidence opens the document at that line.
+
+**Read it for me** has your model read the document and suggest skills, levels and evidence, each with the words it came from. Sosia keeps a suggestion only when those words are in the document as written, spaces and line breaks aside, and says how many it dropped. Every one waits in **Waiting** for your yes, and one you said no to is not suggested again, however the model words it next time. Without a model, marking by hand still works.
+
+A transcript becomes a recording, with the same holds as an import: it is held when it may be private or when no speaker carries your name. When it says "Speaker 1", press **that is me** beside the one who is you, and your words become searchable. **It is not private** releases a recording held for that reason; **Hold it** holds it again, whatever else is true. A mirror refuses all of this: GigRadar owns the twin.
+
+**A LinkedIn export.** LinkedIn lets you download a zip of your data (Settings, Data privacy, Get a copy of your data). Drop that zip on **Add**. Sosia reads only your positions, skills, education and publications from it, and each one waits for your yes in **Waiting**, opening at its line. Messages and contacts are never read: those are other people's. The zip is not kept, only those four parts' lines. A newer export later suggests only what is new.
+
+**Folders** on the Add screen reads new material from folders you name, so you do not add each file by hand. Name a folder by its whole path and say what it holds (anything, recordings, documents or mail), and name the folders Sosia must never open. **Read now** takes what is new: transcripts become recordings with the same holds, documents are added as above, and mail you sent becomes your own writing. A refused folder is never opened, even inside one you named, and links are not followed. The same from the command line:
+
+```sh
+sosia intake add /path/to/Recordings --kind recordings
+sosia intake refuse /path/to/Recordings/Private
+sosia intake sync
+sosia intake list
+```
+
+**Repositories** work the same way, from the command line for now. Name a repository on this computer and say which commit author is you, by email. A sync reads your commits (never anybody else's) and the names of the files they touched, never their contents, and suggests the skills they show: `src/x.ts` shows TypeScript. Each suggestion is linked to its commit (`sosia:commit/<hash>`) and waits for your yes. A refused folder wins here too, and the twin calls a repository only by the label you give it.
+
+```sh
+sosia repo add /path/to/project --label "my project"
+sosia repo me you@example.org
+sosia repo sync
+sosia repo list
+```
+
+### Forgetting a source
+
+**Forget this source** in a source panel, or `sosia forget <link>`, takes a document, a recording or a piece of your writing (`sosia:document/<n>`, `sosia:recording/<n>`, `sosia:writing/<n>`) out of the twin. First it says what goes with it: the facts that lose their only proof, the facts that only get weaker, the suggestions, kept files, chats, writing, older snapshots and backups in the twin's folder. Nothing goes until you say so (`--yes` on the command line). Then it is taken out of the record, the index, the kept files, the chats that were sent it and your writing, and a print of it (a hash, never its words) keeps it out when it is added or imported again. In a mirror it is hidden here and is still in GigRadar. Backups outside the twin's folder are not changed. `sosia writing list` lists your writing with its links.
+
+### What waits for you
+
+Nothing becomes true in your twin without your yes. A program may suggest a fact, a level, or a source that says yes or no to a skill (`twin_suggest` over `sosia mcp`), always with the words it read and where. A suggestion changes no answer until you decide it, and the same suggestion never comes back after a no.
+
+**Waiting** in the window shows each suggestion beside those words; **Where it comes from** opens its source. Each one has its own buttons:
+
+- **Yes** puts it on your record at once, as you said it, with its words as evidence. **See it on the record** goes there.
+- **No** keeps it out, and it is not suggested again.
+- **Change it first** lets you fix the name, the level or the line before your yes.
+- **Take it back** undoes a yes, unless you changed the same skill since.
+
+When two sources disagree, they stand side by side and you pick the one that is right. The other is set aside: it no longer counts, but it still opens. There is no button that says yes to everything (only a read-back you said yes to stores many at once, under **Answering questions**), and nothing over MCP can say yes, no or take back. Each decision moves the keyboard on to the next suggestion, so a screen of them can be settled without a mouse. What came with a GigRadar import and the facts already on file wait here too, without buttons. In a mirror nothing has a button: GigRadar owns the twin.
+
+### Answering questions
+
+**Talk to your twin** starts with what waits for you, as a short talk: about eight things at a time, skill levels first. When several sources suggest the same fact, it is one question. Answer in your own words, for example "all of them intermediate" or "Brazing expert, Fortran basic, the rest advanced", or "the first expert, the rest basic" ("the first", "the second", "the last" count in the order the question named them), or "yes to all" for facts. **Read it back** shows what Sosia will store and what stays waiting; nothing is stored yet. **Yes, store this** stores exactly that read-back in one go, with your answer as the proof. Whatever your answer left unclear ("not sure", "maybe", two levels at once, a name with no level, a level for something Sosia cannot place, which also keeps "the rest" from covering anything) keeps waiting, and so does everything when you say nothing: no answer is never taken as one. **Later: the next questions** moves on without storing anything. A source that says no to a skill, and a held recording, wait on the **Waiting** screen instead, where the words stand side by side.
+
+Once names are on (Neighbours), only the owner's own programs may suggest. The owner's own chat only reads: its `sosia mcp` gives the four reads and no `twin_suggest`.
 
 ### Choosing a model
 
@@ -102,6 +163,21 @@ Talking to your twin needs a language model; search and your records work withou
 Below that, **your own key** for Anthropic, OpenAI or Google, or any address that speaks OpenAI's format (with a key if it needs one). An address on another computer must use https. Sosia never shows a sign-in for Claude or ChatGPT and never reads another program's sign-in.
 
 Nothing is sent to any model until you choose it. When you choose an online one, the settings say in one sentence what will be sent to that company: what the twin finds for your question, never what you held back. The key is kept in `model.json` beside the twin, readable by you only, and never shown again, logged or put in an error. Choosing another company or address drops the old key. **Try it** asks the model for one word and says plainly if the key is wrong, the network is down, there were too many requests or the local model is off. Through Heimdall it also says which model answered.
+
+**Where your data goes.** Settings draws this too, with the model you chose:
+
+```mermaid
+flowchart LR
+  subgraph here["On this computer"]
+    twin["Your twin: records, documents, recordings"]
+    kept["Your chats and your own writing"]
+    key["The model key, readable by you only"]
+  end
+  model["The model you chose: on this computer (Ollama, a local address) or at a company (your claude command, your own key, or one of your plans through Heimdall)"]
+  others["Neighbours and agents"]
+  here -- "When you ask, check a draft or press Read it for me: what the twin finds, or that draft or document. Held pieces never." --> model
+  here -- "Only what you said they may see. New pieces are private." --> others
+```
 
 ### Talking to the twin
 
@@ -116,6 +192,79 @@ Nothing in an answer is loaded by itself. A picture shows as words ("A picture, 
 What you type in a chat joins your writing (`writing.db`, kind `chat`) to teach your own voice model. The model's words never do. When you paste something in, Talk says so, sends it to the model as material rather than as your words, and the message waits for your yes before it can teach anything, however short it is.
 
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
+
+`sosia voice cards add <deck file>` takes a deck of cards about how you sound (as `training/voice.py cards` writes it) into `voice.db` beside your twin, prints only how many cards came in, and deletes the file. Adding the same deck again adds nothing. Once cards are in, **How you sound** shows up in the window's menu. Each card is a hand of two versions of the same note; the front one is readable, and a tap, the arrow keys or the back card's tab brings the other forward. Throw the front one up (or press ↑, or "Version 1 is me") to say it sounds like you. You answer five cards at a time: which of two versions sounds like you, neither, later, or your own words (Fix it). Every answer is kept the moment you give it (if a save fails, the card stays and says so, with Try again), so closing the window loses nothing, and undo or a change never erases what was there. Which voice wrote which version is shown only when the five are done.
+
+Settings has **How cards are shown**, once there are cards: Hand of cards (the default), Both on one card (both versions on one card: show one, throw away the one less like you, or Neither), One card yes or no (one version at a time: Sounds like me, Not me, Later; both versions of a note come in the same round where they fit, and a single one stays single), or Mix it up (a different way each round). A change counts from the next round, never in the middle of one. Home shows a small card, **How you sound**, while there are cards to answer, and says where you stopped. The end of a round shows one true thing counted from your own answers in it, with its numbers, or nothing at all.
+
+### The switch
+
+Until the switch, GigRadar owns your records and Sosia keeps a copy. When you call Sosia solid, it can own them:
+
+```sh
+node src/cli.ts switch check --db <gigs.db>          # every count and link compared, and GigRadar's two quiet weeks; changes nothing
+node src/cli.ts switch go --db <gigs.db> --solid     # only when that check passes; the copy from before is kept
+node src/cli.ts switch back                          # within two weeks: names everything written since
+node src/cli.ts switch back --yes                    # keeps that aside and puts the copy back; GigRadar owns again
+```
+
+The switch happens only when every count and link matches, GigRadar asked Sosia for facts for at least two weeks, and no difference that matters turned up in the last two. For now it also waits while GigRadar holds career interviews: they move once the interview runs in Sosia. After two weeks there is no way back.
+
+### Backing up and moving
+
+Your twin is the only copy, so keep a backup somewhere else.
+
+```sh
+node src/cli.ts backup                 # writes backups/sosia-<time>.sosia in the twin's folder
+node src/cli.ts backup --to /some/usb/twin.sosia
+node src/cli.ts restore /some/usb/twin.sosia            # into an empty SOSIA_HOME on another computer
+node src/cli.ts restore /some/usb/twin.sosia --replace  # over a twin; the one there is kept aside, whole
+```
+
+In the window, **Settings → Back up and move** does the same: **Back up** downloads the file, and **Restore from a backup file** reads one back, asking first before it takes the place of a twin.
+
+A backup holds everything in the folder, including files Sosia does not know, except a short list it names when it is made: the model key, the owner token, the lock, older backups, files the next sync rebuilds (`meaning-sent.json`) and half-written files. After a restore, choose your model again.
+
+The owner token, which your own chat uses to read everything, never goes in: `neighbours.db` is written into the backup without it, rebuilt so not even its bytes are left. A restore makes a new one, and the old one stops working. The programs you let in under **Neighbours** do move with the twin, with their switches and what each may read, so they keep working with the tokens you gave them. A backup only ever holds a print of a neighbour's token, never the token.
+
+If Sosia is stopped in the middle of a restore, the twin that was there is safe, whole, in `<folder>.before-restore-<time>` beside the twin's folder. The next time Sosia starts, the command line and the window say so and where it is. Nothing is deleted: restore the backup again, or move the old files back. A backup is checked before it takes its name, so a full disk leaves the last good one as it was.
+
+A twin written by an older Sosia is upgraded the first time it is opened, or with `node src/cli.ts upgrade`. The upgrade runs on a copy and is checked; the old file is kept beside it as `twin.db.before-format-<n>-<time>`. An upgrade that fails or stops half way leaves the twin as it was.
+
+Import, restore, backup and upgrade take one lock on the folder (`sosia.lock`), so two of them never run at once. The second one is refused and changes nothing, and the window says what runs.
+
+### Sides of your life
+
+Work, a hobby and private life are **sides** of the same twin, never twins of their own. **Settings → Your sides** lists them; **Change your sides** opens the Sides screen, where you name a side, write its tone rules, give a whole source its side (old and new pieces from it land there) and give a side to the pieces that wait for one.
+
+- **Skills cross.** What you can do is one record, so work can use what a hobby taught you. When the proof sits in another side, the answer says so and names no piece.
+- **Pieces only with your yes.** A piece stays in the side it came from. Another side sees it only after you say yes there, and its link still shows where it came from. A piece with no side stays out of every side until you give it one.
+- **Look again.** When an import changes a piece's words, its side and every yes for it stop counting until you choose again.
+
+In **Talk**, **Ask from** picks one side or "All of your life". A chat stays in the side it started in; **Start a new chat** to ask from another. The choices are kept in `choices.db` beside the twin; nothing in `twin.db` changes, so sides work on a mirror too.
+
+### Drafts
+
+Tick **A draft** beside Ask and the twin writes a message in the tone of the side you ask from. Under it, **Check it** looks at two things:
+
+- **The links.** A sentence with a number, a name or a claim about something you did needs a good link from this side; a joke or a story does not. A sentence without one stands between daggers with the reason.
+- **The tone.** First the plain rules from the side's tone lines (`At most N words.`, `At most N words a sentence.`, `Avoid: a, b, c`), then, when a model is chosen, the model reads the draft against the side's own rules. At most three remarks show, worst first.
+
+**I mean it** turns the tone check off for that one draft. The links are still checked. The check only speaks up: it never rewrites the draft. **Check a draft you wrote** does the same for text you paste in, and works with no model (then only the plain rules run).
+
+Nothing is sent by itself. **Copy the message** and send it yourself. Resumes and cover letters are GigRadar's job, not Sosia's.
+
+### Neighbours
+
+Other programs, such as GigRadar, Cardea or Suada, can ask your twin what you let them. None is needed: without one, everything here works the same. In the window, **Settings → Neighbours** adds one with a name and what it may read (search, open a link, what can be proven, how much is in it, quote words), and gives it a token, shown once. Each neighbour has a switch and shows when it last asked. The program connects with:
+
+```sh
+SOSIA_TOKEN=<its token> sosia mcp --as "Its name"
+```
+
+A neighbour switched off, or asking for what it may not, gets nothing and is told why. It only ever sees what others may see (**Who may see it**). Turn on **Every program gives a name** and a program that gives none gets only public pieces.
+
+This is not a wall. A program you run on this computer can read `twin.db` itself, as it can any of your files. The switch and the limits keep a program that asks through Sosia to its part.
 
 ## Updates
 

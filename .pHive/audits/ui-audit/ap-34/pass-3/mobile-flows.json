@@ -1,0 +1,5025 @@
+{
+ "viewport": "mobile",
+ "flows": {
+  "ask-open-source": {
+   "name": "ask and open a source",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "ask-open-source",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "194302e1c15c529f",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Bramblewick Cycles employer, level not set|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Bramblewick Cycles employer, level not set|0",
+       "role": "button",
+       "name": "Bramblewick Cycles employer, level not set",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Bramblewick Cycles employer, level not set",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(2) > ul:nth-of-type(2) > li:nth-of-type(1) > button"
+       },
+       "box": {
+        "x": 16,
+        "y": 1093,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:3",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "add-document": {
+   "name": "add a document",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "add-document",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "41c867a164f9da9b",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Add|0",
+       "value": "http://127.0.0.1:41713/#/add"
+      },
+      "control": {
+       "key": "link|Add|0",
+       "role": "link",
+       "name": "Add",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Add",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(6) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/add",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "say-yes": {
+   "name": "say yes",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "say-yes",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9d29990a0a433d94",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Waiting|0",
+       "value": "http://127.0.0.1:41713/#/waiting"
+      },
+      "control": {
+       "key": "link|Waiting|0",
+       "role": "link",
+       "name": "Waiting",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Waiting",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(7) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/waiting",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "skill-on-map": {
+   "name": "find a skill on the map",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "skill-on-map",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "ccb95aa3b32e6a64",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Map|0",
+       "value": "http://127.0.0.1:41713/#/map"
+      },
+      "control": {
+       "key": "link|Map|0",
+       "role": "link",
+       "name": "Map",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Map",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(5) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/map",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "ccb95aa3b32e6a64",
+      "to": "c7788abb1374c5b3",
+      "action": {
+       "type": "click",
+       "controlKey": "button|TypeScript: 3 moments, proven, strong|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|TypeScript: 3 moments, proven, strong|0",
+       "role": "button",
+       "name": "TypeScript: 3 moments, proven, strong",
+       "tag": "g",
+       "selector": {
+        "role": "button",
+        "name": "TypeScript: 3 moments, proven, strong",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(3) > svg > g:nth-of-type(2)"
+       },
+       "box": {
+        "x": 104,
+        "y": 665,
+        "width": 183,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "write-message": {
+   "name": "write a message",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "write-message",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "b0a1be78233f9f29",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Talk|0",
+       "value": "http://127.0.0.1:41713/#/talk"
+      },
+      "control": {
+       "key": "link|Talk|0",
+       "role": "link",
+       "name": "Talk",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Talk",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(2) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 8,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/talk",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "b0a1be78233f9f29",
+      "to": "42fbfed8f919dcde",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Check a draft you wrote|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Check a draft you wrote|0",
+       "role": "button",
+       "name": "Check a draft you wrote",
+       "tag": "summary",
+       "selector": {
+        "role": "button",
+        "name": "Check a draft you wrote",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div:nth-of-type(1) > details > summary"
+       },
+       "box": {
+        "x": 16,
+        "y": 834,
+        "width": 358,
+        "height": 26
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:217cb42899bcaa67": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:217cb42899bcaa67",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "217cb42899bcaa67",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Home|0",
+       "value": "http://127.0.0.1:41713/#/"
+      },
+      "control": {
+       "key": "link|Home|0",
+       "role": "link",
+       "name": "Home",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Home",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(1) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 8,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:b0a1be78233f9f29": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:b0a1be78233f9f29",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "b0a1be78233f9f29",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Talk|0",
+       "value": "http://127.0.0.1:41713/#/talk"
+      },
+      "control": {
+       "key": "link|Talk|0",
+       "role": "link",
+       "name": "Talk",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Talk",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(2) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 8,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/talk",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:113a6d0cabc78118": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:113a6d0cabc78118",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "113a6d0cabc78118",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Timeline|0",
+       "value": "http://127.0.0.1:41713/#/timeline"
+      },
+      "control": {
+       "key": "link|Timeline|0",
+       "role": "link",
+       "name": "Timeline",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Timeline",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(3) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 8,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/timeline",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:bbc89e25eb1d9dd9": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:bbc89e25eb1d9dd9",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:ccb95aa3b32e6a64": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:ccb95aa3b32e6a64",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "ccb95aa3b32e6a64",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Map|0",
+       "value": "http://127.0.0.1:41713/#/map"
+      },
+      "control": {
+       "key": "link|Map|0",
+       "role": "link",
+       "name": "Map",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Map",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(5) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/map",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:41c867a164f9da9b": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:41c867a164f9da9b",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "41c867a164f9da9b",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Add|0",
+       "value": "http://127.0.0.1:41713/#/add"
+      },
+      "control": {
+       "key": "link|Add|0",
+       "role": "link",
+       "name": "Add",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Add",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(6) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/add",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:9d29990a0a433d94": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:9d29990a0a433d94",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9d29990a0a433d94",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Waiting|0",
+       "value": "http://127.0.0.1:41713/#/waiting"
+      },
+      "control": {
+       "key": "link|Waiting|0",
+       "role": "link",
+       "name": "Waiting",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Waiting",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(7) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/waiting",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:50752dc9d026b0ee": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:50752dc9d026b0ee",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "50752dc9d026b0ee",
+      "action": {
+       "type": "click",
+       "controlKey": "link|How you sound|0",
+       "value": "http://127.0.0.1:41713/#/voice"
+      },
+      "control": {
+       "key": "link|How you sound|0",
+       "role": "link",
+       "name": "How you sound",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "How you sound",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(8) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/voice",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:9962f485d417c51a": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:9962f485d417c51a",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9962f485d417c51a",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Settings|0",
+       "value": "http://127.0.0.1:41713/#/settings"
+      },
+      "control": {
+       "key": "link|Settings|0",
+       "role": "link",
+       "name": "Settings",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Settings",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(9) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/settings",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:194302e1c15c529f": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:194302e1c15c529f",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "194302e1c15c529f",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Bramblewick Cycles employer, level not set|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Bramblewick Cycles employer, level not set|0",
+       "role": "button",
+       "name": "Bramblewick Cycles employer, level not set",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Bramblewick Cycles employer, level not set",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(2) > ul:nth-of-type(2) > li:nth-of-type(1) > button"
+       },
+       "box": {
+        "x": 16,
+        "y": 1093,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:3",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:87b899af33b649e0": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:87b899af33b649e0",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "87b899af33b649e0",
+      "action": {
+       "type": "click",
+       "controlKey": "button|TIG welding skill, entry|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|TIG welding skill, entry|0",
+       "role": "button",
+       "name": "TIG welding skill, entry",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "TIG welding skill, entry",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(2) > ul:nth-of-type(2) > li:nth-of-type(3) > button"
+       },
+       "box": {
+        "x": 16,
+        "y": 1251,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:3",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:873d18265ff7ab9e": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:873d18265ff7ab9e",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "217cb42899bcaa67",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Home|0",
+       "value": "http://127.0.0.1:41713/#/"
+      },
+      "control": {
+       "key": "link|Home|0",
+       "role": "link",
+       "name": "Home",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Home",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(1) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 8,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "217cb42899bcaa67",
+      "to": "873d18265ff7ab9e",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Bramblewick Cycles employer, level not set|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Bramblewick Cycles employer, level not set|0",
+       "role": "button",
+       "name": "Bramblewick Cycles employer, level not set",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Bramblewick Cycles employer, level not set",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(2) > ul:nth-of-type(2) > li:nth-of-type(1) > button"
+       },
+       "box": {
+        "x": 16,
+        "y": 1093,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:3",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:894f07b9f87e714d": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:894f07b9f87e714d",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "217cb42899bcaa67",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Home|0",
+       "value": "http://127.0.0.1:41713/#/"
+      },
+      "control": {
+       "key": "link|Home|0",
+       "role": "link",
+       "name": "Home",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Home",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(1) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 8,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "217cb42899bcaa67",
+      "to": "894f07b9f87e714d",
+      "action": {
+       "type": "click",
+       "controlKey": "button|TIG welding skill, entry|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|TIG welding skill, entry|0",
+       "role": "button",
+       "name": "TIG welding skill, entry",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "TIG welding skill, entry",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(2) > ul:nth-of-type(2) > li:nth-of-type(3) > button"
+       },
+       "box": {
+        "x": 16,
+        "y": 1251,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:3",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:42fbfed8f919dcde": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:42fbfed8f919dcde",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "b0a1be78233f9f29",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Talk|0",
+       "value": "http://127.0.0.1:41713/#/talk"
+      },
+      "control": {
+       "key": "link|Talk|0",
+       "role": "link",
+       "name": "Talk",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Talk",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(2) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 8,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/talk",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "b0a1be78233f9f29",
+      "to": "42fbfed8f919dcde",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Check a draft you wrote|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Check a draft you wrote|0",
+       "role": "button",
+       "name": "Check a draft you wrote",
+       "tag": "summary",
+       "selector": {
+        "role": "button",
+        "name": "Check a draft you wrote",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div:nth-of-type(1) > details > summary"
+       },
+       "box": {
+        "x": 16,
+        "y": 834,
+        "width": 358,
+        "height": 26
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:445ca59323da14a8": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:445ca59323da14a8",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "113a6d0cabc78118",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Timeline|0",
+       "value": "http://127.0.0.1:41713/#/timeline"
+      },
+      "control": {
+       "key": "link|Timeline|0",
+       "role": "link",
+       "name": "Timeline",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Timeline",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(3) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 8,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/timeline",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "113a6d0cabc78118",
+      "to": "445ca59323da14a8",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Months|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Months|0",
+       "role": "button",
+       "name": "Months",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Months",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > div > button:nth-of-type(2)"
+       },
+       "box": {
+        "x": 85,
+        "y": 250,
+        "width": 74,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:22bae1348d5f64d7": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:22bae1348d5f64d7",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "22bae1348d5f64d7",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Roles|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Roles|0",
+       "role": "button",
+       "name": "Roles",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Roles",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(2)"
+       },
+       "box": {
+        "x": 95,
+        "y": 363,
+        "width": 68,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:2493f5ec81026661": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:2493f5ec81026661",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "2493f5ec81026661",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Evidence|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Evidence|0",
+       "role": "button",
+       "name": "Evidence",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Evidence",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(4)"
+       },
+       "box": {
+        "x": 266,
+        "y": 363,
+        "width": 93,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:23bb938ed2c1c4b3": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:23bb938ed2c1c4b3",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "23bb938ed2c1c4b3",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Recordings|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Recordings|0",
+       "role": "button",
+       "name": "Recordings",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Recordings",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(5)"
+       },
+       "box": {
+        "x": 16,
+        "y": 415,
+        "width": 106,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:dab025dd58d9bf15": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:dab025dd58d9bf15",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "dab025dd58d9bf15",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Held|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Held|0",
+       "role": "button",
+       "name": "Held",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Held",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(6)"
+       },
+       "box": {
+        "x": 130,
+        "y": 415,
+        "width": 67,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:5c3e42e7aa95ef9d": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:5c3e42e7aa95ef9d",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "5c3e42e7aa95ef9d",
+      "action": {
+       "type": "click",
+       "controlKey": "button|TypeScript|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|TypeScript|0",
+       "role": "button",
+       "name": "TypeScript",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "TypeScript",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(2) > table > tbody > tr:nth-of-type(1) > th > button"
+       },
+       "box": {
+        "x": 16,
+        "y": 487,
+        "width": 358,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "table:0",
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:1dbb83df6c6668e8": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:1dbb83df6c6668e8",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "ccb95aa3b32e6a64",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Map|0",
+       "value": "http://127.0.0.1:41713/#/map"
+      },
+      "control": {
+       "key": "link|Map|0",
+       "role": "link",
+       "name": "Map",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Map",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(5) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/map",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "ccb95aa3b32e6a64",
+      "to": "1dbb83df6c6668e8",
+      "action": {
+       "type": "click",
+       "controlKey": "button|List|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|List|0",
+       "role": "button",
+       "name": "List",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "List",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(2)"
+       },
+       "box": {
+        "x": 91,
+        "y": 217,
+        "width": 56,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:c9e14a6802a10c37": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:c9e14a6802a10c37",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "ccb95aa3b32e6a64",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Map|0",
+       "value": "http://127.0.0.1:41713/#/map"
+      },
+      "control": {
+       "key": "link|Map|0",
+       "role": "link",
+       "name": "Map",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Map",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(5) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/map",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "ccb95aa3b32e6a64",
+      "to": "c9e14a6802a10c37",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Jig planner and TypeScript: together 2 times, linked on file|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Jig planner and TypeScript: together 2 times, linked on file|0",
+       "role": "button",
+       "name": "Jig planner and TypeScript: together 2 times, linked on file",
+       "tag": "g",
+       "selector": {
+        "role": "button",
+        "name": "Jig planner and TypeScript: together 2 times, linked on file",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(3) > svg > g:nth-of-type(1) > g:nth-of-type(1)"
+       },
+       "box": {
+        "x": 181,
+        "y": 637,
+        "width": 14,
+        "height": 50
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:c7788abb1374c5b3": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:c7788abb1374c5b3",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "ccb95aa3b32e6a64",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Map|0",
+       "value": "http://127.0.0.1:41713/#/map"
+      },
+      "control": {
+       "key": "link|Map|0",
+       "role": "link",
+       "name": "Map",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Map",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(5) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/map",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "ccb95aa3b32e6a64",
+      "to": "c7788abb1374c5b3",
+      "action": {
+       "type": "click",
+       "controlKey": "button|TypeScript: 3 moments, proven, strong|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|TypeScript: 3 moments, proven, strong|0",
+       "role": "button",
+       "name": "TypeScript: 3 moments, proven, strong",
+       "tag": "g",
+       "selector": {
+        "role": "button",
+        "name": "TypeScript: 3 moments, proven, strong",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(3) > svg > g:nth-of-type(2)"
+       },
+       "box": {
+        "x": 104,
+        "y": 665,
+        "width": 183,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:38ff82d276ef431b": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:38ff82d276ef431b",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "ccb95aa3b32e6a64",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Map|0",
+       "value": "http://127.0.0.1:41713/#/map"
+      },
+      "control": {
+       "key": "link|Map|0",
+       "role": "link",
+       "name": "Map",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Map",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(5) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/map",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "ccb95aa3b32e6a64",
+      "to": "38ff82d276ef431b",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Jig planner: 2 moments, not proven yet|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Jig planner: 2 moments, not proven yet|0",
+       "role": "button",
+       "name": "Jig planner: 2 moments, not proven yet",
+       "tag": "g",
+       "selector": {
+        "role": "button",
+        "name": "Jig planner: 2 moments, not proven yet",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(3) > svg > g:nth-of-type(3)"
+       },
+       "box": {
+        "x": 94,
+        "y": 615,
+        "width": 174,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:a2ee213bcc099d7d": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:a2ee213bcc099d7d",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "ccb95aa3b32e6a64",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Map|0",
+       "value": "http://127.0.0.1:41713/#/map"
+      },
+      "control": {
+       "key": "link|Map|0",
+       "role": "link",
+       "name": "Map",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Map",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(5) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/map",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "ccb95aa3b32e6a64",
+      "to": "a2ee213bcc099d7d",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Brazing: 1 moment, not proven yet|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Brazing: 1 moment, not proven yet|0",
+       "role": "button",
+       "name": "Brazing: 1 moment, not proven yet",
+       "tag": "g",
+       "selector": {
+        "role": "button",
+        "name": "Brazing: 1 moment, not proven yet",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(3) > svg > g:nth-of-type(4)"
+       },
+       "box": {
+        "x": 167,
+        "y": 716,
+        "width": 111,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:efbbab705582edee": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:efbbab705582edee",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "41c867a164f9da9b",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Add|0",
+       "value": "http://127.0.0.1:41713/#/add"
+      },
+      "control": {
+       "key": "link|Add|0",
+       "role": "link",
+       "name": "Add",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Add",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(6) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/add",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "41c867a164f9da9b",
+      "to": "efbbab705582edee",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Paste text A document, or a transcript of a talk.|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Paste text A document, or a transcript of a talk.|0",
+       "role": "button",
+       "name": "Paste text A document, or a transcript of a talk.",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Paste text A document, or a transcript of a talk.",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(2) > button"
+       },
+       "box": {
+        "x": 16,
+        "y": 578,
+        "width": 358,
+        "height": 55
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:c39591e299c6b86f": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:c39591e299c6b86f",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9d29990a0a433d94",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Waiting|0",
+       "value": "http://127.0.0.1:41713/#/waiting"
+      },
+      "control": {
+       "key": "link|Waiting|0",
+       "role": "link",
+       "name": "Waiting",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Waiting",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(7) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/waiting",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "9d29990a0a433d94",
+      "to": "c39591e299c6b86f",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Change it first|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Change it first|0",
+       "role": "button",
+       "name": "Change it first",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Change it first",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > ul:nth-of-type(1) > li:nth-of-type(1) > div:nth-of-type(2) > button:nth-of-type(3)"
+       },
+       "box": {
+        "x": 164,
+        "y": 610,
+        "width": 133,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:1",
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:2ae6b0748916b8e3": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:2ae6b0748916b8e3",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9d29990a0a433d94",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Waiting|0",
+       "value": "http://127.0.0.1:41713/#/waiting"
+      },
+      "control": {
+       "key": "link|Waiting|0",
+       "role": "link",
+       "name": "Waiting",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Waiting",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(7) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/waiting",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "9d29990a0a433d94",
+      "to": "2ae6b0748916b8e3",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Where it comes from|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Where it comes from|0",
+       "role": "button",
+       "name": "Where it comes from",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Where it comes from",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > ul:nth-of-type(2) > li:nth-of-type(1) > div > button"
+       },
+       "box": {
+        "x": 33,
+        "y": 1700,
+        "width": 179,
+        "height": 44
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:2",
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:580e03ab4bf8a8f6": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:580e03ab4bf8a8f6",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9d29990a0a433d94",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Waiting|0",
+       "value": "http://127.0.0.1:41713/#/waiting"
+      },
+      "control": {
+       "key": "link|Waiting|0",
+       "role": "link",
+       "name": "Waiting",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Waiting",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(7) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/waiting",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "9d29990a0a433d94",
+      "to": "580e03ab4bf8a8f6",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Where it comes from|1",
+       "value": null
+      },
+      "control": {
+       "key": "button|Where it comes from|1",
+       "role": "button",
+       "name": "Where it comes from",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Where it comes from",
+        "nth": 1,
+        "testId": null,
+        "css": "#main > div > ul:nth-of-type(2) > li:nth-of-type(2) > button"
+       },
+       "box": {
+        "x": 33,
+        "y": 1920,
+        "width": 179,
+        "height": 44
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:2",
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:5372fcfc381ebd25": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:5372fcfc381ebd25",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9d29990a0a433d94",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Waiting|0",
+       "value": "http://127.0.0.1:41713/#/waiting"
+      },
+      "control": {
+       "key": "link|Waiting|0",
+       "role": "link",
+       "name": "Waiting",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Waiting",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(7) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/waiting",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "9d29990a0a433d94",
+      "to": "5372fcfc381ebd25",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Where it comes from|3",
+       "value": null
+      },
+      "control": {
+       "key": "button|Where it comes from|3",
+       "role": "button",
+       "name": "Where it comes from",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Where it comes from",
+        "nth": 3,
+        "testId": null,
+        "css": "#main > div > ul:nth-of-type(2) > li:nth-of-type(4) > button"
+       },
+       "box": {
+        "x": 33,
+        "y": 2218,
+        "width": 179,
+        "height": 44
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:2",
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:32c8feaebe0d841f": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:32c8feaebe0d841f",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9962f485d417c51a",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Settings|0",
+       "value": "http://127.0.0.1:41713/#/settings"
+      },
+      "control": {
+       "key": "link|Settings|0",
+       "role": "link",
+       "name": "Settings",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Settings",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(9) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/settings",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "9962f485d417c51a",
+      "to": "32c8feaebe0d841f",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Your own key Anthropic, OpenAI, Google or another address|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Your own key Anthropic, OpenAI, Google or another address|0",
+       "role": "button",
+       "name": "Your own key Anthropic, OpenAI, Google or another address",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Your own key Anthropic, OpenAI, Google or another address",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(1) > div:nth-of-type(1) > button:nth-of-type(3)"
+       },
+       "box": {
+        "x": 16,
+        "y": 536,
+        "width": 358,
+        "height": 81
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 2,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:b89c7bb30d8f22f1": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:b89c7bb30d8f22f1",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9962f485d417c51a",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Settings|0",
+       "value": "http://127.0.0.1:41713/#/settings"
+      },
+      "control": {
+       "key": "link|Settings|0",
+       "role": "link",
+       "name": "Settings",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Settings",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(9) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/settings",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "9962f485d417c51a",
+      "to": "b89c7bb30d8f22f1",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Change your sides|0",
+       "value": "http://127.0.0.1:41713/#/sides"
+      },
+      "control": {
+       "key": "link|Change your sides|0",
+       "role": "link",
+       "name": "Change your sides",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Change your sides",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(2) > p:nth-of-type(3) > a"
+       },
+       "box": {
+        "x": 16,
+        "y": 1269,
+        "width": 119,
+        "height": 17
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/sides",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:14b8a0838c478b14": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:14b8a0838c478b14",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9962f485d417c51a",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Settings|0",
+       "value": "http://127.0.0.1:41713/#/settings"
+      },
+      "control": {
+       "key": "link|Settings|0",
+       "role": "link",
+       "name": "Settings",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Settings",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(9) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/settings",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "9962f485d417c51a",
+      "to": "14b8a0838c478b14",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Choose who may see what|0",
+       "value": "http://127.0.0.1:41713/#/seen"
+      },
+      "control": {
+       "key": "link|Choose who may see what|0",
+       "role": "link",
+       "name": "Choose who may see what",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Choose who may see what",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(3) > p > a"
+       },
+       "box": {
+        "x": 16,
+        "y": 1414,
+        "width": 172,
+        "height": 17
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/seen",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 4,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:47d25e8b2ea883e8": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:47d25e8b2ea883e8",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9962f485d417c51a",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Settings|0",
+       "value": "http://127.0.0.1:41713/#/settings"
+      },
+      "control": {
+       "key": "link|Settings|0",
+       "role": "link",
+       "name": "Settings",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Settings",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(9) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/settings",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "9962f485d417c51a",
+      "to": "47d25e8b2ea883e8",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Make a public copy|0",
+       "value": "http://127.0.0.1:41713/#/public"
+      },
+      "control": {
+       "key": "link|Make a public copy|0",
+       "role": "link",
+       "name": "Make a public copy",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Make a public copy",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(4) > p > a"
+       },
+       "box": {
+        "x": 16,
+        "y": 1558,
+        "width": 127,
+        "height": 17
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/public",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 5,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:c5a90635c28f94de": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:c5a90635c28f94de",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9962f485d417c51a",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Settings|0",
+       "value": "http://127.0.0.1:41713/#/settings"
+      },
+      "control": {
+       "key": "link|Settings|0",
+       "role": "link",
+       "name": "Settings",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Settings",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(9) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/settings",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "9962f485d417c51a",
+      "to": "c5a90635c28f94de",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Connect other programs|0",
+       "value": "http://127.0.0.1:41713/#/neighbours"
+      },
+      "control": {
+       "key": "link|Connect other programs|0",
+       "role": "link",
+       "name": "Connect other programs",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Connect other programs",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(5) > p > a"
+       },
+       "box": {
+        "x": 16,
+        "y": 1703,
+        "width": 159,
+        "height": 17
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/neighbours",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 6,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:176f979165be7657": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:176f979165be7657",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "9962f485d417c51a",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Settings|0",
+       "value": "http://127.0.0.1:41713/#/settings"
+      },
+      "control": {
+       "key": "link|Settings|0",
+       "role": "link",
+       "name": "Settings",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Settings",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(9) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 96,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/settings",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "9962f485d417c51a",
+      "to": "176f979165be7657",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Play the opening again|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Play the opening again|0",
+       "role": "button",
+       "name": "Play the opening again",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Play the opening again",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(7) > p > button"
+       },
+       "box": {
+        "x": 16,
+        "y": 2191,
+        "width": 191,
+        "height": 44
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 8,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:9f780e28250adfd7": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:9f780e28250adfd7",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "113a6d0cabc78118",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Timeline|0",
+       "value": "http://127.0.0.1:41713/#/timeline"
+      },
+      "control": {
+       "key": "link|Timeline|0",
+       "role": "link",
+       "name": "Timeline",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Timeline",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(3) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 8,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/timeline",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "113a6d0cabc78118",
+      "to": "445ca59323da14a8",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Months|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Months|0",
+       "role": "button",
+       "name": "Months",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Months",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > div > button:nth-of-type(2)"
+       },
+       "box": {
+        "x": 85,
+        "y": 250,
+        "width": 74,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "445ca59323da14a8",
+      "to": "9f780e28250adfd7",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Earlier|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Earlier|0",
+       "role": "button",
+       "name": "Earlier",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Earlier",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > div:nth-of-type(2) > button:nth-of-type(1)"
+       },
+       "box": {
+        "x": 16,
+        "y": 310,
+        "width": 81,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:413b0d9063eaced9": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:413b0d9063eaced9",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "113a6d0cabc78118",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Timeline|0",
+       "value": "http://127.0.0.1:41713/#/timeline"
+      },
+      "control": {
+       "key": "link|Timeline|0",
+       "role": "link",
+       "name": "Timeline",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Timeline",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(3) > a"
+       },
+       "box": {
+        "x": 276,
+        "y": 8,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/timeline",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "113a6d0cabc78118",
+      "to": "445ca59323da14a8",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Months|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Months|0",
+       "role": "button",
+       "name": "Months",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Months",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > div > button:nth-of-type(2)"
+       },
+       "box": {
+        "x": 85,
+        "y": 250,
+        "width": 74,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "445ca59323da14a8",
+      "to": "413b0d9063eaced9",
+      "action": {
+       "type": "click",
+       "controlKey": "button|TypeScript: 2 September 2025, a recording|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|TypeScript: 2 September 2025, a recording|0",
+       "role": "button",
+       "name": "TypeScript: 2 September 2025, a recording",
+       "tag": "g",
+       "selector": {
+        "role": "button",
+        "name": "TypeScript: 2 September 2025, a recording",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(2) > svg:nth-of-type(1) > g:nth-of-type(21)"
+       },
+       "box": {
+        "x": 156,
+        "y": 563,
+        "width": 13,
+        "height": 13
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:2c7ad0fa2fee0e1a": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:2c7ad0fa2fee0e1a",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "23bb938ed2c1c4b3",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Recordings|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Recordings|0",
+       "role": "button",
+       "name": "Recordings",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Recordings",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(5)"
+       },
+       "box": {
+        "x": 16,
+        "y": 415,
+        "width": 106,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "23bb938ed2c1c4b3",
+      "to": "2c7ad0fa2fee0e1a",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Frame shop planning 2025-09-02 \u00b7 4 turns, 2 yours|0",
+       "value": "http://127.0.0.1:41713/#/recording/1"
+      },
+      "control": {
+       "key": "link|Frame shop planning 2025-09-02 \u00b7 4 turns, 2 yours|0",
+       "role": "link",
+       "name": "Frame shop planning 2025-09-02 \u00b7 4 turns, 2 yours",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Frame shop planning 2025-09-02 \u00b7 4 turns, 2 yours",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section > ul > li:nth-of-type(1) > a"
+       },
+       "box": {
+        "x": 16,
+        "y": 475,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/recording/1",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:1",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:00f4dd1838de03fa": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:00f4dd1838de03fa",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "23bb938ed2c1c4b3",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Recordings|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Recordings|0",
+       "role": "button",
+       "name": "Recordings",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Recordings",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(5)"
+       },
+       "box": {
+        "x": 16,
+        "y": 415,
+        "width": 106,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "23bb938ed2c1c4b3",
+      "to": "00f4dd1838de03fa",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Workshop walkthrough 2025-03-14 \u00b7 3 turns, 2 yours|0",
+       "value": "http://127.0.0.1:41713/#/recording/2"
+      },
+      "control": {
+       "key": "link|Workshop walkthrough 2025-03-14 \u00b7 3 turns, 2 yours|0",
+       "role": "link",
+       "name": "Workshop walkthrough 2025-03-14 \u00b7 3 turns, 2 yours",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Workshop walkthrough 2025-03-14 \u00b7 3 turns, 2 yours",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section > ul > li:nth-of-type(2) > a"
+       },
+       "box": {
+        "x": 16,
+        "y": 554,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/recording/2",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:1",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:aa6c0b2b7d680279": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:aa6c0b2b7d680279",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "23bb938ed2c1c4b3",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Recordings|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Recordings|0",
+       "role": "button",
+       "name": "Recordings",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Recordings",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(5)"
+       },
+       "box": {
+        "x": 16,
+        "y": 415,
+        "width": 106,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "23bb938ed2c1c4b3",
+      "to": "aa6c0b2b7d680279",
+      "action": {
+       "type": "click",
+       "controlKey": "link|A held recording 2025-11-20 \u00b7 Held: may be private.|0",
+       "value": "http://127.0.0.1:41713/#/recording/3"
+      },
+      "control": {
+       "key": "link|A held recording 2025-11-20 \u00b7 Held: may be private.|0",
+       "role": "link",
+       "name": "A held recording 2025-11-20 \u00b7 Held: may be private.",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "A held recording 2025-11-20 \u00b7 Held: may be private.",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section > ul > li:nth-of-type(3) > a"
+       },
+       "box": {
+        "x": 16,
+        "y": 633,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/recording/3",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:1",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:1fa9cb7ef388e2cb": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:1fa9cb7ef388e2cb",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "23bb938ed2c1c4b3",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Recordings|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Recordings|0",
+       "role": "button",
+       "name": "Recordings",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Recordings",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(5)"
+       },
+       "box": {
+        "x": 16,
+        "y": 415,
+        "width": 106,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "23bb938ed2c1c4b3",
+      "to": "1fa9cb7ef388e2cb",
+      "action": {
+       "type": "click",
+       "controlKey": "link|A held recording 2024-05-08 \u00b7 Held: owner's voice not named.|0",
+       "value": "http://127.0.0.1:41713/#/recording/4"
+      },
+      "control": {
+       "key": "link|A held recording 2024-05-08 \u00b7 Held: owner's voice not named.|0",
+       "role": "link",
+       "name": "A held recording 2024-05-08 \u00b7 Held: owner's voice not named.",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "A held recording 2024-05-08 \u00b7 Held: owner's voice not named.",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 16,
+        "y": 712,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/recording/4",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:1",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:6d93de0fdb0a92c4": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:6d93de0fdb0a92c4",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "23bb938ed2c1c4b3",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Recordings|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Recordings|0",
+       "role": "button",
+       "name": "Recordings",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Recordings",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(5)"
+       },
+       "box": {
+        "x": 16,
+        "y": 415,
+        "width": 106,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "23bb938ed2c1c4b3",
+      "to": "aa6c0b2b7d680279",
+      "action": {
+       "type": "click",
+       "controlKey": "link|A held recording 2025-11-20 \u00b7 Held: may be private.|0",
+       "value": "http://127.0.0.1:41713/#/recording/3"
+      },
+      "control": {
+       "key": "link|A held recording 2025-11-20 \u00b7 Held: may be private.|0",
+       "role": "link",
+       "name": "A held recording 2025-11-20 \u00b7 Held: may be private.",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "A held recording 2025-11-20 \u00b7 Held: may be private.",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section > ul > li:nth-of-type(3) > a"
+       },
+       "box": {
+        "x": 16,
+        "y": 633,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/recording/3",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:1",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "aa6c0b2b7d680279",
+      "to": "6d93de0fdb0a92c4",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Show it to me|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Show it to me|0",
+       "role": "button",
+       "name": "Show it to me",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Show it to me",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > section > button"
+       },
+       "box": {
+        "x": 41,
+        "y": 473,
+        "width": 128,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 2,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:fbb55cd6092f86f8": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:fbb55cd6092f86f8",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "bbc89e25eb1d9dd9",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Record|0",
+       "value": "http://127.0.0.1:41713/#/record"
+      },
+      "control": {
+       "key": "link|Record|0",
+       "role": "link",
+       "name": "Record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Record",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 72,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "bbc89e25eb1d9dd9",
+      "to": "23bb938ed2c1c4b3",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Recordings|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Recordings|0",
+       "role": "button",
+       "name": "Recordings",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Recordings",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(1) > button:nth-of-type(5)"
+       },
+       "box": {
+        "x": 16,
+        "y": 415,
+        "width": 106,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "23bb938ed2c1c4b3",
+      "to": "1fa9cb7ef388e2cb",
+      "action": {
+       "type": "click",
+       "controlKey": "link|A held recording 2024-05-08 \u00b7 Held: owner's voice not named.|0",
+       "value": "http://127.0.0.1:41713/#/recording/4"
+      },
+      "control": {
+       "key": "link|A held recording 2024-05-08 \u00b7 Held: owner's voice not named.|0",
+       "role": "link",
+       "name": "A held recording 2024-05-08 \u00b7 Held: owner's voice not named.",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "A held recording 2024-05-08 \u00b7 Held: owner's voice not named.",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section > ul > li:nth-of-type(4) > a"
+       },
+       "box": {
+        "x": 16,
+        "y": 712,
+        "width": 358,
+        "height": 71
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/recording/4",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:1",
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "1fa9cb7ef388e2cb",
+      "to": "fbb55cd6092f86f8",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Show it to me|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Show it to me|0",
+       "role": "button",
+       "name": "Show it to me",
+       "tag": "button",
+       "selector": {
+        "role": "button",
+        "name": "Show it to me",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > section > button"
+       },
+       "box": {
+        "x": 41,
+        "y": 473,
+        "width": 128,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 2,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:715a34651e0e279b": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:715a34651e0e279b",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "ccb95aa3b32e6a64",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Map|0",
+       "value": "http://127.0.0.1:41713/#/map"
+      },
+      "control": {
+       "key": "link|Map|0",
+       "role": "link",
+       "name": "Map",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Map",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(5) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/map",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "ccb95aa3b32e6a64",
+      "to": "38ff82d276ef431b",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Jig planner: 2 moments, not proven yet|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Jig planner: 2 moments, not proven yet|0",
+       "role": "button",
+       "name": "Jig planner: 2 moments, not proven yet",
+       "tag": "g",
+       "selector": {
+        "role": "button",
+        "name": "Jig planner: 2 moments, not proven yet",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(3) > svg > g:nth-of-type(3)"
+       },
+       "box": {
+        "x": 94,
+        "y": 615,
+        "width": 174,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "38ff82d276ef431b",
+      "to": "715a34651e0e279b",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Open Jig planner in the record|0",
+       "value": "http://127.0.0.1:41713/#/record?open=sosia%3Afact%2F3"
+      },
+      "control": {
+       "key": "link|Open Jig planner in the record|0",
+       "role": "link",
+       "name": "Open Jig planner in the record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Open Jig planner in the record",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(1) > section > a"
+       },
+       "box": {
+        "x": 41,
+        "y": 1807,
+        "width": 240,
+        "height": 44
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record?open=sosia%3Afact%2F3",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  },
+  "auto:9be4f50d5e608528": {
+   "name": "Reach Sosia",
+   "status": "resolved",
+   "steps": null,
+   "seconds": null,
+   "path": {
+    "flowId": "auto:9be4f50d5e608528",
+    "steps": [
+     {
+      "from": "7069f300c78fc729",
+      "to": "ccb95aa3b32e6a64",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Map|0",
+       "value": "http://127.0.0.1:41713/#/map"
+      },
+      "control": {
+       "key": "link|Map|0",
+       "role": "link",
+       "name": "Map",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Map",
+        "nth": 0,
+        "testId": null,
+        "css": "#root > div > nav > ul > li:nth-of-type(5) > a"
+       },
+       "box": {
+        "x": 174,
+        "y": 52,
+        "width": 98,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/map",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": "list:0",
+       "landmark": 0,
+       "navLandmark": 0
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "ccb95aa3b32e6a64",
+      "to": "a2ee213bcc099d7d",
+      "action": {
+       "type": "click",
+       "controlKey": "button|Brazing: 1 moment, not proven yet|0",
+       "value": null
+      },
+      "control": {
+       "key": "button|Brazing: 1 moment, not proven yet|0",
+       "role": "button",
+       "name": "Brazing: 1 moment, not proven yet",
+       "tag": "g",
+       "selector": {
+        "role": "button",
+        "name": "Brazing: 1 moment, not proven yet",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > div:nth-of-type(3) > svg > g:nth-of-type(4)"
+       },
+       "box": {
+        "x": 167,
+        "y": 716,
+        "width": 111,
+        "height": 44
+       },
+       "visibility": "visible",
+       "disabled": false,
+       "inDialog": false,
+       "href": null,
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 1,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     },
+     {
+      "from": "a2ee213bcc099d7d",
+      "to": "9be4f50d5e608528",
+      "action": {
+       "type": "click",
+       "controlKey": "link|Open Brazing in the record|0",
+       "value": "http://127.0.0.1:41713/#/record?open=sosia%3Afact%2F6"
+      },
+      "control": {
+       "key": "link|Open Brazing in the record|0",
+       "role": "link",
+       "name": "Open Brazing in the record",
+       "tag": "a",
+       "selector": {
+        "role": "link",
+        "name": "Open Brazing in the record",
+        "nth": 0,
+        "testId": null,
+        "css": "#main > div > section:nth-of-type(1) > section > a"
+       },
+       "box": {
+        "x": 41,
+        "y": 1532,
+        "width": 218,
+        "height": 44
+       },
+       "visibility": "folded",
+       "disabled": false,
+       "inDialog": false,
+       "href": "http://127.0.0.1:41713/#/record?open=sosia%3Afact%2F6",
+       "risk": null,
+       "riskReason": null,
+       "required": null,
+       "groupId": null,
+       "landmark": 3,
+       "navLandmark": null
+      },
+      "blocked": false,
+      "segment": 0
+     }
+    ],
+    "seams": [],
+    "viewport": {
+     "name": "mobile",
+     "width": 390,
+     "height": 844,
+     "class": "mobile",
+     "isMobile": true,
+     "hasTouch": true
+    }
+   }
+  }
+ }
+}

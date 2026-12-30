@@ -4,13 +4,22 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
+import { LEFT_OUT, makeBackup, restoreBackup, unfinishedRestores } from "./backup.ts";
 import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./check.ts";
 import { demoHome, makeDemo } from "./demo.ts";
+import { forget, whatGoes } from "./forget.ts";
 import { openTwin, twinDbPath, twinHome } from "./home.ts";
 import { importGigradar } from "./import-gigradar.ts";
-import { addWriting, dropBoilerplate, KINDS, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
+import { addFolder, allowFolder, FOLDER_KINDS, type FolderKind, readIntake, refuseFolder, removeFolder, syncIntake } from "./intake.ts";
+import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
+import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
-import { open, prove, status } from "./twin.ts";
+import { makeCopy, planCopy, setAbout } from "./public-copy.ts";
+import { switchBack, switchCheck, switchOver, switchState } from "./switch.ts";
+import { bears, named, open, prove, resumeFacts, status } from "./twin.ts";
+import { addDeckFile, cardCounts } from "./voice/cards.ts";
+import { openVoice } from "./voice/store.ts";
+import { twinFormat, upgradeTwin } from "./upgrade.ts";
 import { installedVersion, look, readUpdateKey, setUpdates, updatesOn } from "./app/update.ts";
 
 const USAGE = `sosia import gigradar --db <gigs.db> --owner "<name>" [--owner "<other spelling>"]
@@ -19,23 +28,66 @@ sosia meaning use <address> [--token-file <file>]   search by meaning through So
 sosia meaning off | sync | status | layers   layers prints the layer file to install the instance with
 sosia open <link>
 sosia prove <skill>
+sosia named <text>     the skills a text (a job listing) names, each as prove gives it
+sosia resume <text>    the facts behind a resume for a text (a job listing): what it names and the work behind it
+sosia bears <skill>    the transferable experience that bears on one skill or domain, with the owner's reason; never direct
 sosia status
 sosia check [--cases <file>] [--save]   the held-back answers check; the set is <home>/held-back.json, --save keeps the scores as the baseline
 sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-up person to try things on
 sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
 sosia writing status
+sosia writing list       every piece, with its link (sosia:writing/<n>), not its words
+sosia forget <link> [--yes]   says what goes with a document, recording or piece of writing; --yes removes it from
+                         the record, the index, the files, the chats, the training set and this folder's backups, and keeps it out
+sosia voice cards add <file>   reads a deck of cards once (as training/voice.py cards writes it), prints counts only,
+                         and deletes the file once voice.db has it
+sosia public             what a public copy would hold, what stays out, the other people it names, and how each copy made stands
+sosia public write <print> [--to <file>]   writes the copy you said yes to, its print from "sosia public"; <home>/public.db by default.
+                         It is only written: Sosia sends it nowhere. A website reads it; the twin stays on this computer
+sosia public name | offers | reach <words>   what the copy says about you: your name, what you offer, how to reach you
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
+sosia intake list | sync   the folders new material is read from, and the ones never read; sync takes what is new in them
+sosia intake add <folder> [--kind any|recordings|documents|mail] | remove <folder>   names a folder to read, or stops reading it
+sosia intake refuse <folder> | allow <folder>   a folder never read, nor anything under it, whatever else is named
+sosia repo list | sync   the repositories the owner's commits are read from; sync suggests the skills their newest commits show
+sosia repo add <folder> [--label <name>] | remove <folder>   names a repository on this computer, and what the twin calls it
+sosia repo me <email> | not-me <email>   says which commit author is the owner, in every repository, or takes it back
 sosia update [check|on|off]   looks for a new release, or turns looking on or off
+sosia backup [--to <file>]   writes the whole folder but the model key, the owner token and what is rebuilt to one file; <home>/backups/ by default
+sosia restore <file> [--replace]   puts a backup back, on this computer or another; --replace keeps the twin there aside, whole
+sosia switch [state]     whether the twin owns its records, and until when the way back is open
+sosia switch check --db <gigs.db>   compares every count and link with GigRadar and reads its two quiet weeks; changes nothing
+sosia switch go --db <gigs.db> --solid   the twin owns its records from now on; only when the owner calls Sosia solid and the check passes
+sosia switch back [--yes]   within two weeks: names everything written since the switch; --yes keeps it aside and GigRadar owns again
+sosia upgrade            upgrades a twin from an older Sosia: a copy is upgraded and checked, the old one is kept as a snapshot
 sosia app                starts the window on this computer only (127.0.0.1) and opens it
-sosia mcp [--side ID | --for-others]   the twin for agents; --for-others answers somebody else, with only what you let others see
+sosia mcp [--side ID | --for-others | --as NAME]   the twin for agents; --for-others answers somebody else, with only what you let others see;
+                         --as answers one neighbour you added in the window, with its token in SOSIA_TOKEN (never on the command line)
+                         (from the side you gave it, in its tone; with "suggest" it may suggest passed tests, for your yes)
 
 The twin lives in SOSIA_HOME, or in --home <folder>. The demo goes to its own folder, never SOSIA_HOME.`;
 
+/** `sosia voice cards add <file>`: counts only, never a word of a card. */
+function voice(home: string, args: readonly string[]): unknown {
+  const [what, action, file] = args;
+  if (what !== "cards" || action !== "add" || !file || args.length > 3) throw new Error(USAGE);
+  // voice.db lives beside a twin; a folder with none is not one, so nothing is made in it.
+  if (!fs.existsSync(twinDbPath(home))) throw new Error("There is no twin in that folder; nothing was added");
+  const db = openVoice(home);
+  try {
+    const added = addDeckFile(db, path.resolve(file));
+    return { ...added, now: cardCounts(db) };
+  } finally {
+    db.close();
+  }
+}
+
 async function writing(home: string, action: string | undefined, said: string | undefined, which: { kind?: string; reason?: string }): Promise<unknown> {
-  if (action !== "add" && action !== "status" && !(action === "say" && (said === "own" || said === "held"))) throw new Error(USAGE);
+  if (action !== "add" && action !== "status" && action !== "list" && !(action === "say" && (said === "own" || said === "held"))) throw new Error(USAGE);
   const db = openWriting(home);
   try {
     if (action === "status") return writingStatus(db);
+    if (action === "list") return listWriting(db).map(({ link, source, kind, title, writtenAt, state }) => ({ link, source, kind, title, writtenAt, state }));
     if (action === "say") return { changed: ownerSays(db, said as "own" | "held", which) };
     let line = 0;
     db.exec("BEGIN");
@@ -103,6 +155,56 @@ async function check(home: string, casesFile: string | undefined, save: boolean)
   return { ...verdict, saved: save, scores: result.scores, before: baseline?.scores ?? null, cases: result.cases };
 }
 
+/** The folders new material lands from (so-09). */
+async function intake(home: string, action: string | undefined, folder: string | undefined, kind: string | undefined): Promise<unknown> {
+  if (action === "list") return readIntake(home);
+  if (action === "sync") return syncIntake(home);
+  if (!folder) throw new Error(USAGE);
+  const whole = path.resolve(folder);
+  if (action === "add") {
+    if (kind !== undefined && !(FOLDER_KINDS as readonly string[]).includes(kind)) throw new Error(`Unknown kind: ${kind}; use ${FOLDER_KINDS.join(", ")}`);
+    return addFolder(home, whole, (kind as FolderKind | undefined) ?? "any");
+  }
+  if (action === "remove") return removeFolder(home, whole);
+  if (action === "refuse") return refuseFolder(home, whole);
+  if (action === "allow") return allowFolder(home, whole);
+  throw new Error(USAGE);
+}
+
+/** The repositories the owner's commits are read from (so-23). */
+function repo(home: string, action: string | undefined, arg: string | undefined, label: string | undefined): unknown {
+  if (action === "list") return readRepositories(home);
+  if (action === "sync") return syncRepositories(home);
+  if (!arg) throw new Error(USAGE);
+  if (action === "me") return sayMe(home, arg);
+  if (action === "not-me") return notMe(home, arg);
+  if (action === "add") return addRepository(home, path.resolve(arg), label ?? null);
+  if (action === "remove") return removeRepository(home, path.resolve(arg));
+  throw new Error(USAGE);
+}
+
+function publicCopy(home: string, rest: string[], to: string | undefined): unknown {
+  const [action, ...words] = rest;
+  if (action === undefined) {
+    const plan = planCopy(home);
+    return { ...plan, toWrite: `sosia public write ${plan.print}` };
+  }
+  if (action === "write" && words[0]) return makeCopy(home, { yes: words[0], ...(to ? { to: path.resolve(to) } : {}) });
+  if ((action === "name" || action === "offers" || action === "reach") && words.length) return setAbout(home, { [action]: words.join(" ") });
+  throw new Error(USAGE);
+}
+
+function switchCommand(home: string, action = "state", db: string | undefined, solid: boolean, yes: boolean): unknown {
+  if (action === "state") return switchState(home);
+  if (action === "back") return switchBack({ home, yes });
+  if (!db) throw new Error(USAGE);
+  if (action === "go") return switchOver({ home, source: db, solid });
+  if (action !== "check") throw new Error(USAGE);
+  const found = switchCheck({ home, source: db });
+  if (!found.ready) process.exitCode = 1;
+  return found;
+}
+
 async function update(home: string, action = "check"): Promise<unknown> {
   if (action === "on" || action === "off") {
     setUpdates(home, action === "on");
@@ -116,7 +218,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (command === "demo") {
     if (values.mode !== undefined && values.mode !== "own" && values.mode !== "mirror") throw new Error(`Unknown mode: ${values.mode}; use own or mirror`);
@@ -124,12 +226,37 @@ async function main(): Promise<unknown> {
   }
   const home = values.home ? path.resolve(values.home) : twinHome();
   const text = rest.join(" ");
-  if (command === "mcp") return (await import("./mcp.ts")).serve(home, values.side === undefined ? undefined : Number(values.side), { forOthers: values["for-others"] === true });
+  // A restore stopped half way: the owner hears where the old twin is, on every start but sosia mcp's (another program reads that).
+  if (command !== "mcp") for (const stopped of unfinishedRestores(home)) console.error(stopped.say);
+  if (command === "mcp") {
+    // Tokens come from the environment only: a command line is seen by every program on the computer.
+    const { SOSIA_TOKEN: token, SOSIA_OWNER_TOKEN: ownerToken } = process.env;
+    return (await import("./mcp.ts")).serve(home, values.side === undefined ? undefined : Number(values.side), { forOthers: values["for-others"] === true, readsOnly: values["reads-only"] === true, ...(values.as !== undefined && { as: values.as }), ...(token && { token }), ...(ownerToken && { ownerToken }) });
+  }
   if (command === "app") return (await import("./app/launch.ts")).launch({ home });
   if (command === "update") return update(home, rest[0]);
+  if (command === "intake") return intake(home, rest[0], rest[1], values.kind);
+  if (command === "repo") return repo(home, rest[0], rest[1], values.label);
   if (command === "check") return check(home, values.cases, values.save ?? false);
   if (command === "meaning") return meaning(home, rest[0], rest[1], values["token-file"]);
+  if (command === "voice") return voice(home, rest);
   if (command === "writing") return writing(home, rest[0], rest[1], { ...(values.kind ? { kind: values.kind } : {}), ...(values.reason ? { reason: values.reason } : {}) });
+  if (command === "backup") {
+    const made = await makeBackup({ home, ...(values.to ? { to: path.resolve(values.to) } : {}) });
+    return { ...made, leftOut: LEFT_OUT };
+  }
+  if (command === "restore" && rest[0]) return restoreBackup({ file: path.resolve(rest[0]), home, replace: values.replace ?? false });
+  if (command === "forget" && rest[0]) {
+    // Said first, done only with --yes: forgetting cannot be undone.
+    if (!values.yes) return { goes: whatGoes(home, rest[0]), forgotten: false, toForget: `sosia forget ${rest[0]} --yes` };
+    return { goes: forget(home, rest[0]), forgotten: true };
+  }
+  if (command === "public") return publicCopy(home, rest, values.to);
+  if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false);
+  if (command === "upgrade") {
+    const done = upgradeTwin(home);
+    return done ? { upgraded: true, ...done } : { upgraded: false, format: twinFormat(home) };
+  }
   if (command === "import" && rest[0] === "gigradar" && values.db) return importGigradar({ source: values.db, home, ownerNames: values.owner ?? [] });
   const reads: Record<string, (db: ReturnType<typeof openTwin>) => unknown> = {
     find: (db) => {
@@ -139,6 +266,9 @@ async function main(): Promise<unknown> {
     },
     open: (db) => open(db, text) ?? "Nothing is stored under that link",
     prove: (db) => prove(db, text),
+    named: (db) => named(db, text),
+    resume: (db) => resumeFacts(db, text),
+    bears: (db) => bears(db, text),
     status,
   };
   const read = command ? reads[command] : undefined;

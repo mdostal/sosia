@@ -51,6 +51,20 @@ describe("sides", () => {
     expect(screen.getByText("3 pieces")).toBeTruthy();
   });
 
+  it("shows tone rules typed on several lines one per line, on Sides and in Settings", async () => {
+    const lined = { ...VIEW, sides: [{ ...WORK, tone: "Short and plain.\nAt most 20 words a sentence.\n" }, HOBBY] };
+    fakeServer({ "/api/model": { body: { model: null, here: { claude: { installed: false, signedIn: false }, ollama: { running: false, address: "http://127.0.0.1:11434", models: [] } } } }, "/api/sides": { body: lined } });
+    const sides = render(<Sides onSessionEnded={() => {}} />);
+    const first = await screen.findByText("Short and plain.");
+    expect(screen.getByText("At most 20 words a sentence.")).toBeTruthy();
+    expect(first.parentElement!.children).toHaveLength(2);
+    expect(screen.getByText("No tone rules yet")).toBeTruthy();
+    sides.unmount();
+    render(<Settings onSessionEnded={() => {}} />);
+    expect(await screen.findByText("Short and plain.")).toBeTruthy();
+    expect(screen.getByText("At most 20 words a sentence.")).toBeTruthy();
+  });
+
   it("adds a side with its tone rules", async () => {
     const { calls } = fakeServer({
       "/api/sides": (_url, init): Reply => (init.method === "POST" ? { status: 201, body: { side: { id: 3, name: "Home", tone: "Warm" } } } : { body: VIEW }),
@@ -78,6 +92,54 @@ describe("sides", () => {
     await userEvent.selectOptions(screen.getByLabelText("Side for Recordings"), "2");
     expect(body(calls.find((c) => c.url.pathname === "/api/sides/sources")!.init)).toEqual({ source: "recordings", side: 2 });
     expect(await screen.findByText("No piece waits for a side.")).toBeTruthy();
+  });
+
+  it("gives every picker a name of its own when pieces share a title", async () => {
+    const twin = (link: string, text: string) => ({ link, title: "Made-up interview", text, source: "recordings" });
+    fakeServer({
+      "/api/sides": {
+        body: {
+          ...VIEW,
+          waitingPieces: [
+            twin("sosia:recording/1#turn=0", "We talked about the kiln and the glaze for an hour."),
+            twin("sosia:recording/1#turn=1", "Then the bowls cracked."),
+            twin("sosia:recording/1#turn=2", "Then the bowls cracked."),
+            { link: "sosia:evidence/4", title: "Recordings", text: "Kiln log.", source: "repo" },
+            { link: "sosia:evidence/3", title: "A made-up note", text: "Short.", source: "repo" },
+          ],
+          again: [
+            { link: "sosia:evidence/5", title: "Made-up changed note", side: 1, what: "side" as const },
+            { link: "sosia:evidence/6", title: "Made-up changed note", side: 2, what: "side" as const },
+          ],
+        },
+      },
+    });
+    render(<Sides onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { level: 2, name: "Waiting for a side" });
+    const names = screen.getAllByRole("combobox").map((pick) => pick.getAttribute("aria-label"));
+    expect(new Set(names).size).toBe(names.length);
+    expect(names).toContain("Side for Made-up interview, We talked about the kiln and…");
+    expect(names).toContain("Side for Made-up interview, Then the bowls cracked. (1 of 2)");
+    expect(names).toContain("Side for Made-up interview, Then the bowls cracked. (2 of 2)");
+    expect(names).toContain("Side for A made-up note");
+    expect(names).toContain("Review side for Made-up changed note (1 of 2)");
+  });
+
+  it("distinguishes a changed piece in Look again from the same piece waiting for a side", async () => {
+    const piece = { link: "sosia:evidence/5", title: "A changed note" };
+    fakeServer({
+      "/api/sides": {
+        body: {
+          ...VIEW,
+          waitingPieces: [{ ...piece, text: "New glaze.", source: "repo" }],
+          again: [{ ...piece, side: 1, what: "side" }],
+        },
+      },
+    });
+    render(<Sides onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { name: "Look again" });
+    expect(screen.getByRole("combobox", { name: "Side for A changed note" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "Review side for A changed note" })).toBeTruthy();
   });
 
   it("lets a piece be seen from another side only when the owner says yes", async () => {
@@ -113,7 +175,7 @@ describe("sides", () => {
     await userEvent.click(open);
     const list = await screen.findByRole("region", { name: "Pieces from Repositories" });
     expect(await within(list).findByText("In Work, as its source.")).toBeTruthy();
-    expect((within(list).getByLabelText("Side for made-up/wheel-jig") as HTMLSelectElement).value).toBe("");
+    expect((within(list).getByLabelText("In Repositories, side for made-up/wheel-jig") as HTMLSelectElement).value).toBe("");
     expect(within(list).getByRole("option", { name: "As its source: Work" })).toBeTruthy();
 
     // The yes the owner could not give before.
@@ -127,9 +189,25 @@ describe("sides", () => {
     expect(within(cross).getByText(/In Work, as its source/)).toBeTruthy();
 
     // Its own side.
-    await userEvent.selectOptions(within(list).getByLabelText("Side for made-up/wheel-jig"), "2");
+    await userEvent.selectOptions(within(list).getByLabelText("In Repositories, side for made-up/wheel-jig"), "2");
     expect(body(calls.find((c) => c.url.pathname === "/api/sides/pieces")!.init)).toEqual({ link: "sosia:evidence/3", side: 2 });
     expect(await within(list).findByText("In Pottery, its own side.")).toBeTruthy();
+  });
+
+  it("distinguishes repeated titles in an expanded source from the waiting picker", async () => {
+    const piece = { ...REPO_PIECE, title: "A made-up talk" };
+    fakeServer({
+      "/api/sides": { body: VIEW },
+      "/api/sides/sources/repo": {
+        body: { ...repoPage(), pieces: [piece, { ...piece, link: "sosia:evidence/4" }] },
+      },
+    });
+    render(<Sides onSessionEnded={() => {}} />);
+    await userEvent.click(within((await screen.findByText("Repositories")).closest("li")!).getByRole("button", { name: "Its pieces" }));
+    const list = await screen.findByRole("region", { name: "Pieces from Repositories" });
+    expect(await within(list).findAllByRole("combobox")).toHaveLength(2);
+    const names = screen.getAllByRole("combobox").map((pick) => pick.getAttribute("aria-label"));
+    expect(new Set(names).size).toBe(names.length);
   });
 
   it("pages through a source with many pieces", async () => {

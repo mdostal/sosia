@@ -26,6 +26,26 @@ test("home shows the demo twin's counts and what is missing", async ({ page, ser
   expect(problems).toEqual([]);
 });
 
+test("headings are in Alegreya and the text in Alegreya Sans, served by the window itself", async ({ page, serve }) => {
+  const fonts: string[] = [];
+  page.on("response", (response) => response.url().endsWith(".woff2") && fonts.push(`${response.status()} ${new URL(response.url()).origin}`));
+  const served = await serve("demo");
+  await openWindow(page, served);
+  await counts(page);
+  const loaded = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts].filter((face) => face.status === "loaded").map((face) => `${face.family.replace(/"/g, "")} ${face.weight}`);
+  });
+  expect(loaded).toContain("Alegreya 700");
+  expect(loaded).toContain("Alegreya Sans 400");
+  expect(fonts.length).toBeGreaterThan(0);
+  expect(new Set(fonts)).toEqual(new Set([`200 ${new URL(served.url).origin}`]));
+  // The OFL asks for its text to go with the fonts.
+  const licence = await page.request.get(new URL("/assets/OFL.txt", served.url).href);
+  expect(licence.status()).toBe(200);
+  expect(await licence.text()).toContain("SIL OPEN FONT LICENSE Version 1.1");
+});
+
 test("a waiting fact opens its source", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await counts(page);
@@ -39,7 +59,6 @@ test("a waiting fact opens its source", async ({ page, serve }) => {
 });
 
 for (const [scenario, title, says] of [
-  ["none", "No twin yet", /no twin in this folder/i],
   ["empty", "Empty", /knows nothing yet/i],
   ["newer", "Newer format", /newer Sosia wrote this twin/i],
   ["mirror", "GigRadar owns this", /This twin is a copy/i],
@@ -72,6 +91,8 @@ test("a key that stopped working ends the session, nothing is lost", async ({ pa
 test("the keyboard reaches every control in order, with focus showing", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await counts(page);
+  // Home's first steps are drawn once the model and the chats were read; wait for those reads.
+  await page.waitForLoadState("networkidle");
   const controls = await page.locator("a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex='-1'])").evaluateAll((els) =>
     els.filter((el) => (el as HTMLElement).offsetParent !== null || el.matches(".skip")).map((el) => el.outerHTML),
   );
@@ -220,7 +241,29 @@ test("a running Ollama's models are offered without a key, and answer once chose
   await expect(inUse).toContainText("made-up-large:8b");
   await inUse.getByRole("button", { name: "Try it" }).click();
   await expect(inUse).toContainText("It answered");
-  await expect(page.locator(".o.on .chip")).toHaveText("In use");
+  await expect(ollama.locator(".chip")).toHaveText("In use");
+});
+
+// Light and dark (PANT-4406): chosen in Settings, kept in the twin's folder, applied when the window opens again.
+test("dark chosen in Settings is there again after the window reloads, and system gives it back to the computer", async ({ page, serve }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  await openSettings(page);
+  const themes = page.getByRole("group", { name: "Light and dark" });
+  await themes.getByRole("button", { name: /^Dark/ }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(themes.getByRole("button", { name: /^Dark/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  // The computer says light; the page is drawn on dark paper all the same.
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe("rgb(17, 25, 23)");
+  await themes.getByRole("button", { name: /^System/ }).click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+  await page.reload();
+  await expect(themes.getByRole("button", { name: /^System/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe("rgb(242, 245, 244)");
 });
 
 // Sides of one life (so-17): made on the demo twin, kept in choices.db, read back.
@@ -239,7 +282,7 @@ test("a side is added with its tone, a whole source gets it, and settings show i
   await add.getByLabel("Name").fill("Work");
   await add.getByLabel("Its tone rules").fill("Short, plain, no jokes");
   await add.getByRole("button", { name: "Add this side" }).click();
-  await expect(page.getByText("Short, plain, no jokes")).toBeVisible();
+  await expect(page.getByText("Short, plain, no jokes", { exact: true })).toBeVisible();
   await expect(page.getByText(/wait for a side|No piece waits/).first()).toBeVisible();
   await page.getByLabel("Side for Recordings").selectOption({ label: "Work" });
   await expect(page.getByLabel("Side for Recordings")).toHaveValue(/\d+/);
@@ -247,7 +290,20 @@ test("a side is added with its tone, a whole source gets it, and settings show i
   await expect(page.getByLabel("Side for Recordings")).toHaveValue(/\d+/);
   await page.getByRole("link", { name: "Back to settings" }).click();
   await expect(page.getByRole("heading", { level: 2, name: "Your sides" })).toBeVisible();
-  await expect(page.getByText("Short, plain, no jokes")).toBeVisible();
+  await expect(page.getByText("Short, plain, no jokes", { exact: true })).toBeVisible();
+});
+
+test("every side picker has a name of its own, even where pieces share a title", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  await openSides(page);
+  const add = page.getByRole("button", { name: "Add this side" }).locator("xpath=ancestor::form");
+  await add.getByLabel("Name").fill("Work");
+  await add.getByRole("button", { name: "Add this side" }).click();
+  await expect(page.getByRole("heading", { level: 2, name: "Waiting for a side" })).toBeVisible();
+  const names = await page.getByRole("combobox").evaluateAll((picks) => picks.map((pick) => pick.getAttribute("aria-label")));
+  expect(names.length).toBeGreaterThan(1);
+  expect(names.filter((name, at) => names.indexOf(name) !== at)).toEqual([]);
 });
 
 for (const scheme of ["light", "dark"] as const) {

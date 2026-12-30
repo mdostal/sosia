@@ -24,6 +24,25 @@ describe("home", () => {
     expect(new Headers(calls[0]!.init.headers).get("Authorization")).toBe("Bearer test-key");
   });
 
+  it("says in one line, with a way to Settings, that answers wait while the chosen model is not running (PANT-4402)", async () => {
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model/state": { body: { chosen: true, running: false } } });
+    render(<Home onSessionEnded={() => {}} />);
+    const line = await screen.findByText("Your model is not running, so answers wait.", { exact: false });
+    expect(within(line).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings");
+  });
+
+  it("says nothing about the model while it runs, or when none is chosen (PANT-4402)", async () => {
+    for (const state of [{ chosen: true, running: true }, { chosen: false, running: null }]) {
+      const { calls } = fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model/state": { body: state } });
+      const { unmount } = render(<Home onSessionEnded={() => {}} />);
+      await screen.findByRole("list", { name: "In your twin" });
+      await vi.waitFor(() => expect(calls.some((c) => c.url.pathname === "/api/model/state")).toBe(true));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(screen.queryByText("Your model is not running", { exact: false })).toBeNull();
+      unmount();
+    }
+  });
+
   it("says what is missing: facts without a yes, skills without a level, what is held", async () => {
     fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts() });
     render(<Home onSessionEnded={() => {}} />);
@@ -31,6 +50,8 @@ describe("home", () => {
     expect(missing.textContent).toMatch(/4\s*facts wait for your yes/);
     expect(missing.textContent).toMatch(/2\s*skills have no level yet/);
     expect(missing.textContent).toMatch(/4\s*pieces are held/);
+    // Waiting is under More on a phone; Home takes you there in one tap.
+    expect(screen.getByRole("link", { name: "See everything that waits for your yes" }).getAttribute("href")).toBe("#/waiting");
     // Unknown is never "no".
     expect(document.body.textContent).not.toMatch(/\bno skills\b/i);
   });
@@ -40,13 +61,54 @@ describe("home", () => {
     render(<Home onSessionEnded={() => {}} />);
     const missing = await screen.findByRole("list", { name: "What is missing" });
     expect(missing.textContent).toMatch(/Nothing waits for you/);
+    expect(screen.queryByRole("link", { name: "See everything that waits for your yes" })).toBeNull();
   });
 
-  it("says there is no twin yet, and what to do", async () => {
+  it("offers a question to try, which opens Talk with it in the box", async () => {
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts() });
+    render(<Home onSessionEnded={() => {}} />);
+    const card = await screen.findByRole("region", { name: "Try a question" });
+    const link = within(card).getByRole("link", { name: /What am I best at, and what shows it\?/ });
+    expect(link.getAttribute("href")).toBe(`#/talk?ask=${encodeURIComponent("What am I best at, and what shows it?")}`);
+    expect(card.textContent).toMatch(/links to where it came from/);
+  });
+
+  it("lists four first steps, ticks what is done, and links what is not", async () => {
+    const NONE = { model: null, here: {} };
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model": { body: NONE }, "/api/chats": { body: { items: [], next: null } } });
+    render(<Home onSessionEnded={() => {}} />);
+    const steps = await screen.findByRole("list", { name: "First steps" });
+    const items = within(steps).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual(["Done Add a file", "Done Say yes to a fact", "Choose who thinks with your twin", "Ask your twin something"]);
+    expect(within(steps).getByRole("link", { name: "Choose who thinks with your twin" }).getAttribute("href")).toBe("#/settings");
+    expect(within(steps).getByRole("link", { name: "Ask your twin something" }).getAttribute("href")).toMatch(/^#\/talk\?ask=/);
+    expect(screen.getByRole("region", { name: "First steps" }).textContent).toMatch(/2 of 4 done/);
+  });
+
+  it("shows a step it could not check as still to do: unknown is never no", async () => {
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model": { status: 500, body: { error: { code: "failed", message: "x" } } } });
+    render(<Home onSessionEnded={() => {}} />);
+    const steps = await screen.findByRole("list", { name: "First steps" });
+    expect(within(steps).getByRole("link", { name: "Choose who thinks with your twin" })).toBeTruthy();
+    expect(within(steps).getByRole("link", { name: "Ask your twin something" })).toBeTruthy();
+  });
+
+  it("drops the first steps once all four are done, and keeps the question", async () => {
+    const MODEL = { model: { provider: "ollama", model: "made-up:8b" }, here: {} };
+    fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/model": { body: MODEL }, "/api/chats": { body: { items: [{ id: "c1" }], next: null } } });
+    render(<Home onSessionEnded={() => {}} />);
+    await screen.findByRole("region", { name: "Try a question" });
+    // Both reads have answered once the counts show and a tick of the event loop has passed.
+    await screen.findByRole("list", { name: "In your twin" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("region", { name: "First steps" })).toBeNull();
+  });
+
+  it("with no twin yet, starts first run: a name, or a look at a made-up one", async () => {
     fakeServer({ "/api/status": { body: { twin: null } } });
     render(<Home onSessionEnded={() => {}} />);
-    expect(await screen.findByRole("region", { name: "No twin yet" })).toBeTruthy();
-    expect(screen.getByText(/sosia demo/)).toBeTruthy();
+    expect(await screen.findByLabelText("What are you called?")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Look at a made-up one first" })).toBeTruthy();
   });
 
   it("says an empty twin knows nothing yet", async () => {
@@ -89,5 +151,48 @@ describe("home", () => {
     expect(within(source).getByText("<i>said</i> on a call")).toBeTruthy();
     expect(document.querySelector("img[src='x'], b, script, i")).toBeNull();
     expect((window as unknown as { pwned?: number }).pwned).toBeUndefined();
+  });
+});
+
+describe("home: five cards about how you sound (vt-06)", () => {
+  const card = { card: 1, to: "A made-up friend", versions: ["One.", "Two."], test: false, later: false, typing: null };
+  const round = (answered: number, ended = false) => ({
+    round: 1,
+    way: "hand",
+    ended,
+    hand: ended ? [] : [card],
+    answered: Array.from({ length: answered }, (_, i) => ({ ...card, card: i + 2, answer: "first", words: null, round: 1 })),
+    undo: false,
+    waiting: 3,
+  });
+  const home = (voice: unknown) => fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts(), "/api/voice/round": { body: voice } });
+
+  it("with cards waiting, offers five short cards", async () => {
+    home({ round: null, waiting: 7 });
+    render(<Home onSessionEnded={() => {}} />);
+    const section = await screen.findByRole("region", { name: "How you sound" });
+    expect(section.textContent).toMatch(/Five short cards about how you sound, about a minute/);
+    expect(within(section).getByRole("link", { name: "Start" }).getAttribute("href")).toBe("#/voice");
+  });
+
+  it("in the middle of a round, says where the owner stopped", async () => {
+    home(round(2));
+    render(<Home onSessionEnded={() => {}} />);
+    const section = await screen.findByRole("region", { name: "How you sound" });
+    expect(section.textContent).toMatch(/You stopped at card 3 of 5\. It is as you left it\./);
+    expect(within(section).getByRole("link", { name: "Go on" })).toBeTruthy();
+  });
+
+  it("with no cards, shows nothing about cards", async () => {
+    for (const voice of [{ round: null, waiting: 0 }, { ...round(5, true), waiting: 0 }]) {
+      const { calls } = home(voice);
+      const { unmount } = render(<Home onSessionEnded={() => {}} />);
+      await screen.findByRole("list", { name: "In your twin" });
+      await vi.waitFor(() => expect(calls.some((c) => c.url.pathname === "/api/voice/round")).toBe(true));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByRole("region", { name: "How you sound" })).toBeNull();
+      expect(document.body.textContent).not.toMatch(/card/i);
+      unmount();
+    }
   });
 });

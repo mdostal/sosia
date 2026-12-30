@@ -47,8 +47,8 @@ colors:
     lift: "#ffffff"  # a part laid on the page
     ink: "#16211d"  # text
     soft: "#4b5a54"  # softer text
-    line: "#c5cfca"  # dividing lines, decoration only
-    edge: "#6d7d76"  # outline of fields and other controls, at least 3:1
+    line: "#c5cfca"  # dividing lines and cards that only show, decoration only
+    edge: "#6d7d76"  # outline of fields, other controls and cards you can open, at least 3:1
     you: "#f6bb35"  # fill: your words, your turn, your yes
     on_you: "#2b1d00"  # text on you
     you_field: "#f6bb35"  # your half of the Work screen
@@ -71,8 +71,8 @@ colors:
     lift: "#1b2522"  # a part laid on the page
     ink: "#e8eeeb"  # text
     soft: "#a9b7b1"  # softer text
-    line: "#35433e"  # dividing lines, decoration only
-    edge: "#7d8d86"  # outline of fields and other controls, at least 3:1
+    line: "#35433e"  # dividing lines and cards that only show, decoration only
+    edge: "#7d8d86"  # outline of fields, other controls and cards you can open, at least 3:1
     you: "#f2b632"  # fill: your words, your turn, your yes
     on_you: "#2b1d00"  # text on you
     you_field: "#3b2c08"  # your half of the Work screen
@@ -96,6 +96,7 @@ colors:
     - "Never colour alone: there is always a word, a line or a shape too."
     - "You are always the lighter of the two fills and the twin the darker, on both screens, so the pair works without seeing colour."
     - "Waiting for you is mustard with a question mark. Held is a dashed outline with the word held. Neither is an error."
+    - "A card that opens something is outlined in edge, at least 3:1 on paper and lift in both themes. A card that only shows is outlined in line, or not at all."
 typography:
   heading_font: "Alegreya"
   body_font: "Alegreya Sans"
@@ -114,6 +115,16 @@ spacing:
 radius: {small: 4, medium: 8, large: 14, full: 9999}
 join:  # the brand's own shape
   rule: "Where two parts belong together, the edge between them is straight and shared. Only outer corners are round (large). Used for your words and the twin's draft; never as decoration."
+# Buttons and marks (PANT-4407, after Ariadne's judges in ap-34 pass 3).
+controls:
+  buttons:
+    - "A button is a filled or outlined shape with a bold word in it, radius medium, at least the touch target high. Never underlined, also when it is a link."
+    - "Plain button: lift fill, ink word, a 1.5px edge outline. Edge is the outline of controls (3:1), not ink: the word carries the button, the outline only shows where it ends."
+    - "Twin button: twin fill and outline, on_twin word. Your yes: you fill, on_you word. A button that cannot be pressed: lift fill, edge outline, soft word."
+    - "Underlined words are links and text buttons inside running text, never a button."
+  marks:
+    - "A mark is a word with its shape before it, in a pill: radius full, 1.5px outline in its own colour, text xs bold, padding 0 and 8px. Every mark has this one size, wherever it stands."
+    - "Done: done on done_pale. Not known yet: ink on you_pale. Stopped: stopped on stopped_pale. Held: soft, dashed outline, no fill."
 personality:
   statement: "Your double, with good manners: it knows you well and always says where it got it."
   tone: "warm, exact, a little playful"

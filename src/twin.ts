@@ -1,11 +1,28 @@
-// The twin's door: find, open, prove. All three only read. Everything they
+// The twin's door: find, open, prove (and named, bears). All only read. Everything they
 // return is private to the owner until evidence carries its own "who may
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
-import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listAllCareerEvidence, listCareerEvidence, listCareerNodes, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
+import { COMMIT, commitKey } from "./commit-link.ts";
+import {
+  backsDirectly,
+  careerNodeKey,
+  getCareerNode,
+  getCareerNodeDetail,
+  listAllCareerEvidence,
+  listCareerEdges,
+  listCareerEvidence,
+  listCareerNodes,
+  listSkillVersions,
+  RATIONALE_RELATIONS,
+  type CareerEvidence,
+  type CareerNode,
+  type CareerNodeKind,
+  type FluencyTier,
+} from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
+import { CHECKED_SQL } from "./index-recordings.ts";
 import { ownerYes, type OwnerYes } from "./yes.ts";
 
 export type FindKind = "fact" | "evidence" | "recording";
@@ -74,14 +91,27 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   return rows.map((row) => readHit(db, row.link, row.kind)).filter((hit) => hit !== null);
 }
 
-const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
+const LINK = /^sosia:(fact|evidence|recording|document)\/(\d+)(?:#(turn|t|line)=(\d+))?$/;
 
-/** The full record behind a link. A recording opens at the turn (or second), with the two turns around it, each with its own link. */
+/**
+ * The full record behind a link. A recording opens at the turn (or second),
+ * and a document at the line, with the two around it on each side, each
+ * with its own link.
+ */
 export function open(db: DatabaseSync, link: string) {
+  const commit = COMMIT.exec(link.trim());
+  if (commit) {
+    const row = db.prepare("SELECT id FROM documents WHERE hash = ?").get(commitKey(commit[1]!)) as { id: number } | undefined;
+    if (!row) return null;
+    const opened = openDocument(db, link, Number(row.id), commit[2] === undefined ? 1 : Number(commit[2]), `sosia:commit/${commit[1]}`);
+    return opened && { ...opened, kind: "commit" as const };
+  }
   const match = LINK.exec(link.trim());
-  if (!match) throw new Error(`Not a twin link: ${link}`);
+  const units: Record<string, ReadonlyArray<string | undefined>> = { fact: [undefined], evidence: [undefined], recording: [undefined, "turn", "t"], document: [undefined, "line"] };
+  if (!match || !units[match[1]!]!.includes(match[3])) throw new Error(`Not a twin link: ${link}`);
   const [, kind, rawId, unit, place] = match;
   const id = Number(rawId);
+  if (kind === "document") return openDocument(db, link, id, place === undefined ? 1 : Number(place));
   if (kind === "fact") {
     const detail = getCareerNodeDetail(id, { db });
     if (!detail) return null;
@@ -101,7 +131,7 @@ export function open(db: DatabaseSync, link: string) {
     if (held) return { link, visibility: "private" as const, held, evidence: null };
     return { link, visibility: "private" as const, held: null, origin: originOf(db, { source: row.source, sourceKind: row.source_kind }), evidence: { ...row } };
   }
-  const recording = db.prepare("SELECT id, title, occurred_at, metadata FROM episodes WHERE id = ? AND source = 'circleback'").get(id) as { id: number; title: string; occurred_at: string; metadata: string } | undefined;
+  const recording = db.prepare(`SELECT id, title, occurred_at, metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as { id: number; title: string; occurred_at: string; metadata: string } | undefined;
   if (!recording) return null;
   const held = recordingHold(db, id);
   // A held recording says that it exists, when, and why it waits. Its title alone can be the private part.
@@ -115,13 +145,45 @@ export function open(db: DatabaseSync, link: string) {
   return { ...base, held: null, turns: turns.map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
 }
 
+/** A document the owner added, at one line (1 is the first). A file without text opens with no lines, and says so. A commit's record opens the same way, under its own link. */
+function openDocument(db: DatabaseSync, link: string, id: number, line: number, at = `sosia:document/${id}`) {
+  const row = db.prepare("SELECT id, name, file, text, added_at FROM documents WHERE id = ?").get(id) as { id: number; name: string; file: string | null; text: string; added_at: string } | undefined;
+  if (!row) return null;
+  const base = { link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
+  if (!row.text.trim()) return line === 1 ? { ...base, note: "no text" as const, lineCount: 0, lines: [] } : null;
+  const all = row.text.split("\n");
+  if (line < 1 || line > all.length) return null;
+  const lines = [];
+  for (let n = Math.max(1, line - 2); n <= Math.min(all.length, line + 2); n += 1) lines.push({ link: `${at}#line=${n}`, line: n, here: n === line, text: all[n - 1]! });
+  return { ...base, note: null, lineCount: all.length, lines };
+}
+
+/** The most lines one read of a whole document gives. */
+export const DOCUMENT_LINES_MAX = 20_000;
+/** A whole document, line by line, for the owner to read and mark (ap-09). Null when there is no such document. */
+export function readDocument(db: DatabaseSync, id: number) {
+  const row = db.prepare("SELECT id, name, file, text, added_at FROM documents WHERE id = ?").get(id) as { id: number; name: string; file: string | null; text: string; added_at: string } | undefined;
+  if (!row) return null;
+  const all = row.text.trim() ? row.text.split("\n") : [];
+  const shown = all.slice(0, DOCUMENT_LINES_MAX);
+  return {
+    link: `sosia:document/${id}`,
+    name: row.name,
+    date: row.added_at,
+    file: row.file !== null,
+    note: all.length === 0 ? ("no text" as const) : null,
+    lineCount: all.length,
+    lines: shown.map((text, i) => ({ link: `sosia:document/${id}#line=${i + 1}`, line: i + 1, here: false, text })),
+  };
+}
+
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** "rusty" says it faded, not how good it was, so it gives no level. */
 const LEVELS: Record<FluencyTier, Level | null> = { exposure: "entry", working: "intermediate", proficient: "advanced", architect: "expert", rusty: null };
 
 export type Proof = 0 | 1 | 2 | 3;
 export const PROOF_MEANS: Record<Proof, string> = { 0: "only mentioned", 1: "on a profile or in a document", 2: "the owner said it", 3: "there is something to show" };
-export const PROOF_OF: Record<CareerEvidence["sourceKind"], Proof> = { linkedin: 1, document: 1, answer: 2, owner: 2, site: 3, repo: 3 };
+export const PROOF_OF: Record<CareerEvidence["sourceKind"], Proof> = { linkedin: 1, document: 1, answer: 2, owner: 2, site: 3, repo: 3, test: 3 };
 
 const SKILL_KINDS = ["skill", "methodology", "concept"] as const;
 /** The skill under this name, a current one before a withdrawn one. */
@@ -135,23 +197,30 @@ const answerOf = (s: { conflict: boolean; denied: boolean; proof: Proof; confirm
   s.conflict ? "disputed" : s.denied ? "denied by the owner" : s.proof >= 2 && s.confirmed ? "proven" : "not proven yet";
 
 /** How far one current fact stands: its proof, the owner's yes and the level said yes to. Shared by prove() and src/connections.ts. */
-function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null }) {
+function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null; aside: ReadonlySet<number> }) {
   const attached = loaded?.attached ?? listCareerEvidence({ nodeId: node.id }, { db });
   const all = loaded?.all ?? shown(db, attached);
+  // What the owner chose against when two sources disagreed (src/record.ts): it still opens, and backs or denies nothing.
+  const aside = loaded?.aside ?? setAside(db);
+  const setAsideHere = all.filter((item) => aside.has(item.id));
+  const standing = all.filter((item) => !aside.has(item.id));
   const confirmed = node.confirmationState === "owner_confirmed";
   const yes = confirmed ? (loaded ? loaded.yes : ownerYes(db, node.id)) : null;
   // Once the owner has said yes, only what was there at the yes, or what got a yes of its own, is proof.
   // A mirror copies the yes but not its date, so there only evidence with its own yes counts.
   const counts = (item: CareerEvidence): boolean => !confirmed || item.ownerConfirmed || (yes !== null && item.createdAt <= yes.saidAt);
-  const denied = all.filter((item) => item.stance === "denies");
-  const backing = all.filter(backsDirectly).sort((a, b) => PROOF_OF[b.sourceKind] - PROOF_OF[a.sourceKind]);
+  const denied = standing.filter((item) => item.stance === "denies");
+  const backing = standing.filter(backsDirectly).sort((a, b) => PROOF_OF[b.sourceKind] - PROOF_OF[a.sourceKind]);
   const proving = backing.filter(counts);
   const proof = proving.length ? PROOF_OF[proving[0]!.sourceKind] : 0;
   const conflict = denied.length > 0 && backing.length > 0;
   // The level the owner said yes to; a later proposal does not move it.
   const tier = (yes ? (yes.fluencyTier as FluencyTier | null) : node.fluencyTier) ?? null;
-  return { attached, all, confirmed, counts, denied, backing, proof: proof as Proof, conflict, tier };
+  return { attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, tier };
 }
+
+/** The ids of evidence set aside by the owner's yes. */
+const setAside = (db: DatabaseSync): Set<number> => new Set((db.prepare("SELECT evidence_id FROM evidence_set_aside").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));
 
 /** The four separate values of a current fact, never mixed into one number. Withdrawn facts stand for nothing. */
 export type Standing = { answer: Answer | "withdrawn"; level: Level | null; proof: Proof; confirmed: boolean };
@@ -176,6 +245,7 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
   }
   const held = new Set((db.prepare("SELECT evidence_id FROM held_evidence").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));
   const yeses = new Map((db.prepare("SELECT node_id, said_at, fluency_tier FROM owner_yes").all() as Array<{ node_id: number; said_at: string; fluency_tier: string | null }>).map((row) => [row.node_id, { saidAt: row.said_at, fluencyTier: row.fluency_tier }]));
+  const aside = setAside(db);
   const result = new Map<number, Standing>();
   for (const node of nodes) {
     if (node.invalidatedAt) {
@@ -183,7 +253,7 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
       continue;
     }
     const own = attached.get(`node:${node.id}`) ?? [];
-    result.set(node.id, standingFrom(standingOf(db, node, { attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null })));
+    result.set(node.id, standingFrom(standingOf(db, node, { attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null, aside })));
   }
   return result;
 }
@@ -200,7 +270,7 @@ export function prove(db: DatabaseSync, name: string) {
   if (!node) return { skill: name, answer: "unknown" as const, mentions };
   // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
   if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
-  const { attached, all, confirmed, counts, denied, backing, proof, conflict, tier } = standingOf(db, node);
+  const { attached, all, confirmed, counts, denied, backing, setAside: chosenAgainst, proof, conflict, tier } = standingOf(db, node);
   const detail = getCareerNodeDetail(node.id, { db })!;
   return {
     skill: node.name,
@@ -212,10 +282,127 @@ export function prove(db: DatabaseSync, name: string) {
     proofMeans: PROOF_MEANS[proof],
     fresh: detail.freshness,
     confirmed,
-    evidence: [...backing, ...denied].map((item) => ({ link: `sosia:evidence/${item.id}`, from: item.sourceKind, origin: originOf(db, item), says: clip(item.passage, 200), stance: item.stance, counts: counts(item) })),
+    evidence: [
+      ...[...backing, ...denied].map((item) => ({ item, counts: counts(item), setAside: false })),
+      ...chosenAgainst.map((item) => ({ item, counts: false, setAside: true })),
+    ].map(({ item, counts, setAside }) => ({ link: `sosia:evidence/${item.id}`, from: item.sourceKind, origin: originOf(db, item), says: clip(item.passage, 200), stance: item.stance, counts, setAside })),
     /** Pieces kept out until the owner lets them in. Only the number is given. */
     held: attached.length - all.length,
     mentions,
+  };
+}
+
+/** A text as padded words, so a name only matches whole words: " c++ and node.js ". */
+const asWords = (text: string): string => ` ${keyTokens(foldText(text.replace(/-/g, " "))).join(" ")} `;
+
+/**
+ * The owner's skills a text names (a job listing, a question), each with what
+ * prove() says about it, without its mentions. It answers about the text it is
+ * given and lists nothing else: a skill shows only when the text already has
+ * its whole name. Names shorter than 3 characters ("Go", "R") would match
+ * ordinary words and are left out; prove() still answers them by name.
+ * GigRadar asks this once Sosia owns the records (so-25).
+ */
+export function named(db: DatabaseSync, text: string) {
+  const haystack = asWords(text);
+  const names = new Map<string, string>();
+  for (const kind of SKILL_KINDS) {
+    for (const node of listCareerNodes({ kind }, { db })) {
+      const key = asWords(node.name);
+      if (!node.invalidatedAt && node.name.trim().length >= 3 && key.trim() && haystack.includes(key) && !names.has(key)) names.set(key, node.name);
+    }
+  }
+  return [...names.values()].map((name) => {
+    const { mentions: _mentions, ...answer } = prove(db, name);
+    return answer;
+  });
+}
+
+/** Kinds a listing names as what it asks for. Work (employers, roles, projects) is what the owner did, not what a listing asks for. */
+const ASKED_KINDS: readonly CareerNodeKind[] = [...SKILL_KINDS, "domain", "deployment"];
+const WORK_KINDS: readonly CareerNodeKind[] = ["employer", "role", "project"];
+/** How much of one piece of evidence goes out: enough for a resume's sentences, never a whole document. */
+const RESUME_PASSAGE = 2000;
+
+/**
+ * The facts behind a resume for one text (a job listing). Like named(), it
+ * answers about the text it is given and is not a list of the twin: it gives
+ * - `requirements`: each skill, method, concept, domain or deployment whose
+ *   whole name the text has, with its answer as prove() would give it;
+ * - `facts`: those, the work linked to them (or whose evidence names them),
+ *   the employer of that work and the roles held there, and the skills,
+ *   outcomes and deployments of that work. Each comes with its dates,
+ *   versions, URL and the evidence that backs it directly, held and set-aside
+ *   evidence left out;
+ * - `edges`: the links between those facts.
+ * Withdrawn facts, and facts the owner denied or that stand disputed, are
+ * left out: they back nothing. Cross-knowledge is not carried. GigRadar's
+ * tailored resume asks this once Sosia owns the records (so-25, PANT-4258).
+ */
+export function resumeFacts(db: DatabaseSync, text: string) {
+  const haystack = asWords(text);
+  const current = listCareerNodes({}, { db }).filter((node) => !node.invalidatedAt);
+  const stand = standings(db, current);
+  const usable = current.filter((node) => {
+    const answer = stand.get(node.id)?.answer;
+    return answer !== "denied by the owner" && answer !== "disputed";
+  });
+  const byId = new Map(usable.map((node) => [node.id, node]));
+  const edges = listCareerEdges({}, { db }).filter((edge) => !edge.invalidatedAt && !RATIONALE_RELATIONS.includes(edge.relation) && byId.has(edge.fromId) && byId.has(edge.toId));
+  const aside = setAside(db);
+  const evidence = new Map(usable.map((node) => [node.id, shown(db, listCareerEvidence({ nodeId: node.id }, { db })).filter((item) => backsDirectly(item) && !aside.has(item.id))]));
+
+  const asked = usable.filter((node) => ASKED_KINDS.includes(node.kind) && node.name.trim().length >= 3 && asWords(node.name).trim() && haystack.includes(asWords(node.name)));
+  const askedIds = new Set(asked.map(({ id }) => id));
+  const askedNames = asked.map(({ name }) => asWords(name));
+  const linked = (id: number, to: ReadonlySet<number>) => edges.some((edge) => (edge.fromId === id && to.has(edge.toId)) || (edge.toId === id && to.has(edge.fromId)));
+  const work = new Set(
+    usable
+      .filter((node) => WORK_KINDS.includes(node.kind))
+      .filter((node) => linked(node.id, askedIds) || evidence.get(node.id)!.some((item) => askedNames.some((name) => asWords(item.passage).includes(name))))
+      .map(({ id }) => id),
+  );
+  // The employer a role or project was at, then every role held there.
+  for (const edge of edges) if (work.has(edge.fromId) && (edge.relation === "role_at" || edge.relation === "part_of") && byId.get(edge.toId)?.kind === "employer") work.add(edge.toId);
+  for (const edge of edges) if (edge.relation === "role_at" && work.has(edge.toId)) work.add(edge.fromId);
+  const facts = new Set([...askedIds, ...work]);
+  for (const edge of edges) {
+    if (!work.has(edge.fromId)) continue;
+    const to = byId.get(edge.toId)!;
+    if ((edge.relation === "uses_skill" && to.kind === "skill") || (edge.relation === "achieved" && to.kind === "outcome") || (edge.relation === "deployed_as" && to.kind === "deployment")) facts.add(to.id);
+  }
+
+  const plain = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
+  return {
+    requirements: asked.map((node) => {
+      if (SKILL_KINDS.includes(node.kind as (typeof SKILL_KINDS)[number])) {
+        const { mentions: _mentions, evidence: _evidence, ...answer } = prove(db, node.name);
+        return { ...answer, kind: node.kind };
+      }
+      return { skill: node.name, link: `sosia:fact/${node.id}`, kind: node.kind, ...stand.get(node.id)! };
+    }),
+    facts: usable
+      .filter(({ id }) => facts.has(id))
+      .map((node) => ({
+        link: `sosia:fact/${node.id}`,
+        kind: node.kind,
+        name: node.name,
+        start: plain(node.attributes.start),
+        end: plain(node.attributes.end),
+        url: plain(node.attributes.url),
+        versions: node.kind === "skill" ? listSkillVersions(node.id, { db }).map(({ version, start, end }) => ({ version, start, end })) : [],
+        evidence: evidence.get(node.id)!.map((item) => ({
+          link: `sosia:evidence/${item.id}`,
+          from: item.sourceKind,
+          answer: item.source.startsWith("answer:"),
+          stance: item.stance,
+          ownerConfirmed: item.ownerConfirmed,
+          says: clip(item.passage, RESUME_PASSAGE),
+        })),
+      })),
+    edges: edges
+      .filter((edge) => facts.has(edge.fromId) && facts.has(edge.toId))
+      .map((edge) => ({ from: `sosia:fact/${edge.fromId}`, to: `sosia:fact/${edge.toId}`, relation: edge.relation })),
   };
 }
 
@@ -234,4 +421,47 @@ export function status(db: DatabaseSync) {
     mode: (db.prepare("SELECT value FROM twin_meta WHERE key = 'mode'").get() as { value: string }).value,
     importedAt: (db.prepare("SELECT value FROM twin_meta WHERE key = 'imported_at'").get() as { value: string } | undefined)?.value ?? null,
   };
+}
+
+/** The most transfers one bears() answer gives, the strongest first: an answer, not a list. */
+export const BEARS_AT_MOST = 5;
+/** What a listing asks for by name: a skill, a domain or a way of deploying. Projects, employers and roles are what the owner did. */
+const BEARS_ON_KINDS = [...SKILL_KINDS, "domain", "deployment"] as const;
+
+/**
+ * What in the twin bears on one skill or domain the owner has no direct fact
+ * for: the transferable experience (`cross_knowledge` and `transfers_to`
+ * edges) that leads into it, each with the owner's reason it transfers and a
+ * link to the fact it comes from. It answers about the one name it is given,
+ * by its whole key as prove() does, and gives at most BEARS_AT_MOST, those
+ * with the owner's yes first. A transfer is never direct experience: the
+ * caller frames it as related work. An edge whose every piece of evidence is
+ * held is left out and only counted. Nothing bears is "unknown", never "no".
+ * GigRadar asks it for a draft's requirements (PANT-4259).
+ */
+export function bears(db: DatabaseSync, name: string) {
+  const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
+  let held = 0;
+  const transfers: Array<{ from: string; fromKind: CareerNode["kind"]; link: string; fromAnswer: Standing["answer"]; to: string; edge: number; relation: string; rationale: string; confirmed: boolean }> = [];
+  for (const target of targets) {
+    for (const edge of listCareerEdges({ nodeId: target.id, current: true }, { db })) {
+      if (edge.toId !== target.id || !RATIONALE_RELATIONS.includes(edge.relation) || !edge.rationale) continue;
+      const from = getCareerNode(edge.fromId, { db });
+      if (!from || from.invalidatedAt) continue;
+      const attached = listCareerEvidence({ edgeId: edge.id }, { db });
+      const evidence = shown(db, attached);
+      if (attached.length && !evidence.length) {
+        held += 1;
+        continue;
+      }
+      const confirmed = edge.confirmationState === "owner_confirmed" || evidence.some((item) => item.ownerConfirmed);
+      const { answer } = standing(db, from);
+      transfers.push({ from: from.name, fromKind: from.kind, link: `sosia:fact/${from.id}`, fromAnswer: answer, to: target.name, edge: edge.id, relation: edge.relation, rationale: clip(edge.rationale, 400), confirmed });
+    }
+  }
+  const strength = (item: (typeof transfers)[number]) => (item.confirmed ? 2 : 0) + (item.fromAnswer === "proven" ? 1 : 0);
+  transfers.sort((a, b) => strength(b) - strength(a) || a.from.localeCompare(b.from) || a.edge - b.edge);
+  const skill = targets[0]?.name ?? name;
+  if (!transfers.length) return { skill, answer: "unknown" as const, transfers: [], held };
+  return { skill, answer: "transfers" as const, transfers: transfers.slice(0, BEARS_AT_MOST), held };
 }

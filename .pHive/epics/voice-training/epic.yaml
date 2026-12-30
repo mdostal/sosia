@@ -1,0 +1,175 @@
+name: voice-training
+id: voice-training
+title: Sosia learns how you sound
+status: in progress
+target_codebase: https://github.com/mdostal/sosia
+methodology: tdd
+version_bump: minor
+sidecar_retention: commit-docs-only
+git_flow:
+  base_branch: dev
+  branch_strategy: per-story
+planning_team:
+  matched_tags:
+  - architecture
+  - ui
+  - security
+  - accessibility
+  - data
+  roster:
+  - researcher
+  - technical-writer
+  - tpm
+  - architect
+  - ui-designer
+  - accessibility-specialist
+  confidence: matched
+note: Stories without a file yet are planned in detail when slice 1 is in the owner's hands.
+stories:
+- id: vt-01-card-store
+  title: Words and the card store
+  slice: 1a
+  depends_on: []
+  status: done
+- id: vt-02
+  title: Invented messages, written by two voices
+  slice: 1a
+  depends_on: []
+  status: done
+- id: vt-03
+  title: Deck command and card routes
+  slice: 1a
+  depends_on:
+  - vt-01-card-store
+  - vt-02
+  status: folded into vt-01
+- id: vt-04-hand-of-cards
+  title: The hand of cards
+  slice: 1a
+  depends_on:
+  - vt-03
+  status: pending
+- id: vt-05
+  title: In the owner's window
+  slice: 1a
+  depends_on:
+  - vt-04-hand-of-cards
+  status: done
+- id: vt-06-three-ways
+  title: Two other ways, Mix it up, Home card, end of round
+  slice: 1b
+  depends_on:
+  - vt-05
+  status: done
+- id: vt-07
+  title: Say what is yours, by piece and by years
+  slice: '2'
+  depends_on:
+  - so-16
+  status: pending
+- id: vt-08
+  title: Speech and other sources
+  slice: '2'
+  depends_on:
+  - vt-07
+  - so-09
+  status: pending
+- id: vt-09
+  title: The recipe screen
+  slice: '2'
+  depends_on:
+  - vt-05
+  - vt-07
+  status: pending
+- id: vt-10
+  title: The two kits
+  slice: '3'
+  depends_on:
+  - vt-05
+  status: pending
+- id: vt-11
+  title: Trainer contract, resume, essays
+  slice: '3'
+  depends_on:
+  - vt-07
+  status: pending
+- id: vt-12
+  title: The job
+  slice: '3'
+  depends_on:
+  - vt-10
+  - vt-11
+  status: pending
+- id: vt-13
+  title: Forgetting reaches voices
+  slice: '3'
+  depends_on:
+  - vt-12
+  - so-16
+  status: pending
+- id: vt-14
+  title: Serve a voice, with both checks
+  slice: '3'
+  depends_on:
+  - vt-10
+  - vt-11
+  status: pending
+- id: vt-15
+  title: Train screen, new cards, running count
+  slice: '3'
+  depends_on:
+  - vt-06-three-ways
+  - vt-09
+  - vt-12
+  - vt-13
+  - vt-14
+  status: pending
+- id: vt-16
+  title: The voice in drafts and chat
+  slice: '4'
+  depends_on:
+  - vt-15
+  status: pending
+- id: vt-17
+  title: Programs may ask for the voice
+  slice: '4'
+  depends_on:
+  - vt-16
+  status: pending
+- id: vt-18
+  title: Fixes teach, train again
+  slice: '5'
+  depends_on:
+  - vt-15
+  status: pending
+- id: vt-19
+  title: Training on picks
+  slice: '5'
+  depends_on:
+  - vt-18
+  status: pending
+- id: vt-20
+  title: Train on a Mac
+  slice: '6'
+  depends_on:
+  - vt-15
+  status: pending
+- id: vt-21
+  title: Carry training to a stronger computer
+  slice: '6'
+  depends_on:
+  - vt-15
+  status: pending
+- id: vt-22
+  title: NVIDIA, then processor only
+  slice: '6'
+  depends_on:
+  - vt-15
+  status: pending
+- id: vt-23
+  title: '"Did you write this?" and "Is this true?"'
+  slice: '7'
+  depends_on:
+  - vt-06-three-ways
+  - vt-07
+  status: pending

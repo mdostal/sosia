@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
+import { openNeighbours, ownerToken, setNames } from "../neighbours.ts";
 import { makeDemo } from "../demo.ts";
 import { ask, type ChatEvent, type Conversation } from "../model/chat.ts";
 import { CLAUDE_TOOLS, claudeArgs, claudeEngine, claudeError, promptOf, smallEnv, type ClaudeCommand } from "../model/claude-here.ts";
@@ -192,7 +193,10 @@ describe("starting the command", () => {
       expect(keys).not.toContain("ANTHROPIC_BASE_URL");
       expect(keys).toContain("HOME");
       expect(keys).toContain("PATH");
-      for (const key of keys) expect(Object.keys(smallEnv(process.env))).toContain(key);
+      const allowed = Object.keys(smallEnv(process.env));
+      // macOS adds this key even when Node starts with an empty environment.
+      if (process.platform === "darwin") allowed.push("__CF_USER_TEXT_ENCODING");
+      for (const key of keys) expect(allowed).toContain(key);
     } finally {
       delete process.env.ANTHROPIC_API_KEY;
       delete process.env.ANTHROPIC_BASE_URL;
@@ -294,10 +298,25 @@ describe("the link check on what the tools returned in the stream", () => {
     const events = await collect(ask(db, claudeEngine(demo, CLAUDE, { command }), conversationOf("What about brazing?")));
     const started = read();
     expect(started.argv.join(" ")).not.toContain(demo);
+    // The chat's sosia mcp gives the four reads only, so twin_suggest never makes it stop (ap-23).
+    expect((JSON.parse(started.config!) as { mcpServers: { sosia: { args: string[] } } }).mcpServers.sosia.args).toContain("--reads-only");
     const claims = claimsOf(events);
     expect(claims[0]).toMatchObject({ good: true });
     expect(claims[1]).toMatchObject({ good: false });
     expect(events.at(-1)).toEqual({ kind: "done" });
+  }, 30_000);
+
+  it("still reads everything once the owner turns names on, with the owner's token never on a command line (ap-07)", async () => {
+    const demo = path.join(dir, "demo");
+    makeDemo({ home: demo });
+    const store = openNeighbours(demo);
+    setNames(store, true);
+    store.close();
+    const token = ownerToken(demo)!;
+    const { command, read } = standIn({ live: { query: "SQLite", extraLink: "sosia:fact/999999" } });
+    const events = await collect(ask(db, claudeEngine(demo, CLAUDE, { command }), conversationOf("What about SQLite?")));
+    expect(read().argv.join(" ")).not.toContain(token);
+    expect(claimsOf(events)[0]).toMatchObject({ good: true });
   }, 30_000);
 });
 

@@ -14,7 +14,9 @@
  * Rules that keep it safe
  *   Only transform, opacity, clip-path, stroke-dashoffset, colours, box-shadow and background-size move.
  *   Nothing here changes a size or a place in the layout. Lines are drawn with clip-path or
- *   background-size, never by scaling from 0. Nothing turns or follows the pointer.
+ *   background-size, never by scaling from 0. Nothing turns or follows the pointer, except a card held in the
+ *   hand (card-throw in motion.yaml): it follows 1:1, turns --mo-tilt at most, and when thrown it flies on.
+ *   That one is moved by Deck.tsx with element.animate, from these tokens.
  *   Only a meeting, a picked dot, a picked word and the new twin's number settle past their place, once, by 4 px at most.
  *   With less motion the same classes only fade: the block at the end changes the tokens, not the classes.
  *
@@ -53,6 +55,11 @@
   --mo-large: 1.15;   /* and how far it goes past its size, once */
   --mo-down: 0.95;    /* a picked word on the map: from here */
   --mo-up: 1.04;      /* and past its size, once */
+
+  /* a card held in the hand (card-throw) */
+  --mo-tilt: 6deg;    /* the most it turns while held */
+  --mo-commit: 96px;  /* how far a throw goes to count, or 28% of the card if that is less */
+  --mo-flick: 0.5;    /* px per ms that count as a throw */
 
   /* where the hidden state of a drawing begins; the reduced block turns these into a plain fade */
   --mo-shut: 100%;    /* clip-path: cut away completely */
@@ -271,7 +278,7 @@
   :root:not([data-motion="full"]) {
     --mo-touch: 0ms; --mo-quick: 120ms; --mo-open: 120ms; --mo-meet: 120ms; --mo-wide: 120ms; --mo-once: 120ms; --mo-beat: 0ms; --mo-later: 0ms;
     --mo-settle: 0px; --mo-aside: 0px; --mo-near: 0px; --mo-slide: 0px; --mo-gap: 0px; --mo-step: 0px;
-    --mo-press: 1; --mo-closer: 1; --mo-further: 1; --mo-small: 1; --mo-large: 1; --mo-down: 1; --mo-up: 1;
+    --mo-press: 1; --mo-closer: 1; --mo-further: 1; --mo-small: 1; --mo-large: 1; --mo-down: 1; --mo-up: 1; --mo-tilt: 0deg;
     --mo-shut: 0%; --mo-undrawn: 100%; --mo-veil: 0; --mo-loose: 0px;
   }
   :root:not([data-motion="full"]) .mo-wait-twin { animation: none; }
@@ -280,7 +287,7 @@
 :root[data-motion="reduce"] {
   --mo-touch: 0ms; --mo-quick: 120ms; --mo-open: 120ms; --mo-meet: 120ms; --mo-wide: 120ms; --mo-once: 120ms; --mo-beat: 0ms; --mo-later: 0ms;
   --mo-settle: 0px; --mo-aside: 0px; --mo-near: 0px; --mo-slide: 0px; --mo-gap: 0px; --mo-step: 0px;
-  --mo-press: 1; --mo-closer: 1; --mo-further: 1; --mo-small: 1; --mo-large: 1; --mo-down: 1; --mo-up: 1;
+  --mo-press: 1; --mo-closer: 1; --mo-further: 1; --mo-small: 1; --mo-large: 1; --mo-down: 1; --mo-up: 1; --mo-tilt: 0deg;
   --mo-shut: 0%; --mo-undrawn: 100%; --mo-veil: 0; --mo-loose: 0px;
 }
 :root[data-motion="reduce"] .mo-wait-twin { animation: none; }

@@ -7,9 +7,14 @@
 // does not read or keep another program's sign-in. When the owner has signed
 // in to the claude command themselves, Sosia can start that command (ap-24);
 // it only asks whether it is signed in, and never sees how.
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { ApiError, get, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer } from "../api.ts";
+import { DataFlow } from "../parts/DataFlow.tsx";
+import { lessMotion, Opening } from "../parts/Opening.tsx";
+import { ApiError, backUp, get, restore, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer, type VoiceStyle } from "../api.ts";
+import { Tabs, type Tab } from "../parts/Tabs.tsx";
+import { ToneRules } from "../parts/ToneRules.tsx";
+import { switchTheme, type Theme } from "../theme.ts";
 
 type Picked = "ollama" | "claude" | "heimdall" | "own" | null;
 type Own = Exclude<Provider, "ollama" | "claude" | "heimdall">;
@@ -97,6 +102,32 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
   // Offered only when it can carry a request. One already in use stays visible, so it can be changed.
   const showHeimdall = Boolean(heimdall?.offered) || pickedFor(model) === "heimdall";
   const inUse = (which: Picked) => pickedFor(model) === which;
+  const modelTabs: Array<Tab<NonNullable<Picked>>> = [
+    {
+      id: "ollama",
+      label: "Ollama",
+      hint: ollama.running
+        ? `Found, ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"}. Nothing leaves this computer.`
+        : "Not running on this computer. Free, and nothing leaves this computer.",
+    },
+    { id: "claude", label: "Your claude command", hint: claudeSays(claude) },
+    ...(showHeimdall
+      ? [
+          {
+            id: "heimdall" as const,
+            label: "Heimdall",
+            hint: heimdall?.offered
+              ? `Runs here and picks one of your plans that works${heimdall.available ? "" : "; none can answer right now"}. No provider key here.`
+              : "Does not answer on this computer right now.",
+          },
+        ]
+      : []),
+    { id: "own", label: "Your own key", hint: inUse("own") && model ? `${model.model}, ${model.to}` : "Anthropic, OpenAI, Google or another address" },
+  ];
+  for (const tab of modelTabs) {
+    if (!inUse(tab.id)) continue;
+    tab.mark = tab.id === "ollama" && !ollama.running ? <span className="chip stopped">Chosen, but not running</span> : <span className="chip ok">In use</span>;
+  }
 
   return (
     <div className="settings">
@@ -106,47 +137,17 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         <small className="soft">What the twin finds for a question is sent to the one you pick. Held pieces never are.</small>
         {answer.problem && <p role="alert">{answer.problem}</p>}
         {!model && <p className="todo">No model is chosen yet. Search and your records work without one; talking to your twin needs one.</p>}
-        <div className="options">
-          <Option
-            title="Ollama"
-            pressed={picked === "ollama"}
-            inUse={inUse("ollama")}
-            onPress={() => setPicked("ollama")}
-            says={
-              ollama.running
-                ? `Found, ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"}. Nothing leaves this computer.`
-                : "Not running on this computer. Free, and nothing leaves this computer."
-            }
-          />
-          <Option title="Your claude command" pressed={picked === "claude"} inUse={inUse("claude")} onPress={() => setPicked("claude")} says={claudeSays(claude)} />
-          {showHeimdall && (
-            <Option
-              title="Heimdall"
-              pressed={picked === "heimdall"}
-              inUse={inUse("heimdall")}
-              onPress={() => setPicked("heimdall")}
-              says={
-                heimdall?.offered
-                  ? `Runs here and picks one of your plans that works${heimdall.available ? "" : "; none can answer right now"}. No provider key here.`
-                  : "Does not answer on this computer right now."
-              }
-            />
-          )}
-          <Option
-            title="Your own key"
-            pressed={picked === "own"}
-            inUse={inUse("own")}
-            onPress={() => setPicked("own")}
-            says={inUse("own") && model ? `${model.model}, ${model.to}` : "Anthropic, OpenAI, Google or another address"}
-          />
-        </div>
+        <Tabs label="Who thinks with your twin" tabs={modelTabs} on={picked} onPick={setPicked} />
         {picked === "ollama" && <OllamaPart found={ollama} model={model} onSaved={saved} ended={ended} />}
         {picked === "claude" && <ClaudePart found={claude} model={model} onSaved={saved} ended={ended} />}
         {picked === "heimdall" && <HeimdallPart found={heimdall} model={model} onSaved={saved} ended={ended} />}
         {picked === "own" && <OwnPart model={model} onSaved={saved} ended={ended} />}
-        {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} ended={ended} />}
+        {model && <TryPart key={`${model.provider} ${model.model} ${model.address ?? ""} ${model.hasKey}`} model={model} stopped={inUse("ollama") && !ollama.running} ended={ended} />}
+        <DataFlow model={model} />
       </section>
       <YourSides />
+      <CardsShown />
+      <LightAndDark onSessionEnded={onSessionEnded} />
       <section aria-labelledby="who-may-see">
         <h2 id="who-may-see">Who may see it</h2>
         <small className="soft">What a neighbour, an agent or anybody but you may see. New pieces are private.</small>
@@ -156,7 +157,178 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
           </a>
         </p>
       </section>
+      <section aria-labelledby="public-copy">
+        <h2 id="public-copy">Public copy</h2>
+        <small className="soft">A file with only what you made public, for a website. Your twin stays here.</small>
+        <p>
+          <a className="mo-link" href="#/public">
+            Make a public copy
+          </a>
+        </p>
+      </section>
+      <section aria-labelledby="neighbours">
+        <h2 id="neighbours">Neighbours</h2>
+        <small className="soft">Other programs that may ask your twin, such as a job finder or a receptionist. None is needed.</small>
+        <p>
+          <a className="mo-link" href="#/neighbours">
+            Connect other programs
+          </a>
+        </p>
+      </section>
+      <BackUp onSessionEnded={onSessionEnded} />
+      <OpeningAgain />
     </div>
+  );
+}
+
+/** The opening film, played again when asked (`opening` in motion.yaml). Never with less motion. */
+export function OpeningAgain() {
+  const [playing, setPlaying] = useState(false);
+  const [still, setStill] = useState(false);
+  const again = useRef<HTMLButtonElement>(null);
+  return (
+    <section aria-labelledby="opening-again">
+      <h2 id="opening-again">The opening film</h2>
+      <small className="soft">The short film Sosia opened with the first time. It plays only when you ask.</small>
+      <p>
+        <button
+          ref={again}
+          type="button"
+          className="btn mo-press"
+          onClick={() => {
+            if (lessMotion()) return setStill(true);
+            setPlaying(true);
+          }}
+        >
+          Play the opening again
+        </button>
+      </p>
+      {still && <p role="status">Less motion is asked for on this computer, so the film is not played.</p>}
+      {playing && (
+        <Opening
+          onDone={() => {
+            setPlaying(false);
+            setTimeout(() => again.current?.focus(), 0);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+type Restore = { file: File; asking: boolean } | null;
+
+/**
+ * Back up and move (ap-10): the whole folder in one file, and that file read
+ * back on another computer. The model key and the owner token stay out of it,
+ * so a restored twin asks for its model again and makes a new owner token;
+ * the neighbours move with it. A restore over a twin asks first, and keeps the
+ * twin that was there aside, whole.
+ */
+export function BackUp({ onSessionEnded }: { onSessionEnded: () => void }) {
+  const [working, setWorking] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const [keyNeeded, setKeyNeeded] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [pending, setPending] = useState<Restore>(null);
+  const fileId = useId();
+  const askId = useId();
+
+  const failed = (error: unknown) => {
+    if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
+    setRefused(error instanceof ApiError ? error.message : "Something went wrong in Sosia.");
+  };
+
+  const makeOne = async () => {
+    setWorking(true);
+    setSaid(null);
+    setRefused(null);
+    try {
+      const { blob, name } = await backUp();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      link.click();
+      URL.revokeObjectURL(url);
+      setSaid(`Saved ${name}. A copy stays in the twin's folder, under backups.`);
+    } catch (error) {
+      failed(error);
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  const putBack = async (file: File, replace: boolean) => {
+    setWorking(true);
+    setSaid(null);
+    setRefused(null);
+    setKeyNeeded(false);
+    try {
+      const done = await restore(file, replace);
+      setPending(null);
+      setSaid(`Restored ${done.files} ${done.files === 1 ? "file" : "files"}.${done.aside ? ` The twin that was here is kept aside, whole, in ${done.aside}.` : ""}${done.newOwnerToken ? " Your own chat got a new token; the old one no longer works." : ""}`);
+      setKeyNeeded(done.keyNeeded);
+    } catch (error) {
+      if (!replace && error instanceof ApiError && /already holds a twin/.test(error.message)) setPending({ file, asking: true });
+      else {
+        setPending(null);
+        failed(error);
+      }
+    } finally {
+      setWorking(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="back-up">
+      <h2 id="back-up">Back up and move</h2>
+      <small className="soft">Everything your twin holds goes in one file, to keep or to open on another computer. The model key is never in it; you give it again there. Your own chat's token is never in it either; a new one is made there. The programs you let in under Neighbours move with it and keep working.</small>
+      <p>
+        <button type="button" className="btn mo-press" disabled={working} onClick={() => void makeOne()}>
+          Back up
+        </button>
+      </p>
+      <p>
+        {/* The browser's own input takes the keyboard and the screen reader; the label is what shows. */}
+        <span className="file-pick">
+          <input
+            id={fileId}
+            className="visually-hidden"
+            type="file"
+            accept=".sosia"
+            disabled={working}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void putBack(file, false);
+            }}
+          />
+          <label htmlFor={fileId} className="btn mo-press">
+            Restore from a backup file
+          </label>
+        </span>
+      </p>
+      {pending?.asking && (
+        <div role="alertdialog" aria-labelledby={askId} className="backup-ask mo-appear">
+          <p id={askId}>
+            <b>Replace this twin?</b>
+          </p>
+          <p>The backup takes the place of the twin here. The twin here is not deleted: it is kept aside, whole, next to this folder.</p>
+          <p>
+            <button type="button" className="btn mo-press" disabled={working} onClick={() => void putBack(pending.file, true)}>
+              Replace it
+            </button>{" "}
+            <button type="button" className="btn mo-press" disabled={working} onClick={() => setPending(null)}>
+              Keep this twin
+            </button>
+          </p>
+        </div>
+      )}
+      {said && <p className="said">{said}</p>}
+      {keyNeeded && <p className="todo">The backup holds no model key. Choose your model again above before you talk to your twin.</p>}
+      {refused && <p role="alert">{refused}</p>}
+    </section>
   );
 }
 
@@ -183,7 +355,7 @@ function YourSides() {
             <li key={side.id} className="rw">
               <span>
                 <b>{side.name}</b>
-                <span className="soft">{side.tone || "No tone rules yet"}</span>
+                <ToneRules tone={side.tone} />
               </span>
             </li>
           ))}
@@ -199,15 +371,102 @@ function YourSides() {
   );
 }
 
-function Option({ title, says, pressed, inUse, onPress }: { title: string; says: string; pressed: boolean; inUse: boolean; onPress: () => void }) {
+const STYLES: { style: VoiceStyle; title: string; says: string }[] = [
+  { style: "hand", title: "Hand of cards", says: "Two cards in your hand. Keep the one that is you." },
+  { style: "both", title: "Both on one card", says: "Both versions on one card. Throw away the one less like you." },
+  { style: "one", title: "One card yes or no", says: "One version at a time. Say whether it sounds like you." },
+  { style: "mix", title: "Mix it up", says: "A different way each round." },
+];
+
+/** How cards are shown (vt-06). Only there when there are cards; a change counts from the next round. */
+function CardsShown() {
+  const [style, setStyle] = useState<VoiceStyle | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const [now, earlier] = await Promise.all([
+        get<{ round: unknown; waiting: number }>("/api/voice/round"),
+        get<{ items: unknown[] }>("/api/voice/earlier"),
+      ]);
+      if (now.round === null && now.waiting === 0 && earlier.items.length === 0) return;
+      const found = await get<{ style: VoiceStyle }>("/api/voice/style");
+      if (live) setStyle(found.style);
+    })().catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!style) return null;
+  const choose = async (next: VoiceStyle) => {
+    if (next === style) return;
+    try {
+      const saved = await send<{ style: VoiceStyle }>("PUT", "/api/voice/style", { style: next });
+      setStyle(saved.style);
+      setSaid("Saved. It counts from the next round.");
+    } catch (error) {
+      setSaid(error instanceof ApiError ? error.message : "It could not be saved. Try again.");
+    }
+  };
   return (
-    <button type="button" className={`o mo-press${pressed ? " on" : ""}`} aria-pressed={pressed} onClick={onPress}>
-      <span>
-        <b>{title}</b>
-        {inUse && <span className="chip ok">In use</span>}
-      </span>
-      <small>{says}</small>
-    </button>
+    <section aria-labelledby="cards-shown">
+      <h2 id="cards-shown">How cards are shown</h2>
+      <small className="soft">For the cards about how you sound. A round in progress keeps its way.</small>
+      <Tabs
+        label="How cards are shown"
+        tabs={STYLES.map((o) => ({ id: o.style, label: o.title, hint: o.says, mark: style === o.style && <span className="chip ok">In use</span> }))}
+        on={style}
+        onPick={(id) => void choose(id)}
+      />
+      {said && <p role="status">{said}</p>}
+    </section>
+  );
+}
+
+const THEMES: { theme: Theme; title: string; says: string }[] = [
+  { theme: "system", title: "System", says: "Light or dark as this computer is." },
+  { theme: "light", title: "Light", says: "Always light." },
+  { theme: "dark", title: "Dark", says: "Always dark." },
+];
+
+/** Light or dark (PANT-4406), kept in the twin's folder. A change is drawn over the page (`theme-switch` in motion.yaml). */
+function LightAndDark({ onSessionEnded }: { onSessionEnded: () => void }) {
+  const [theme, setTheme] = useState<Theme | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    get<{ theme: Theme }>("/api/theme")
+      .then((found) => live && setTheme(found.theme))
+      .catch(() => live && setTheme("system"));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!theme) return null;
+  const choose = async (next: Theme) => {
+    if (next === theme) return;
+    try {
+      const saved = await send<{ theme: Theme }>("PUT", "/api/theme", { theme: next });
+      setTheme(saved.theme);
+      switchTheme(saved.theme);
+      setSaid(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      setSaid(error instanceof ApiError ? error.message : "It could not be saved. Try again.");
+    }
+  };
+  return (
+    <section aria-labelledby="light-and-dark">
+      <h2 id="light-and-dark">Light and dark</h2>
+      <small className="soft">Kept with your twin, so it stays the same at every start.</small>
+      <Tabs
+        label="Light and dark"
+        tabs={THEMES.map((o) => ({ id: o.theme, label: o.title, hint: o.says, mark: theme === o.theme && <span className="chip ok">In use</span> }))}
+        on={theme}
+        onPick={(id) => void choose(id)}
+      />
+      {said && <p role="alert">{said}</p>}
+    </section>
   );
 }
 
@@ -509,7 +768,7 @@ function OwnPart({ model, onSaved, ended }: { model: ModelView | null; onSaved: 
   );
 }
 
-function TryPart({ model, ended }: { model: ModelView; ended: Ended }) {
+function TryPart({ model, stopped = false, ended }: { model: ModelView; stopped?: boolean; ended: Ended }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<TryAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -528,9 +787,13 @@ function TryPart({ model, ended }: { model: ModelView; ended: Ended }) {
   };
 
   return (
-    <div className="in-use" role="group" aria-label="In use">
+    <div className="in-use" role="group" aria-label={stopped ? "Chosen, but not running" : "In use"}>
       <p>
-        {model.provider === "claude" ? (
+        {stopped ? (
+          <>
+            Chosen: <b>{model.model}</b>, on this computer. Ollama is not running, so answers wait until it starts.
+          </>
+        ) : model.provider === "claude" ? (
           <>
             In use: <b>your claude command</b>, at {model.to}.
           </>

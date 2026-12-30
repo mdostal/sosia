@@ -292,8 +292,9 @@ describe("choices.db, format 2", () => {
     expect(Number((read.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(CHOICES_FORMAT);
     expect((read.prepare("SELECT name FROM sides").all() as Array<{ name: string }>).map((row) => row.name)).toEqual(["Work"]);
     expect(read.prepare("SELECT count(*) AS n FROM source_seen").get()).toEqual({ n: 0 });
+    expect(read.prepare("SELECT count(*) AS n FROM public_copies").get()).toEqual({ n: 0 });
     read.close();
-    expect(CHOICES_FORMAT).toBe(2);
+    expect(CHOICES_FORMAT).toBe(4);
   });
 });
 

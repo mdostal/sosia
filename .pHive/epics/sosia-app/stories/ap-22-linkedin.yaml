@@ -1,7 +1,7 @@
 id: ap-22-linkedin
 epic: sosia-app
 title: Add a LinkedIn export
-status: pending
+status: done
 complexity: small
 methodology: tdd
 wave: W3

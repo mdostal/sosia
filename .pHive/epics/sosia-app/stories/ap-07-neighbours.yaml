@@ -1,7 +1,7 @@
 id: ap-07-neighbours
 epic: sosia-app
 title: Connect other programs
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W6

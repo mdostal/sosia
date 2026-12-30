@@ -1,6 +1,6 @@
 {
   "name": "sosia",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "A digital twin that can prove what it says",
   "license": "MIT",
@@ -13,7 +13,9 @@
   },
   "files": [
     "src",
-    "!src/__tests__"
+    "!src/__tests__",
+    "site",
+    "web/src/tokens.css"
   ],
   "scripts": {
     "start": "node src/cli.ts",
@@ -28,6 +30,7 @@
     "@ai-sdk/openai-compatible": "^3.0.112",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "ai": "^7.1.22",
+    "pdfjs-dist": "^6.5.438",
     "zod": "^4.4.3"
   },
   "devDependencies": {

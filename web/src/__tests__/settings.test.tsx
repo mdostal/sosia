@@ -89,6 +89,27 @@ describe("settings", () => {
     expect(form.textContent).toMatch(/aistudio\.google\.com/);
   });
 
+  it("draws where the twin's data goes: what stays here, and where the chosen model is", async () => {
+    fakeServer({ "/api/model": { body: nothing } });
+    const { unmount } = render(<Settings onSessionEnded={() => {}} />);
+    const flow = await screen.findByRole("figure", { name: "Where your twin's data goes" });
+    expect(flow.textContent).toMatch(/On this computer/);
+    expect(flow.textContent).toMatch(/Held pieces never/);
+    expect(flow.textContent).toMatch(/None chosen yet, so nothing is sent/);
+    expect(flow.textContent).toContain("Chosen under Who may see it, below.");
+    expect(within(flow).queryAllByRole("link")).toHaveLength(0);
+    unmount();
+
+    fakeServer({ "/api/model": { body: { ...nothing, model: view({}) } } });
+    const online = render(<Settings onSessionEnded={() => {}} />);
+    expect((await screen.findByRole("figure", { name: "Where your twin's data goes" })).textContent).toMatch(/made-up-sonnet, at Anthropic\. It leaves this computer\./);
+    online.unmount();
+
+    fakeServer({ "/api/model": { body: { ...withOllama, model: view({ provider: "ollama", model: "made-up-small:1b", hasKey: false, online: false, to: "this computer", sends: null }) } } });
+    render(<Settings onSessionEnded={() => {}} />);
+    expect((await screen.findByRole("figure", { name: "Where your twin's data goes" })).textContent).toMatch(/made-up-small:1b, on this computer\. Nothing leaves it\./);
+  });
+
   it("never offers a sign-in to Claude or ChatGPT", async () => {
     fakeServer({ "/api/model": { body: nothing } });
     render(<Settings onSessionEnded={() => {}} />);
@@ -244,5 +265,93 @@ describe("settings", () => {
     const ended = vi.fn();
     render(<Settings onSessionEnded={ended} />);
     await vi.waitFor(() => expect(ended).toHaveBeenCalled());
+  });
+});
+
+describe("settings: how cards are shown (vt-06)", () => {
+  const voice = (now: { round: unknown; waiting: number }, items: unknown[] = []) => {
+    let style = "hand";
+    return fakeServer({
+      "/api/model": { body: nothing },
+      "/api/voice/round": { body: now },
+      "/api/voice/earlier": { body: { items } },
+      "/api/voice/style": (_url, init): Reply => {
+        if (init.method === "PUT") style = (JSON.parse(String(init.body)) as { style: string }).style;
+        return { body: { style } };
+      },
+    });
+  };
+
+  it("offers four ways, hand of cards first and in use, and saves a new one for the next round", async () => {
+    const { calls } = voice({ round: null, waiting: 5 });
+    render(<Settings onSessionEnded={() => {}} />);
+    const group = await screen.findByRole("group", { name: "How cards are shown" });
+    const names = within(group).getAllByRole("button").map((b) => b.querySelector("b")!.textContent);
+    expect(names).toEqual(["Hand of cards", "Both on one card", "One card yes or no", "Mix it up"]);
+    expect(within(group).getByRole("button", { name: /Hand of cards/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(group).getByRole("button", { name: /Mix it up/ }).textContent).toMatch(/A different way each round/);
+    await userEvent.click(within(group).getByRole("button", { name: /Mix it up/ }));
+    const put = calls.find((c) => c.url.pathname === "/api/voice/style" && c.init.method === "PUT")!;
+    expect(JSON.parse(String(put.init.body))).toEqual({ style: "mix" });
+    expect(within(group).getByRole("button", { name: /Mix it up/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(group).getByRole("button", { name: /Hand of cards/ }).getAttribute("aria-pressed")).toBe("false");
+    expect((await screen.findByRole("status")).textContent).toMatch(/next round/);
+  });
+
+  it("is there after every card is answered, so the way can still change", async () => {
+    voice({ round: null, waiting: 0 }, [{ card: 1 }]);
+    render(<Settings onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("group", { name: "How cards are shown" })).toBeTruthy();
+  });
+
+  it("with no cards, says nothing about cards", async () => {
+    const { calls } = voice({ round: null, waiting: 0 });
+    render(<Settings onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { level: 2, name: "Who thinks with your twin" });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("heading", { name: "How cards are shown" })).toBeNull();
+    expect(calls.some((c) => c.url.pathname === "/api/voice/style")).toBe(false);
+  });
+});
+
+describe("settings: light and dark (PANT-4406)", () => {
+  const themed = (start: string, refuse = false) => {
+    let theme = start;
+    return fakeServer({
+      "/api/model": { body: nothing },
+      "/api/theme": (_url, init): Reply => {
+        if (init.method !== "PUT") return { body: { theme } };
+        if (refuse) return { status: 400, body: { error: { code: "bad_input", message: "Choose system, light or dark." } } };
+        theme = (JSON.parse(String(init.body)) as { theme: string }).theme;
+        return { body: { theme } };
+      },
+    });
+  };
+  afterEach(() => delete document.documentElement.dataset.theme);
+
+  it("offers system, light and dark, shows the one kept in the twin, and switches the window at once", async () => {
+    const { calls } = themed("light");
+    render(<Settings onSessionEnded={() => {}} />);
+    const group = await screen.findByRole("group", { name: "Light and dark" });
+    const names = within(group).getAllByRole("button").map((b) => b.querySelector("b")!.textContent);
+    expect(names).toEqual(["System", "Light", "Dark"]);
+    expect(within(group).getByRole("button", { name: /^Light/ }).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(within(group).getByRole("button", { name: /^Dark/ }));
+    const put = calls.find((c) => c.url.pathname === "/api/theme" && c.init.method === "PUT")!;
+    expect(JSON.parse(String(put.init.body))).toEqual({ theme: "dark" });
+    await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
+    expect(within(group).getByRole("button", { name: /^Dark/ }).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(within(group).getByRole("button", { name: /^System/ }));
+    await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBeUndefined());
+  });
+
+  it("says when the choice could not be kept, and leaves the window as it was", async () => {
+    themed("system", true);
+    render(<Settings onSessionEnded={() => {}} />);
+    const group = await screen.findByRole("group", { name: "Light and dark" });
+    await userEvent.click(within(group).getByRole("button", { name: /^Dark/ }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/system, light or dark/);
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(within(group).getByRole("button", { name: /^System/ }).getAttribute("aria-pressed")).toBe("true");
   });
 });

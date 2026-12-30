@@ -1,0 +1,90 @@
+id: vt-04-hand-of-cards
+epic: voice-training
+title: 'How you sound: the hand of cards'
+status: done
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- vt-01-card-store
+description: |-
+  The screen "How you sound", in the owner's chosen way: two versions of one message held like playing cards. The front one is readable, a tap or arrow brings the other forward, a throw up says "this one is me". Later, Neither (small, beside Later), Undo, Earlier answers with Change, and Fix it.
+
+  Build .pHive/design/voice-cards/v3.html as a React screen: it is the owner's favourite and works. Follow .pHive/design/voice-cards/brief.md, accessibility-constraints.md and animations-constraints.md. React, pointer events and the Web Animations API, no library. Make the deck a part of its own, so that the two other ways (vt-06) and other questions (vt-23) can use it.
+
+  The owner asked for throwing cards, so .pHive/brand/motion.yaml gets `card-throw`, `card-swap` and the three tokens the brief proposes, and "swipe" leaves its list of things not to do. The menu entry shows only when there are cards.
+
+  Save first, move after: the card may leave as soon as the server has the answer; a failed save keeps the card and says so with Try again.
+
+  Rounds of five. No counts of what is left, no streaks, no model names, no score. Run /plugin-hive:visual-qa against the v3 pictures and /plugin-hive:design-review before the pull request.
+
+  Rules: Made-up people only. Never open a real twin or read SOSIA_HOME; tests make their own. No agent runs the trainer on real writing.
+acceptance_criteria:
+- Given five cards, when done by mouse drag, by touch and by keyboard alone, then each way gives the same rows.
+- Given three answers, when the window is reloaded, then card four is shown and the three are listed under Earlier answers.
+- Given a double Enter, when pressed, then only one card is answered.
+- Given a failed save, when it happens, then the card stays, the answer is not shown as saved, and Try again works.
+- Given an earlier answer, when changed, then the new one counts and the round goes on where it was.
+- Given reduced motion, when a card is answered, then nothing flies and all still works.
+- Given 390 px and 1280 px, light and dark, when shown, then no text is cut and axe finds nothing.
+- Given the end of a round, when shown, then it offers Five more and Done.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion, the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/voice-cards/v3.html
+    purpose: The working prototype the owner picked.
+  - path: .pHive/design/voice-cards/brief.md
+    purpose: Layout, interactions, motion entries.
+  - path: web/src/motion.ts
+    purpose: Motion tokens.
+  - path: web/src/screens/Waiting.tsx
+    purpose: A screen with answers and undo.
+files_to_modify:
+- file: web/src/screens/HowYouSound.tsx
+  change: new
+- file: web/src/parts/Deck.tsx
+  change: new
+- file: web/src/App.tsx
+  change: route and menu entry
+- file: .pHive/brand/motion.yaml
+  change: the new entries
+- file: web/e2e/how-you-sound.spec.ts
+  change: new
+cross_cutting:
+- concern: documentation
+  action: README.md and docs/ARCHITECTURE.md where behaviour changes.
+- concern: open-source
+  action: Nothing that points at a person, a private address or an internal machine. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by browser and restart tests; whether owners use the cards is measured only on their own machine.
+references:
+- path: .pHive/epics/voice-training/docs/design-discussion.md
+  relevant_excerpt: Slices 1a and 1b, and the words.
+- path: .pHive/epics/voice-training/docs/requirement.md
+  relevant_excerpt: What the owner decided. Closed.

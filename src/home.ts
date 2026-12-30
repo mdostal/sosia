@@ -8,11 +8,33 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { ensureCareerGraphSchema } from "./graph/index.ts";
+import { BusyError, lockHolder } from "./lock.ts";
+import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). */
-export const TWIN_FORMAT = 2;
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). */
+export const TWIN_FORMAT = 4;
+
+/**
+ * What others suggest and the owner decides (story so-06), as format 3 adds
+ * them. Only src/record.ts writes to them. IF NOT EXISTS, so the upgrade from
+ * format 2 runs the same statements.
+ */
+export const SUGGESTION_TABLES = `
+  -- A change somebody or something suggests. Nothing in it counts until the owner says yes.
+  -- state: waiting, yes or no. A "no" keeps its fingerprint, so the same suggestion never comes back.
+  -- undo: what the yes changed, so it can be taken back to the row.
+  CREATE TABLE IF NOT EXISTS suggestions (
+    id INTEGER PRIMARY KEY, from_source TEXT NOT NULL, what TEXT NOT NULL, passage TEXT NOT NULL, place TEXT,
+    fingerprint TEXT NOT NULL UNIQUE, state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'yes', 'no')),
+    undo TEXT, made_at TEXT NOT NULL, decided_at TEXT
+  );
+  -- A document the owner brought, kept word for word so a passage taken from it can be checked.
+  CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, file TEXT, text TEXT NOT NULL, added_at TEXT NOT NULL);
+  -- Evidence the owner chose against when two sources disagreed. It still opens; it no longer counts.
+  CREATE TABLE IF NOT EXISTS evidence_set_aside (evidence_id INTEGER PRIMARY KEY, suggestion_id INTEGER NOT NULL, at TEXT NOT NULL);
+`;
 
 /**
  * - mirror: a copy of what another program still owns. Import replaces it; nothing may be written to it.
@@ -26,6 +48,10 @@ export function twinHome(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export const twinDbPath = (home: string): string => path.join(home, "twin.db");
+/** Says the opening film was played on this computer (first-run.ts). Kept in the folder, as the window's own storage changes with its port. */
+export const OPENING_SEEN = "opening-seen";
+/** Light or dark, when the owner chose one in Settings (theme.ts). Kept in the folder for the same reason. */
+export const THEME_FILE = "theme";
 
 const pragma = (db: DatabaseSync, name: string): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0]);
 
@@ -91,6 +117,7 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
       -- The index says where, the record says what: rebuilt from the tables above at any time.
       CREATE VIRTUAL TABLE find_index USING fts5 (text, link UNINDEXED, kind UNINDEXED, tokenize = 'porter unicode61 remove_diacritics 2');
     `);
+    db.exec(SUGGESTION_TABLES);
     for (const sql of Object.values(RECORDING_TABLES)) db.exec(sql);
     setMeta(db, "mode", mode);
     opts.midway?.(db);
@@ -112,14 +139,44 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
   return twin;
 }
 
+/** How long a connection waits for another one's write before it gives up. */
+export const BUSY_WAIT_MS = 5000;
+
+/** True for SQLite's "database is locked" (SQLITE_BUSY or SQLITE_LOCKED, extended codes included). */
+export function isBusy(error: unknown): boolean {
+  const code = (error as { errcode?: unknown } | null)?.errcode;
+  return typeof code === "number" && ((code & 0xff) === 5 || (code & 0xff) === 6);
+}
+
+/** Says what is running instead of a raw "database is locked". */
+export function busyAsBusyError<T>(home: string, work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (isBusy(error)) throw new BusyError(lockHolder(home));
+    throw error;
+  }
+}
+
 export function openTwin(home: string): DatabaseSync {
   const file = twinDbPath(home);
-  if (!fs.existsSync(file)) throw new Error(`No twin in ${home}. Make one with: sosia import gigradar --db <gigs.db> --owner "<name>"`);
-  const db = new DatabaseSync(file, { readOnly: true });
+  if (!fs.existsSync(file)) throw new Error(`No twin in ${home}. Make one in the window (sosia app), or bring one in: sosia import gigradar --db <gigs.db> --owner "<name>"`);
+  return busyAsBusyError(home, () => openTwinFile(home, file));
+}
+
+function openTwinFile(home: string, file: string): DatabaseSync {
+  let db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
   try {
-    assertTwin(db, file);
+    assertTwin(db, file, { olderIsFine: true });
+    if (Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version) < TWIN_FORMAT) {
+      // Written by an older Sosia: upgraded on a copy first (story ap-10). If that fails, the old file is untouched.
+      db.close();
+      upgradeTwin(home);
+      db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
+      assertTwin(db, file);
+    }
   } catch (error) {
-    db.close();
+    if (db.isOpen) db.close();
     throw error;
   }
   return db;

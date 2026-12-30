@@ -1,5 +1,5 @@
 // The demo twin's held-back set: questions the made-up owner already
-// answered, for the release gate (scripts/check-answers). Every word is
+// answered, for the release gate (scripts/check-held-back). Every word is
 // invented. The links are the demo's own, which never change.
 import type { HeldBackCase } from "./check.ts";
 

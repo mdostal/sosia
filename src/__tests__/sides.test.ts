@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { addSide, changeSide, CHOICES_APPLICATION_ID, ChoiceError, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
+import { addSide, changeSide, CHOICES_APPLICATION_ID, CHOICES_FORMAT, ChoiceError, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { openTwin } from "../home.ts";
@@ -43,7 +43,7 @@ describe("choices.db", () => {
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     const raw = new DatabaseSync(file, { readOnly: true });
     expect(Number((raw.prepare("PRAGMA application_id").get() as { application_id: number }).application_id)).toBe(CHOICES_APPLICATION_ID);
-    expect(Number((raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(2);
+    expect(Number((raw.prepare("PRAGMA user_version").get() as { user_version: number }).user_version)).toBe(CHOICES_FORMAT);
     raw.close();
   });
 
@@ -315,6 +315,21 @@ describe("the sides view", () => {
     expect(pieceSideView(db, choices, doc)).toMatchObject({ side: work.id, from: "source" });
 
     expect(() => pieceSideView(db, choices, "sosia:evidence/99999")).toThrow(ChoiceError);
+    db.close();
+    choices.close();
+  });
+
+  it("names every piece as a person reads it, never by its raw link", () => {
+    const { home, db, choices } = demo();
+    const titles = () => sourcePieces(db, choices, "recordings").pieces.map((piece) => piece.title);
+    expect(titles()).toEqual(expect.arrayContaining(["Frame shop planning", "Workshop walkthrough", "From Workshop walkthrough"]));
+    expect(titles().filter((title) => title.includes("episode:"))).toEqual([]);
+
+    // A recording with no title is named by its day, and so is evidence from it.
+    const writer = new DatabaseSync(path.join(home, "twin.db"));
+    writer.prepare("UPDATE episodes SET title = '' WHERE external_id = 'demo-walkthrough'").run();
+    writer.close();
+    expect(titles()).toEqual(expect.arrayContaining(["Recording from 2025-03-14", "From Recording from 2025-03-14"]));
     db.close();
     choices.close();
   });

@@ -29,7 +29,15 @@ describe("the window's look", () => {
     for (const file of ofType(".css").filter((f) => !f.endsWith("motion.css"))) {
       expect(read(file), file).not.toMatch(/transition|animation|@keyframes/);
     }
-    for (const file of [...ofType(".tsx"), ...ofType(".ts")]) expect(read(file), file).not.toMatch(/\.animate\(|requestAnimationFrame/);
+    // The one exception motion.yaml names: `opening` is the brand's film.js, "driven by requestAnimationFrame. Not in motion.css".
+    // And card-throw: a card held in the hand, "Deck.tsx, element.animate". Both ask for less motion.
+    const film = path.join(web, "src", "parts", "Opening.tsx");
+    const deck = path.join(web, "src", "parts", "Deck.tsx");
+    for (const file of [...ofType(".tsx"), ...ofType(".ts")].filter((f) => f !== film && f !== deck)) expect(read(file), file).not.toMatch(/\.animate\(|requestAnimationFrame/);
+    expect(read(film)).toMatch(/lessMotion\(\)/);
+    expect(read(deck)).toMatch(/lessMotion\(\)/);
+    const yaml = read(path.join(repo, ".pHive", "brand", "motion.yaml"));
+    expect(yaml).toMatch(/- id: card-throw[\s\S]*?build: "Deck\.tsx, element\.animate/);
   });
 
   it("writes no inline style, which the window's CSP would refuse", () => {

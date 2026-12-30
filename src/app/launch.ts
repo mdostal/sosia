@@ -14,6 +14,7 @@ import path from "node:path";
 
 import { same } from "./guard.ts";
 import { exitWithParent } from "./parent.ts";
+import { demoHome } from "../demo.ts";
 import { startServer } from "./server.ts";
 
 /** Wrong codes in a row after which every code of this start is void. */
@@ -95,7 +96,7 @@ export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; pri
   const print = input.print ?? ((line: string) => console.log(line));
   const session = new Session();
   let page: { file: string; remove: () => void } | null = null;
-  const server = await startServer({ home: input.home, session, onTraded: (which) => which === "page" && page?.remove() });
+  const server = await startServer({ home: input.home, session, demoHome: demoHome(env), onTraded: (which) => which === "page" && page?.remove() });
   page = writeStartPage(server.url, session.pageCode);
   print(`Sosia is open at ${server.url}`);
   print(`If no window opened, go there and type this code. It works once: ${session.typedCode}`);

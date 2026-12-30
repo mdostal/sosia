@@ -1,0 +1,49 @@
+/* Ask my twin. Colours, type and sizes come from tokens.css (made from
+   .pHive/brand/tokens.json); the layout follows .pHive/design/app-look/6-ask-my-twin.html.
+   Nothing here moves: no movement is used that motion.yaml does not hold. */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: var(--weight-regular) 17px/var(--leading-text) var(--font-body); }
+h1, h2, p, ol { margin: 0; padding: 0; }
+ol { list-style: none; }
+h1 { font: italic var(--weight-regular) var(--text-xl)/var(--leading-heading) var(--font-heading); }
+h2 { font: var(--weight-bold) 21px/var(--leading-heading) var(--font-heading); }
+.sm { font-size: var(--text-xs); line-height: var(--leading-small); color: var(--soft); }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skip { position: absolute; left: var(--space-4); top: -100px; background: var(--lift); padding: var(--space-2) var(--space-4); border-radius: var(--radius-small); }
+.skip:focus { top: var(--space-4); }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--min-target); padding: var(--space-2) var(--space-4); border: 1.5px solid var(--ink); border-radius: var(--radius-small); background: none; font: var(--weight-bold) 17px/1.2 var(--font-body); white-space: nowrap; }
+.btn.tw { background: var(--twin); border-color: var(--twin); color: var(--on-twin); }
+.btn.yes { background: var(--you); border-color: var(--on-you); color: var(--on-you); }
+.lk { background: none; border: 0; padding: 0; min-height: var(--min-target); min-width: var(--min-target); text-decoration: underline; text-underline-offset: 4px; color: var(--source); font: var(--weight-bold) var(--text-xs)/1.4 var(--font-body); }
+.row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+header { display: flex; justify-content: space-between; align-items: center; padding: 14px 90px; border-bottom: 1px solid var(--line); }
+header b { font: var(--weight-bold) 21px var(--font-heading); }
+.badge { padding: 3px 9px; border-radius: var(--radius-small); background: var(--twin-field); color: var(--twin-text); font: var(--weight-bold) var(--text-xs)/1.4 var(--font-body); }
+main { display: grid; grid-template-columns: 300px 1fr; gap: var(--space-16); padding: 36px 90px var(--space-10); }
+.me p { margin: var(--space-3) 0; }
+.me .btn { margin: 10px 0 4px; }
+.v { background: var(--lift); border: 1px solid var(--line); border-radius: var(--radius-large) var(--radius-large) var(--radius-large) 0; padding: 10px 18px; width: fit-content; max-width: 440px; margin-bottom: var(--space-4); }
+.a { border-left: 4px solid var(--twin-text); padding: 2px 0 2px 20px; font: var(--weight-regular) 21px/var(--leading-answer) var(--font-heading); max-width: 590px; margin-bottom: 20px; }
+.a sup { color: var(--source); font: var(--weight-bold) 14px/0 var(--font-body); }
+.a .sources { display: flex; flex-wrap: wrap; gap: 2px 18px; font-family: var(--font-body); margin-top: var(--space-2); list-style: none; padding: 0; }
+.a .btn { margin-top: var(--space-3); }
+.who { font: var(--weight-bold) var(--text-xs)/1.4 var(--font-body); color: var(--soft); display: block; }
+form#ask { display: flex; gap: 10px; margin-top: var(--space-2); }
+input, textarea { width: 100%; min-height: 46px; padding: 10px var(--space-4); border: 1.5px solid var(--edge); border-radius: var(--radius-medium); background: var(--lift); color: var(--ink); }
+form#ask input { flex: 1; min-width: 0; }
+input::placeholder { color: var(--soft); opacity: 1; }
+.panel { margin-top: var(--space-6); padding: var(--space-4) var(--space-6); background: var(--lift); border: 1px solid var(--line); border-radius: var(--radius-medium); max-width: 590px; }
+.panel label { display: block; margin: var(--space-3) 0 var(--space-1); font-weight: var(--weight-bold); }
+.panel .row { margin-top: var(--space-4); }
+blockquote { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); background: var(--source-pale); font-family: var(--font-heading); }
+@media (max-width: 760px) {
+  header { padding: 14px var(--space-4) 4px; }
+  main { display: block; padding: 22px var(--space-4) var(--space-6); }
+  h1 { font-size: 27px; }
+  .chat { margin-top: 26px; border-top: 1px solid var(--line); padding-top: var(--space-6); }
+  .a { font-size: 20px; padding-left: var(--space-4); }
+  .v { max-width: 92%; }
+}

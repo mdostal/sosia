@@ -55,6 +55,45 @@ export async function send<T>(method: "PUT" | "POST" | "DELETE", route: string, 
   return answer<T>(res);
 }
 
+/** POST /api/backup: the backup's bytes, and the name the server gave it. */
+export async function backUp(): Promise<{ blob: Blob; name: string }> {
+  const res = await fetch("/api/backup", { method: "POST", headers: { Authorization: `Bearer ${getKey() ?? ""}` } });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  if (!res.ok) return answer(res);
+  const name = /filename="([\w.-]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? "sosia-backup.sosia";
+  return { blob: await res.blob(), name };
+}
+
+export interface Restored {
+  files: number;
+  /** The name of the folder the twin that was here was moved to, whole; null when there was none. */
+  aside: string | null;
+  /** The backup holds no model key: true when this computer has none for the model it names. */
+  keyNeeded: boolean;
+  /** A new owner token was made, since a backup holds none: the old one no longer works. */
+  newOwnerToken?: boolean;
+}
+
+/** POST /api/restore: the backup file as it is. */
+export async function restore(file: Blob, replace: boolean): Promise<Restored> {
+  const res = await fetch(replace ? "/api/restore?replace=1" : "/api/restore", { method: "POST", headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/octet-stream" }, body: file });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  return answer<Restored>(res);
+}
+
+/** What holds the twin's folder right now (ap-10), from /api/status. */
+export type BusyWhat = "import" | "restore" | "upgrade" | "switch" | "backup";
+export interface Busy {
+  what: BusyWhat;
+  since: string;
+}
+
 /** The code the start page put in the address, taken out of it at once. */
 export function takeCodeFromAddress(): string | null {
   const hash = location.hash.slice(1);
@@ -183,14 +222,69 @@ export type Recording =
   | { link: string; source: string; date: string; held: string; turns: null }
   | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string };
 
+export type Level = "entry" | "intermediate" | "advanced" | "expert";
+/** What a yes writes (record.ts ChangeSchema). */
+export type Change =
+  | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string }
+  | { do: "level"; kind: string; name: string; level: Level }
+  | { do: "test"; kind: string; name: string; level: Level; test: string }
+  | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" };
+
+/** Something that says the opposite of a suggestion: evidence on file, or another waiting suggestion. */
+export interface AgainstRow {
+  link: string;
+  suggestion: number | null;
+  source: string | null;
+  /** That source as the owner reads it: a document's name and line. */
+  sourceName: string | null;
+  says: string | null;
+  held: string | null;
+  stance: "affirms" | "denies";
+}
+
 export interface WaitingRow {
   id: number;
+  /** "suggestion": the owner says yes or no here. "proposal": it came with an import and only waits. */
+  type: "suggestion" | "proposal";
   link: string;
   kind: string;
   label: string | null;
   date: string;
   from: string | null;
+  /** Where it came from as the owner reads it: a document's name and line ("notes.txt, line 1"). */
+  fromName: string | null;
   held: string | null;
+  passage: string | null;
+  place: string | null;
+  change: Change | null;
+  against: AgainstRow[];
+}
+
+/** GET /api/review (story so-05): one short talk over what waits. */
+export interface ReviewTalk {
+  asks: "level" | "yes";
+  question: string;
+  items: Array<{ kind: string; name: string; ids: number[]; suggested: Level[]; passages: Array<{ source: string; passage: string }> }>;
+  skip: number;
+  talks: number;
+  left: number;
+}
+
+/** POST /api/review {answer}: what the answer would store, and what stays waiting. Nothing is written yet. */
+export interface ReviewReadBack {
+  answer: string;
+  store: Array<{ kind: string; name: string; ids: number[]; level?: Level; answer?: "yes" | "no" }>;
+  unclear: Array<{ kind: string; name: string; ids: number[]; reason: string }>;
+  said: string;
+  token: string;
+}
+
+/** POST /api/suggestions/accept */
+export interface Accepted {
+  id: number;
+  state: "yes";
+  fact: string;
+  refused: number[];
 }
 
 /** Where a piece of evidence came from: a recording it repeats, an episode, or its own kind. */
@@ -210,6 +304,29 @@ export interface Opened {
   date?: string;
   url?: string | null;
   turns?: Array<{ at: string | null; speaker: string | null; owner: boolean; here: boolean; text: string }>;
+  /** A document (ap-09): its name, and the lines around the one asked for. */
+  name?: string;
+  note?: string | null;
+  lineCount?: number;
+  lines?: Array<{ link: string; line: number; here: boolean; text: string }>;
+}
+
+/** What forgetting a source takes with it (so-16), shown before anything goes. */
+export interface WhatGoes {
+  link: string;
+  kind: "document" | "recording" | "writing";
+  name: string;
+  /** In a mirror: forgetting hides it here, and it is still in that program. */
+  stillIn: "GigRadar" | null;
+  evidence: number;
+  facts: { gone: string[]; weaker: string[] };
+  suggestions: number;
+  files: number;
+  chats: number;
+  writing: number;
+  snapshots: number;
+  backups: number;
+  outOfReach: string;
 }
 
 export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
@@ -404,6 +521,28 @@ export interface SeenView {
   clients: Array<{ link: string; name: string; named: boolean }>;
 }
 
+/** What a neighbour may ask for (src/neighbours.ts). */
+export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "suggest";
+
+/** A program that may ask the twin through sosia mcp --as (ap-07). The token is never in here. */
+export interface Neighbour {
+  id: number;
+  name: string;
+  reads: NeighbourRead[];
+  on: boolean;
+  /** The one side it answers from, in that side's tone (so-13), or null for everything others may see. */
+  side: number | null;
+  madeAt: string;
+  lastAskedAt: string | null;
+  lastAnswer: string | null;
+}
+
+/** GET /api/neighbours: whether a caller must give a name, and every neighbour. */
+export interface NeighboursView {
+  names: boolean;
+  neighbours: Neighbour[];
+}
+
 export interface SidesView {
   sides: Side[];
   sources: Array<{ source: string; label: string; side: number | null; count: number }>;
@@ -470,3 +609,237 @@ export interface DraftCheck {
 export function checkDraft(body: { text: string; side?: number; meanIt?: boolean }): Promise<DraftCheck> {
   return send<DraftCheck>("POST", "/api/drafts/check", body);
 }
+
+/** What the owner added lately (ap-09), from GET /api/added. */
+export interface AddedDocument {
+  kind: "document";
+  link: string;
+  id: number;
+  name: string;
+  addedAt: string;
+  note: "no text" | null;
+  lineCount: number;
+  suggestions: { waiting: number; kept: number };
+  onTheMap: string[];
+}
+export interface AddedRecording {
+  kind: "recording";
+  link: string;
+  id: number;
+  name: string;
+  addedAt: string;
+  held: string | null;
+  speakers: Array<{ name: string; owner: boolean }>;
+  released: boolean;
+  heldByOwner: boolean;
+  onTheMap: string[];
+}
+export type AddedItem = AddedDocument | AddedRecording;
+
+/** What adding one file or one paste gave back. */
+export type Added =
+  | { as: "document"; link: string; id: number; name: string; added: boolean; lines: number; pages: number | null; note: string | null }
+  | { as: "recording"; link: string; id: number; name: string; added: boolean; turns: number; held: string | null; searchable: number }
+  /** A LinkedIn export (ap-22): its roles, skills, education and publications, suggested; what an earlier export suggested is `seen`. */
+  | { as: "linkedin"; link: string; id: number; name: string; added: boolean; lines: number; suggested: number; seen: number };
+
+export type AddAs = "document" | "transcript";
+
+/** POST /api/documents: one file as it is. Each file is sent on its own, so one that fails leaves the others. */
+export async function addFile(file: Blob, name: string, as?: AddAs): Promise<Added> {
+  const query = new URLSearchParams({ name, ...(as ? { as } : {}) });
+  const res = await fetch(`/api/documents?${query}`, { method: "POST", headers: { Authorization: `Bearer ${getKey() ?? ""}`, "Content-Type": "application/octet-stream" }, body: file });
+  if (res.status === 401) {
+    dropKey();
+    throw new ApiError(401, "session_ended", "This window was closed from another place.");
+  }
+  return answer<Added>(res);
+}
+
+/** What the owner's model made of a document (POST /api/documents/<id>/read, ap-21). Every suggestion waits for the owner's yes. */
+export type ReadByModel =
+  | { ok: true; document: number; suggestions: Array<{ source: string; passage: string; place: string }>; dropped: number; repeats: number; unreadable: number; asked: number }
+  | { ok: false; error: { code: string; message: string } };
+
+/** An opened document (GET /api/open with a sosia:document link). */
+export interface OpenedDocument {
+  link: string;
+  name: string;
+  date: string;
+  note: string | null;
+  lineCount: number;
+  lines: Array<{ link: string; line: number; here: boolean; text: string }>;
+}
+
+/** The folders Sosia reads new material from, and the folders it never opens (so-09). */
+export type FolderKind = "any" | "recordings" | "documents" | "mail";
+export interface IntakeLists {
+  folders: Array<{ path: string; as: FolderKind }>;
+  refuse: string[];
+}
+/** What one "Read now" came to (POST /api/intake/sync). */
+export interface SyncReport {
+  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null }>;
+  unchanged: number;
+  refused: number;
+  links: number;
+  notFromOwner: number;
+  skipped: number;
+  failed: Array<{ name: string; why: string }>;
+  missing: number;
+}
+
+/** GET /api/public (src/public-copy.ts): what a public copy would hold, what stays out, and the copies already made (ap-30). */
+export interface PublicAbout {
+  name: string;
+  offers: string;
+  reach: string;
+}
+
+export interface PublicPiece {
+  link: string;
+  kind: "evidence" | "recording" | "fact";
+  title: string;
+  words: string;
+  date: string | null;
+  from: string;
+  where: string | null;
+  skills: string[];
+  people: string[];
+}
+
+export interface PublicSkill {
+  name: string;
+  link: string;
+  kind: string;
+  answer: "proven" | "not proven yet";
+  level: string | null;
+  proof: string;
+  proofMeans: string;
+  confirmed: boolean;
+  pieces: string[];
+}
+
+export interface PublicCopyState {
+  file: string;
+  madeAt: string;
+  state: "current" | "behind" | "replace";
+  goes: number;
+  new: number;
+  missing: boolean;
+}
+
+export interface PublicPlan {
+  print: string;
+  about: PublicAbout;
+  skills: PublicSkill[];
+  pieces: PublicPiece[];
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number };
+  changes: {
+    added: Array<{ link: string; title: string | null }>;
+    removed: Array<{ link: string; title: string | null }>;
+    changed: Array<{ link: string; title: string | null }>;
+    skillsAdded: string[];
+    skillsRemoved: string[];
+    about: boolean;
+  } | null;
+  copies: PublicCopyState[];
+}
+
+/** A card in the hand of How you sound (src/voice/cards.ts OpenCard). */
+export interface VoiceCard {
+  card: number;
+  to: string;
+  about: string;
+  plain: string;
+  first: string;
+  second: string;
+  later: boolean;
+  typing: string | null;
+  /** In a round dealt the one way: the version this card asks about (0 the first, 1 the second). */
+  half?: 0 | 1;
+  /** In a round dealt the one way: whether the other version is still open, so it may be turned to. */
+  otherOpen?: boolean;
+}
+
+/** How a round shows its cards (vt-06): a hand of two, both on one card, or one version yes or no. */
+export type VoiceWay = "hand" | "both" | "one";
+/** The owner's choice in Settings: a way, or mix (a different way each round). */
+export type VoiceStyle = VoiceWay | "mix";
+
+/** An answered card: the answer that counts now. */
+export interface VoiceAnswered extends Omit<VoiceCard, "later" | "typing"> {
+  answer: "first" | "second" | "neither" | "fixed";
+  words: string | null;
+  round: number;
+  at: string;
+  changed: number;
+  test?: boolean;
+}
+
+export interface VoiceSummary {
+  picks: number;
+  fixes: number;
+  neither: number;
+  later: number;
+  test: { picks: number };
+  /** One true thing counted from this round's answers, or null when nothing true can be said. */
+  lesson: { says: string; twin: string } | null;
+}
+
+/** A round of five as the window sees it. */
+export interface VoiceRound {
+  round: number;
+  way: VoiceWay;
+  ended: boolean;
+  hand: VoiceCard[];
+  answered: VoiceAnswered[];
+  undo: boolean;
+  waiting: number;
+  summary?: VoiceSummary;
+}
+
+/** A public source: a LinkedIn export, a website, or a resume (hardly-shown.ts). */
+export interface PublicSourceRef {
+  link: string;
+  kind: "linkedin" | "site" | "resume";
+  name: string;
+}
+
+/** A strong skill a public source on file leaves out: what backs it, and where it is missing. */
+export interface HiddenSkill {
+  link: string;
+  name: string;
+  proof: number;
+  level: string | null;
+  moments: Moment[];
+  sources: number;
+  shownIn: PublicSourceRef[];
+  missingFrom: PublicSourceRef[];
+}
+
+/** A word that comes up in many of the owner's sources and is not on file as a skill. Never a fact until the yes. */
+export interface FrequentWord {
+  word: string;
+  sources: number;
+  from: { link: string; passage: string };
+  state: "new" | "waiting";
+}
+
+/** GET /api/hardly-shown: both lists. With no public source on file, `known` is false: it cannot know yet. */
+export interface HardlyShown {
+  known: boolean;
+  say: string | null;
+  offer: { label: string; to: string } | null;
+  rule: string;
+  publicSources: PublicSourceRef[];
+  skills: HiddenSkill[];
+  words: FrequentWord[];
+  documents: Array<{ link: string; name: string; as: "site" | "resume" | null }>;
+}
+
+/** The owner's website (ap-31): its address, never the token, and what waits there. */
+export type SiteView = { address: string; token: true } | null;
+export type SiteQuestion = { id: string; chat: string | null; question: string; at: string };
+export type SiteMessage = { id: string; chat: string | null; name: string | null; reach: string; text: string; at: string };
+export type SiteWaiting = { questions: SiteQuestion[]; messages: SiteMessage[] };

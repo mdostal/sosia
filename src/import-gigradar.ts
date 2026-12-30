@@ -7,8 +7,11 @@ import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 import { assertTwin, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts";
+import { forgottenIn } from "./choices.ts";
+import { keepForgottenOut } from "./forget-twin.ts";
 import { holdEvidence } from "./held.ts";
-import { holdReason, isOwner, parseTranscript } from "./recordings.ts";
+import { withLock } from "./lock.ts";
+import { indexRecordings } from "./index-recordings.ts";
 
 /** Parents first, so foreign keys hold while copying. */
 const GRAPH_TABLES = ["career_nodes", "career_edges", "career_skill_versions", "career_evidence", "career_facets"];
@@ -52,31 +55,8 @@ function copyTable(from: DatabaseSync, to: DatabaseSync, table: string): number 
   return after.count;
 }
 
-export function indexRecordings(db: DatabaseSync, ownerNames: readonly string[]): Pick<ImportReport, "recordings" | "ownPassages"> {
-  const held: Record<string, number> = {};
-  let searchable = 0;
-  let ownPassages = 0;
-  const hold = db.prepare("INSERT INTO held_recordings (recording_id, reason) VALUES (?, ?)");
-  const passage = db.prepare("INSERT INTO passages (recording_id, seq, at_seconds, speaker, text, own) VALUES (?, ?, ?, ?, ?, ?)");
-  const index = db.prepare("INSERT INTO find_index (text, link, kind) VALUES (?, ?, 'recording')");
-  const recordings = db.prepare("SELECT id, title, body FROM episodes WHERE source = 'circleback' ORDER BY id").all() as Array<{ id: number; title: string; body: string }>;
-  for (const recording of recordings) {
-    const turns = parseTranscript(recording.body);
-    const reason = holdReason(recording.title, turns, ownerNames);
-    if (reason) {
-      hold.run(recording.id, reason);
-      held[reason] = (held[reason] ?? 0) + 1;
-    } else searchable += 1;
-    turns.forEach((turn, seq) => {
-      const own = isOwner(turn.speaker, ownerNames);
-      passage.run(recording.id, seq, turn.atSeconds, turn.speaker, turn.text, own ? 1 : 0);
-      if (!own || reason) return;
-      index.run(turn.text, `sosia:recording/${recording.id}#turn=${seq}`);
-      ownPassages += 1;
-    });
-  }
-  return { recordings: { searchable, held }, ownPassages };
-}
+// indexRecordings moved to index-recordings.ts (ap-09), so a transcript the owner adds is checked the same way.
+export { indexRecordings };
 
 /** Current facts, and evidence that is not held and does not hang on a withdrawn fact. */
 export function indexFacts(db: DatabaseSync): void {
@@ -129,6 +109,11 @@ export function importGigradar(input: {
 }): ImportReport {
   if (!input.ownerNames.some((name) => name.trim())) throw new Error("Name the owner as the transcripts spell it, or nobody's words can be told apart");
   if (!fs.existsSync(input.source)) throw new Error(`${input.source} does not exist`);
+  // One lock for the folder (ap-10): never under a restore, an upgrade, a backup or the switch.
+  return withLock(input.home, "import", () => build(input));
+}
+
+function build(input: Parameters<typeof importGigradar>[0]): ImportReport {
   const file = twinDbPath(input.home);
   if (fs.existsSync(file)) {
     const current = new DatabaseSync(file, { readOnly: true });
@@ -157,12 +142,15 @@ export function importGigradar(input: {
       twin.exec(sql);
       tables[table] = copyTable(source, twin, table);
     }
+    // What the owner forgot stays out (so-16): hidden here, still in GigRadar.
+    const forgotten = keepForgottenOut(twin, forgottenIn(input.home));
     const spoken = indexRecordings(twin, input.ownerNames);
     const heldEvidence = holdEvidence(twin);
     indexFacts(twin);
     setMeta(twin, "imported_at", input.now ?? new Date().toISOString());
     setMeta(twin, "owner_names", JSON.stringify(input.ownerNames));
     twin.exec("COMMIT");
+    if (forgotten) twin.exec("VACUUM");
     twin.close();
     twin = null;
     input.beforeReplace?.();
@@ -173,6 +161,70 @@ export function importGigradar(input: {
     fs.rmSync(building, { force: true });
     throw error;
   } finally {
+    source.close();
+  }
+}
+
+/** One copied table, GigRadar's rows against the twin's, by count and by a fingerprint of every row. */
+export interface TableMatch {
+  gigradar: number;
+  twin: number;
+  same: boolean;
+}
+
+/** What the switch (so-15) needs from GigRadar's database: the tables compared with the twin, and GigRadar's own log of asking Sosia (so-07). */
+export interface GigradarForSwitch {
+  tables: Record<string, TableMatch>;
+  /** Null when GigRadar has no log of asking Sosia. */
+  asks: Array<{ asked: number; answered: number; askedAt: string }> | null;
+  /** Null when GigRadar has no log of differences. */
+  differences: Array<{ matters: boolean; askedAt: string; link: string | null }> | null;
+  /** GigRadar's interviews: sessions carried, and proposals the import does not carry. Both move only once the interview runs in Sosia (so-24). */
+  interviews: { sessions: number; proposals: number };
+}
+
+/**
+ * Reads GigRadar's database for the switch, read-only and in one
+ * transaction, and compares every table the import copies with the twin's
+ * copy. The twin is only read.
+ */
+export function readForSwitch(sourceFile: string, twin: DatabaseSync): GigradarForSwitch {
+  if (!fs.existsSync(sourceFile)) throw new Error(`${sourceFile} does not exist`);
+  const source = new DatabaseSync(sourceFile, { readOnly: true });
+  try {
+    source.exec("BEGIN");
+    if (!createSql(source, "career_nodes")) throw new Error(`${sourceFile} has no career_nodes table; is it a GigRadar database?`);
+    const tables: Record<string, TableMatch> = {};
+    for (const table of [...GRAPH_TABLES, ...CARRIED_TABLES]) {
+      if (!createSql(source, table)) continue;
+      const cols = columns(source, table);
+      const theirs = fingerprint(source, table, cols);
+      const known = createSql(twin, table) ? columns(twin, table) : [];
+      if (!cols.every((name) => known.includes(name))) {
+        tables[table] = { gigradar: theirs.count, twin: known.length ? (twin.prepare(`SELECT count(*) AS n FROM ${quote(table)}`).get() as { n: number }).n : 0, same: false };
+        continue;
+      }
+      const ours = fingerprint(twin, table, cols);
+      tables[table] = { gigradar: theirs.count, twin: ours.count, same: theirs.count === ours.count && theirs.hash === ours.hash };
+    }
+    const asks = createSql(source, "sosia_asks")
+      ? (source.prepare("SELECT asked, answered, asked_at FROM sosia_asks ORDER BY asked_at").all() as Array<{ asked: number; answered: number; asked_at: string }>).map((row) => ({
+          asked: Number(row.asked),
+          answered: Number(row.answered),
+          askedAt: row.asked_at,
+        }))
+      : null;
+    const differences = createSql(source, "sosia_differences")
+      ? (source.prepare("SELECT matters, asked_at, sosia_link FROM sosia_differences ORDER BY asked_at").all() as Array<{ matters: number; asked_at: string; sosia_link: string | null }>).map((row) => ({
+          matters: Number(row.matters) === 1,
+          askedAt: row.asked_at,
+          link: row.sosia_link,
+        }))
+      : null;
+    const rows = (table: string): number => (createSql(source, table) ? (source.prepare(`SELECT count(*) AS n FROM ${quote(table)}`).get() as { n: number }).n : 0);
+    return { tables, asks, differences, interviews: { sessions: rows("interview_sessions"), proposals: rows("interview_proposals") } };
+  } finally {
+    if (source.isTransaction) source.exec("ROLLBACK");
     source.close();
   }
 }

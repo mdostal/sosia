@@ -1,7 +1,7 @@
 id: ap-21-suggest-from-documents
 epic: sosia-app
 title: The model reads a document and suggests
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 wave: W3

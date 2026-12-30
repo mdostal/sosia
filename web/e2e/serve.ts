@@ -15,9 +15,18 @@ import { makeDemo } from "../../src/demo.ts";
 import type { Engine } from "../../src/model/chat.ts";
 import { saveModel } from "../../src/model/config.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
-import { createTwin, twinDbPath } from "../../src/home.ts";
+import { markOpeningSeen } from "../../src/first-run.ts";
+import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
+import { addDocument, suggest } from "../../src/record.ts";
+import { addDeck } from "../../src/voice/cards.ts";
+import { openVoice } from "../../src/voice/store.ts";
+import { NOTES_NAME, READER_MODEL, READER_SUGGESTIONS } from "./journey-material.ts";
+import { VOICE_DECK } from "./voice-deck.ts";
+import { DISPUTED, SUGGESTED } from "./waits.ts";
 
-export const SCENARIOS = ["demo", "mirror", "none", "empty", "newer", "html", "models", "forty", "chat"] as const;
+// "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
+// "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
+export const SCENARIOS = ["demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -34,7 +43,10 @@ const scenario = (process.argv[2] ?? "demo") as Scenario;
 if (!SCENARIOS.includes(scenario)) throw new Error(`No such scenario: ${scenario}`);
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-`));
-if (scenario === "demo" || scenario === "models" || scenario === "chat") makeDemo({ home, mode: "own" });
+// The made-up twin to look at lives beside it, in a folder of its own, made when it is asked for.
+const demoParent = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-demo-`));
+const demoHome = path.join(demoParent, "sosia-demo");
+if (scenario === "demo" || scenario === "models" || scenario === "chat" || scenario === "voice" || scenario === "voice-none") makeDemo({ home, mode: "own" });
 if (scenario === "mirror") makeDemo({ home, mode: "mirror" });
 if (scenario === "empty" || scenario === "newer") {
   const db = createTwin(twinDbPath(home), "own");
@@ -60,6 +72,33 @@ if (scenario === "forty") {
     for (let j = 0; j < times; j += 1) addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `notes-${(i + j) % 9}.txt`, passage: `${name} came up in note ${j}.` }, { db });
   });
   db.close();
+}
+
+if (scenario === "waiting" || scenario === "waiting-mirror") {
+  // Ten made-up suggestions from a made-up note, and one skill two sources disagree about.
+  createTwin(twinDbPath(home), "own").close();
+  const db = new DatabaseSync(twinDbPath(home));
+  const node = upsertCareerNode({ kind: "skill", name: DISPUTED.name, summary: null }, { db });
+  addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: "club-notes.txt", passage: DISPUTED.onFile }, { db });
+  db.close();
+  const note = addDocument(home, { name: "workshop-notes.txt", text: SUGGESTED.map((name) => `Did ${name.toLowerCase()} this week.`).join("\n") });
+  SUGGESTED.forEach((name, i) =>
+    suggest(home, { source: `${note.link}#line=${i + 1}`, change: { do: "fact", kind: "skill", name }, passage: `Did ${name.toLowerCase()} this week.`, place: `line ${i + 1}` }),
+  );
+  suggest(home, { source: "https://letters.example/a-made-up-letter", change: { do: "evidence", kind: "skill", name: DISPUTED.name, stance: "denies" }, passage: DISPUTED.against });
+  if (scenario === "waiting-mirror") {
+    // The same twin, then made a mirror: what waits is shown, nothing can be decided.
+    const mirror = new DatabaseSync(twinDbPath(home));
+    setMeta(mirror, "mode", "mirror");
+    mirror.close();
+  }
+}
+
+// "voice": the demo twin with twelve made-up cards about how its owner sounds. "voice-none": no cards.
+if (scenario === "voice") {
+  const voice = openVoice(home);
+  addDeck(voice, Buffer.from(JSON.stringify(VOICE_DECK)));
+  voice.close();
 }
 
 // "chat": the demo twin with a model chosen, and a scripted model instead of a real one. It picks
@@ -124,22 +163,62 @@ if (scenario === "models") {
   await new Promise((resolve) => closed.close(resolve));
 }
 
+// For "journey", a stand-in reader that speaks OpenAI's format at an address of its own, never a real model.
+// Asked to read the made-up notes, it suggests what READER_SUGGESTIONS says, word for word from the notes;
+// asked anything else (the owner's "Try it"), it answers OK.
+let reader: http.Server | undefined;
+let readerAddress: string | undefined;
+if (scenario === "journey") {
+  reader = http.createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+      res.statusCode = 404;
+      res.end("{}");
+      return;
+    }
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk: string) => (body += chunk));
+    req.on("end", () => {
+      const asked = JSON.stringify((JSON.parse(body) as { messages?: unknown }).messages ?? "");
+      const reading = asked.includes("You read a document");
+      const content = reading ? JSON.stringify({ suggestions: asked.includes(NOTES_NAME) ? READER_SUGGESTIONS : [] }) : "OK";
+      res.end(
+        JSON.stringify({
+          id: "made-up",
+          object: "chat.completion",
+          created: 0,
+          model: READER_MODEL,
+          choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+      );
+    });
+  });
+  readerAddress = `http://127.0.0.1:${await listen(reader)}/v1`;
+}
+
 // No real Heimdall is ever asked: it is looked for on a port nothing listens on.
 const noHeimdall = http.createServer();
 const heimdallPort = await listen(noHeimdall);
 await new Promise((resolve) => noHeimdall.close(resolve));
 
+// Only "first" is a clean computer: everywhere else the opening was seen already (after the twin is made: makeDemo wants an empty folder).
+if (scenario !== "first" && scenario !== "journey") markOpeningSeen(home);
 const session = new Session();
 const files = fileURLToPath(new URL("../dist/", import.meta.url));
 // Never the real claude command either: a path where nothing is.
-const server = await startServer({ home, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
-process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode })}\n`);
+const server = await startServer({ home, demoHome, session, files, ollamaAddress: `http://127.0.0.1:${ollamaPort}`, heimdallAddress: `http://127.0.0.1:${heimdallPort}`, claude: { file: path.join(home, "no-such-claude"), args: [] }, ...(scenario === "chat" ? { chatEngine: () => scripted } : {}) });
+process.stdout.write(`${JSON.stringify({ url: server.url, code: session.pageCode, typed: session.typedCode, demoHome, ...(readerAddress ? { readerAddress } : {}) })}\n`);
 
 const stop = async () => {
   await server.close();
   standIn?.closeAllConnections();
   standIn?.close();
+  reader?.closeAllConnections();
+  reader?.close();
   fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(demoParent, { recursive: true, force: true });
   process.exit(0);
 };
 process.on("SIGTERM", stop);

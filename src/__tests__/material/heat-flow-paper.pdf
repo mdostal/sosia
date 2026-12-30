@@ -1,0 +1,40 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Length 539 >>
+stream
+BT /F1 16 Tf 160 740 Td (A Made-up Paper on Kiln Walls) Tj ET
+BT /F1 10 Tf 72 700 Td (Heat flow in a small kiln) Tj ET
+BT /F1 10 Tf 330 700 Td (The door lost the most heat.) Tj ET
+BT /F1 10 Tf 72 686 Td (We measured the wall at six) Tj ET
+BT /F1 10 Tf 330 686 Td (A second layer of fibre board) Tj ET
+BT /F1 10 Tf 72 672 Td (points while the kiln rose to) Tj ET
+BT /F1 10 Tf 330 672 Td (cut the loss by a third, and) Tj ET
+BT /F1 10 Tf 72 658 Td (cone 6 over nine hours.) Tj ET
+BT /F1 10 Tf 330 658 Td (the firing took an hour less.) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000212 00000 n 
+0000000802 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+928
+%%EOF

@@ -1,12 +1,15 @@
 // The local server behind the window. Node's own http, on 127.0.0.1 with a
 // port the system picks. Every request passes the guard (guard.ts) first. The
 // twin is opened read-only per request and closed again, so an import that
-// renames a new file over the old one is seen at the next request. Nothing
-// here writes to the twin. The owner's sides (so-17) are written to
+// renames a new file over the old one is seen at the next request. Only the
+// owner's yes, no and taking a yes back (/api/suggestions/*, ap-23) write to
+// the twin, and only through src/record.ts. The owner's sides (so-17) are written to
 // choices.db beside it, which an import never touches. Chats are kept in
 // chats.db (chats.ts, ap-18), each with the links it sent to the model and the
-// side it is in; the owner's typed words go to writing.db.
-import { randomUUID } from "node:crypto";
+// side it is in; the owner's typed words go to writing.db. The cards about how
+// the owner sounds (vt-01) write voice.db only (src/voice/); which voice wrote
+// a version is not sent before its round has ended.
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,23 +21,42 @@ import { z } from "zod";
 
 import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
-import { getMeta, openTwin, twinDbPath } from "../home.ts";
+import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
+import { demoHome } from "../demo.ts";
+import { forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
+import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
+import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
+import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
+import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { listAdded } from "../added.ts";
+import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
+import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
+import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
+import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
+import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
-import { find, open, prove, status } from "../twin.ts";
+import { ANSWER_MAX, ChangedError, nextTalk, readBack, storeAnswer } from "../review.ts";
+import { find, open, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
 import { claudeClient, type ClaudeCommand } from "../model/claude-here.ts";
-import { explain, heimdallMessage, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
+import { explain, heimdallMessage, ModelError, modelClient, tryModel, type ModelClient, type ModelErrorCode } from "../model/client.ts";
 import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
-import { lookHere } from "../model/on-this-computer.ts";
+import { chosenRuns, lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
+import { answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, HALF_ANSWERS, HALF_CHANGES, keepTyping, MAX_WORDS, roundNow, setStyle, startRound, STYLES, styleOf, undoStep } from "../voice/cards.ts";
+import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
 import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
 import { chooseSide, isSource, letCross, pieceSideView, sideLimit, sidesView, sourcePieces, SOURCES } from "../sides.ts";
+import { makeCopy, planCopy, PublicCopyError, setAbout } from "../public-copy.ts";
 import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "../for-others.ts";
+import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
+import { dropSiteLink, fetchWaiting, readSiteLink, removeWaiting, saveSiteLink, SiteFetchError, SiteLinkError, SiteLinkInput, viewOfLink } from "../site-link.ts";
 import { checkKey, checkPlace } from "./guard.ts";
 import type { Session } from "./launch.ts";
 
@@ -55,7 +77,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "bad_request" | "forbidden" | "internal";
+export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | "internal";
 
 class AppError extends Error {
   readonly status: number;
@@ -100,7 +122,9 @@ function openForRequest(home: string): DatabaseSync {
   try {
     return openTwin(home);
   } catch (error) {
+    if (error instanceof BusyError) throw new AppError(409, "busy", error.message);
     const message = error instanceof Error ? error.message : "";
+    if (message.includes("failed its check")) throw new AppError(409, "no_twin", "This twin is from an older Sosia and could not be upgraded. It was left as it was; the Sosia that wrote it still reads it.");
     if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
     if (message.includes("older Sosia")) throw new AppError(409, "no_twin", "This twin was written by an older Sosia. Import it again.");
     throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
@@ -133,13 +157,15 @@ const until = z.string().regex(/^\d{4}(-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?
 const fact = z.string().regex(/^(\d+|sosia:fact\/\d+)$/);
 const flag = z.enum(["1", "0", "true", "false"]).transform((v) => v === "1" || v === "true").optional();
 const QUERIES = {
+  added: z.object({ limit }),
   find: z.object({ q: z.string().trim().min(1).max(500), kind: z.enum(["fact", "evidence", "recording"]).optional(), limit: z.coerce.number().int().min(1).max(50).optional() }),
   open: z.object({ link: z.string().trim().min(1).max(500) }),
   prove: z.object({ skill: z.string().trim().min(1).max(200) }),
   facts: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), waiting: flag, text: z.string().max(200).optional(), after: cursor, limit }),
   evidence: z.object({ fact: z.string().regex(/^(\d+|sosia:fact\/\d+)$/).optional(), after: cursor, limit }),
   recordings: z.object({ held: flag, after: cursor, limit }),
-  waiting: z.object({ after: cursor, limit }),
+  // Suggestions page as s<id>, then the import's proposals by their id.
+  waiting: z.object({ after: z.string().regex(/^s?\d+$/).optional(), limit }),
   recording: z.object({ show: flag }),
   themes: z.object({ until }),
   connections: z.object({ of: fact.transform((v) => (v.startsWith("sosia:") ? v : `sosia:fact/${v}`)).optional(), until }),
@@ -175,6 +201,7 @@ const READS: Record<string, Read> = {
   "/api/facts": (db, p) => listFacts(db, defined(parse(QUERIES.facts, p))),
   "/api/evidence": (db, p) => listEvidence(db, defined(parse(QUERIES.evidence, p))),
   "/api/recordings": (db, p) => listRecordings(db, defined(parse(QUERIES.recordings, p))),
+  "/api/added": (db, p) => listAdded(db, defined(parse(QUERIES.added, p))),
   "/api/waiting": (db, p) => listWaiting(db, defined(parse(QUERIES.waiting, p))),
   "/api/themes": (db, p) => themes(db, defined(parse(QUERIES.themes, p))),
   "/api/connections": (db, p) => connections(db, defined(parse(QUERIES.connections, p))),
@@ -302,6 +329,12 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
       if (error instanceof ModelSettingError) return fail(res, 400, "bad_request", error.message);
       throw error;
     }
+  }
+  // Whether the chosen model runs (PANT-4402): cheap enough for Home and Talk to ask each time, never a question to it.
+  if (pathname === "/api/model/state" && req.method === "GET") {
+    const { setting } = savedModel(opts.home);
+    const running = setting ? await chosenRuns(setting, { ...(opts.ollamaAddress ? { ollamaAddress: opts.ollamaAddress } : {}), ...(opts.heimdallAddress ? { heimdallAddress: opts.heimdallAddress } : {}), ...(opts.fetch ? { fetch: opts.fetch } : {}) }) : null;
+    return json(res, 200, { chosen: Boolean(setting), running });
   }
   if (pathname === "/api/model/try" && req.method === "POST") {
     const { setting, problem } = savedModel(opts.home);
@@ -446,6 +479,85 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   }
 }
 
+const neighbourReads = z.array(z.enum(NEIGHBOUR_READS)).max(NEIGHBOUR_READS.length);
+const NEIGHBOUR_INPUT = {
+  add: z.object({ name: z.string().max(200), reads: neighbourReads }),
+  change: z.object({ name: z.string().max(200).optional(), reads: neighbourReads.optional(), on: z.boolean().optional(), newToken: z.literal(true).optional(), side: z.number().int().positive().nullable().optional() }),
+  names: z.object({ on: z.boolean() }),
+};
+
+/**
+ * Other programs that ask the twin (story ap-07): a name, a token, what each
+ * may read and a switch. GET never makes a file, so an owner with no
+ * neighbour has nothing new in the folder. A token is in the answer once, when
+ * it is made; after that only its print is kept. They write neighbours.db only.
+ */
+async function neighboursRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const one = /^\/api\/neighbours\/(\d+)$/.exec(pathname);
+  const take = <T extends z.ZodType>(schema: T, raw: unknown, words: string): z.infer<T> => {
+    const input = schema.safeParse(raw);
+    if (!input.success) throw badRequest(words);
+    return input.data;
+  };
+  const unusable = (error: unknown): never => {
+    if (error instanceof NeighbourError) {
+      if (error.message.includes("newer Sosia")) throw new AppError(409, "newer_format", "The neighbours were written by a newer Sosia. Update Sosia to use them.");
+      if (error.message.includes("not a neighbours store")) throw new AppError(409, "bad_request", "The neighbours file in the twin's folder is not one Sosia wrote.");
+      throw badRequest(error.message);
+    }
+    throw error;
+  };
+  const view = (): NeighboursView => {
+    try {
+      return neighboursView(opts.home);
+    } catch (error) {
+      return unusable(error);
+    }
+  };
+  const write = <T>(work: (db: DatabaseSync) => T): T => {
+    let db: DatabaseSync | undefined;
+    try {
+      db = openNeighbours(opts.home);
+      return work(db);
+    } catch (error) {
+      return unusable(error);
+    } finally {
+      db?.close();
+    }
+  };
+  if (pathname === "/api/neighbours" && req.method === "GET") return json(res, 200, view());
+  if (pathname === "/api/neighbours" && req.method === "POST") {
+    const input = take(NEIGHBOUR_INPUT.add, await readJson(req, 4096, "a neighbour"), "That is not a neighbour. Give it a name, and say what it may read.");
+    return json(res, 201, write((db) => addNeighbour(db, input)));
+  }
+  if (pathname === "/api/neighbours/names" && req.method === "PUT") {
+    const input = take(NEIGHBOUR_INPUT.names, await readJson(req, 1024, "names on or off"), "Say whether a caller must give a name.");
+    write((db) => setNames(db, input.on));
+    return json(res, 200, view());
+  }
+  if (one && (req.method === "PUT" || req.method === "DELETE")) {
+    const id = Number(one[1]);
+    if (req.method === "DELETE") {
+      if (!fs.existsSync(neighboursPath(opts.home)) || !write((db) => removeNeighbour(db, id))) throw notFound("That neighbour is not there any more.");
+      return json(res, 200, view());
+    }
+    const input = take(NEIGHBOUR_INPUT.change, await readJson(req, 4096, "a neighbour"), "That is not a change Sosia understands.");
+    if (typeof input.side === "number") {
+      // A neighbour's side is one the owner has (so-13): it answers from that side only.
+      const choices = openChoicesForRequest(opts.home);
+      try {
+        if (!getSide(choices, input.side)) throw notFound("That side is not there any more.");
+      } finally {
+        choices.close();
+      }
+    }
+    const changed = fs.existsSync(neighboursPath(opts.home)) ? write((db) => changeNeighbour(db, id, defined(input))) : null;
+    if (!changed) throw notFound("That neighbour is not there any more.");
+    return json(res, 200, changed);
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
 const seenLevel = z.enum(["private", "described", "public"]);
 const SEEN_INPUT = {
   piece: z.object({ link: z.string().max(500), seen: seenLevel.nullable() }),
@@ -512,6 +624,81 @@ async function seenRoute(req: IncomingMessage, res: ServerResponse, opts: Server
   } finally {
     db.close();
     choices.close();
+  }
+}
+
+const PublicAboutInput = z.object({ name: z.string().max(120).optional(), offers: z.string().max(2000).optional(), reach: z.string().max(500).optional() }).strict();
+const PublicYesInput = z.object({ print: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+
+/**
+ * Story ap-30, the public copy:
+ * - GET /api/public: what a copy would hold, what stays out (numbers only), the other people
+ *   its pieces seem to name, what changed since the last copy and how each copy made stands.
+ * - PUT /api/public/about {name?, offers?, reach?}: what the copy says about the owner.
+ * - POST /api/public {print}: writes <home>/public.db, only when print is the plan the owner saw.
+ *   The window writes only into the twin's folder; nothing is ever sent anywhere.
+ */
+async function publicRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  try {
+    if (pathname === "/api/public" && req.method === "GET") return json(res, 200, planCopy(opts.home));
+    if (pathname === "/api/public/about" && req.method === "PUT") {
+      const input = PublicAboutInput.safeParse(await readJson(req, 8192, "what the copy says about you"));
+      if (!input.success) return fail(res, 400, "bad_request", "Say your name, what you offer or how to reach you, in fewer words.");
+      setAbout(opts.home, input.data);
+      return json(res, 200, planCopy(opts.home));
+    }
+    if (pathname === "/api/public" && req.method === "POST") {
+      const input = PublicYesInput.safeParse(await readJson(req, 1024, "a yes"));
+      if (!input.success) return fail(res, 400, "bad_request", "Say yes to the copy you looked at.");
+      const made = makeCopy(opts.home, { yes: input.data.print });
+      return json(res, 200, { written: true, plan: made.plan });
+    }
+    return fail(res, 404, "not_found", "Nothing is here.");
+  } catch (error) {
+    if (error instanceof PublicCopyError) return fail(res, 409, error.code, error.message);
+    if (error instanceof ChoiceError) return fail(res, 400, "bad_request", error.message);
+    throw decisionError(error);
+  }
+}
+
+/**
+ * The website routes (story ap-31). The owner's site keeps what it could not
+ * answer; the app fetches it, and the website never calls this computer.
+ * - GET /api/site: the linked address, never the token.
+ * - PUT /api/site {address, token?}: links the site; DELETE unlinks it.
+ * - GET /api/site/waiting: the questions and messages waiting on the site.
+ * - DELETE /api/site/waiting/(question|message)/<id>: deletes one on the site.
+ */
+async function siteRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  try {
+    if (pathname === "/api/site" && req.method === "GET") return json(res, 200, { site: viewOfLink(readSiteLink(opts.home)) });
+    if (pathname === "/api/site" && req.method === "PUT") {
+      const input = SiteLinkInput.safeParse(await readJson(req, 2048, "your website's address"));
+      if (!input.success) return fail(res, 400, "bad_request", "Give your website's address and the owner token from site.json.");
+      return json(res, 200, { site: viewOfLink(saveSiteLink(opts.home, input.data)) });
+    }
+    if (pathname === "/api/site" && req.method === "DELETE") {
+      dropSiteLink(opts.home);
+      return json(res, 200, { site: null });
+    }
+    const link = readSiteLink(opts.home);
+    const fetchOpts = opts.siteFetch ? { fetch: opts.siteFetch } : {};
+    if (pathname === "/api/site/waiting" && req.method === "GET") {
+      if (!link) return fail(res, 409, "no_link", "Your website is not linked yet.");
+      return json(res, 200, await fetchWaiting(link, fetchOpts));
+    }
+    const one = /^\/api\/site\/waiting\/(question|message)\/([0-9a-f-]{36})$/.exec(pathname);
+    if (one && req.method === "DELETE") {
+      if (!link) return fail(res, 409, "no_link", "Your website is not linked yet.");
+      await removeWaiting(link, one[1] as "question" | "message", one[2]!, fetchOpts);
+      return json(res, 200, { removed: true });
+    }
+    return fail(res, 404, "not_found", "Nothing is here.");
+  } catch (error) {
+    if (error instanceof SiteLinkError) return fail(res, 400, "bad_request", error.message);
+    if (error instanceof SiteFetchError) return fail(res, 502, error.code === "no_link" ? "no_link" : "site", error.message);
+    throw error;
   }
 }
 
@@ -667,6 +854,403 @@ function chatsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptio
   }
 }
 
+const SuggestionId = z.number().int().positive();
+const DECISIONS = {
+  // One yes at a time, and at most one other side refused with it: there is no yes to everything.
+  accept: z.object({ id: SuggestionId, change: ChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional() }).strict(),
+  refuse: z.object({ id: SuggestionId }).strict(),
+  "take-back": z.object({ id: SuggestionId }).strict(),
+} as const;
+
+/**
+ * POST /api/suggestions/{accept,refuse,take-back} (story ap-23): the owner's
+ * yes, no, and a yes taken back, one suggestion at a time, through record.ts
+ * only. The answer says what changed. A mirror is never written to.
+ */
+async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const which = pathname.slice("/api/suggestions/".length);
+  if (req.method !== "POST" || !Object.hasOwn(DECISIONS, which)) return fail(res, 404, "not_found", "Nothing is here.");
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const parsed = DECISIONS[which as keyof typeof DECISIONS].safeParse(await readJson(req, 16 * 1024, "a decision"));
+  if (!parsed.success) return fail(res, 400, "bad_request", "That is not a decision on one suggestion.");
+  const { id } = parsed.data;
+  try {
+    if (which === "accept") {
+      const { change, refuse: others } = parsed.data as z.infer<typeof DECISIONS.accept>;
+      const [done] = accept(opts.home, [id], { ...(change ? { change } : {}), ...(others?.length ? { refuse: others } : {}) });
+      return json(res, 200, { id, state: "yes", fact: done!.link, refused: others ?? [] });
+    }
+    if (which === "refuse") {
+      refuse(opts.home, [id]);
+      return json(res, 200, { id, state: "no" });
+    }
+    takeBack(opts.home, id);
+    return json(res, 200, { id, state: "waiting" });
+  } catch (error) {
+    throw decisionError(error);
+  }
+}
+
+const FactDecision = z.object({ id: z.number().int().positive() }).strict();
+
+/**
+ * POST /api/facts/{yes,no} (PANT-4410): the owner's yes or no to one fact that
+ * waits, through record.ts only. A yes confirms it as it stands; a no
+ * withdraws it, and it never comes back. A mirror is never written to.
+ */
+async function factsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const which = pathname.slice("/api/facts/".length);
+  if (req.method !== "POST" || (which !== "yes" && which !== "no")) return fail(res, 404, "not_found", "Nothing is here.");
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const parsed = FactDecision.safeParse(await readJson(req, 4096, "a decision"));
+  if (!parsed.success) return fail(res, 400, "bad_request", "That is not a decision on one fact.");
+  const { id } = parsed.data;
+  try {
+    if (which === "yes") return json(res, 200, { id, state: "yes", fact: sayYesToFact(opts.home, id).link });
+    sayNoToFact(opts.home, id);
+    return json(res, 200, { id, state: "no" });
+  } catch (error) {
+    throw decisionError(error);
+  }
+}
+
+const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.number().int().min(0).max(10_000).optional(), yes: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict();
+
+/**
+ * Story so-05, review by talking:
+ * - GET /api/review?skip=: the next short talk (about eight questions, levels first), or null.
+ * - POST /api/review {answer, skip?}: the read-back, what the answer would store and what stays waiting. Writes nothing.
+ * - POST /api/review {answer, skip?, yes: token}: the owner's yes to that read-back; stores it in one transaction,
+ *   with the answer as the owner's evidence. Any other read-back than the one shown is 409 changed.
+ * The only route that decides more than one suggestion, and only after the read-back.
+ */
+async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const mirrored = (): boolean => {
+    const db = openTwin(opts.home);
+    try {
+      return getMeta(db, "mode") !== "own";
+    } finally {
+      db.close();
+    }
+  };
+  if (req.method === "GET") {
+    if (mirrored()) return json(res, 200, { talk: null, mirror: true });
+    const skip = Number(searchParams.get("skip") ?? 0);
+    if (!Number.isInteger(skip) || skip < 0) return fail(res, 400, "bad_request", "skip is a whole number from 0.");
+    const db = openTwin(opts.home);
+    try {
+      return json(res, 200, { talk: nextTalk(db, { skip }) });
+    } finally {
+      db.close();
+    }
+  }
+  if (req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
+  const parsed = ReviewInput.safeParse(await readJson(req, 32 * 1024, "an answer"));
+  if (!parsed.success) return fail(res, 400, "bad_request", `That is not an answer: an answer is at most ${ANSWER_MAX} characters.`);
+  if (mirrored()) throw decisionError(new MirrorError());
+  const { answer, skip = 0, yes } = parsed.data;
+  if (yes === undefined) {
+    const db = openTwin(opts.home);
+    try {
+      return json(res, 200, { readBack: readBack(db, answer, { skip }) });
+    } finally {
+      db.close();
+    }
+  }
+  let stored;
+  try {
+    stored = storeAnswer(opts.home, answer, yes, { skip });
+  } catch (error) {
+    if (error instanceof ChangedError) throw new AppError(409, "changed", error.message);
+    throw decisionError(error);
+  }
+  const db = openTwin(opts.home);
+  try {
+    return json(res, 200, { stored, talk: nextTalk(db, { skip }) });
+  } finally {
+    db.close();
+  }
+}
+
+function decisionError(error: unknown): AppError {
+  if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
+  if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
+  if (error instanceof BusyError) return new AppError(409, "busy", error.message);
+  if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
+  if (error instanceof DecisionError) return error.code === "not_found" ? notFound() : new AppError(409, "decided", `${error.message}. Nothing was changed.`);
+  if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");
+  if (error instanceof Error && /one suggestion at a time|a yes and a no at once/.test(error.message)) return badRequest();
+  return new AppError(500, "internal", "Sosia could not write that. Nothing was changed.");
+}
+
+const ForgetInput = z.object({ link: z.string().trim().min(1).max(200) }).strict();
+
+/**
+ * Story so-16, forget by link:
+ * - GET /api/forget?link=: what goes with it, said before anything is removed.
+ * - POST /api/forget {link}: removes it from the record, the index, the files, the chats,
+ *   the training set and this folder's backups, and keeps it out. A mirror hides it here; GigRadar keeps it.
+ */
+async function forgetRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  const input = ForgetInput.safeParse(req.method === "POST" ? await readJson(req, 4096, "a link") : { link: searchParams.get("link") ?? "" });
+  if (!input.success) return fail(res, 400, "bad_request", "Say which document, recording or piece of writing to forget.");
+  try {
+    if (req.method === "POST") return json(res, 200, { forgotten: true, goes: forget(opts.home, input.data.link) });
+    return json(res, 200, whatGoes(opts.home, input.data.link));
+  } catch (error) {
+    if (error instanceof ForgetError) return error.code === "not_found" ? fail(res, 404, "not_found", `${error.message}.`) : fail(res, 400, "bad_request", "Forget takes a document, a recording or a piece of writing.");
+    throw decisionError(error);
+  }
+}
+
+const AddQuery = z.object({ name: z.string().trim().min(1).max(400), as: z.enum(["document", "transcript"]).optional() });
+const TextInput = z.object({ name: z.string().max(400).optional(), text: z.string().min(1).max(2_000_000), as: z.enum(["document", "transcript"]).optional() }).strict();
+const LinesInput = z.object({ from: z.number().int().positive(), to: z.number().int().positive().optional(), change: ChangeSchema }).strict();
+const SpeakerInput = z.object({ speaker: z.string().trim().min(1).max(400) }).strict();
+const RECORDING_CHOICE = /^\/api\/recordings\/(\d+)\/(speaker|unname|release|hold)$/;
+const DOCUMENT_LINES = /^\/api\/documents\/(\d+)\/suggest$/;
+const DOCUMENT_READ = /^\/api\/documents\/(\d+)\/read$/;
+
+/** Reads the request's body as bytes, at most `max`. Null when it was too big. */
+function readBytes(req: IncomingMessage, max: number): Promise<Buffer | null> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= max) chunks.push(chunk);
+    });
+    req.on("end", () => resolve(size > max ? null : Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+/** A file that could not be read says why in Sosia's words; the rest is said as for any change. */
+function addError(error: unknown): AppError {
+  if (error instanceof ReadError) return badRequest(error.message);
+  if (error instanceof DecisionError && /^No one called/.test(error.message)) return badRequest(`${error.message}.`);
+  return decisionError(error);
+}
+
+/**
+ * Story ap-09, adding material. Each file is sent on its own, so one that
+ * fails never stops the others:
+ * - POST /api/documents?name=&as=document|transcript: the file's bytes as they are. A zip that is
+ *   not a Word file is a LinkedIn export (ap-22): its roles, skills, education and publications become suggestions.
+ * - POST /api/documents/text: pasted text, {name, text, as}.
+ * - POST /api/documents/<id>/suggest: lines the owner marked, {from, to, change}, as a suggestion.
+ * - POST /api/documents/<id>/read: the owner's model reads it and suggests (ap-21); `{ ok: false, error }` when it cannot.
+ * - POST /api/recordings/<id>/speaker|unname {speaker}, /release, /hold: the owner's choices on a recording.
+ * - GET /api/documents/<id>: the whole document, line by line, for marking. Documents open at a line through /api/open.
+ * Nothing here makes a fact; a suggestion waits for the owner's yes.
+ */
+async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string, searchParams: URLSearchParams): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  try {
+    if (pathname === "/api/documents") {
+      if (!/^application\/octet-stream\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the file as it is.");
+      const query = AddQuery.safeParse(Object.fromEntries(searchParams));
+      if (!query.success) return fail(res, 400, "bad_request", "Say the file's name.");
+      const bytes = await readBytes(req, MAX_FILE_BYTES);
+      if (bytes === null) return fail(res, 413, "bad_request", "That file is too big. Sosia takes files up to 50 MB.");
+      // A zip that is not a Word file is read as a LinkedIn export (ap-22): only its four parts, never the zip.
+      if (query.data.as !== "transcript" && isZipNotWord(query.data.name, bytes)) return json(res, 200, addLinkedIn(opts.home, { name: query.data.name, bytes }));
+      return json(res, 200, await addFile(opts.home, { name: query.data.name, bytes, ...(query.data.as ? { as: query.data.as } : {}) }));
+    }
+    if (pathname === "/api/documents/text") {
+      const input = TextInput.safeParse(await readJson(req, 4 * 1024 * 1024, "pasted text"));
+      if (!input.success) return fail(res, 400, "bad_request", "That is not text to add.");
+      const name = input.data.name?.trim() || (input.data.as === "transcript" ? "Pasted transcript" : "Pasted text");
+      return json(res, 200, input.data.as === "transcript" ? addTranscript(opts.home, { name, text: input.data.text }) : addText(opts.home, { name, text: input.data.text }));
+    }
+    const lines = DOCUMENT_LINES.exec(pathname);
+    if (lines) {
+      const input = LinesInput.safeParse(await readJson(req, 16 * 1024, "marked lines"));
+      if (!input.success) return fail(res, 400, "bad_request", "That is not a suggestion from marked lines.");
+      const said = suggestFromLines(opts.home, { document: Number(lines[1]), from: input.data.from, ...(input.data.to ? { to: input.data.to } : {}), change: input.data.change });
+      if (said === "refused") return fail(res, 400, "bad_request", "Those lines are not in that document.");
+      return json(res, 200, { state: said });
+    }
+    const reading = DOCUMENT_READ.exec(pathname);
+    if (reading) {
+      const { setting, problem } = savedModel(opts.home);
+      // Without a model, marking lines by hand still works.
+      if (!setting) return json(res, 200, { ok: false, error: { code: "no_model", message: problem ?? "No model is chosen yet. Choose one in the settings, or mark the lines yourself." } });
+      try {
+        return json(res, 200, { ok: true, ...(await modelReads(opts.home, Number(reading[1]), clientFor(opts, setting))) });
+      } catch (error) {
+        if (!(error instanceof ModelError)) throw error;
+        return json(res, 200, { ok: false, error: await heimdallElse({ code: error.code, message: error.message }, setting, opts) });
+      }
+    }
+    const choice = RECORDING_CHOICE.exec(pathname);
+    if (choice) {
+      const id = Number(choice[1]);
+      const which = choice[2]!;
+      if (which === "release") return json(res, 200, releaseRecording(opts.home, id));
+      if (which === "hold") return json(res, 200, holdRecording(opts.home, id));
+      const input = SpeakerInput.safeParse(await readJson(req, 4096, "a speaker"));
+      if (!input.success) return fail(res, 400, "bad_request", "Say which speaker.");
+      return json(res, 200, which === "speaker" ? nameSpeaker(opts.home, id, input.data.speaker) : unnameSpeaker(opts.home, id, input.data.speaker));
+    }
+  } catch (error) {
+    throw error instanceof AppError ? error : addError(error);
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+const IntakeInput = z
+  .object({
+    folders: z.array(z.object({ path: z.string().trim().min(1).max(4096), as: z.enum(FOLDER_KINDS) }).strict()).max(200),
+    refuse: z.array(z.string().trim().min(1).max(4096)).max(200),
+  })
+  .strict();
+
+/**
+ * Story so-09, the folders new material lands from. The lists sit in the
+ * twin's folder, never in twin.db:
+ * - GET /api/intake: the folders read and the folders never read.
+ * - PUT /api/intake {folders, refuse}: the owner's lists, whole.
+ * - POST /api/intake/sync: reads what is new in them now ("Read now").
+ */
+async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  if (pathname === "/api/intake" && req.method === "GET") return json(res, 200, readIntake(opts.home));
+  if (pathname === "/api/intake" && req.method === "PUT") {
+    const input = IntakeInput.safeParse(await readJson(req, 256 * 1024, "the folder lists"));
+    if (!input.success) return fail(res, 400, "bad_request", "That is not a list of folders.");
+    try {
+      return json(res, 200, saveIntake(opts.home, input.data));
+    } catch (error) {
+      return fail(res, 400, "bad_request", error instanceof Error && /whole path|holds/.test(error.message) ? error.message : "Those folders could not be kept.");
+    }
+  }
+  if (pathname === "/api/intake/sync" && req.method === "POST") {
+    try {
+      return json(res, 200, await syncIntake(opts.home));
+    } catch (error) {
+      throw error instanceof AppError ? error : decisionError(error);
+    }
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+const HardlyShownWord = z.object({ word: z.string().trim().min(1).max(100) }).strict();
+const HardlyShownFact = z.object({ link: z.string().trim().regex(/^sosia:fact\/\d+$/) }).strict();
+const HardlyShownPublic = z.object({ document: z.string().trim().regex(/^sosia:document\/\d+$/), as: z.enum(["site", "resume"]).nullable() }).strict();
+
+/**
+ * Story ap-29, strong but hardly shown. The owner's choices sit beside the twin, never in twin.db:
+ * - GET /api/hardly-shown: strong skills public sources leave out, and words the owner says often.
+ * - POST /api/hardly-shown/suggest {word}: the word becomes a waiting suggestion, true only after the yes.
+ * - POST /api/hardly-shown/refuse {word}: the word is never offered again.
+ * - POST /api/hardly-shown/shown {link}: the profile names this skill in other words; it leaves the list.
+ * - PUT /api/hardly-shown/public {document, as}: a document is (or, with null, is no longer) a website or resume.
+ */
+async function hardlyShownRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  // The owner's own screen also gets the documents that could be marked as a resume or a website.
+  const list = () =>
+    withTwin(opts.home, (db) => {
+      const choices = readHardlyShown(opts.home);
+      return { ...hardlyShown(db, choices), documents: markableDocuments(db, choices) };
+    });
+  if (pathname === "/api/hardly-shown" && req.method === "GET") {
+    const { value, importedAt } = list();
+    return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
+  }
+  const write = async <T extends z.ZodType>(schema: T, what: string, change: (input: z.infer<T>) => unknown): Promise<void> => {
+    const input = schema.safeParse(await readJson(req, 4096, what));
+    if (!input.success) return fail(res, 400, "bad_request", `That is not ${what}.`);
+    try {
+      // A mirror is never changed here, its choices included: GigRadar owns it.
+      if (withTwin(opts.home, (db) => getMeta(db, "mode")).value !== "own") throw new MirrorError();
+      const said = change(input.data);
+      return json(res, 200, { ...(typeof said === "string" && { suggestion: said }), ...list().value });
+    } catch (error) {
+      if (error instanceof HardlyShownError) return fail(res, 400, "bad_request", error.message);
+      throw error instanceof AppError ? error : decisionError(error);
+    }
+  };
+  if (pathname === "/api/hardly-shown/suggest" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => withTwin(opts.home, (db) => suggestWord(opts.home, db, word)).value);
+  if (pathname === "/api/hardly-shown/refuse" && req.method === "POST") return write(HardlyShownWord, "a word", ({ word }) => refuseWord(opts.home, word));
+  if (pathname === "/api/hardly-shown/shown" && req.method === "POST") return write(HardlyShownFact, "a fact's link", ({ link }) => withTwin(opts.home, (db) => sayNamedOtherwise(opts.home, db, link)));
+  if (pathname === "/api/hardly-shown/public" && req.method === "PUT") return write(HardlyShownPublic, "a document and what it is", ({ document, as }) => withTwin(opts.home, (db) => markPublic(opts.home, db, document, as)));
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+/** While these run, the folder is being replaced: nothing but the status is answered. An import or a backup leaves the twin readable. */
+const HOLDS_THE_FOLDER: ReadonlySet<LockWhat> = new Set(["restore", "upgrade", "switch"]);
+/** The largest backup the window takes in. */
+export const MAX_RESTORE_BYTES = 8 * 1024 ** 3;
+/** Messages from backup.ts that hold no path, and may be shown as they are. */
+const SAYABLE = [/^This folder already holds a twin/, /^This file is not a Sosia backup/, /^This backup (is damaged|holds no twin|was made by a newer Sosia)/, /^The backup did not read back whole/, /^There is no twin here/];
+function backupError(error: unknown): AppError {
+  if (error instanceof BusyError) return new AppError(409, "busy", error.message);
+  const message = error instanceof Error ? error.message : "";
+  if (!SAYABLE.some((said) => said.test(message))) return new AppError(500, "internal", "The backup or restore did not finish. Nothing was changed.");
+  const words = message.endsWith(".") ? message : `${message}.`;
+  if (/already holds a twin|no twin here/.test(message)) return new AppError(409, "bad_request", words);
+  if (/newer Sosia/.test(message)) return new AppError(409, "newer_format", words);
+  return new AppError(400, "bad_request", words);
+}
+
+/** POST /api/backup: a backup of the whole folder but the left-out list (backup.ts), kept in its backups folder and sent as a download. */
+async function backupRoute(res: ServerResponse, opts: ServerOptions): Promise<void> {
+  let made: Awaited<ReturnType<typeof makeBackup>>;
+  try {
+    made = await makeBackup({ home: opts.home });
+  } catch (error) {
+    throw backupError(error);
+  }
+  const bytes = fs.readFileSync(made.file);
+  send(res, 200, bytes, "application/octet-stream", { "Content-Disposition": `attachment; filename="${path.basename(made.file).replace(/[^\w.-]/g, "-")}"` });
+}
+
+/** Writes the request's body to a file, at most `max` bytes. False when it was too big. */
+function bodyToFile(req: IncomingMessage, file: string, max: number): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(file, { flags: "wx", mode: 0o600 });
+    let size = 0;
+    let tooBig = false;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > max) tooBig = true;
+      if (tooBig) return;
+      if (!out.write(chunk)) {
+        req.pause();
+        out.once("drain", () => req.resume());
+      }
+    });
+    req.on("end", () => out.end(() => resolve(!tooBig)));
+    req.on("error", (error) => out.destroy(error));
+    out.on("error", reject);
+  });
+}
+
+/** POST /api/restore[?replace=1]: the backup's bytes in, the folder put back from them. The twin there is kept aside, whole. */
+async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+  if (!/^application\/octet-stream\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the backup file as it is.");
+  const holder = lockHolder(opts.home);
+  if (holder) throw new AppError(409, "busy", new BusyError(holder).message);
+  const incoming = path.join(opts.home, BACKUPS_DIR, `.incoming-${process.pid}-${randomBytes(6).toString("hex")}.part`);
+  fs.mkdirSync(path.dirname(incoming), { recursive: true, mode: 0o700 });
+  try {
+    if (!(await bodyToFile(req, incoming, MAX_RESTORE_BYTES))) return fail(res, 413, "bad_request", "That file is too big to be a Sosia backup.");
+    let report: Awaited<ReturnType<typeof restoreBackup>>;
+    try {
+      report = await restoreBackup({ file: incoming, home: opts.home, replace: flag.parse(searchParams.get("replace") ?? undefined) ?? false });
+    } catch (error) {
+      throw backupError(error);
+    }
+    json(res, 200, report);
+  } finally {
+    fs.rmSync(incoming, { force: true });
+  }
+}
+
 const DraftInput = z.object({ text: z.string().min(1).max(20_000), side: sideId.optional(), meanIt: z.boolean().optional() });
 
 /**
@@ -708,7 +1292,185 @@ async function draftRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
   }
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, port: number): Promise<void> {
+/** What one server keeps between requests: whether the owner is looking at the made-up twin. Never kept on disk, so a new start is the owner's own again. */
+interface Looking {
+  demo: string;
+  on: boolean;
+}
+
+const NameInput = z.object({ name: z.string().max(400) });
+const ThemeInput = z.object({ theme: z.enum(THEMES) });
+
+/**
+ * First run (story ap-02). POST /api/twin makes the owner's twin from a name;
+ * POST /api/demo looks at the made-up twin, DELETE /api/demo leaves it and
+ * deletes its folder; POST /api/opening says the opening film was seen;
+ * GET, PUT /api/theme {theme: system | light | dark} is the window's light or dark (theme.ts).
+ * All are the owner's own, also while the made-up twin is looked at.
+ * Undefined when the route is none of these.
+ */
+async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, looking: Looking, pathname: string): Promise<void | undefined> {
+  const own = opts.home;
+  if (pathname === "/api/twin" && req.method === "POST") {
+    const parsed = NameInput.safeParse(await readJson(req, 4 * 1024, "a name"));
+    if (!parsed.success) throw badRequest("Give the name your documents and transcripts use.");
+    const holder = lockHolder(own);
+    if (holder) throw new AppError(409, "busy", new BusyError(holder).message);
+    try {
+      makeOwnTwin(own, parsed.data.name);
+    } catch (error) {
+      if (!(error instanceof FirstRunError)) throw error;
+      throw new AppError(fs.existsSync(twinDbPath(own)) ? 409 : 400, "bad_request", error.message);
+    }
+    // The owner's own twin is here now: the made-up one goes.
+    if (looking.on) {
+      looking.on = false;
+      dropDemo(looking.demo, own);
+    }
+    const { value } = withTwin(own, status);
+    return json(res, 201, { twin: value });
+  }
+  if (pathname === "/api/demo" && req.method === "POST") {
+    if (fs.existsSync(twinDbPath(own))) throw new AppError(409, "bad_request", "You have a twin of your own. The made-up one is for before it exists.");
+    try {
+      readyDemo(looking.demo, own);
+    } catch (error) {
+      if (error instanceof FirstRunError) throw new AppError(409, "bad_request", error.message);
+      throw error;
+    }
+    looking.on = true;
+    return json(res, 200, { demo: true });
+  }
+  if (pathname === "/api/demo" && req.method === "DELETE") {
+    const deleted = looking.on && dropDemo(looking.demo, own);
+    looking.on = false;
+    return json(res, 200, { demo: false, deleted });
+  }
+  if (pathname === "/api/opening" && req.method === "POST") {
+    markOpeningSeen(own);
+    return json(res, 200, { opening: "seen" });
+  }
+  if (pathname === "/api/theme" && req.method === "GET") return json(res, 200, { theme: themeOf(own) });
+  if (pathname === "/api/theme" && req.method === "PUT") {
+    const parsed = ThemeInput.safeParse(await readJson(req, 1024, "a theme"));
+    if (!parsed.success) throw badRequest("Choose system, light or dark.");
+    return json(res, 200, { theme: setTheme(own, parsed.data.theme) });
+  }
+  return undefined;
+}
+
+/** voice.db for one request, or null when it was never made and `make` is false. Errors name no path. */
+function voiceFor(home: string, make: boolean): DatabaseSync | null {
+  if (!make && !fs.existsSync(voicePath(home))) return null;
+  try {
+    return openVoice(home);
+  } catch (error) {
+    if (error instanceof VoiceStoreError) {
+      if (error.newer) throw new AppError(409, "newer_format", "Your cards were kept by a newer Sosia. Update Sosia to use them.");
+      throw new AppError(409, "bad_request", "The cards file in the twin's folder is not one Sosia wrote.");
+    }
+    throw error;
+  }
+}
+
+const cardId = z.number().int().positive();
+// In a round dealt the one way an answer names the version it is about (half 0 or 1) and says yes or no.
+const half = z.union([z.literal(0), z.literal(1)]).optional();
+const VOICE_INPUT = {
+  answer: z.object({ card: cardId, answer: z.enum([...ANSWERS, ...HALF_ANSWERS]), half }),
+  fix: z.object({ card: cardId, words: z.string().max(MAX_WORDS), half }),
+  typing: z.object({ card: cardId, words: z.string().max(MAX_WORDS) }),
+  change: z.object({ card: cardId, answer: z.enum([...CHANGES, ...HALF_CHANGES]), words: z.string().max(MAX_WORDS).nullable().optional(), half }),
+  style: z.object({ style: z.enum(STYLES as [string, ...string[]]) }),
+};
+const VOICE_BODY = 2 * MAX_WORDS * 4 + 1024;
+
+/**
+ * The cards about how the owner sounds (story vt-01). They write voice.db
+ * only; the twin is never opened. Every answer is stored before the reply.
+ * - GET /api/voice/round: the latest round where it was left ({round: null, waiting} before the first).
+ * - POST /api/voice/round: deals the next five when the latest round has ended.
+ * - POST /api/voice/answer {card, answer: first | second | neither | later}; in a round dealt the
+ *   one way (vt-06) {card, half: 0 | 1, answer: yes | no | later}.
+ * - POST /api/voice/fix {card, words, half?}: the owner's own words are the answer.
+ * - PUT /api/voice/typing {card, words}: the words of a fix while they are typed.
+ * - POST /api/voice/undo: takes back the latest step.
+ * - POST /api/voice/change {card, answer, words?, half?}: changes an earlier answer.
+ * - GET /api/voice/style, PUT /api/voice/style {style: hand | both | one | mix}: how cards are shown,
+ *   from the next round on.
+ * - GET /api/voice/earlier: earlier answers, the latest first.
+ * Voices and test cards are named only for rounds that have ended.
+ */
+async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  const where = `${req.method} ${pathname}`;
+  const body = async <T extends z.ZodType>(schema: T): Promise<z.infer<T>> => {
+    const parsed = schema.safeParse(await readJson(req, VOICE_BODY, "an answer"));
+    if (!parsed.success) throw badRequest();
+    return parsed.data;
+  };
+  const known = new Set(["GET /api/voice/round", "POST /api/voice/round", "POST /api/voice/answer", "POST /api/voice/fix", "PUT /api/voice/typing", "POST /api/voice/undo", "POST /api/voice/change", "GET /api/voice/earlier", "GET /api/voice/style", "PUT /api/voice/style"]);
+  if (!known.has(where)) return fail(res, 404, "not_found", "Nothing is here.");
+  const input =
+    where === "POST /api/voice/answer" ? await body(VOICE_INPUT.answer)
+    : where === "POST /api/voice/fix" ? await body(VOICE_INPUT.fix)
+    : where === "PUT /api/voice/typing" ? await body(VOICE_INPUT.typing)
+    : where === "POST /api/voice/change" ? await body(VOICE_INPUT.change)
+    : where === "PUT /api/voice/style" ? await body(VOICE_INPUT.style)
+    : null;
+  const reading = req.method === "GET";
+  // Nothing is made before a deck came in: with no voice.db there is no card to answer.
+  const db = voiceFor(opts.home, !reading && where !== "POST /api/voice/round" && where !== "PUT /api/voice/style");
+  if (!db && where === "PUT /api/voice/style") return fail(res, 409, "bad_request", "There are no cards yet, so there is nothing to show.");
+  if (!db) return json(res, 200, where === "GET /api/voice/style" ? { style: "hand" } : reading && where === "GET /api/voice/earlier" ? { items: [] } : { round: null, waiting: 0 });
+  try {
+    // Before the first round, what waits is still told: the menu offers the cards only when there are some.
+    const none = () => ({ round: null, waiting: cardCounts(db).waiting });
+    switch (where) {
+      case "GET /api/voice/round":
+        return json(res, 200, roundNow(db) ?? none());
+      case "POST /api/voice/round":
+        return json(res, 200, startRound(db) ?? none());
+      case "GET /api/voice/earlier":
+        return json(res, 200, { items: earlierAnswers(db) });
+      case "GET /api/voice/style":
+        return json(res, 200, { style: styleOf(db) });
+      case "PUT /api/voice/style": {
+        const { style } = input as z.infer<typeof VOICE_INPUT.style>;
+        return json(res, 200, { style: setStyle(db, style as (typeof STYLES)[number]) });
+      }
+      case "POST /api/voice/undo":
+        return json(res, 200, undoStep(db));
+      case "POST /api/voice/answer": {
+        const { card, answer, half } = input as z.infer<typeof VOICE_INPUT.answer>;
+        return json(res, 200, answerCard(db, card, answer, { half }));
+      }
+      case "POST /api/voice/fix": {
+        const { card, words, half } = input as z.infer<typeof VOICE_INPUT.fix>;
+        return json(res, 200, fixCard(db, card, words, { half }));
+      }
+      case "PUT /api/voice/typing": {
+        const { card, words } = input as z.infer<typeof VOICE_INPUT.typing>;
+        keepTyping(db, card, words);
+        return json(res, 200, { kept: words.length > 0 });
+      }
+      default: {
+        const { card, answer, words, half } = input as z.infer<typeof VOICE_INPUT.change>;
+        return json(res, 200, changeAnswer(db, card, answer, words ?? null, { half }));
+      }
+    }
+  } catch (error) {
+    if (error instanceof CardError) throw error.kind === "not_found" ? notFound(error.message) : new AppError(error.kind === "bad" ? 400 : 409, "bad_request", error.message);
+    throw error;
+  } finally {
+    db.close();
+  }
+}
+
+const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening", "/api/theme"]);
+
+async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking): Promise<void> {
+  // While the owner looks at the made-up twin, every read and write goes to its folder.
+  const opts = looking.on ? { ...ownOpts, home: looking.demo } : ownOpts;
   const refused = checkPlace(req, port);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
   let url: URL;
@@ -723,26 +1485,67 @@ async function handle(req: IncomingMessage, res: ServerResponse, opts: ServerOpt
   if (req.method === "POST" && pathname === "/api/start") return trade(req, res, opts.session, opts.onTraded);
   const noKey = checkKey(req, opts.session.key);
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
-  if (pathname === "/api/model" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
+  const holder = lockHolder(opts.home);
+  if (FIRST_RUN.has(pathname)) {
+    if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
+    if ((await firstRunRoute(req, res, ownOpts, looking, pathname)) === undefined && !res.headersSent) return fail(res, 404, "not_found", "Nothing is here.");
+    return;
+  }
+  if (pathname === "/api/status" && req.method === "GET") {
+    const busy = holder ? { what: holder.what, since: holder.since } : null;
+    // A restore stopped in its swap: the names of the folders beside this one that hold the old twin. Read only; nothing is deleted.
+    const stopped = unfinishedRestores(opts.home).map((found) => path.basename(found.folder));
+    // First run: whether the made-up twin is shown, and whether the opening film was ever played on this computer.
+    const extra = { ...(stopped.length ? { restoreStopped: stopped } : {}), ...(looking.on ? { demo: true } : {}), ...(openingSeen(ownOpts.home) ? {} : { opening: "new" }) };
+    if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null, busy, ...extra });
+    let read: ReturnType<typeof withTwin<ReturnType<typeof status>>>;
+    try {
+      read = withTwin(opts.home, status);
+    } catch (error) {
+      // Mid-restore or mid-upgrade the twin may not open; the window still hears what runs.
+      if (busy) return json(res, 200, { twin: null, busy, ...extra });
+      if (stopped.length) return json(res, 200, { twin: null, busy, ...extra });
+      throw error;
+    }
+    return json(res, 200, { twin: read.value, busy, ...extra }, read.importedAt ? { "Sosia-Imported-At": read.importedAt } : {});
+  }
+  if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
+  if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
+  if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
+  if (pathname === "/api/model" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
+  if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/sides" || pathname.startsWith("/api/sides/")) return sidesRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
+  if (pathname === "/api/public" || pathname === "/api/public/about") return publicRoute(req, res, opts, pathname);
+  if (pathname === "/api/site" || pathname.startsWith("/api/site/")) return siteRoute(req, res, opts, pathname);
+  if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
+  if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
+  if (pathname === "/api/facts/yes" || pathname === "/api/facts/no") return factsRoute(req, res, opts, pathname);
+  if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
+  if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
+  if (pathname === "/api/intake" || pathname === "/api/intake/sync") return intakeRoute(req, res, opts, pathname);
+  if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
+  if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
-  if (pathname === "/api/status") {
-    if (!fs.existsSync(twinDbPath(opts.home))) return json(res, 200, { twin: null });
-    const { value, importedAt } = withTwin(opts.home, status);
-    return json(res, 200, { twin: value }, importedAt ? { "Sosia-Imported-At": importedAt } : {});
-  }
   if (pathname === "/api/search") {
     const { q, ...which } = parse(QUERIES.find, searchParams);
     const { value, importedAt } = await withTwinAsync(opts.home, (db) => search(db, q, { ...defined(which), meaning: meaningFor(opts.home) }));
     return json(res, 200, value, importedAt ? { "Sosia-Imported-At": importedAt } : {});
   }
   const recording = /^\/api\/recordings\/([^/]+)$/.exec(pathname);
-  const read: Read | undefined = recording
+  const document = /^\/api\/documents\/([^/]+)$/.exec(pathname);
+  const read: Read | undefined = document
+    ? (db) => {
+        if (!/^\d+$/.test(document[1]!)) throw badRequest();
+        const found = readDocument(db, Number(document[1]));
+        if (!found) throw notFound();
+        return found;
+      }
+    : recording
     ? (db, p) => {
         if (!/^\d+$/.test(recording[1]!)) throw badRequest();
         const { show } = parse(QUERIES.recording, p);
@@ -767,6 +1570,8 @@ export interface ServerOptions {
   ollamaAddress?: string;
   /** Where Heimdall is looked for; 127.0.0.1:4870 by default. */
   heimdallAddress?: string;
+  /** In place of the global fetch for the owner's website (ap-31), for tests. */
+  siteFetch?: typeof globalThis.fetch;
   /** In place of the global fetch for models, for tests. */
   fetch?: typeof globalThis.fetch;
   /** Makes the client for a saved setting; for tests, a scripted model. */
@@ -775,6 +1580,8 @@ export interface ServerOptions {
   chatEngine?: (setting: ModelSetting) => Engine;
   /** How the owner's claude command is started; `claude` on the PATH by default. Tests give a stand-in. */
   claude?: ClaudeCommand;
+  /** Where the made-up twin is put while the owner looks at it; demoHome() by default, never inside `home`. */
+  demoHome?: string;
 }
 
 export interface AppServer {
@@ -786,10 +1593,19 @@ export interface AppServer {
 
 export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let port = 0;
+  const demo = path.resolve(opts.demoHome ?? demoHome());
+  const own = path.resolve(opts.home);
+  // Reject a nested configuration. Resolve links only on demo operations so a
+  // broken or redirected demo never prevents opening an existing owner.
+  if (demo === own || demo.startsWith(own + path.sep)) throw new Error("The made-up twin needs a folder of its own, outside the twin's.");
+  // A twin stopped while it was being made leaves files beside twin.db; they go before anything is read.
+  clearHalfMade(opts.home);
+  const looking: Looking = { demo, on: false };
   const server = http.createServer((req, res) => {
-    handle(req, res, opts, port).catch((error: unknown) => {
+    handle(req, res, opts, port, looking).catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
+      if (isBusy(error)) return fail(res, 409, "busy", new BusyError(null).message);
       // Never the error's own text: it may hold a path or a record.
       fail(res, 500, "internal", "Something went wrong in Sosia.");
     });

@@ -1,5 +1,38 @@
 # What changed
 
+## 0.5.0: fill it
+
+You no longer need GigRadar to have a twin. Make one with your name, give it your documents, recordings and a LinkedIn export, say yes to what it suggests, and answer its questions by talking. It shows the strong skills the world hardly sees.
+
+- First start: a short film, then one question, the name your documents use. That makes your own empty twin. "Look at a made-up one first" opens the demo twin beside it, and "Leave it and make mine" goes back.
+- Add takes PDF, Word, text and transcripts, dropped or chosen, one file at a time, so one that fails says why and the rest are still added. A scan is kept and the window says it has no text. The same file twice is one document, and every document opens at a line.
+- Read and mark: mark a line in a document and say which skill it shows. Read it for me: your model reads the document and suggests skills, levels and evidence. A suggestion is kept only when its words are in the document as written, and one you said no to does not come back.
+- A transcript is a recording, held until you say which speaker is you or that it is not private. Held words never go to the model.
+- A LinkedIn export: drop the zip on Add. Only your positions, skills, education and publications are read, never messages or contacts. A newer export suggests only what is new.
+- Waiting: Yes, No, Change it first and Take it back for every suggestion, beside the words it came from. When two sources disagree you pick the right one. A yes is on your record at once, and the keyboard moves on to the next one.
+- Talk turns the waiting list into short questions, the same skills asked once. Your answer is read back first; what you confirm is stored with your words as proof, and what is unclear keeps waiting.
+- Strong, but hardly shown: skills with strong proof that your LinkedIn export does not show. "It is there, in other words" removes one for good.
+- Back up and move: `sosia backup`, `sosia restore` and Settings, Back up and move. A backup leaves out the model key and owner token and says so; a restore over a twin keeps the old one aside, whole. A twin made by an older Sosia is upgraded on a copy, and the old file is kept.
+
+Also changed:
+
+- On the Map, the outline now says only how strong the evidence is: solid when you said it or there is something to show, dashed when it is weaker. Your yes has its own tick on the word, so a skill you confirmed no longer looks unconfirmed. The legend names both.
+- Waiting: a fact that waits for your yes now has Yes and No, like a suggested skill. Yes puts it on your record as it stands; No takes it off, and it does not come back with the next import. Before, the window could only open where it came from.
+- Settings has Light and dark: System, Light or Dark. The choice is kept with your twin, so the window looks the same at every start.
+- Cards you can open, such as Home's waiting rows and the Record and Map tabs, now have an outline you can see in both themes.
+- Settings draws where your twin's data goes: what stays on this computer, what a question sends to the model you chose, and what neighbours and agents may see. The README has the same picture.
+- One tab look everywhere: Record's views, the Timeline's views and scales, the Map's views and Settings' choice of model, how cards are shown and light and dark all use it.
+- Add's "Choose files" and Settings' "Restore from a backup file" are drawn as buttons, over the browser's own file input, which still takes the keyboard and the screen reader.
+- Public copy: Settings has "Make a public copy". It writes a new file with only the pieces you marked public, their words, the skills they prove, what you offer and how to reach you, for a website to read. You see what goes, what stays out, what changed since your last copy and any other person a piece names, and nothing is written until you say yes. Sosia sends it nowhere. `sosia public` does the same.
+- Talk understands "the first", "the second" and "the last" in a level answer, in the order the question named the skills, so the window's own example "the first expert, the rest basic" reads back right. A level said for something Sosia cannot place now keeps waiting, and "the rest" no longer covers it.
+- Forgetting a source or taking a piece back says which public copies must be replaced.
+- Waiting names a suggestion's document by its file and line ("From workshop-notes.txt, line 1"), and the name opens the passage.
+- Record's tables sort: press Level, Proof, Last used or Your yes to put the most first, and again to turn it round. What is not on file stays last either way. "Only not yet" shows just what still waits for your yes. The view, the sort and the filter are kept in the address, so a reload keeps them. "Only" stays beside its select on a phone.
+
+Also in this release, from work that comes ahead of its own slice: Neighbours (other programs may ask your twin what you let them, Settings, Neighbours), forgetting a source (`sosia forget`), folders and repositories that Sosia reads new material from, the switch from GigRadar (`sosia switch`), Ask my twin for your own website, and How you sound. The README describes each one.
+
+There is no download yet. That comes in a later release.
+
 ## 0.4.0: sides and drafts
 
 You can now keep the sides of your life apart, ask your twin to write a work message, and see what in it does not fit before you send it.

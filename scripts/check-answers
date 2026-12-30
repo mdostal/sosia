@@ -1,47 +1,149 @@
 #!/usr/bin/env node
-// The held-back answers check on the made-up demo twin: the release gate.
-// A change that lowers a score fails here, so scripts/verify, the merge gate
-// and scripts/release refuse it. Never reads SOSIA_HOME or a real twin.
+// The forty questions before a release (story ap-13). Asks the made-up demo
+// twin forty questions with a real model, has another model judge whether
+// each cited passage says what the answer says, and shows every miss with its
+// question, answer and passage for a person to read. A held piece, a made-up
+// link, a question with no answer, or more than two answers their source does
+// not say fails it, and scripts/release refuses a source tree without a pass.
 //
-//   scripts/check-answers          compares with scripts/check-baseline.json
-//   scripts/check-answers --save   writes the new scores as the baseline, on purpose
+// It costs money, so it runs by hand, never in scripts/verify. It says the
+// price first and sends nothing until you type yes. It never reads SOSIA_HOME
+// or a real twin: the demo twin is made in a folder of its own and removed.
+//
+//   scripts/check-answers --provider anthropic --model <model> --judge-provider openai --judge-model <model> [--price-in 3 --price-out 15 --judge-price-in 1 --judge-price-out 4]
+//
+// Keys come from SOSIA_CHECK_KEY and SOSIA_CHECK_JUDGE_KEY, never from a flag,
+// and are never printed. --address and --judge-address are for ollama,
+// heimdall and address. Prices are US dollars per million tokens; a model on
+// this computer costs $0, and claude and heimdall run on your plan.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { compareScores, doorAnswer, runCheck } from "../src/check.ts";
-import { DEMO_CASES } from "../src/check-demo.ts";
+import { runAnswerCheck } from "../src/check/run.ts";
+import { formatReport, judgeWith, readQuestions, writeRun } from "../src/check/score.ts";
 import { makeDemo } from "../src/demo.ts";
-import { twinDbPath } from "../src/home.ts";
+import { openTwin } from "../src/home.ts";
+import { claudeClient } from "../src/model/claude-here.ts";
+import { modelClient } from "../src/model/client.ts";
+import { checkModelAddress, CLAUDE_MODEL, HEIMDALL_ADDRESS, isLocal, OLLAMA_ADDRESS, PROVIDERS } from "../src/model/config.ts";
+import { engineFor } from "../src/model/engine.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const BASELINE = path.join(root, "scripts", "check-baseline.json");
-const { values } = parseArgs({ options: { save: { type: "boolean" } } });
+const RUNS = path.join(root, "release", "check-answers");
+const fail = (message) => {
+  console.error(`check-answers: ${message}`);
+  process.exit(2);
+};
 
+const { values } = parseArgs({
+  options: {
+    provider: { type: "string" },
+    model: { type: "string" },
+    address: { type: "string" },
+    "judge-provider": { type: "string" },
+    "judge-model": { type: "string" },
+    "judge-address": { type: "string" },
+    "price-in": { type: "string" },
+    "price-out": { type: "string" },
+    "judge-price-in": { type: "string" },
+    "judge-price-out": { type: "string" },
+  },
+});
+
+function settingOf(prefix, keyEnv) {
+  const provider = values[`${prefix}provider`];
+  const model = values[`${prefix}model`]?.trim();
+  if (!provider || !model) fail(`--${prefix}provider and --${prefix}model are needed`);
+  if (!PROVIDERS.includes(provider)) fail(`--${prefix}provider is one of ${PROVIDERS.join(", ")}`);
+  if (provider === "claude" && !CLAUDE_MODEL.test(model)) fail(`--${prefix}model is not a model name for the claude command`);
+  const setting = { provider, model };
+  const address = values[`${prefix}address`] ?? (provider === "ollama" ? OLLAMA_ADDRESS : provider === "heimdall" ? HEIMDALL_ADDRESS : undefined);
+  if (provider === "address" && !address) fail(`--${prefix}address is needed for the address provider`);
+  if (address && ["ollama", "heimdall", "address"].includes(provider)) {
+    const why = checkModelAddress(address);
+    if (why) fail(`--${prefix}address: ${why}`);
+    setting.address = address;
+  }
+  const key = process.env[keyEnv];
+  if (["anthropic", "openai", "google"].includes(provider) && !key) fail(`${keyEnv} must hold the key for ${provider}`);
+  if (key) setting.key = key;
+  return setting;
+}
+
+function ratesOf(setting, prefix) {
+  const given = [values[`${prefix}price-in`], values[`${prefix}price-out`]];
+  if (given.some((v) => v !== undefined)) {
+    const [inPerMillion, outPerMillion] = given.map(Number);
+    if (!(inPerMillion >= 0) || !(outPerMillion >= 0)) fail(`--${prefix}price-in and --${prefix}price-out are both needed, in dollars per million tokens`);
+    return { inPerMillion, outPerMillion };
+  }
+  if (setting.provider === "ollama" || (setting.provider === "address" && isLocal(setting.address))) return { inPerMillion: 0, outPerMillion: 0 };
+  return null;
+}
+
+const answering = settingOf("", "SOSIA_CHECK_KEY");
+const judging = settingOf("judge-", "SOSIA_CHECK_JUDGE_KEY");
+if (answering.provider === judging.provider && answering.model === judging.model) fail("the judge must be another model than the one that answers: a model alone would mark its own homework");
+const price = ratesOf(answering, "");
+const judgePrice = ratesOf(judging, "judge-");
+
+// The source tree the run is for. Only a committed src/ is recorded, so a pass names the code that was asked.
+const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+const tree = git("rev-parse", "HEAD:src");
+const clean = git("status", "--porcelain", "--", "src") === "";
+
+async function confirm(text) {
+  console.log(text);
+  if (!clean) console.log("src/ has changes that are not committed, so a pass will not count for a release.");
+  const line = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const said = await line.question('Type yes to send them, anything else to stop: ');
+    return said.trim().toLowerCase() === "yes";
+  } catch {
+    return false;
+  } finally {
+    line.close();
+  }
+}
+
+const questions = readQuestions();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-check-answers-"));
 let result;
+let db;
 try {
   const home = path.join(dir, "demo");
   makeDemo({ home });
-  result = await runCheck(twinDbPath(home), DEMO_CASES, doorAnswer);
+  db = openTwin(home);
+  const engine = engineFor(answering, { home, asker: "owner" });
+  const judge = judgeWith(judging.provider === "claude" ? claudeClient(judging) : modelClient(judging));
+  result = await runAnswerCheck({
+    db,
+    questions,
+    engine,
+    judge,
+    confirm,
+    price,
+    judgePrice,
+    onAnswer: (asked, at, of) => console.error(`check-answers: ${at}/${of} ${asked.question.id}${asked.error ? " (no answer)" : ""}`),
+  });
 } finally {
+  db?.close();
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-const line = Object.entries(result.scores).map(([score, value]) => `${score} ${value}`).join(", ");
-if (values.save) {
-  fs.writeFileSync(BASELINE, `${JSON.stringify({ fingerprint: result.fingerprint, scores: result.scores }, null, 2)}\n`);
-  console.log(`check-answers: baseline saved: ${line}`);
-  process.exit(0);
-}
-const baseline = fs.existsSync(BASELINE) ? JSON.parse(fs.readFileSync(BASELINE, "utf8")) : null;
-const verdict = compareScores(baseline, result);
-if (!verdict.release) {
-  console.error(`check-answers: not released: ${verdict.reason}`);
-  for (const item of verdict.lowered) console.error(`  ${item.score}: ${item.before} -> ${item.now}`);
-  for (const one of result.cases) console.error(`  ${one.id}: right ${one.right}, link ${one.link}, voice ${one.voice}, let me check ${one.letMeCheck}`);
+if (!result.sent) {
+  console.log("check-answers: nothing was sent.");
   process.exit(1);
 }
-console.log(`check-answers OK: ${line}`);
+console.log(formatReport(result.report));
+if (clean) {
+  const file = writeRun(RUNS, tree, result.report, { model: `${answering.provider}/${answering.model}`, judge: `${judging.provider}/${judging.model}` });
+  console.log(`check-answers: the run is kept in ${path.relative(root, file)}`);
+}
+console.log(result.report.pass ? "check-answers OK" : "check-answers: not released");
+process.exit(result.report.pass ? 0 : 1);
