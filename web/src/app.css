@@ -187,9 +187,11 @@ select {
   align-items: center;
   justify-content: center;
   padding: 0 var(--space-4);
-  border: 2px solid var(--ink);
+  border: 1.5px solid var(--edge);
   background: var(--lift);
   font-weight: var(--weight-bold);
+  /* A button is never underlined, also when it is a link (brand-system.yaml controls). */
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -332,10 +334,6 @@ select {
 
 .homecard h2 {
   margin-top: 0;
-}
-
-.homecard a.btn {
-  text-decoration: none;
 }
 
 .counts {
@@ -625,14 +623,15 @@ select {
   font-size: var(--text-sm);
 }
 
-.ask {
+/* A card in Waiting. Scoped to its list: a "mark ask" is a pill, not a card. */
+.asks > .ask {
   padding: var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-medium);
   background: var(--lift);
 }
 
-.ask h2 {
+.asks > .ask h2 {
   margin-top: 0;
 }
 
