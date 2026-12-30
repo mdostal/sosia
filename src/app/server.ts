@@ -796,9 +796,19 @@ async function chatRoute(req: IncomingMessage, res: ServerResponse, opts: Server
       return;
     }
     const limit = side && choices ? { side: { name: side.name, tone: side.tone }, limit: sideLimit(db, choices, side.id) } : {};
-    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit, ...(input.data.draft ? { draft: true } : {}) })) write(event.kind === "error" ? await heimdallElse(event, setting, opts) : event);
-    // The kept chat as it was, and what came now: its turns and the links sent in them.
-    saveChat(chats, { id: kept.id, said: [...kept.said, ...conversation.said.slice(said)], sent: [...kept.sent, ...conversation.sent.slice(sentBefore)], ...(kept.side !== undefined ? { side: kept.side } : {}) }, kept.said.length);
+    let answeredBy: string | null = null;
+    for await (const event of ask(db, engine, conversation, { signal: stop.signal, ...limit, ...(input.data.draft ? { draft: true } : {}) })) {
+      if (event.kind === "model") answeredBy = event.model;
+      write(event.kind === "error" ? await heimdallElse(event, setting, opts) : event);
+    }
+    // The kept chat as it was, and what came now: its turns, the links sent in them, who answered and where it went.
+    const view = viewOf(setting);
+    saveChat(
+      chats,
+      { id: kept.id, said: [...kept.said, ...conversation.said.slice(said)], sent: [...kept.sent, ...conversation.sent.slice(sentBefore)], ...(kept.side !== undefined ? { side: kept.side } : {}) },
+      kept.said.length,
+      { answeredBy, sentTo: { to: view.to, online: view.online, model: view.model } },
+    );
     const writing = openWriting(opts.home);
     try {
       addWriting(writing, { source: SOSIA_CHAT, id: `${kept.id}/${said}`, kind: "chat", writtenAt: new Date().toISOString().slice(0, 10), title: null, text, thread: kept.id, ...(pasted ? { pasted } : {}) });
