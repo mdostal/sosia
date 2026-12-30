@@ -642,6 +642,25 @@ describe("what waits", () => {
     expect(await within(await screen.findByRole("complementary", { name: "Source" })).findByText("Trued forty wheels for the club.")).toBeTruthy();
   });
 
+  it("names a document source by its file and line, and that name opens it", async () => {
+    const { calls } = fakeServer(
+      opens({
+        "/api/facts": page([]),
+        "/api/waiting": page([
+          suggestion(5, "Wheel truing", { from: "sosia:document/3#line=1", fromName: "workshop-notes.txt, line 1", place: "line 1" }),
+        ]),
+      }),
+    );
+    render(<Waiting onSessionEnded={() => {}} />);
+    const card = await screen.findByRole("listitem", { name: "Wheel truing" });
+    expect(card.textContent).toMatch(/From workshop-notes\.txt, line 1/);
+    expect(card.textContent).not.toMatch(/sosia:document/);
+    expect(within(card).queryByRole("button", { name: "Where it comes from" })).toBeNull();
+    await userEvent.click(within(card).getByRole("button", { name: "workshop-notes.txt, line 1" }));
+    await screen.findByRole("complementary", { name: "Source" });
+    expect(calls.some((c) => c.url.pathname === "/api/open" && c.url.searchParams.get("link") === "sosia:document/3#line=1")).toBe(true);
+  });
+
   it("says yes to one suggestion, shows it on the record, and takes it back", async () => {
     const { calls } = fakeServer(
       opens({

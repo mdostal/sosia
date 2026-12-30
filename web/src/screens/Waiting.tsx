@@ -269,9 +269,21 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   );
 }
 
-/** Where a suggestion or a side comes from: a twin link, a document included, opens in the source panel; an address is shown as it is. */
-function Source({ from, onOpen }: { from: string | null; onOpen: Opener }) {
+/**
+ * Where a suggestion or a side comes from: a twin link, a document included, opens in the source panel; an address is shown as it is.
+ * A document says its name and line, and that name is what opens it.
+ */
+function Source({ from, name, onOpen }: { from: string | null; name: string | null; onOpen: Opener }) {
   if (!from) return null;
+  if (OPENS.test(from) && name)
+    return (
+      <p className="soft source-body">
+        From{" "}
+        <button type="button" className="text-button mo-press" onClick={(e) => onOpen(from, e.currentTarget)}>
+          {name}
+        </button>
+      </p>
+    );
   if (OPENS.test(from))
     return (
       <button type="button" className="btn mo-press" onClick={(e) => onOpen(from, e.currentTarget)}>
@@ -294,7 +306,7 @@ function Words({ row, onOpen }: { row: WaitingRow; onOpen: Opener }) {
           “{row.passage}”{row.place && <small className="soft"> {row.place}</small>}
         </blockquote>
       )}
-      <Source from={row.from} onOpen={onOpen} />
+      <Source from={row.from} name={row.fromName} onOpen={onOpen} />
     </div>
   );
 }
@@ -328,7 +340,7 @@ function Dispute({ row, onOpen, onPick, busy }: { row: WaitingRow; onOpen: Opene
             ) : (
               side.says && <blockquote>“{side.says}”</blockquote>
             )}
-            <Source from={side.suggestion !== null ? side.source : side.link} onOpen={onOpen} />
+            <Source from={side.suggestion !== null ? side.source : side.link} name={side.suggestion !== null ? side.sourceName : null} onOpen={onOpen} />
             {onPick && (
               <button type="button" className="btn mo-press" disabled={busy} onClick={() => onPick(side)}>
                 This one is right
