@@ -7,6 +7,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, get, send, type Neighbour, type NeighbourRead, type NeighboursView, type Side, type SidesView } from "../api.ts";
 import { State } from "../parts/State.tsx";
+import { AppConnections } from "./AppConnections.tsx";
 
 type Loaded = { state: "loading" } | { state: "error"; message: string } | { state: "newer" } | { state: "ready"; view: NeighboursView };
 
@@ -80,17 +81,18 @@ export function Neighbours({ onSessionEnded }: { onSessionEnded: () => void }) {
 
   return (
     <div className="settings seen neighbours">
-      <h1>Neighbours</h1>
+      <h1>Connections</h1>
       <p className="soft">
         <a className="mo-link back" href="#/settings">
           Back to settings
         </a>
       </p>
       <p className="soft">Other programs, such as GigRadar, Cardea or Suada, may ask your twin what you let them. None is needed: without any, everything in Sosia works the same.</p>
+      {loaded.state === "ready" && <AppConnections labels={READS} reload={load} ended={ended} />}
       <section aria-labelledby="not-a-wall">
         <h2 id="not-a-wall">This is not a wall</h2>
         <p>
-          A program you run on this computer can read the twin&apos;s file, <code>twin.db</code>, itself. What you set here is what Sosia answers when a program asks through <code>sosia mcp</code>. It keeps a program that asks politely to its part; it does not lock the file.
+          A program you run on this computer can read the twin&apos;s file, <code>twin.db</code>, itself. These choices control what Sosia answers over a connection or through <code>sosia mcp</code>. It keeps a program that asks politely to its part; it does not lock the file.
         </p>
       </section>
       {loaded.state === "loading" && <p role="status">Opening…</p>}
@@ -258,9 +260,9 @@ function NeighbourRow({ neighbour, change, sides }: { neighbour: Neighbour; chan
         >
           {neighbour.on ? "On" : "Off"}
         </button>
-        <button type="button" className="btn mo-press" onClick={() => void change(() => send("PUT", route, { newToken: true }), `${neighbour.name} has a new token. The old one does nothing now.`)}>
+        {!neighbour.paired && <button type="button" className="btn mo-press" onClick={() => void change(() => send("PUT", route, { newToken: true }), `${neighbour.name} has a new token. The old one does nothing now.`)}>
           New token
-        </button>
+        </button>}
         {!removing && (
           <button type="button" className="btn mo-press" aria-label={`Remove ${neighbour.name}`} onClick={() => setRemoving(true)}>
             Remove

@@ -126,6 +126,7 @@ export async function launch(input: { home: string; background?: boolean; env?: 
       process.stdout.write(`${restartLine(server.port, automatic)}\n`);
     }) : undefined,
     desktop: settings,
+    installConfig: settings ? env.SOSIA_CONFIG : undefined,
     home: input.home,
     session,
     demoHome: demoHome(env),

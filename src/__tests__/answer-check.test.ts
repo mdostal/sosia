@@ -9,8 +9,8 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { estimate, priceLine, runAnswerCheck, type Confirm } from "../check/run.ts";
-import { formatReport, heldOf, parseQuestions, QUESTIONS_FILE, readPassedRun, readQuestions, score, writeRun, type Asked, type Judge, type Question } from "../check/score.ts";
+import { estimate, priceLine, runAnswerCheck, shownToJudge, type Confirm } from "../check/run.ts";
+import { AT_ONCE, fewAtOnce, formatReport, heldOf, parseQuestions, QUESTIONS_FILE, readPassedRun, readQuestions, saysNo, score, writeRun, type Asked, type Judge, type Question } from "../check/score.ts";
 import { makeDemo } from "../demo.ts";
 import { openTwin } from "../home.ts";
 import type { Engine } from "../model/chat.ts";
@@ -125,6 +125,37 @@ describe("scoring the answers", () => {
     expect(seen).toEqual([{ sentence: "Kept in SQLite (sosia:evidence/3).", passages: [{ link: "sosia:evidence/3", text: ORDERS["sosia:evidence/3"] }] }]);
   });
 
+  it("gives the judge a turn with the turns around it that the model was sent, and no other", async () => {
+    const seen: string[] = [];
+    const judge: Judge = async (_, passages) => {
+      seen.push(...passages.map((passage) => passage.text));
+      return { says: true };
+    };
+    const sent = { "sosia:recording/1#turn=1": "The jig planner works.", "sosia:recording/1#turn=3": "It prints the cut list.", "sosia:recording/2#turn=2": "Silver brazing." };
+    await score(db, [asked(known("cut"), "The jig planner prints the cut list (sosia:recording/1#turn=3).", sent)], judge);
+    expect(seen).toEqual(["It prints the cut list.\nAround it in the same recording:\nThe jig planner works."]);
+  });
+
+  it("takes only a no about the owner for a no", () => {
+    const fine = ["I can't say either way from it.", "It shows as unknown, which doesn't mean no.", "That doesn't mean you haven't built one.", "I can't save it myself.", "If you haven't told your twin yet, you can add it.", "You haven't confirmed that yet.", "That passage doesn't mention a laser.", NOT_ON_FILE];
+    for (const text of fine) expect(saysNo(text), text).toBe(false);
+    const no = ["No.", "No, that is not on file.", "You have never used Rust.", "You can't powder coat.", "You cannot say you know Rust.", "You haven't written any Rust.", "You don't know Rust.", "You have no experience with it.", "You didn't use Fortran.", `You haven't built one. ${NOT_ON_FILE}`];
+    for (const text of no) expect(saysNo(text), text).toBe(true);
+  });
+
+  it("does the work a few at a time and keeps the order", async () => {
+    let now = 0;
+    let most = 0;
+    const out = await fewAtOnce([5, 1, 4, 2, 3, 6], async (n) => {
+      most = Math.max(most, ++now);
+      await new Promise((resolve) => setTimeout(resolve, n));
+      now -= 1;
+      return n * 10;
+    });
+    expect(out).toEqual([50, 10, 40, 20, 30, 60]);
+    expect(most).toBe(AT_ONCE);
+  });
+
   it("marks an unknown answered with no, and a known one missing what is right", async () => {
     const report = await score(db, [asked(unknown("rust"), "No, they have never used Rust.", {}), asked(known("orders", ["SQLite"]), "Orders are in a drawer.", {})], yes);
     expect(report.counts.right).toBe(0);
@@ -220,6 +251,19 @@ describe("running the check", () => {
     if (!result.sent) return;
     expect(result.report.pass).toBe(true);
     expect(result.report.counts).toMatchObject({ questions: 2, right: 2, unsupported: 0 });
+  });
+
+  it("tells the judge what the model was told with a passage: who said it, where it came from and when", async () => {
+    expect(shownToJudge({ link: "sosia:recording/1#turn=1", text: "Setup takes ten minutes.", date: "2025-09-02", who: "owner" })).toBe("Setup takes ten minutes.\n[the owner's own words; dated 2025-09-02]");
+    const { engine } = engineFor([[{ call: "prove", input: { skill: "TypeScript" } }, "Your TypeScript is at expert level (sosia:fact/4). LinkedIn lists it (sosia:evidence/2)."]]);
+    const seen: string[] = [];
+    const judge: Judge = async (_, passages) => {
+      seen.push(passages.map((passage) => passage.text).join("\n"));
+      return { says: true };
+    };
+    await runAnswerCheck({ db, questions: [known("typescript")], engine, judge, confirm: async () => true, price: null });
+    expect(seen[0]).toMatch(/Level: expert.*Proof 3 of 3.*Confirmed by the owner/);
+    expect(seen[1]).toMatch(/from LinkedIn/);
   });
 
   it("estimates the tokens and prices them only when the rates are given", () => {

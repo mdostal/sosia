@@ -3319,3 +3319,7 @@ fieldset.seen-it {
   border: 1px solid var(--edge);
   border-radius: var(--radius-2, 6px);
 }
+
+.app-connections {
+  overflow-wrap: anywhere;
+}

@@ -118,3 +118,27 @@ describe("neighbours", () => {
     expect(screen.queryByLabelText("Side for Ledger Fox")).toBeNull();
   });
 });
+
+it("shows an app that starts later and lets the owner approve only one requested read", async () => {
+  const user = userEvent.setup();
+  let started = false;
+  const { calls } = fakeServer({
+    "/api/neighbours": { body: { names: false, neighbours: [] } },
+    "/api/neighbours/connections": () => ({ body: {
+      local: started ? [{ name: "reed", id: "b", available: true }] : [],
+      connected: [], remotePending: [],
+      asks: [{ id: "ask", from: { name: "finch" }, items: [{ read: "find", why: "To look up pottery" }, { read: "open", why: "To check proof" }] }],
+    } }),
+  });
+  render(<Neighbours onSessionEnded={() => {}} />);
+  const section = await screen.findByRole("region", { name: "Asks for you" });
+  expect(screen.queryByText("reed")).toBeNull();
+  started = true;
+  await screen.findByText("reed", {}, { timeout: 4000 });
+  await user.click(screen.getByRole("button", { name: "Connect" }));
+  await user.click(within(section).getByRole("checkbox", { name: /Search/ }));
+  await user.click(within(section).getByRole("button", { name: "Allow selected" }));
+  expect(calls.filter(c => c.init.method === "POST").map(c => body(c.init))).toEqual([
+    { action: "connect", id: "b" }, { action: "allow", id: "ask", reads: ["find"] },
+  ]);
+});

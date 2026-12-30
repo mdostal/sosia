@@ -59,7 +59,7 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
   if (opts.forOthers) return othersServer(home, nameless(home));
   // Once the owner turns names on, a caller with neither a name nor the owner's token is somebody else (ap-07).
   const ownerOr = <T>(ask: OthersQuestion, work: () => Promise<T>) => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? gated(home, nameless(home), ask) : work());
-  const server = new McpServer({ name: "sosia", version: "0.5.0" });
+  const server = new McpServer({ name: "sosia", version: "0.6.0" });
   // Opened per call, so an import that swaps the file is seen at once.
   const answer = async (read: (db: ReturnType<typeof openTwin>, side?: SideOf) => unknown) => {
     const db = openTwin(home);
@@ -248,8 +248,8 @@ const nameless =
   () => (namesOn(home) ? { shape: publicOnly, words: false } : { shape: (answer) => answer, words: true });
 
 /** The neighbour asking, when its name, token and switch are good and the owner lets it do `read`; else what to tell it. */
-function letIn(home: string, name: string, token: string | undefined, read: Read): { error: string } | Neighbour {
-  const caller = whoAsks(home, name, token);
+function letIn(home: string, name: string, token: string | undefined, read: Read, appId?: string): { error: string } | Neighbour {
+  const caller = whoAsks(home, name, token, appId);
   if (!caller.ok) {
     if (caller.neighbour) noteAsked(home, caller.neighbour.id, `${read}: switched off, nothing was read`);
     return { error: caller.say };
@@ -263,9 +263,9 @@ function letIn(home: string, name: string, token: string | undefined, read: Read
 }
 
 /** The four tools for one neighbour, checked on every call: its name and token, its switch, what it may read (ap-07) and its side (so-13). */
-function neighbourGate(home: string, name: string, token: string | undefined): Gate {
+function neighbourGate(home: string, name: string, token: string | undefined, appId?: string): Gate {
   return (read) => {
-    const neighbour = letIn(home, name, token, read);
+    const neighbour = letIn(home, name, token, read, appId);
     if ("error" in neighbour) return neighbour;
     noteAsked(home, neighbour.id, `${read}: answered`);
     return {
@@ -274,6 +274,12 @@ function neighbourGate(home: string, name: string, token: string | undefined): G
       ...(neighbour.side !== null && { side: neighbour.side }),
     };
   };
+}
+
+/** The HTTP adapter uses exactly the neighbour path, including holds, sides and word limits. */
+export async function readForApp(home: string, name: string, token: string, appId: string, ask: OthersQuestion): Promise<Reply> {
+  const result = await gated(home, neighbourGate(home, name, token, appId), ask);
+  return JSON.parse(result.content[0]!.text);
 }
 
 /** A test result's address: somewhere outside the twin, so the evidence it becomes links back to the test. */
@@ -318,7 +324,7 @@ function suggestTest(server: McpServer, home: string, name: string, token: strin
 
 /** The same four tools for somebody else, each through its gate. */
 function othersServer(home: string, gate: Gate): McpServer {
-  const server = new McpServer({ name: "sosia", version: "0.5.0" });
+  const server = new McpServer({ name: "sosia", version: "0.6.0" });
   const annotations = { readOnlyHint: true, openWorldHint: false };
   server.registerTool(
     "twin_find",
