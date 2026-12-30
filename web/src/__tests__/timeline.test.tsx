@@ -274,3 +274,67 @@ describe("the timeline", () => {
     await vi.waitFor(() => expect(ended).toHaveBeenCalled());
   });
 });
+
+describe("the timeline on a phone", () => {
+  // A phone-wide window: 760 px or less matches the phone query, nothing else does.
+  const phone = () =>
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width: 760px"), media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+  const list = async () => screen.findByRole("list", { name: /years, newest first/i });
+
+  it("opens on a list by year, newest first, every bar named with its dates", async () => {
+    phone();
+    show();
+    const years = await list();
+    expect(screen.queryByRole("group", { name: /what you did, and how often/i })).toBeNull();
+    const headings = within(years)
+      .getAllByRole("heading", { level: 2 })
+      .map((h) => h.textContent);
+    // 2021 and 2022 hold nothing and are left out, not called a gap.
+    expect(headings).toEqual(["2024", "2023", "2020", "2019", "2018", "2017"]);
+    expect(screen.getByText("2 years of 2017 to 2024 have nothing on file, so they are not listed.")).toBeTruthy();
+    const y2023 = within(years).getByRole("heading", { level: 2, name: "2023" }).closest("li")!;
+    expect(within(y2023).getByText("Frame builder")).toBeTruthy();
+    expect(within(y2023).getByText("from January 2023; the end is not on file")).toBeTruthy();
+    expect(within(y2023).getByText("from June 2023 to March 2024")).toBeTruthy();
+    expect(within(y2023).getByRole("button", { name: /Wheel truing\s*2 moments/ })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/gap|unemploy|out of work|between jobs|no job/i);
+  });
+
+  it("a theme opens its moments, and a moment shows its words", async () => {
+    const user = userEvent.setup();
+    phone();
+    show();
+    const years = await list();
+    const y2023 = within(years).getByRole("heading", { level: 2, name: "2023" }).closest("li")!;
+    const truing = within(y2023).getByRole("button", { name: /Wheel truing/ });
+    expect(truing.getAttribute("aria-expanded")).toBe("false");
+    await user.click(truing);
+    expect(truing.getAttribute("aria-expanded")).toBe("true");
+    const moment = within(y2023).getAllByRole("button", { name: "12 March 2023, a recording" })[0]!;
+    await user.click(moment);
+    const words = await screen.findByRole("region", { name: "The moment" });
+    expect(await within(words).findByText(WORDS)).toBeTruthy();
+    expect(moment.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("keeps the chart one press away", async () => {
+    const user = userEvent.setup();
+    phone();
+    show();
+    await list();
+    await user.click(screen.getByRole("button", { name: "Chart" }));
+    expect(await chart()).toBeTruthy();
+    expect(screen.queryByRole("list", { name: /newest first/i })).toBeNull();
+  });
+
+  it("opens the list at the moment a claim links to", async () => {
+    phone();
+    fakeServer(opens());
+    render(<Timeline at="sosia:recording/13#turn=0" onSessionEnded={() => {}} />);
+    const years = await list();
+    const y2020 = within(years).getByRole("heading", { level: 2, name: "2020" }).closest("li")!;
+    // The moment's theme was not in the five; it is added once the twin is read.
+    expect((await within(y2020).findByRole("button", { name: /Tube mitring/ })).getAttribute("aria-expanded")).toBe("true");
+    expect(within(y2020).getByRole("button", { name: "2 February 2020, a recording" }).getAttribute("aria-pressed")).toBe("true");
+  });
+});

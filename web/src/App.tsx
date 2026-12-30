@@ -113,7 +113,7 @@ export function App() {
 const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" || route.screen === "seen" || route.screen === "public" || route.screen === "neighbours" ? "settings" : route.screen);
 
 function Screen({ route, onSessionEnded, onChanged }: { route: Route; onSessionEnded: () => void; onChanged: () => void }) {
-  if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "record") return <Record open={route.open} view={route.view} sort={route.sort} only={route.only} onSessionEnded={onSessionEnded} />;
   if (route.screen === "talk") return <Chat ask={route.ask} onSessionEnded={onSessionEnded} />;
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
   if (route.screen === "add") return <Add onSessionEnded={onSessionEnded} />;
