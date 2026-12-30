@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# The Linux download, built and checked on an old base in a container
+# (desktop/Containerfile), so it starts on older systems too. It builds what is
+# committed at HEAD and nothing else. The packages land in release/linux/.
+#
+#   scripts/package-linux
+#
+# Needs podman or docker. Temporary files go to $TMPDIR.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+engine="$(command -v podman || command -v docker)" || { echo "package-linux: needs podman or docker" >&2; exit 2; }
+image=sosia-package-linux
+"$engine" build -q -t "$image" -f desktop/Containerfile desktop >&2
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+git archive --format=tar -o "$work/source.tar" HEAD
+rm -rf release/linux
+mkdir -p release/linux
+"$engine" run --rm --security-opt label=disable -v "$work/source.tar:/source.tar:ro" -v "$PWD/release/linux:/out" "$image" bash -ceu '
+  tar -xf /source.tar -C /work
+  # npm pack and the tests read git; a fresh repo holds nothing of the real one.
+  git init -q . && git add -A && git -c user.name=build -c user.email=build@localhost commit -qm build
+  npm ci --no-audit --no-fund >/dev/null
+  scripts/package
+  cp desktop/target/release/bundle/*/*.AppImage desktop/target/release/bundle/*/*.deb /out/
+'
+ls -l release/linux

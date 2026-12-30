@@ -92,6 +92,23 @@ const readJson = (file: string): Record<string, unknown> => JSON.parse(fs.readFi
 /** Copies a dependency without its own tests, docs folders or source maps of its tests. */
 const keepInDependency = (src: string): boolean => forbiddenPath(src.slice(src.lastIndexOf("node_modules"))) === null;
 
+/** Whether a dependency can load on this computer: its own "os", "cpu" and "libc" lists, as npm reads them. */
+export function runsHere(pkg: Record<string, unknown>, here = { os: process.platform as string, cpu: process.arch as string, libc: libc() }): boolean {
+  const allows = (list: unknown, value: string | null): boolean => {
+    if (!Array.isArray(list) || value === null) return true;
+    if (list.includes(`!${value}`)) return false;
+    return list.every((item) => String(item).startsWith("!")) || list.includes(value);
+  };
+  return allows(pkg.os, here.os) && allows(pkg.cpu, here.cpu) && allows(pkg.libc, here.libc);
+}
+
+/** "glibc" or "musl" on Linux, null elsewhere. */
+function libc(): string | null {
+  if (process.platform !== "linux") return null;
+  const header = (process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header;
+  return header?.glibcVersionRuntime ? "glibc" : "musl";
+}
+
 /** Copies the production dependencies of package.json, and theirs, from the repo's node_modules. */
 function copyDependencies(root: string, dest: string): void {
   const seen = new Set<string>();
@@ -102,8 +119,10 @@ function copyDependencies(root: string, dest: string): void {
     seen.add(name);
     const src = path.join(root, "node_modules", ...name.split("/"));
     if (!fs.existsSync(src)) continue; // an optional dependency for another computer
-    fs.cpSync(src, path.join(dest, ...name.split("/")), { recursive: true, dereference: true, filter: keepInDependency });
     const pkg = readJson(path.join(src, "package.json"));
+    // npm may leave the build for another libc beside ours; it can't load here and linuxdeploy stops at it.
+    if (!runsHere(pkg)) continue;
+    fs.cpSync(src, path.join(dest, ...name.split("/")), { recursive: true, dereference: true, filter: keepInDependency });
     for (const field of ["dependencies", "optionalDependencies", "peerDependencies"] as const) {
       for (const dep of Object.keys((pkg[field] ?? {}) as Record<string, string>)) if (!seen.has(dep)) queue.push(dep);
     }

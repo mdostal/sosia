@@ -14,7 +14,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DESKTOP_ENV, READY_PREFIX, parseReady } from "../app/desktop.ts";
 import { PARENT_PID_ENV } from "../app/parent.ts";
 import { makeDemo } from "../demo.ts";
-import { checkTree, forbiddenPath, machineTraces, stageServer } from "../../scripts/package-check.ts";
+import { checkTree, forbiddenPath, machineTraces, runsHere, stageServer } from "../../scripts/package-check.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const CLI = path.join(ROOT, "src/cli.ts");
@@ -207,6 +207,17 @@ describe("the server the package carries", () => {
 });
 
 describe("the package check", () => {
+  it("leaves out a dependency built for another computer or another libc", () => {
+    const here = { os: "linux", cpu: "x64", libc: "glibc" };
+    expect(runsHere({}, here)).toBe(true);
+    expect(runsHere({ os: ["linux"], cpu: ["x64"], libc: ["glibc"] }, here)).toBe(true);
+    expect(runsHere({ os: ["linux"], cpu: ["x64"], libc: ["musl"] }, here)).toBe(false);
+    expect(runsHere({ os: ["darwin"] }, here)).toBe(false);
+    expect(runsHere({ os: ["!win32"] }, here)).toBe(true);
+    expect(runsHere({ os: ["!linux"] }, here)).toBe(false);
+    expect(runsHere({ libc: ["musl"] }, { ...here, os: "darwin", libc: null })).toBe(true);
+  });
+
   it("names what must never be in a package", () => {
     for (const bad of [".pHive/epics/x.yaml", "server/.pHive/brand.yaml", "server/src/__tests__/a.test.ts", "server/src/a.test.ts", "server/web/e2e/a.spec.ts", "server/.git/HEAD", "server/.env", "server/twin.db", "server/.claude/rules.md", "server/training/x.jsonl", "server/tsconfig.json"]) {
       expect(forbiddenPath(bad), bad).not.toBeNull();
@@ -238,6 +249,12 @@ describe("the package check", () => {
 });
 
 describe("the desktop shell's settings (ap-08)", () => {
+  it("carries the same version as the program", () => {
+    const cargo = fs.readFileSync(path.join(ROOT, "desktop", "Cargo.toml"), "utf8");
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as { version: string };
+    expect(/^version = "(.+)"$/m.exec(cargo)?.[1]).toBe(pkg.version);
+  });
+
   const read = (file: string) => fs.readFileSync(path.join(ROOT, "desktop", file), "utf8");
   it("is unsigned but for macOS's free ad-hoc signature, and installs and removes without scripts", () => {
     const conf = JSON.parse(read("tauri.conf.json"));

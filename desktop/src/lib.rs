@@ -257,6 +257,14 @@ fn open_window(handle: &AppHandle, address: &str) -> Result<(), String> {
 
 pub fn run() {
     let app = tauri::Builder::default()
+        // First of the plugins, so a second start ends before it starts a server.
+        .plugin(tauri_plugin_single_instance::init(|handle, _args, _cwd| {
+            if let Some(window) = handle.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .manage(Server(Mutex::new(None)))
         .setup(|app| {
             let handle = app.handle().clone();

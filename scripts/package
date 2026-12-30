@@ -199,6 +199,8 @@ const triple = targetTriple();
 run("npm", ["run", "build:web"]);
 fs.rmSync(path.join(desktop, "resources"), { recursive: true, force: true });
 fs.rmSync(path.join(desktop, "binaries"), { recursive: true, force: true });
+// Tauri copies the server beside the program and never takes a file away again; an old build's files would be packed.
+for (const old of ["bundle", "server"]) fs.rmSync(path.join(desktop, "target", "release", old), { recursive: true, force: true });
 const staged = stageServer({ root, out: desktop, node: process.execPath, triple });
 console.log(`staged ${staged.files.length} server files and Node for ${triple}`);
 run("cargo", ["tauri", "icon", path.join(root, ".pHive", "brand", "logo", "favicon", "app-icon-1024.png"), "-o", path.join(desktop, "icons")], { cwd: desktop });
@@ -207,8 +209,9 @@ run("cargo", ["tauri", "icon", path.join(root, ".pHive", "brand", "logo", "favic
 const cargoHome = process.env.CARGO_HOME ?? path.join(os.homedir(), ".cargo");
 const rustup = process.env.RUSTUP_HOME ?? path.join(os.homedir(), ".rustup");
 const remap = [`${desktop}=sosia-desktop`, `${root}=sosia`, `${cargoHome}=cargo`, `${rustup}=rustup`, `${os.homedir()}=home`].map((pair) => `--remap-path-prefix=${pair}`).join(" ");
+// NO_STRIP: linuxdeploy's own strip is too old for the libraries of a new Linux; our program is stripped by Cargo.
 const bundles = process.platform === "darwin" ? "app" : "appimage,deb";
-run("cargo", ["tauri", "build", "--bundles", bundles], { cwd: desktop, env: { ...process.env, RUSTFLAGS: [process.env.RUSTFLAGS, remap].filter(Boolean).join(" ") } });
+run("cargo", ["tauri", "build", "--bundles", bundles], { cwd: desktop, env: { ...process.env, NO_STRIP: process.env.NO_STRIP ?? "true", RUSTFLAGS: [process.env.RUSTFLAGS, remap].filter(Boolean).join(" ") } });
 
 const bundleDir = path.join(desktop, "target", "release", "bundle");
 const built = [];
