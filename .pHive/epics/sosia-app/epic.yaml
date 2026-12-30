@@ -135,7 +135,7 @@ stories:
   complexity: medium
   wave: W5
   depends_on: [ap-08-download]
-  status: pending
+  status: done
 - id: ap-12-drafts-and-tone
   title: Drafts that fit, and goblins on purpose
   complexity: medium
