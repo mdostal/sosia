@@ -23,7 +23,7 @@ cat > "$work/try.sh" <<'TRY'
 set -u
 export DISPLAY=:9
 name="$1"; shift
-fail() { echo "FAIL $name: $*"; import -window root /tmp/shot.png 2>/dev/null; head -20 ~/first.txt; exit 1; }
+fail() { echo "FAIL $name: $*"; import -window root /tmp/shot.png 2>/dev/null; head -20 ~/first.txt | sed 's/^/  | /'; exit 1; }
 if command -v node >/dev/null; then fail "this system has Node, so it proves nothing"; fi
 Xvfb :9 -screen 0 1280x900x24 >/dev/null 2>&1 &
 sleep 2
@@ -39,22 +39,31 @@ import -window root /tmp/shot.png
 timeout 20 "$@" >~/second.txt 2>&1 || fail "the second start did not end by itself"
 sleep 1
 [ "$(windows)" = 1 ] && [ "$(servers)" = 1 ] || fail "a second start made another window or server"
-xdotool search --onlyvisible --name '^Sosia$' windowclose
-sleep 1.5
-[ "$(servers)" = 0 ] || fail "the server is still there after the window closed"
+# As a person closes it (the window manager asks the window), then how long until the server is gone.
+wmctrl -c Sosia
+for _ in $(seq 50); do [ "$(windows)" = 0 ] && break; sleep 0.1; done
+[ "$(windows)" = 0 ] || fail "the window did not close"
+closed=$(date +%s%N)
+while [ "$(servers)" != 0 ]; do
+  [ $(( ($(date +%s%N) - closed) / 1000000 )) -lt 5000 ] || fail "the server is still there five seconds after the window closed"
+  sleep 0.05
+done
+took=$(( ($(date +%s%N) - closed) / 1000000 ))
+[ "$took" -le 1000 ] || fail "the server took $took ms to go after the window closed"
+sleep 1
 if pgrep -x sosia-desktop >/dev/null; then fail "the program is still there after the window closed"; fi
 [ ! -e ~/.local/share/sosia/twin.db ] || fail "opening Sosia made a twin without being asked"
-echo "OK $name: opens, one window when opened twice, nothing left when closed"
+echo "OK $name: opens, one window when opened twice, server gone $took ms after closing"
 TRY
 
 for version in 22.04 24.04; do
   image="sosia-package-try:$version"
   # What every desktop has (a window manager, Wayland and GL libraries) and what the test looks with; no Node.
   printf '%s\n' "FROM docker.io/library/ubuntu:$version" "ENV DEBIAN_FRONTEND=noninteractive" \
-    "RUN apt-get update && apt-get install -y --no-install-recommends xvfb openbox xdotool imagemagick procps dbus fonts-dejavu-core libwayland-client0 libwayland-egl1 libegl1 libgles2 libgl1 libgbm1 && useradd -m person" |
+    "RUN apt-get update && apt-get install -y --no-install-recommends xvfb openbox xdotool wmctrl imagemagick procps dbus fonts-dejavu-core libwayland-client0 libwayland-egl1 libegl1 libgles2 libgl1 libgbm1 && useradd -m person" |
     "$engine" build -q -t "$image" - >/dev/null
   "$engine" run --rm --shm-size=1g --security-opt label=disable -v "$packages:/packages:ro" -v "$work/try.sh:/try.sh:ro" -v "$shots:/shots" -e V="$version" "$image" bash -ceu '
-    as() { su person -s /bin/bash -c "cd; APPIMAGE_EXTRACT_AND_RUN=1 dbus-run-session bash /try.sh $*" 2>&1 | grep -E "^(OK|FAIL)|sosia-desktop|error" | head -12 ; }
+    as() { su person -s /bin/bash -c "cd; APPIMAGE_EXTRACT_AND_RUN=1 dbus-run-session bash /try.sh $*" 2>&1 | grep -E "^(OK|FAIL)|^  [|] " ; }
     keep() { cp /tmp/shot.png "/shots/$1-$V.png" 2>/dev/null || true; rm -f /tmp/shot.png; }
     result() { grep -q "^OK" /tmp/said; }
     install -o person /packages/*.AppImage /home/person/Sosia.AppImage
