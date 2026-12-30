@@ -181,11 +181,13 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
   );
   const origins = new Map<string, ReturnType<typeof originOf>>();
   for (const row of evidence.iterate() as Iterable<{ id: number; target: string; source: string; source_kind: Parameters<typeof originOf>[1]["sourceKind"]; passage: string; stance: string | null; skill_id: number | null }>) {
+    // Accepting a suggestion also writes the owner's yes. It adds proof, but the passage already counts.
+    if (row.source_kind === "owner" && /^sosia:suggestion\/\d+$/.test(row.source)) continue;
     const originKey = `${row.source_kind}\u0000${row.source}`;
     let origin = origins.get(originKey);
     if (!origin) origins.set(originKey, (origin = originOf(db, { source: row.source, sourceKind: row.source_kind })));
     const recording = origin.from === "recording" ? Number(origin.link.split("/")[1]) : null;
-    const source = origin.from === "recording" ? origin.link : row.source;
+    const source = origin.from === "recording" ? origin.link : row.source.replace(/^(sosia:document\/\d+)#line=\d+$/, "$1");
     const date = recording === null ? null : (dates.get(recording) ?? null);
     const link = `sosia:evidence/${row.id}`;
     const owner = row.target.startsWith("node:") ? Number(row.target.slice(5)) : row.skill_id;
