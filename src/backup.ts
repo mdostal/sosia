@@ -19,6 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 
+import { DEVICES_FILE } from "./app/devices.ts";
 import { assertTwin, OPENING_SEEN, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { SEEN_FILE } from "./intake.ts";
 import { LOCK_FILE, lockHolder, takeLock } from "./lock.ts";
@@ -41,6 +42,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
   { what: SEEN_FILE, why: "which files in this computer's folders were read already; on another computer the next sync reads them again and adds nothing twice" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
+  { what: DEVICES_FILE, why: "paired device keys and this computer's tailnet settings belong to this computer only and never travel in a backup" },
   { what: "files being written (*.new, *.tmp, *.part-*, *.making-*, *.upgrading-*, *.restoring-*, *.stale-*)", why: "half-made files that are rebuilt or dropped" },
   { what: "database side files (*-journal, *-wal, *-shm)", why: "each database is copied whole through SQLite, so they are already in it" },
   { what: "links to elsewhere", why: "a symbolic link points outside the folder, at something that is not the twin's" },
@@ -56,7 +58,7 @@ const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 /** Left in the folder a restore puts the old twin in, while the swap runs. Found beside the twin's folder, it says the swap was stopped. */
 export const RESTORE_NOT_FINISHED = "RESTORE-NOT-FINISHED.txt";
 
-const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN]);
+const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
