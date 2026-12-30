@@ -34,7 +34,11 @@ async function voiceAs(page: Page, style: Style): Promise<void> {
   const names = { hand: "Hand of cards", both: "Both on one card", one: "One card yes or no", mix: "Mix it up" };
   await group.getByRole("button", { name: names[style] }).click();
   await expect(group.getByRole("button", { name: names[style] })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("link", { name: "How you sound" }).click();
+  // On a phone How you sound is under More (the bar at the bottom), as the owner would find it.
+  const nav = page.getByRole("navigation", { name: "Sosia" });
+  const more = nav.locator("summary");
+  if (await more.isVisible()) await more.click();
+  await nav.getByRole("link", { name: "How you sound" }).click();
   await expect(page.locator("#vc-card")).toBeVisible();
 }
 
