@@ -37,10 +37,10 @@ async function app(name: string) {
         ...(route.startsWith("/api/") && { origin: entry.url }) },
       body: JSON.stringify(body),
     });
-    return { status: response.status, data: await response.json() };
+    return { status: response.status, data: await response.json() as any };
   };
   const owner = async (action?: unknown) => {
-    const reply = await call("/api/connections", action, session.key);
+    const reply = await call("/api/neighbours/connections", action, session.key);
     expect(reply.status).toBe(200);
     return reply.data;
   };
@@ -55,7 +55,7 @@ it("discovers a late start, waits for yes and uses the pair on new ports", async
   expect((await a.owner()).local).toMatchObject([{ id, name: "reed" }]);
   await a.owner({ action: "connect", id });
   const [ask] = (await b.owner()).asks;
-  expect((await b.call("/api/connections", { action: "allow", id: ask.id, reads: ["status"] })).status).toBe(401);
+  expect((await b.call("/api/neighbours/connections", { action: "allow", id: ask.id, reads: ["status"] })).status).toBe(401);
   expect((await a.owner()).connected).toEqual([]);
   await b.owner({ action: "allow", id: ask.id, reads: ["status"] });
   expect((await a.owner()).connected).toMatchObject([{ id, there: ["twin.status"] }]);

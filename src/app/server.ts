@@ -58,6 +58,8 @@ import { makeCopy, planCopy, PublicCopyError, setAbout } from "../public-copy.ts
 import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "../for-others.ts";
 import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
 import { dropSiteLink, fetchWaiting, readSiteLink, removeWaiting, saveSiteLink, SiteFetchError, SiteLinkError, SiteLinkInput, viewOfLink } from "../site-link.ts";
+import { appConnections } from "./connections.ts";
+import { installId } from "./connection-store.ts";
 import { checkKey, checkPlace } from "./guard.ts";
 import type { installed } from "./installed.ts";
 import { Session } from "./launch.ts";
@@ -1559,6 +1561,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   }
   const { pathname, searchParams } = url;
   if (req.method === "GET" && pathname === "/healthz") return json(res, 200, { ok: true });
+  if (pathname.startsWith("/connect/") && opts.links && !looking.on) {
+    if (!fs.existsSync(twinDbPath(opts.home)) || lockHolder(opts.home)) return json(res, 409, { error: "unavailable" });
+    const body = req.method === "POST" && pathname !== "/connect/end" ? await readJson(req, 8192, "a request") : undefined;
+    const reply = await opts.links.external(opts.home, req.method ?? "", pathname, req.headers, body);
+    return json(res, reply.status, reply.body);
+  }
   const api = pathname === "/api" || pathname.startsWith("/api/");
   if (req.method === "GET" && !api) return serveWindowFile(res, opts.files ?? WINDOW_FILES, pathname);
   if (req.method === "POST" && pathname === "/api/start") return trade(req, res, opts.session, opts.onTraded);
@@ -1575,6 +1583,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
         const home = await desktop.pick(looking.demo);
         if (!home) return json(res, 200, {});
         current.home = home;
+        if (current.links && localName) current.links = appConnections(current.localNamesDir ?? registryDir(), { id: current.links.self.id, name: localName, version: packageVersion() });
         current.session = new Session();
         looking.on = false;
         return json(res, 200, { key: current.session.key });
@@ -1629,6 +1638,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (pathname === "/api/seen" || pathname.startsWith("/api/seen/")) return seenRoute(req, res, opts, pathname, searchParams);
   if (pathname === "/api/public" || pathname === "/api/public/about") return publicRoute(req, res, opts, pathname);
   if (pathname === "/api/site" || pathname.startsWith("/api/site/")) return siteRoute(req, res, opts, pathname);
+  if (pathname === "/api/neighbours/connections" && opts.links && !looking.on && (req.method === "GET" || req.method === "POST")) {
+    const body = req.method === "POST" ? await readJson(req, 4096, "a connection") : undefined;
+    const result = await opts.links.owner(opts.home, body);
+    if (result.status >= 400) return fail(res, result.status, "bad_request", "Couldn’t connect. Check the app, address and permissions and try again.");
+    return json(res, result.status, result.body);
+  }
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
@@ -1698,6 +1713,7 @@ export interface ServerOptions {
   localName?: string | false;
   /** Override the per-user local-names folder (tests and packaging). */
   localNamesDir?: string;
+  links?: ReturnType<typeof appConnections>;
 }
 
 export interface AppServer {
@@ -1759,9 +1775,10 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       activeName = chosen;
       entry = await register(
         chosen,
-        { url: directOrigin, version: packageVersion(), health: "/healthz", connect: null },
+        { id: installId(initial), url: directOrigin, version: packageVersion(), health: "/healthz", connect: "/connect" },
         { dir: localNamesDir },
       );
+      opts.links = appConnections(localNamesDir, { id: entry.id, name: chosen, version: entry.version });
       cleanup = () => {
         if (entry) unregister(entry.name, entry.id, { dir: localNamesDir });
       };

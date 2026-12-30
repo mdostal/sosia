@@ -46,6 +46,9 @@ export function checkPlace(req: IncomingMessage, port: number, localName?: strin
   const origin = req.headers.origin;
   if (origin === undefined) {
     if (req.method === "GET") return null;
+    // Native Vulcan clients send no Origin. Match only their literal routes,
+    // never a normalized path that could escape to the window API.
+    if (req.method === "POST" && /^\/connect\/(asks|read|end)$/.test(req.url ?? "")) return null;
     return forbidden("Only the window may send this.");
   }
   if (origin !== `http://${host!.toLowerCase()}`) return forbidden("Only the window may send this.");

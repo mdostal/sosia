@@ -55,7 +55,7 @@ function localApps(dir: string, self: Peer) {
   return apps;
 }
 
-export function connections(dir: string, self: Peer) {
+export function appConnections(dir: string, self: Peer) {
   const asks = new Map<string, Ask>();
   const waiting = new Map<string, Pending>();
   let invitation: { code: string; expires: number } | undefined;
@@ -121,3 +121,151 @@ export function connections(dir: string, self: Peer) {
     if (!neighbour.reads.includes(q.data.tool)) return error(403, "scope_not_granted");
     return ok(await readForApp(home, neighbour.name, key, q.data));
   }
+
+  // The status adapter asks for one read. Resolve the current port on every
+  // call and never follow a redirect with a code, poll token or bearer.
+  interface Pending {
+    peer: Peer;
+    address?: string;
+    ask_id: string;
+    poll_token: string;
+    expires: number;
+  }
+  async function call(target: Peer, address: string | undefined, suffix: string, token?: string, body?: unknown) {
+    const local = address ? undefined : apps().get(target.id);
+    const base = address ? address + "/connect" : local?.connect ? new URL(local.connect, local.url).href.replace(/\/$/, "") : null;
+    if (!base) return null;
+    try {
+      const res = await fetch(base + suffix, {
+        method: body || suffix === "/end" ? "POST" : "GET",
+        redirect: "error", signal: AbortSignal.timeout(3000),
+        headers: { "content-type": "application/json", "x-app-id": self.id, ...(token && { authorization: "Bearer " + token }) },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json() as unknown };
+    } catch { return null; }
+  }
+
+  async function collect(home: string, pending: Pending) {
+    const { peer, address, ask_id, poll_token } = pending;
+    const result = await call(peer, address, "/asks/" + ask_id, poll_token);
+    if (!result || waiting.get(peer.id) !== pending) return;
+    const answer = z.object({ status: z.enum(["pending", "denied", "granted"]), key: z.string().min(1).max(512).optional(),
+      scopes: z.array(z.literal("twin.status")).length(1).optional() }).safeParse(result.body);
+    if (answer.success && answer.data.status === "pending") return;
+    waiting.delete(peer.id);
+    if (result.status !== 200 || !answer.success || answer.data.status !== "granted") return;
+    const { key, scopes } = answer.data;
+    if (!key || !scopes) return;
+    store(home, db => {
+      const pair: Pair = pairs(db).find(p => p.id === peer.id) ?? { ...peer, seen: Date.now() };
+      pair.held = { key, scopes, address, paused: false };
+      save(db, pair);
+    });
+  }
+
+  const action = z.object({
+    action: z.enum(["allow", "deny", "connect", "pause", "disconnect", "use", "code"]),
+    id: id.optional(), reads: z.array(z.enum(scopes)).optional(), paused: z.boolean().optional(),
+    address: z.string().max(300).optional(), code: z.string().min(1).max(256).optional(),
+  });
+  async function owner(home: string, body: unknown) {
+    expire();
+    const invalid = () => error(400, "bad_request");
+    const unavailable = () => error(409, "unavailable");
+    if (body === undefined) {
+      await Promise.all(Array.from(waiting.values(), pending => collect(home, pending)));
+      const live = apps();
+      const connected = store(home, db => pairs(db).map(pair => {
+        const n = incoming(db, pair);
+        const remote = !!(pair.remote || pair.held?.address);
+        const app = remote ? undefined : live.get(pair.id);
+        if (app && Date.now() - pair.seen > 86400000) {
+          pair.seen = Date.now();
+          save(db, pair);
+        }
+        return {
+          id: pair.id, name: app?.name ?? pair.name, remote,
+          state: remote ? "Remote" : app ? "Running" : Date.now() - pair.seen >= 90 * 86400000 ? "Missing" : "Stopped",
+          here: n?.reads ?? [], there: pair.held?.scopes ?? [],
+          last: [n?.lastAskedAt, pair.held?.used].filter(Boolean).sort().at(-1) ?? null,
+          paused: !!(n && !n.on || pair.held?.paused), pending: waiting.has(pair.id),
+        };
+      }));
+      return ok({
+        asks: Array.from(asks.values()).filter(a => !a.answer).map(({ id, from, items, remote }) => ({ id, from, items, remote })),
+        local: Array.from(live.values()).filter(app => !connected.some(p => p.id === app.id))
+          .map(({ id, name, version, connect }) => ({ id, name, version, available: !!connect, pending: waiting.has(id) })),
+        connected,
+        remotePending: Array.from(waiting.values()).filter(w => w.address).map(w => w.peer.name),
+      });
+    }
+    const parsed = action.safeParse(body);
+    if (!parsed.success) return invalid();
+    const { action: kind, id: target, reads, paused, address, code } = parsed.data;
+    if (kind === "code") {
+      invitation = { code: randomBytes(10).toString("hex"), expires: Date.now() + 600000 };
+      return ok({ ...invitation, id: self.id });
+    }
+    if (kind === "connect") {
+      let app: Peer | undefined;
+      let origin: string | undefined;
+      if (address && code) {
+        const url = URL.parse(address);
+        if (!url || url.protocol !== "https:" || url.username || url.password || url.pathname !== "/" || url.search || !id.safeParse(url.hash.slice(1)).success) return invalid();
+        app = { id: url.hash.slice(1), name: url.hostname };
+        origin = url.origin;
+      } else if (target && !address && !code) {
+        const local = apps().get(target);
+        if (local?.connect) app = peer.parse(local);
+      }
+      if (!app || app.id === self.id || waiting.has(app.id)) return invalid();
+      const result = await call(app, origin, "/asks", undefined, { from: self, asks: [{ scope: "twin.status", why: "Show how many skills your twin knows." }], code });
+      const answer = z.object({ ask_id: z.string().uuid(), poll_token: z.string().min(1).max(512) }).safeParse(result?.body);
+      if (result?.status !== 202 || !answer.success) return unavailable();
+      waiting.set(app.id, { peer: app, address: origin, ...answer.data, expires: Date.now() + ttl });
+      return ok({ pending: true });
+    }
+    if (!target) return invalid();
+    if (kind === "allow" || kind === "deny") {
+      const ask = asks.get(target);
+      if (!ask || ask.answer) return missing();
+      if (kind === "allow" && (!reads?.length || reads.some(read => !ask.items.some(item => item.read === read)))) return invalid();
+      for (const [key, a] of asks) if (a !== ask && a.from.id === ask.from.id) asks.delete(key);
+      ask.answer = kind === "deny" ? [] : reads;
+      ask.expires = Date.now() + ttl;
+      return ok({ answered: true });
+    }
+    const pair = store(home, db => {
+      const p = pairs(db).find(p => p.id === target);
+      if (!p) return;
+      if (kind === "pause" && paused !== undefined) {
+        if (p.neighbour) changeNeighbour(db, p.neighbour, { on: !paused });
+        if (p.held) p.held.paused = paused;
+        save(db, p);
+      }
+      if (kind === "disconnect") {
+        waiting.delete(target);
+        for (const [key, a] of asks) if (a.from.id === target) asks.delete(key);
+        revoke(db, { ...p, held: undefined });
+      }
+      return p;
+    });
+    if (!pair) return missing();
+    const held = pair.held;
+    if (kind === "disconnect" && held) await call(pair, held.address, "/end", held.key);
+    if (kind !== "use") return ok({ changed: true });
+    if (!held || held.paused || !held.scopes.includes("twin.status")) return unavailable();
+    const response = await call(pair, held.address, "/read", held.key, { tool: "status" });
+    const status = z.object({ status: z.object({ skills: z.number().int().nonnegative() }) }).safeParse(response?.body);
+    if (response?.status !== 200 || !status.success) return unavailable();
+    return store(home, db => {
+      const current = pairs(db).find(p => p.id === target);
+      if (!current?.held || current.held.key !== held.key || current.held.paused) return unavailable();
+      current.held.used = new Date().toISOString();
+      save(db, current);
+      return ok({ answer: status.data.status.skills });
+    });
+  }
+  return { external, owner, self };
+}
