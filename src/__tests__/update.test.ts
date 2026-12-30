@@ -4,10 +4,11 @@ import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assertReleasePackages, checkFile, describeCommits, fileEntry, installRelease, look, newUpdateKey, packageFile, PRODUCT, SCHEMA, setUpdates, signManifest, updatesOn, UpdateError, type Get, type Manifest } from "../app/update.ts";
 
@@ -285,7 +286,7 @@ describe("installed desktop updates", () => {
       if (scenario === "easy") {
         // The desktop starts the check even when Settings has never opened.
         expect(requests.length).toBeGreaterThan(0);
-        expect(await call()).toMatchObject({ installed: true, say: "Sosia 9.0.0 is installed." });
+        expect(await call()).toMatchObject({ installed: true, say: "Restart to use 9.0.0" });
       } else if (scenario === "breaking") {
         expect(await call()).toMatchObject({ waiting: true, offer: {
           version: "9.0.0", kind: "breaking", summary: "Demo check.",
@@ -308,9 +309,109 @@ describe("installed desktop updates", () => {
     }
   });
 
+  it("keeps an installed release, protects owner presence, and retries a rejected quiet restart", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const session = new Session();
+    const name = "Sosia.AppImage";
+    const release = manifest({ version: "9.0.0", files: [fileEntry(name, Buffer.from(ready))] });
+    const { get, requests } = page({ ...published(release), [name]: ready });
+    let visible = true;
+    const restart = vi.fn(async () => false);
+    const server = await startServer({ home, session, updates: { current, key, get, address: ADDRESS }, onUpdateRestart: restart, updateWindowVisible: () => visible });
+    const call = async (body?: object) => (await fetch(server.url + "api/update", {
+      headers: { Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json" },
+      method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
+    })).json();
+    try {
+      expect(await call()).toMatchObject({ installed: true, restartAvailable: true });
+      const fetched = requests.length;
+      await call({ look: true });
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(requests).toHaveLength(fetched);
+      expect(restart).not.toHaveBeenCalled();
+      await call({ present: true });
+      visible = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(restart).not.toHaveBeenCalled();
+      fs.writeFileSync(path.join(home, "sosia.lock"), JSON.stringify({ pid: process.pid, what: "record", since: new Date().toISOString() }));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(restart).not.toHaveBeenCalled();
+      fs.unlinkSync(path.join(home, "sosia.lock"));
+      // A write whose body has not arrived still holds the server busy.
+      const slow = http.request(server.url + "api/update", { method: "PUT", headers: {
+        Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json", "Content-Length": "11",
+      } });
+      slow.on("error", () => {});
+      slow.write("{");
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(await call({ restart: true })).toMatchObject({ error: { code: "busy" } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(restart).not.toHaveBeenCalled();
+      slow.end('"on":true}');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(restart).toHaveBeenLastCalledWith(true);
+      expect(await call()).toMatchObject({ installed: true });
+      await call({ restart: true });
+      expect(restart).toHaveBeenLastCalledWith(false);
+      restart.mockResolvedValueOnce(true);
+      await call({ restart: true });
+      expect(await call()).toMatchObject({ error: { code: "busy" } });
+      await server.close();
+      const attempts = restart.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(restart).toHaveBeenCalledTimes(attempts);
+    } finally {
+      await server.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("looks again only on explicit request and preserves the restart port", async () => {
+    const session = new Session();
+    const { get, requests } = page({});
+    const options = { home, session, updates: { current, key, get, address: ADDRESS } };
+    const server = await startServer(options);
+    const call = async (body?: object) => fetch(server.url + "api/update", {
+      headers: { Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json" },
+      method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
+    });
+    try {
+      await call();
+      const attempted = requests.length;
+      await call();
+      expect(requests).toHaveLength(attempted);
+      await call({ look: true });
+      expect(requests.length).toBeGreaterThan(attempted);
+    } finally { await server.close(); }
+    const next = await startServer({ ...options, port: server.port });
+    expect(next.port).toBe(server.port);
+    await next.close();
+  });
+
+  it.skipIf(process.platform === "win32")("does not pass the running restart port into a trial start", async () => {
+    const probe = '#!/bin/sh\ntest -z "$SOSIA_RESTART_PORT" || exit 1\necho "SOSIA_DESKTOP_URL http://127.0.0.1:3456/#test"\n';
+    const name = "Sosia.AppImage";
+    const files = { ...published(manifest({ files: [fileEntry(name, Buffer.from(probe))] })), [name]: probe };
+    const found = await lookAt(files);
+    if (!found.looked || found.upToDate) throw new Error("expected release");
+    const occupied = http.createServer();
+    await new Promise<void>(resolve => occupied.listen(0, "127.0.0.1", resolve));
+    const previous = process.env.SOSIA_RESTART_PORT;
+    process.env.SOSIA_RESTART_PORT = String((occupied.address() as { port: number }).port);
+    try {
+      const result = await installRelease({ offer: found.offer, agreed: false, kind: "appimage", current, dataDir: home, get: page(files).get, address: ADDRESS });
+      expect(result.installed).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.SOSIA_RESTART_PORT;
+      else process.env.SOSIA_RESTART_PORT = previous;
+      await new Promise<void>(resolve => occupied.close(() => resolve()));
+    }
+  });
+
   // An AppImage without FUSE unpacks itself and runs the app as a second process, which keeps the output open.
   it.skipIf(process.platform === "win32")("ends the trial start whole, with every process it started", async () => {
-    const forks = '#!/bin/sh\n(echo "SOSIA_DESKTOP_URL http://127.0.0.1:3456/#test"; echo $$ > "$PROBED"; exec sleep 60) &\nwait\n';
+    const forks = '#!/bin/sh\n(echo $$ > "$PROBED"; echo "SOSIA_DESKTOP_URL http://127.0.0.1:3456/#test"; exec sleep 60) &\nwait\n';
     const probed = path.join(root, "probed");
     const files = { ...published(manifest({ files: [fileEntry("Sosia.AppImage", Buffer.from(forks))] })), "Sosia.AppImage": forks };
     const found = await lookAt(files);
@@ -320,7 +421,9 @@ describe("installed desktop updates", () => {
       const outcome = await installRelease({ offer: found.offer, agreed: false, kind: "appimage", current, dataDir: home, get: page(files).get, address: ADDRESS });
       expect(outcome.installed).toBe(true);
       const group = Number(fs.readFileSync(probed, "utf8"));
-      expect(() => process.kill(-group, 0)).toThrow(/ESRCH/);
+      expect(group).toBeGreaterThan(0);
+      // The parent close event can precede macOS reaping the last group member.
+      await vi.waitFor(() => expect(() => process.kill(-group, 0)).toThrow(/ESRCH/), { timeout: 1000 });
     } finally {
       delete process.env.PROBED;
     }

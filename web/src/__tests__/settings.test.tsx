@@ -408,3 +408,19 @@ it("shows a summary-only update without an empty list", async () => {
   await screen.findByText("9.0.0, easy. Demo check.");
   expect(within(screen.getByRole("region", { name: "Updates" })).queryByRole("list")).toBeNull();
 });
+
+
+it("looks now and offers a restart only for a supported installed release", async () => {
+  const { calls } = fakeServer({
+    "/api/model": { body: nothing },
+    "/api/update": (_, init) => ({ body: init.method === "POST" ? {
+      on: true, installed: true, restartAvailable: true, say: "Restart to use 9.0.0",
+      offer: { version: "9.0.0", kind: "easy", summary: "Demo check.", changes: [], breaks: [] },
+    } : { on: true, say: "Up to date." } }),
+  });
+  render(<Settings onSessionEnded={() => {}} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Look now" }));
+  expect(JSON.parse(String(calls.find(c => c.init.method === "POST")?.init.body))).toEqual({ look: true });
+  await userEvent.click(await screen.findByRole("button", { name: "Restart to use 9.0.0" }));
+  expect(calls.filter(c => c.init.method === "POST").map(c => JSON.parse(String(c.init.body)))).toEqual([{ look: true }, { restart: true }]);
+});

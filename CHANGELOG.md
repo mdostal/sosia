@@ -1,5 +1,14 @@
 # What changed
 
+## 0.7.0: on your own network
+
+Every program and device on your own network can reach your twin, as far as you let it, at an address of its own.
+
+- One MCP address: a program on another computer of your Tailscale network can ask your twin at `/mcp`, with a token you give it under Settings, Neighbours. You choose what it may read and can switch it off at any time. The set-up for Claude Code, Codex and other clients is there to copy, and every caller gets a short guide on how to ask and how to name its sources.
+- An address of its own: Settings, On my other devices, can give Sosia its own name on your Tailscale network, `sosia`, apart from this computer. It asks first, and you sign in to Tailscale once. It needs Tailscale installed. This computer's own address still works instead.
+- Connections: Settings, Neighbours finds the other apps on this computer that can talk to Sosia. One asks, and you allow all of it, some of it or nothing. You can pause or end it later.
+- Updates: Sosia now looks once a day while it stays open, and Settings has "Look now". A new version says "Restart to use it". On Linux the AppImage can restart itself, and does so by itself only while its window is hidden and nothing is running.
+
 ## 0.6.0: an app you download
 
 The first download. Sosia is an app of its own for Linux and macOS, with everything it needs inside, and it keeps itself up to date.

@@ -1,0 +1,80 @@
+id: du-01-daily-updates
+epic: daily-updates
+title: Daily looks and quiet desktop restart
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on: []
+description: |
+  Extend ap-20 and so-14 without changing their release acceptance rules.
+  A running copy looks daily, retries failure later, and exposes Look now.
+  Installed desktop updates wait for a safe restart on the same port.
+  No real twin access. No heavy builds or full suites on the current worker.
+acceptance_criteria:
+  - With updates on, a long-running copy looks about once each day, never more frequently for automatic attempts, and retries a failed look at the next daily deadline.
+  - With updates off, automatic and manual looks fetch nothing and no update installs; Settings provides Look now when enabled.
+  - Concurrent scheduled, manual and Settings requests share one check, and a successfully installed update is not installed repeatedly while the old process still runs.
+  - After installation, Settings says Restart to use the installed version and offers a working desktop restart button.
+  - A desktop with nobody at the window and no chat or write underway restarts automatically at a quiet moment and returns on the same port.
+  - Background CLI and repository copies explain which update and restart actions they support.
+  - Made-up-clock tests cover scheduling, retry, off, manual look and quiet restart; a real AppImage verifies replacement and same-port restart before acceptance.
+steps:
+  - id: research
+    agent: researcher
+    description: Inspect existing checked install, server lifecycle and shell protocol.
+  - id: plan
+    agent: architect
+    description: Define one story and grill the lifecycle boundaries.
+    depends_on: [research]
+  - id: implement
+    agent: developer
+    description: Add targeted regression tests and implement the lifecycle; record actual test order without claiming independent TDD test authorship.
+    depends_on: [plan]
+  - id: test
+    agent: tester
+    description: Run focused local checks and real AppImage acceptance on a supported Linux worker.
+    depends_on: [implement]
+  - id: review
+    agent: reviewer
+    description: Independently audit every criterion and cited reference; report missing live evidence.
+    depends_on: [test]
+  - id: integrate
+    agent: developer
+    description: Push a PR to dev for review; full scripts/verify runs on the permitted gate worker, never merge own PR.
+    depends_on: [review]
+context:
+  codebase: .
+  key_files:
+    - path: src/app/server.ts
+      purpose: Scheduled update service, guard and active requests.
+    - path: src/app/update.ts
+      purpose: Existing accepted-release installer remains authoritative.
+    - path: desktop/src/lib.rs
+      purpose: Window presence, child lifecycle and new executable restart.
+    - path: web/src/screens/Settings.tsx
+      purpose: Look now, pending installed version and restart action.
+files_to_modify:
+  - file: src/app/
+    change: Scheduling, restart capability and quiet activity lifecycle.
+  - file: desktop/src/lib.rs
+    change: Desktop restart protocol and same-port relaunch.
+  - file: web/src/
+    change: Settings actions, presence and state refresh.
+  - file: src/__tests__/
+    change: Focused fake-clock lifecycle coverage.
+  - file: README.md
+    change: Explain daily checks and unsupported launch modes.
+  - file: docs/ARCHITECTURE.md
+    change: Record scheduling and restart contracts.
+cross_cutting:
+  - concern: consent
+    action: Preserve breaking-release agreement and updates-off semantics.
+  - concern: safety
+    action: Never restart during chat, writes or presence; preserve loopback port and release acceptance.
+references:
+  - path: docs/ARCHITECTURE.md
+    relevant_excerpt: "keeping its loopback port across restarts"
+  - path: .pHive/epics/sosia-app/stories/ap-20-updates-install.yaml
+    relevant_excerpt: "Given a breaking one, when out, then nothing is installed until the owner agrees."
+  - path: CLAUDE.md
+    relevant_excerpt: "One twin per install, one owner per twin."

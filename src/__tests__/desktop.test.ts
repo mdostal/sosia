@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { DESKTOP_ENV, READY_PREFIX, parseReady } from "../app/desktop.ts";
+import { DESKTOP_ENV, READY_PREFIX, parseReady, restartPort, restartLine, windowVisible } from "../app/desktop.ts";
 import { PARENT_PID_ENV } from "../app/parent.ts";
 import { makeDemo } from "../demo.ts";
 import { checkTree, forbiddenPath, machineTraces, runsHere, stageServer } from "../../scripts/package-check.ts";
@@ -137,6 +137,21 @@ describe("sosia app under the desktop shell", () => {
     const status = await request(port, "GET", "/api/status", undefined, JSON.parse(traded.body).key);
     expect(status.status).toBe(200);
     expect(JSON.parse(status.body).twin).toBeNull();
+  });
+
+  it("restarts on the same port with a fresh authentication code", async () => {
+    const shell = standInShell();
+    const home = path.join(dir, "restart-home");
+    const first = await startAsShell({ node: process.execPath, cli: CLI, home, parent: shell.pid! });
+    const port = Number(new URL(first.url).port);
+    const oldSession = JSON.parse((await request(port, "POST", "/api/start", { code: first.code })).body).key;
+    first.child.kill("SIGTERM");
+    expect(await goneWithin(first.child, 1000)).toBe(true);
+    const second = await startAsShell({ node: process.execPath, cli: CLI, home, parent: shell.pid!, env: { ...process.env, SOSIA_RESTART_PORT: String(port) } });
+    expect(second.url).toBe(first.url);
+    expect(second.code).not.toBe(first.code);
+    expect((await request(port, "GET", "/api/status", undefined, oldSession)).status).toBe(401);
+    expect((await request(port, "POST", "/api/start", { code: second.code })).status).toBe(200);
   });
 
   it("is gone within a second when the window is closed (the shell sends SIGTERM)", async () => {
@@ -278,5 +293,20 @@ describe("the desktop shell's settings (ap-08)", () => {
     expect(shell).not.toMatch(/CARGO_MANIFEST_DIR/);
     expect(shell).toContain('"SOSIA_DESKTOP", "1"');
     expect(shell).toContain("PR_SET_PDEATHSIG");
+  });
+});
+
+describe("desktop restart protocol", () => {
+  it("retains only a valid desktop port and refuses silent fallback", () => {
+    expect(restartPort({ SOSIA_DESKTOP: "1", SOSIA_RESTART_PORT: "4567" })).toBe(4567);
+    expect(restartPort({ SOSIA_RESTART_PORT: "4567" })).toBeUndefined();
+    for (const port of ["0", "65536", "-1", "4567x", " 4567"]) {
+      expect(() => restartPort({ SOSIA_DESKTOP: "1", SOSIA_RESTART_PORT: port })).toThrow();
+    }
+    expect(restartLine(4567, false)).toBe("SOSIA_DESKTOP_RESTART 4567 manual");
+  });
+  it("only explicit shell hidden presence permits quiet restart", () => {
+    expect(windowVisible("SOSIA_DESKTOP_VISIBILITY hidden")).toBe(false);
+    for (const line of ["SOSIA_DESKTOP_VISIBILITY visible", "", "hidden", "unknown"]) expect(windowVisible(line)).toBe(true);
   });
 });
