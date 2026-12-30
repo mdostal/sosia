@@ -31,6 +31,8 @@ describe("home", () => {
     expect(missing.textContent).toMatch(/4\s*facts wait for your yes/);
     expect(missing.textContent).toMatch(/2\s*skills have no level yet/);
     expect(missing.textContent).toMatch(/4\s*pieces are held/);
+    // Waiting is under More on a phone; the line takes you there in one tap.
+    expect(within(missing).getByRole("link", { name: /4\s*facts wait for your yes/ }).getAttribute("href")).toBe("#/waiting");
     // Unknown is never "no".
     expect(document.body.textContent).not.toMatch(/\bno skills\b/i);
   });
