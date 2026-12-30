@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Home and Waiting now count the same things. Home says how many facts and how many suggestions wait for your yes on lines of their own, which add up to Waiting's number, and its short list of facts says "and N more" with a way to Waiting.
+- `sosia --help` and `sosia -h` print the usage and exit 0, and `sosia <command> --help` prints that command's lines. Before, `--help` was an unknown option.
 - On the Map, the lines between words are easy to pick with the mouse: words keep more room between them, and the line can be pressed anywhere in that room. The map is a little taller for it.
 - Opening the window without a code, or with a code that was used already, now says so: "Code needed" or "Code used already", with how to get a new one (start `sosia app` again). Before, it said the window was closed from another place, and a typed code used twice said Sosia did not answer while it was running fine.
 - Record says when a skill is disputed. If its sources disagree, the Proof cell carries "Disputed" beside the proof, the same answer `sosia prove` gives, and the opened record says the sources disagree and marks the passage that says it is not so.
