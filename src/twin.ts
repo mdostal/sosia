@@ -122,7 +122,8 @@ export function open(db: DatabaseSync, link: string) {
       versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence) })),
       edges: detail.edges.map((edge) => ({ ...edge, evidence: shown(db, edge.evidence) })),
     };
-    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, fact };
+    // The same answer prove() gives, so the window can say a disputed fact is disputed.
+    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, fact };
   }
   if (kind === "evidence") {
     const row = db.prepare("SELECT * FROM career_evidence WHERE id = ?").get(id) as { source: string; source_kind: CareerEvidence["sourceKind"] } | undefined;
@@ -256,6 +257,16 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
     result.set(node.id, standingFrom(standingOf(db, node, { attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null, aside })));
   }
   return result;
+}
+
+/**
+ * Current facts without the owner's yes that the owner denied. The owner has
+ * answered those with a no, so they wait for no yes (PANT-4037): Record says
+ * "Denied by you", and Waiting and Home's count leave them out.
+ */
+export function deniedFacts(db: DatabaseSync): Set<number> {
+  const open = listCareerNodes({}, { db }).filter((node) => !node.invalidatedAt && node.confirmationState !== "owner_confirmed");
+  return new Set([...standings(db, open)].filter(([, stands]) => stands.answer === "denied by the owner").map(([id]) => id));
 }
 
 /**
@@ -419,6 +430,8 @@ export function status(db: DatabaseSync) {
     suggestionsWaiting:
       (has("suggestions") ? count("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'") : 0) +
       (has("consolidation_proposals") ? count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'") : 0),
+    /** Current facts the owner denied: answered, so they wait for no yes. */
+    factsDenied: deniedFacts(db).size,
     evidence: count("SELECT count(*) AS n FROM career_evidence"),
     ownPassages: count("SELECT count(*) AS n FROM find_index WHERE kind = 'recording'"),
     heldEvidence: count("SELECT count(*) AS n FROM held_evidence"),

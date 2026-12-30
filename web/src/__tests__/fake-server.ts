@@ -25,6 +25,7 @@ export const STATUS = {
   facts: 9,
   factsConfirmed: 5,
   suggestionsWaiting: 0,
+  factsDenied: 0,
   evidence: 12,
   ownPassages: 7,
   heldEvidence: 1,

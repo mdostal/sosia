@@ -38,7 +38,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
     (async () => {
       const { twin, opening } = await get<Said>("/api/status");
       if (!twin) return live && setLoaded({ state: "none", film: opening === "new" });
-      const waiting = twin.facts > twin.factsConfirmed ? (await get<Page<FactRow>>("/api/facts", { waiting: 1, limit: 5 })).items : [];
+      const waiting = twin.facts > twin.factsConfirmed + twin.factsDenied ? (await get<Page<FactRow>>("/api/facts", { waiting: 1, limit: 5 })).items : [];
       if (live) setLoaded({ state: "ready", twin, waiting });
     })().catch((error: unknown) => {
       if (!live) return;
@@ -122,7 +122,8 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
       </>
     );
   }
-  const toConfirm = twin.facts - twin.factsConfirmed;
+  // A fact the owner denied has its answer; it waits for no yes (PANT-4037).
+  const toConfirm = twin.facts - twin.factsConfirmed - twin.factsDenied;
   // Waiting lists suggestions besides facts; Home names each kind so the two screens agree (PANT-4039).
   const suggested = twin.suggestionsWaiting;
   const noLevel = twin.skills - twin.skillsWithLevel;

@@ -96,6 +96,13 @@ describe("home", () => {
     expect(screen.queryByRole("link", { name: "See everything that waits for your yes" })).toBeNull();
   });
 
+  it("does not count a fact the owner denied as waiting for a yes (PANT-4037)", async () => {
+    fakeServer({ "/api/status": { body: { twin: { ...STATUS, factsDenied: 1 } } }, "/api/facts": waitingFacts() });
+    render(<Home onSessionEnded={() => {}} />);
+    const missing = await screen.findByRole("list", { name: "What is missing" });
+    expect(missing.textContent).toMatch(/3\s*facts wait for your yes/);
+  });
+
   it("offers a question to try, which opens Talk with it in the box", async () => {
     fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": waitingFacts() });
     render(<Home onSessionEnded={() => {}} />);
