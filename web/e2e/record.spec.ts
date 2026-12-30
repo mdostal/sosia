@@ -153,8 +153,8 @@ test("what waits for a yes is shown, and each fact has its own yes and no", asyn
   const count = await facts.count();
   expect(count).toBeGreaterThan(0);
   for (let i = 0; i < count; i++) {
-    await expect(facts.nth(i).getByRole("button", { name: "Yes", exact: true })).toHaveCount(1);
-    await expect(facts.nth(i).getByRole("button", { name: "No", exact: true })).toHaveCount(1);
+    await expect(facts.nth(i).getByRole("button", { name: /^Yes, / })).toHaveCount(1);
+    await expect(facts.nth(i).getByRole("button", { name: /^No, / })).toHaveCount(1);
   }
   for (const text of await page.getByRole("button").allTextContents()) expect(text).not.toMatch(/\ball\b|every/i);
   await page.getByRole("button", { name: "Where it comes from" }).first().click();
@@ -166,13 +166,13 @@ test("a fact that waits is said yes to, and another no, and the record shows bot
   await ready(page);
   await page.getByRole("link", { name: "Waiting" }).click();
   const yes = page.getByRole("listitem", { name: "TIG welding", exact: true });
-  await yes.getByRole("button", { name: "Yes", exact: true }).click();
+  await yes.getByRole("button", { name: "Yes, TIG welding", exact: true }).click();
   await expect(yes).toContainText("It is on your record now.");
-  await expect(yes.getByRole("button", { name: /^(Yes|No)$/ })).toHaveCount(0);
+  await expect(yes.getByRole("button", { name: /^(Yes|No), / })).toHaveCount(0);
   const no = page.getByRole("listitem", { name: "Kubernetes", exact: true });
-  await no.getByRole("button", { name: "No", exact: true }).click();
+  await no.getByRole("button", { name: "No, Kubernetes", exact: true }).click();
   await expect(no).toContainText("It is off your record and will not come back.");
-  await expect(no.getByRole("button", { name: /^(Yes|No|Where it comes from)$/ })).toHaveCount(0);
+  await expect(no.getByRole("button", { name: /^(Yes|No|Where it comes from), / })).toHaveCount(0);
   // Both stick: after a reload, neither waits any more.
   await page.reload();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/wait for your yes/);

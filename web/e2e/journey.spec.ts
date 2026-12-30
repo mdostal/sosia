@@ -61,8 +61,8 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
   await expect(page.getByRole("heading", { level: 1, name: "3 things wait for your yes" })).toBeVisible();
   for (const { passage } of READER_SUGGESTIONS) {
     const one = card(page, passage);
-    // The source button says the file and the line it was read from (PANT-4398).
-    await one.getByRole("button", { name: `${NOTES_NAME}, line ${LINE_OF[passage]}`, exact: true }).click();
+    // The source button says the file and the line it was read from (PANT-4398), then the item it decides (PANT-4399).
+    await one.getByRole("button", { name: `${NOTES_NAME}, line ${LINE_OF[passage]}, where ` }).click();
     const source = page.getByRole("complementary", { name: "Source" });
     await expect(source).toContainText(NOTES_NAME);
     const marked = source.getByRole("list", { name: "Where it is written" }).locator('[aria-current="true"]');
@@ -73,7 +73,7 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
   }
   for (const { passage } of READER_SUGGESTIONS.slice(0, 2)) {
     const one = card(page, passage);
-    await one.getByRole("button", { name: "Yes", exact: true }).click();
+    await one.getByRole("button", { name: /^Yes, / }).click();
     await expect(one).toContainText("Yes. It is on your record now.");
   }
 

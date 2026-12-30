@@ -14,6 +14,7 @@
 - Forgetting a source or taking a piece back says which public copies must be replaced.
 - Waiting names a suggestion's document by its file and line ("From workshop-notes.txt, line 1"), and the name opens the passage.
 - Record's tables sort: press Level, Proof, Last used or Your yes to put the most first, and again to turn it round. What is not on file stays last either way. "Only not yet" shows just what still waits for your yes. The view, the sort and the filter are kept in the address, so a reload keeps them. "Only" stays beside its select on a phone.
+- On Waiting, every button now says which item it decides to a screen reader ("Yes, Spoke lacing"), facts that wait and named documents included. After each decision a polite line says what became of it and how many still wait, and the place the words stand on ("line 1") is larger.
 
 ## 0.4.0: sides and drafts
 

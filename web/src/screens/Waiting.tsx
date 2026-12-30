@@ -38,6 +38,17 @@ const Key = ({ k }: { k: string }) => (
   </kbd>
 );
 
+/** A keyed button's word, seen, and which item it decides, heard: "Yes" reads as "Yes, Spoke lacing". Not an
+ *  aria-label, which would not match the key badge shown beside the word; the name still starts with the word. */
+const Said = ({ word, of }: { word: string; of: string }) => (
+  <>
+    <span aria-hidden="true">{word}</span>
+    <span className="visually-hidden">
+      {word}, {of}
+    </span>
+  </>
+);
+
 /** The focus goes to an item's first button, or to the item when it has none. */
 function land(item: HTMLElement) {
   (item.querySelector<HTMLElement>("[data-first]") ?? item.querySelector<HTMLElement>("button, a[href]") ?? item).focus();
@@ -82,6 +93,22 @@ function title(loaded: Loaded, left: number): string {
   return left === 1 ? "One thing waits for your yes" : `${left.toLocaleString("en")} things wait for your yes`;
 }
 
+/** What a card is called: its buttons carry it, so a list of buttons says which item each one decides. */
+const nameOf = (row: WaitingRow): string => row.label ?? "A suggestion from a held recording";
+
+/** What the polite line says after a decision: what became of the item, then how many still wait. */
+function said(row: WaitingRow, done: Decided | undefined, rest: string): string {
+  const name = nameOf(row);
+  if (!done) return `${name} waits for your yes again. ${rest}.`;
+  if (done.state === "yes") return `Yes, ${name}. It is on your record now. ${rest}.`;
+  return `No, ${name}. ${done.kept ? "What was on file stands." : "It will not be suggested again."} ${rest}.`;
+}
+
+/** The same line after a decision on a fact that waits. */
+function saidFact(fact: FactRow, what: "yes" | "no", rest: string): string {
+  return what === "yes" ? `Yes, ${fact.name}. It is on your record now. ${rest}.` : `No, ${fact.name}. It is off your record and will not come back. ${rest}.`;
+}
+
 /** Only a suggestion whose words can be read gets buttons: a proposal from an import and a held one only wait. */
 const decides = (row: WaitingRow): boolean => row.type === "suggestion" && row.held === null && row.change !== null;
 
@@ -108,6 +135,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [factWorking, setFactWorking] = useState<string | null>(null);
   const [factFailed, setFactFailed] = useState<{ link: string; message: string } | null>(null);
   const [factFocus, setFactFocus] = useState<string | "top" | null>(null);
+  const [news, setNews] = useState("");
   const opener = useRef<HTMLButtonElement | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
 
@@ -174,6 +202,8 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       const now = change(decided);
       setDecided(now);
       setEditing(null);
+      const row = rows.find((one) => one.id === id);
+      if (row && loaded.state === "ready") setNews(said(row, now[id], title(loaded, waitingCount(now, factDecided))));
       setFocusOn(then === "next" ? nextAfter(id, now) : id);
     } catch (error) {
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
@@ -227,6 +257,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       await send("POST", `/api/facts/${what}`, { id: Number(fact.link.slice("sosia:fact/".length)) });
       const now = { ...factDecided, [fact.link]: what };
       setFactDecided(now);
+      if (loaded.state === "ready") setNews(saidFact(fact, what, title(loaded, waitingCount(decided, now))));
       const at = facts.indexOf(fact);
       const waiting = facts.filter((other) => !now[other.link]);
       setFactFocus((waiting.find((other) => facts.indexOf(other) > at) ?? waiting[0])?.link ?? "top");
@@ -239,7 +270,11 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
     }
   }
 
-  const left = loaded.state === "ready" ? facts.filter((fact) => !factDecided[fact.link]).length + rows.filter((row) => !decided[row.id]).length : 0;
+  /** How many still wait, given the decisions so far: the title and the polite line both say it. */
+  function waitingCount(now: Record<number, Decided>, factsNow: Record<string, "yes" | "no">): number {
+    return loaded.state === "ready" ? facts.filter((fact) => !factsNow[fact.link]).length + rows.filter((row) => !now[row.id]).length : 0;
+  }
+  const left = waitingCount(decided, factDecided);
   const busy = working !== null || factWorking !== null;
 
   return (
@@ -258,6 +293,9 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       {loaded.state === "ready" && (
         <div className="waiting-page mo-appear">
           {mirror && <State kind="mirror" />}
+          <p role="status" className="visually-hidden">
+            {news}
+          </p>
           <Tabs label="Show as" tabs={VIEWS} on={view} onPick={show} />
           {!mirror && (
             <p className="soft keys">
@@ -274,10 +312,11 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
               const heading = `ask-${row.id}`;
               const canDecide = !mirror && decides(row);
               const disputed = canDecide && row.against.length > 0;
+              const name = nameOf(row);
               return (
                 <li key={row.link} className="ask" data-ask={row.id} aria-labelledby={heading} tabIndex={-1}>
                   <div className="ask-head">
-                    <h2 id={heading}>{row.label ?? "A suggestion from a held recording"}</h2>
+                    <h2 id={heading}>{name}</h2>
                     <p className="soft">
                       {row.type === "proposal" ? "Came with the import" : "Suggested"} · {row.kind} · {day(row.date)}
                     </p>
@@ -287,10 +326,10 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                       <Mark tone="held" /> {heldSays(row.held)} What it suggests stays hidden.
                     </p>
                   )}
-                  {disputed ? <Dispute row={row} onOpen={onOpen} onPick={done ? null : (side) => pick(row, side)} busy={busy} /> : <Words row={row} onOpen={onOpen} />}
+                  {disputed ? <Dispute row={row} name={name} onOpen={onOpen} onPick={done ? null : (side) => pick(row, side)} busy={busy} /> : <Words row={row} of={name} onOpen={onOpen} />}
                   {!done && row.type === "proposal" && !mirror && <p className="soft">Sosia cannot say yes to what came with an import yet.</p>}
                   {done?.state === "yes" && (
-                    <p role="status" className="mo-appear">
+                    <p className="mo-appear">
                       <Mark tone="ok" /> Yes. It is on your record now.{" "}
                       <a className="mo-link" href={openHref(done.fact)}>
                         See it on the record
@@ -298,7 +337,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     </p>
                   )}
                   {done?.state === "no" && (
-                    <p role="status" className="mo-appear">
+                    <p className="mo-appear">
                       <Mark tone="no" /> No. {done.kept ? "What was on file stands." : "It will not be suggested again."}
                     </p>
                   )}
@@ -311,16 +350,16 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     <div className="ask-buttons">
                       {!disputed && (
                         <>
-                          <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-describedby={heading} aria-keyshortcuts="y" onClick={() => yes(row)}>
-                            Yes <Key k="y" />
+                          <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-keyshortcuts="y" onClick={() => yes(row)}>
+                            <Said word="Yes" of={name} /> <Key k="y" />
                           </button>
-                          <button type="button" className="btn mo-press" disabled={busy} aria-describedby={heading} aria-keyshortcuts="n" onClick={() => no(row)}>
-                            No <Key k="n" />
+                          <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="n" onClick={() => no(row)}>
+                            <Said word="No" of={name} /> <Key k="n" />
                           </button>
                         </>
                       )}
-                      <button type="button" className="btn mo-press" disabled={busy} aria-describedby={heading} aria-keyshortcuts="c" onClick={() => setEditing(row.id)}>
-                        Change it first <Key k="c" />
+                      <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="c" onClick={() => setEditing(row.id)}>
+                        <Said word="Change it first" of={name} /> <Key k="c" />
                       </button>
                     </div>
                   )}
@@ -337,8 +376,8 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                   )}
                   {canDecide && done?.state === "yes" && (
                     <div className="ask-buttons">
-                      <button type="button" className="btn mo-press" data-first disabled={busy} aria-describedby={heading} aria-keyshortcuts="u" onClick={() => takeBack(row)}>
-                        Take it back <Key k="u" />
+                      <button type="button" className="btn mo-press" data-first disabled={busy} aria-keyshortcuts="u" onClick={() => takeBack(row)}>
+                        <Said word="Take it back" of={name} /> <Key k="u" />
                       </button>
                     </div>
                   )}
@@ -358,7 +397,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     </p>
                   </div>
                   {done === "yes" && (
-                    <p role="status" className="mo-appear">
+                    <p className="mo-appear">
                       <Mark tone="ok" /> Yes. It is on your record now.{" "}
                       <a className="mo-link" href={openHref(fact.link)}>
                         See it on the record
@@ -366,7 +405,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     </p>
                   )}
                   {done === "no" && (
-                    <p role="status" className="mo-appear">
+                    <p className="mo-appear">
                       <Mark tone="no" /> No. It is off your record and will not come back.
                     </p>
                   )}
@@ -378,16 +417,16 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                   <div className="ask-buttons">
                     {!mirror && !done && (
                       <>
-                        <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-describedby={heading} aria-keyshortcuts="y" onClick={() => decideFact(fact, "yes")}>
-                          Yes <Key k="y" />
+                        <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-keyshortcuts="y" onClick={() => decideFact(fact, "yes")}>
+                          <Said word="Yes" of={fact.name} /> <Key k="y" />
                         </button>
-                        <button type="button" className="btn mo-press" disabled={busy} aria-describedby={heading} aria-keyshortcuts="n" onClick={() => decideFact(fact, "no")}>
-                          No <Key k="n" />
+                        <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="n" onClick={() => decideFact(fact, "no")}>
+                          <Said word="No" of={fact.name} /> <Key k="n" />
                         </button>
                       </>
                     )}
                     {done !== "no" && (
-                      <button type="button" className="btn mo-press" aria-describedby={heading} onClick={(e) => onOpen(fact.link, e.currentTarget)}>
+                      <button type="button" className="btn mo-press" aria-label={`Where it comes from, ${fact.name}`} onClick={(e) => onOpen(fact.link, e.currentTarget)}>
                         Where it comes from
                       </button>
                     )}
@@ -407,21 +446,22 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
 /**
  * Where a suggestion or a side comes from: a twin link, a document included, opens in the source panel; an address is shown as it is.
  * A document says its name and line, and that name is what opens it.
+ * `of` names what it is the source of, for the button's accessible name.
  */
-function Source({ from, name, onOpen }: { from: string | null; name: string | null; onOpen: Opener }) {
+function Source({ from, name, of, onOpen }: { from: string | null; name: string | null; of: string; onOpen: Opener }) {
   if (!from) return null;
   if (OPENS.test(from) && name)
     return (
       <p className="soft source-body">
         From{" "}
-        <button type="button" className="text-button mo-press" onClick={(e) => onOpen(from, e.currentTarget)}>
+        <button type="button" className="text-button mo-press" aria-label={`${name}, where ${of} comes from`} onClick={(e) => onOpen(from, e.currentTarget)}>
           {name}
         </button>
       </p>
     );
   if (OPENS.test(from))
     return (
-      <button type="button" className="btn mo-press" onClick={(e) => onOpen(from, e.currentTarget)}>
+      <button type="button" className="btn mo-press" aria-label={`Where it comes from, ${of}`} onClick={(e) => onOpen(from, e.currentTarget)}>
         Where it comes from
       </button>
     );
@@ -433,7 +473,7 @@ function Source({ from, name, onOpen }: { from: string | null; name: string | nu
 }
 
 /** The words a suggestion was read from, beside it. */
-function Words({ row, onOpen }: { row: WaitingRow; onOpen: Opener }) {
+function Words({ row, of, onOpen }: { row: WaitingRow; of: string; onOpen: Opener }) {
   return (
     <div className="ask-words">
       {row.passage && (
@@ -441,29 +481,31 @@ function Words({ row, onOpen }: { row: WaitingRow; onOpen: Opener }) {
           “{row.passage}”{row.place && <small className="soft"> {row.place}</small>}
         </blockquote>
       )}
-      <Source from={row.from} name={row.fromName} onOpen={onOpen} />
+      <Source from={row.from} name={row.fromName} of={of} onOpen={onOpen} />
     </div>
   );
 }
 
 /** Two sources that disagree, side by side. The owner picks the one that is right; the other still opens. */
-function Dispute({ row, onOpen, onPick, busy }: { row: WaitingRow; onOpen: Opener; onPick: ((side: AgainstRow | null) => void) | null; busy: boolean }) {
+function Dispute({ row, name, onOpen, onPick, busy }: { row: WaitingRow; name: string; onOpen: Opener; onPick: ((side: AgainstRow | null) => void) | null; busy: boolean }) {
   const says = (stance: "affirms" | "denies") => (stance === "denies" ? "Says no" : "Says yes");
   const mine = row.change?.do === "evidence" && row.change.stance === "denies" ? "denies" : "affirms";
   return (
-    <div className="dispute" role="group" aria-label="Two sources disagree">
+    <div className="dispute" role="group" aria-label={`Two sources disagree: ${name}`}>
       <p className="soft">Two sources disagree. {onPick ? "Pick the one that is right; the other still opens." : "The other still opens."}</p>
       <div className="dispute-sides">
         <section className="dispute-side">
           <h3>{says(mine)}: this suggestion</h3>
-          <Words row={row} onOpen={onOpen} />
+          <Words row={row} of={`${name}, this suggestion`} onOpen={onOpen} />
           {onPick && (
-            <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} onClick={() => onPick(null)}>
+            <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-label={`This one is right: ${says(mine).toLowerCase()}, this suggestion, ${name}`} onClick={() => onPick(null)}>
               This one is right
             </button>
           )}
         </section>
-        {row.against.map((side) => (
+        {row.against.map((side) => {
+          const which = `${says(side.stance).toLowerCase()}, ${side.suggestion !== null ? "another suggestion" : "on file"}`;
+          return (
           <section key={side.link} className="dispute-side">
             <h3>
               {says(side.stance)}: {side.suggestion !== null ? "another suggestion" : "on file"}
@@ -475,14 +517,15 @@ function Dispute({ row, onOpen, onPick, busy }: { row: WaitingRow; onOpen: Opene
             ) : (
               side.says && <blockquote>“{side.says}”</blockquote>
             )}
-            <Source from={side.suggestion !== null ? side.source : side.link} name={side.suggestion !== null ? side.sourceName : null} onOpen={onOpen} />
+            <Source from={side.suggestion !== null ? side.source : side.link} name={side.suggestion !== null ? side.sourceName : null} of={`${name}, ${which}`} onOpen={onOpen} />
             {onPick && (
-              <button type="button" className="btn mo-press" disabled={busy} onClick={() => onPick(side)}>
+              <button type="button" className="btn mo-press" disabled={busy} aria-label={`This one is right: ${which}, ${name}`} onClick={() => onPick(side)}>
                 This one is right
               </button>
             )}
           </section>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

@@ -780,6 +780,11 @@ select {
   margin-bottom: var(--space-2);
 }
 
+/* Where in the source the words stand ("line 1"): never below the smallest step, 15 px. */
+.ask-words small {
+  font-size: var(--text-xs);
+}
+
 .dispute-sides {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
