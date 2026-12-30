@@ -758,3 +758,80 @@ describe("kept chats (ap-18)", () => {
     expect(fs.existsSync(path.join(home, "writing.db")) ? pieces(home) : []).toEqual([]);
   });
 });
+
+describe("the owner's yes and no to a fact that waits (PANT-4410)", () => {
+  const get = (port: number, key: string, route: string) => call(port, { path: route, headers: { authorization: `Bearer ${key}` } });
+  const decide = (port: number, key: string, what: string, body: unknown) =>
+    call(port, { method: "POST", path: `/api/facts/${what}`, headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
+  const waiting = async (port: number, key: string): Promise<Array<{ link: string; name: string }>> => (await get(port, key, "/api/facts?waiting=1&limit=200")).json().items;
+  const idOf = (link: string) => Number(link.slice("sosia:fact/".length));
+
+  it("says yes: the fact is confirmed, stops waiting, and carries the owner's word with the date", async () => {
+    const home = demoHome();
+    const { server, key } = await start(home);
+    const before = await waiting(server.port, key);
+    expect(before.length).toBeGreaterThan(0);
+    const fact = before[0]!;
+    const yes = await decide(server.port, key, "yes", { id: idOf(fact.link) });
+    expect(yes.status).toBe(200);
+    expect(yes.json()).toEqual({ id: idOf(fact.link), state: "yes", fact: fact.link });
+    expect((await waiting(server.port, key)).map((row) => row.link)).not.toContain(fact.link);
+    const db = openTwin(home);
+    try {
+      expect(db.prepare("SELECT confirmation_state AS state FROM career_nodes WHERE id = ?").get(idOf(fact.link))).toEqual({ state: "owner_confirmed" });
+      expect(db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ?").get(idOf(fact.link))).toBeTruthy();
+      const owner = db.prepare("SELECT passage FROM career_evidence WHERE target = ? AND source_kind = 'owner'").all(`node:${idOf(fact.link)}`) as Array<{ passage: string }>;
+      expect(owner.some((row) => row.passage.startsWith("The owner said it on ") && row.passage.includes(fact.name))).toBe(true);
+    } finally {
+      db.close();
+    }
+    // A second decision on the same fact is refused and changes nothing.
+    for (const what of ["yes", "no"]) expect((await decide(server.port, key, what, { id: idOf(fact.link) })).json()).toMatchObject({ error: { code: "decided" } });
+  });
+
+  it("says no: the fact is withdrawn, leaves the waiting list and the index, and a yes cannot bring it back", async () => {
+    const home = demoHome();
+    const { server, key } = await start(home);
+    const fact = (await waiting(server.port, key))[0]!;
+    const no = await decide(server.port, key, "no", { id: idOf(fact.link) });
+    expect(no.status).toBe(200);
+    expect(no.json()).toEqual({ id: idOf(fact.link), state: "no" });
+    expect((await waiting(server.port, key)).map((row) => row.link)).not.toContain(fact.link);
+    const db = openTwin(home);
+    try {
+      expect((db.prepare("SELECT invalidated_at AS at FROM career_nodes WHERE id = ?").get(idOf(fact.link)) as { at: string | null }).at).not.toBeNull();
+      expect(db.prepare("SELECT 1 FROM find_index WHERE link = ?").get(fact.link)).toBeUndefined();
+    } finally {
+      db.close();
+    }
+    expect((await decide(server.port, key, "yes", { id: idOf(fact.link) })).json()).toMatchObject({ error: { code: "decided" } });
+  });
+
+  it("decides one fact per request: a list, an unknown field or a bad id is refused; only a POST decides", async () => {
+    const home = demoHome();
+    const { server, key } = await start(home);
+    const ids = (await waiting(server.port, key)).map((row) => idOf(row.link));
+    for (const body of [{ id: ids }, { ids }, { id: ids[0], also: 1 }, { id: "1" }, { id: -1 }, "yes", null]) {
+      const answer = await decide(server.port, key, "yes", body);
+      expect(answer.status, JSON.stringify(body)).toBe(400);
+      expect(answer.json().error.code).toBe("bad_request");
+    }
+    expect((await decide(server.port, key, "yes", { id: 99_999 })).json()).toMatchObject({ error: { code: "not_found" } });
+    expect((await decide(server.port, key, "all", { id: ids[0] })).status).toBe(404);
+    expect((await get(server.port, key, `/api/facts/yes?id=${ids[0]}`)).status).toBe(404);
+    expect((await waiting(server.port, key)).map((row) => idOf(row.link))).toEqual(ids);
+  });
+
+  it("refuses both on a mirror: GigRadar owns it", async () => {
+    const home = demoHome("mirror");
+    const before = fs.readFileSync(twinDbPath(home));
+    const { server, key } = await start(home);
+    const fact = (await waiting(server.port, key))[0];
+    for (const what of ["yes", "no"]) {
+      const answer = await decide(server.port, key, what, { id: fact ? idOf(fact.link) : 1 });
+      expect(answer.status).toBe(409);
+      expect(answer.json().error).toMatchObject({ code: "mirror", message: expect.stringMatching(/GigRadar/) });
+    }
+    expect(fs.readFileSync(twinDbPath(home)).equals(before)).toBe(true);
+  });
+});
