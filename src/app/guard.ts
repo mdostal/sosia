@@ -41,10 +41,7 @@ export type TailnetPlace = Pick<DevicesConfig, "enabled" | "hostname" | "servePo
 
 /** Tailscale Funnel marks public-internet requests with Tailscale-Funnel-Request. Always refused. */
 export function isFunnelRequest(req: IncomingMessage): boolean {
-  const raw = req.headers["tailscale-funnel-request"];
-  if (raw === undefined) return false;
-  const val = Array.isArray(raw) ? raw.join(",") : raw;
-  return val.trim().length > 0 && val.trim() !== "0" && val.trim().toLowerCase() !== "false";
+  return req.headers["tailscale-funnel-request"] !== undefined;
 }
 
 /** Host and Origin, for every route. Null when the request may go on. */
@@ -83,11 +80,14 @@ export function same(given: string, secret: string): boolean {
   return timingSafeEqual(digest(given), digest(secret));
 }
 
-/** The key, for every route but the window's files, POST /api/start, and POST /api/devices/pair. */
-export function checkKey(req: IncomingMessage, key: string, verifyDevice?: (token: string) => boolean): Refusal | null {
+/**
+ * The key, for every route but the window's files, POST /api/start, and POST /api/devices/pair.
+ * On the tailnet address only a paired device's key counts, and here only this start's own key:
+ * a device's key cannot pose as this computer by naming it in Host.
+ */
+export function checkKey(req: IncomingMessage, key: string, device?: (token: string) => boolean): Refusal | null {
   const header = req.headers.authorization;
   const given = header?.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
-  if (given && same(given, key)) return null;
-  if (given && verifyDevice && verifyDevice(given)) return null;
+  if (given && (device ? device(given) : same(given, key))) return null;
   return { status: 401, code: "session_ended", message: "Open Sosia again from its start page or with its code." };
 }

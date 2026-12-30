@@ -308,6 +308,24 @@ describe("installed desktop updates", () => {
     }
   });
 
+  // An AppImage without FUSE unpacks itself and runs the app as a second process, which keeps the output open.
+  it.skipIf(process.platform === "win32")("ends the trial start whole, with every process it started", async () => {
+    const forks = '#!/bin/sh\n(echo "SOSIA_DESKTOP_URL http://127.0.0.1:3456/#test"; echo $$ > "$PROBED"; exec sleep 60) &\nwait\n';
+    const probed = path.join(root, "probed");
+    const files = { ...published(manifest({ files: [fileEntry("Sosia.AppImage", Buffer.from(forks))] })), "Sosia.AppImage": forks };
+    const found = await lookAt(files);
+    if (!found.looked || found.upToDate) throw new Error("expected release");
+    process.env.PROBED = probed;
+    try {
+      const outcome = await installRelease({ offer: found.offer, agreed: false, kind: "appimage", current, dataDir: home, get: page(files).get, address: ADDRESS });
+      expect(outcome.installed).toBe(true);
+      const group = Number(fs.readFileSync(probed, "utf8"));
+      expect(() => process.kill(-group, 0)).toThrow(/ESRCH/);
+    } finally {
+      delete process.env.PROBED;
+    }
+  });
+
   it.each([true, false])("unpacks and probes the bundle before swapping (starts=%s)", async (starts) => {
     const binary = "Sosia.app/Contents/MacOS/sosia-desktop";
     fs.mkdirSync(path.dirname(path.join(root, binary)), { recursive: true });
