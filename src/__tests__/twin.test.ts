@@ -8,12 +8,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
+import { addCareerEvidence, linkCareerNodes, upsertCareerNode, upsertSkillVersion } from "../graph/index.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
 import { buildServer } from "../mcp.ts";
 import { holdReason, isOwner, parseTranscript } from "../recordings.ts";
-import { find, named, open, prove, status } from "../twin.ts";
+import { find, named, open, prove, resumeFacts, status } from "../twin.ts";
 
 const OWNER = "Robin Vale";
 let dir: string, home: string, source: string;
@@ -153,6 +153,52 @@ describe("the door", () => {
     expect(answers[0]).not.toHaveProperty("mentions");
     expect(named(db, "")).toEqual([]);
     for (const text of ['"', "C++ (.net)", "*", "--kind fact"]) expect(() => named(db, text)).not.toThrow();
+  });
+  it("gives the facts behind a resume for a listing: what it names and the work behind that, nothing else (PANT-4258)", () => {
+    // A mirror twin is read-only: the made-up work goes into the GigRadar copy, then it is imported again.
+    const src = new DatabaseSync(source);
+    const node = (kind: Parameters<typeof upsertCareerNode>[0]["kind"], name: string, attributes = {}) => upsertCareerNode({ kind, name, attributes }, { db: src });
+    const link = (fromId: number, toId: number, relation: Parameters<typeof linkCareerNodes>[0]["relation"]) => linkCareerNodes({ fromId, toId, relation }, { db: src });
+    const solderingId = node("skill", "Soldering").id;
+    upsertSkillVersion({ skillId: solderingId, version: "IPC-A-610" }, { db: src });
+    const works = node("employer", "Kestrel Works", { start: "2021-01", end: "2024-06" });
+    const bench = node("role", "Bench Technician", { start: "2021-01" });
+    const board = node("project", "Drone board");
+    const shipped = node("outcome", "Shipped 40 boards a week");
+    const live = node("deployment", "https://drone.example", { url: "https://drone.example" });
+    const lathe = node("skill", "Lathe work");
+    const mill = node("employer", "Quiet Mill");
+    const clerk = node("role", "Clerk");
+    link(bench.id, works.id, "role_at");
+    link(board.id, works.id, "part_of");
+    link(board.id, solderingId, "uses_skill");
+    link(board.id, lathe.id, "uses_skill");
+    link(board.id, shipped.id, "achieved");
+    link(board.id, live.id, "deployed_as");
+    link(clerk.id, mill.id, "role_at");
+    addCareerEvidence({ nodeId: bench.id }, { sourceKind: "linkedin", source: "profile", passage: "Hand soldering for repair jobs." }, { db: src });
+    addCareerEvidence({ nodeId: board.id }, { sourceKind: "repo", source: "drone-board", passage: "Laid out and soldered the flight controller." }, { db: src });
+    addCareerEvidence({ nodeId: board.id }, { sourceKind: "answer", source: "answer:1", passage: "I soldered every board myself.", stance: "affirms" }, { db: src });
+    src.close();
+    db.close();
+    run();
+    db = openTwin(home);
+
+    const answer = resumeFacts(db, "Wanted: soldering and Terraform.");
+    expect(answer.requirements.map((item) => [item.skill, item.answer])).toEqual([["Soldering", "proven"]]); // Terraform stands disputed
+    const byName = new Map(answer.facts.map((fact) => [fact.name, fact]));
+    expect([...byName.keys()].sort()).toEqual(["Bench Technician", "Drone board", "Kestrel Works", "Lathe work", "Shipped 40 boards a week", "Soldering", "https://drone.example"]);
+    expect(byName.get("Kestrel Works")).toMatchObject({ kind: "employer", start: "2021-01", end: "2024-06" });
+    expect(byName.get("https://drone.example")).toMatchObject({ kind: "deployment", url: "https://drone.example" });
+    expect(byName.get("Soldering")!.versions.map(({ version }) => version)).toEqual(["IPC-A-610"]);
+    expect(byName.get("Drone board")!.evidence.map(({ says, from, answer: own }) => [says, from, own])).toEqual([
+      ["Laid out and soldered the flight controller.", "repo", false],
+      ["I soldered every board myself.", "answer", true],
+    ]);
+    expect(answer.edges).toContainEqual({ from: `sosia:fact/${bench.id}`, to: `sosia:fact/${works.id}`, relation: "role_at" });
+    expect(answer.edges.every(({ from, to }) => answer.facts.some((fact) => fact.link === from) && answer.facts.some((fact) => fact.link === to))).toBe(true);
+    expect(resumeFacts(db, "Wanted: welding.")).toEqual({ requirements: [], facts: [], edges: [] });
+    for (const text of ["", '"', "C++ (.net)", "*"]) expect(() => resumeFacts(db, text)).not.toThrow();
   });
   it("every link it hands out opens", () => {
     const links = ["kiln", "soldering", "terraform", "perl"].flatMap((word) => find(db, word)).map((hit) => hit.link);

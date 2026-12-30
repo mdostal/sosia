@@ -4,7 +4,22 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { COMMIT, commitKey } from "./commit-link.ts";
-import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listAllCareerEvidence, listCareerEdges, listCareerEvidence, listCareerNodes, RATIONALE_RELATIONS, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
+import {
+  backsDirectly,
+  careerNodeKey,
+  getCareerNode,
+  getCareerNodeDetail,
+  listAllCareerEvidence,
+  listCareerEdges,
+  listCareerEvidence,
+  listCareerNodes,
+  listSkillVersions,
+  RATIONALE_RELATIONS,
+  type CareerEvidence,
+  type CareerNode,
+  type CareerNodeKind,
+  type FluencyTier,
+} from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
@@ -301,6 +316,94 @@ export function named(db: DatabaseSync, text: string) {
     const { mentions: _mentions, ...answer } = prove(db, name);
     return answer;
   });
+}
+
+/** Kinds a listing names as what it asks for. Work (employers, roles, projects) is what the owner did, not what a listing asks for. */
+const ASKED_KINDS: readonly CareerNodeKind[] = [...SKILL_KINDS, "domain", "deployment"];
+const WORK_KINDS: readonly CareerNodeKind[] = ["employer", "role", "project"];
+/** How much of one piece of evidence goes out: enough for a resume's sentences, never a whole document. */
+const RESUME_PASSAGE = 2000;
+
+/**
+ * The facts behind a resume for one text (a job listing). Like named(), it
+ * answers about the text it is given and is not a list of the twin: it gives
+ * - `requirements`: each skill, method, concept, domain or deployment whose
+ *   whole name the text has, with its answer as prove() would give it;
+ * - `facts`: those, the work linked to them (or whose evidence names them),
+ *   the employer of that work and the roles held there, and the skills,
+ *   outcomes and deployments of that work. Each comes with its dates,
+ *   versions, URL and the evidence that backs it directly, held and set-aside
+ *   evidence left out;
+ * - `edges`: the links between those facts.
+ * Withdrawn facts, and facts the owner denied or that stand disputed, are
+ * left out: they back nothing. Cross-knowledge is not carried. GigRadar's
+ * tailored resume asks this once Sosia owns the records (so-25, PANT-4258).
+ */
+export function resumeFacts(db: DatabaseSync, text: string) {
+  const haystack = asWords(text);
+  const current = listCareerNodes({}, { db }).filter((node) => !node.invalidatedAt);
+  const stand = standings(db, current);
+  const usable = current.filter((node) => {
+    const answer = stand.get(node.id)?.answer;
+    return answer !== "denied by the owner" && answer !== "disputed";
+  });
+  const byId = new Map(usable.map((node) => [node.id, node]));
+  const edges = listCareerEdges({}, { db }).filter((edge) => !edge.invalidatedAt && !RATIONALE_RELATIONS.includes(edge.relation) && byId.has(edge.fromId) && byId.has(edge.toId));
+  const aside = setAside(db);
+  const evidence = new Map(usable.map((node) => [node.id, shown(db, listCareerEvidence({ nodeId: node.id }, { db })).filter((item) => backsDirectly(item) && !aside.has(item.id))]));
+
+  const asked = usable.filter((node) => ASKED_KINDS.includes(node.kind) && node.name.trim().length >= 3 && asWords(node.name).trim() && haystack.includes(asWords(node.name)));
+  const askedIds = new Set(asked.map(({ id }) => id));
+  const askedNames = asked.map(({ name }) => asWords(name));
+  const linked = (id: number, to: ReadonlySet<number>) => edges.some((edge) => (edge.fromId === id && to.has(edge.toId)) || (edge.toId === id && to.has(edge.fromId)));
+  const work = new Set(
+    usable
+      .filter((node) => WORK_KINDS.includes(node.kind))
+      .filter((node) => linked(node.id, askedIds) || evidence.get(node.id)!.some((item) => askedNames.some((name) => asWords(item.passage).includes(name))))
+      .map(({ id }) => id),
+  );
+  // The employer a role or project was at, then every role held there.
+  for (const edge of edges) if (work.has(edge.fromId) && (edge.relation === "role_at" || edge.relation === "part_of") && byId.get(edge.toId)?.kind === "employer") work.add(edge.toId);
+  for (const edge of edges) if (edge.relation === "role_at" && work.has(edge.toId)) work.add(edge.fromId);
+  const facts = new Set([...askedIds, ...work]);
+  for (const edge of edges) {
+    if (!work.has(edge.fromId)) continue;
+    const to = byId.get(edge.toId)!;
+    if ((edge.relation === "uses_skill" && to.kind === "skill") || (edge.relation === "achieved" && to.kind === "outcome") || (edge.relation === "deployed_as" && to.kind === "deployment")) facts.add(to.id);
+  }
+
+  const plain = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
+  return {
+    requirements: asked.map((node) => {
+      if (SKILL_KINDS.includes(node.kind as (typeof SKILL_KINDS)[number])) {
+        const { mentions: _mentions, evidence: _evidence, ...answer } = prove(db, node.name);
+        return { ...answer, kind: node.kind };
+      }
+      return { skill: node.name, link: `sosia:fact/${node.id}`, kind: node.kind, ...stand.get(node.id)! };
+    }),
+    facts: usable
+      .filter(({ id }) => facts.has(id))
+      .map((node) => ({
+        link: `sosia:fact/${node.id}`,
+        kind: node.kind,
+        name: node.name,
+        start: plain(node.attributes.start),
+        end: plain(node.attributes.end),
+        url: plain(node.attributes.url),
+        versions: node.kind === "skill" ? listSkillVersions(node.id, { db }).map(({ version, start, end }) => ({ version, start, end })) : [],
+        evidence: evidence.get(node.id)!.map((item) => ({
+          link: `sosia:evidence/${item.id}`,
+          from: item.sourceKind,
+          answer: item.source.startsWith("answer:"),
+          stance: item.stance,
+          ownerConfirmed: item.ownerConfirmed,
+          says: clip(item.passage, RESUME_PASSAGE),
+        })),
+      })),
+    edges: edges
+      .filter((edge) => facts.has(edge.fromId) && facts.has(edge.toId))
+      .map((edge) => ({ from: `sosia:fact/${edge.fromId}`, to: `sosia:fact/${edge.toId}`, relation: edge.relation })),
+  };
 }
 
 /** What is in the twin and what is missing from it. */
