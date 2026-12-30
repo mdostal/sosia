@@ -23,13 +23,14 @@ test("a suggestion stands beside its words, and its source opens", async ({ page
   await expect(one).toContainText("Nothing is true until you say so.");
   // Its source is the note, and it opens at the line the suggestion was read from.
   await expect(one).not.toContainText("From sosia:document/");
-  await one.getByRole("button", { name: "Where it comes from" }).click();
+  await expect(one).toContainText("From workshop-notes.txt, line 1");
+  await one.getByRole("button", { name: "workshop-notes.txt, line 1" }).click();
   const note = page.getByRole("complementary", { name: "Source" });
   await expect(note).toContainText("workshop-notes.txt");
   await expect(note.getByRole("list", { name: "Where it is written" }).locator('[aria-current="true"]')).toHaveText(`Did ${SUGGESTED[0]!.toLowerCase()} this week.`);
   await page.keyboard.press("Escape");
   await expect(note).toBeHidden();
-  await expect(one.getByRole("button", { name: "Where it comes from" })).toBeFocused();
+  await expect(one.getByRole("button", { name: "workshop-notes.txt, line 1" })).toBeFocused();
   // The disputed one's evidence on file opens in the source panel.
   const dispute = page.getByRole("group", { name: "Two sources disagree" });
   await dispute.getByRole("button", { name: "Where it comes from" }).click();

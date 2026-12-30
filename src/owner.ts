@@ -8,7 +8,7 @@ import { careerNodeKey, computeFreshness, getCareerNode, type CareerEvidence, ty
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { CHECKED_SOURCES } from "./index-recordings.ts";
-import { ChangeSchema, type Change } from "./record.ts";
+import { ChangeSchema, DOCUMENT, type Change } from "./record.ts";
 import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
 import { clock, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
@@ -321,6 +321,8 @@ export interface AgainstRow {
   suggestion: number | null;
   /** Where it comes from, to open; null when held. */
   source: string | null;
+  /** That source as the owner reads it, a document's name and line; null when it has none. */
+  sourceName: string | null;
   says: string | null;
   held: string | null;
   stance: "affirms" | "denies";
@@ -336,6 +338,8 @@ export interface WaitingRow {
   label: string | null;
   date: string;
   from: string | null;
+  /** Where it came from as the owner reads it: a document's name and line ("notes.txt, line 1"); null when it has none. */
+  fromName: string | null;
   held: string | null;
   /** The words it was read from, null when held. Always null for a proposal. */
   passage: string | null;
@@ -347,6 +351,15 @@ export interface WaitingRow {
 }
 
 const RECORDING_SOURCE = /^sosia:recording\/(\d+)/;
+
+/** A document source by its name and line, as the owner reads it; null for anything else, or a document no longer here. */
+function sourceNameOf(db: DatabaseSync, source: string | null): string | null {
+  const document = source === null ? null : DOCUMENT.exec(source);
+  if (!document || !hasTable(db, "documents")) return null;
+  const row = db.prepare("SELECT name FROM documents WHERE id = ?").get(Number(document[1])) as { name: string } | undefined;
+  if (!row) return null;
+  return document[2] === undefined ? row.name : `${row.name}, line ${document[2]}`;
+}
 const denies = (change: Change): boolean => change.do === "evidence" && change.stance === "denies";
 const wording = (change: Change): string =>
   change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "test" ? `${change.name}, at ${change.level} level: passed ${change.test}` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
@@ -395,6 +408,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRo
         label: held ? null : wording(change),
         date: row.made_at,
         from: row.from_source,
+        fromName: sourceNameOf(db, row.from_source),
         held,
         passage: held ? null : row.passage,
         place: held ? null : row.place,
@@ -413,7 +427,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRo
       .all(from, room) as Array<{ id: number; episode_id: number | null; kind: string; label: string; created_at: string }>;
     for (const row of rows) {
       const { link, held } = heldOf(row.episode_id);
-      items.push({ id: row.id, type: "proposal", link: `suggestion/${row.id}`, kind: row.kind, label: held ? null : row.label, date: row.created_at, from: link, held, passage: null, place: null, change: null, against: [] });
+      items.push({ id: row.id, type: "proposal", link: `suggestion/${row.id}`, kind: row.kind, label: held ? null : row.label, date: row.created_at, from: link, fromName: null, held, passage: null, place: null, change: null, against: [] });
     }
   }
   if (items.length <= limit) return { items, next: null };
@@ -435,7 +449,7 @@ function againstOf(db: DatabaseSync, id: number, source: string, change: Change,
       // The same pieces a yes would set aside (record.ts): for a "no", every piece that does not deny.
       if (!opposite(piece.stance) || piece.source === source) continue;
       const held = evidenceHold(db, piece.id);
-      rows.push({ link: `sosia:evidence/${piece.id}`, suggestion: null, source: held ? null : piece.source, says: held ? null : piece.passage, held, stance: no ? "affirms" : "denies" });
+      rows.push({ link: `sosia:evidence/${piece.id}`, suggestion: null, source: held ? null : piece.source, sourceName: held ? null : sourceNameOf(db, piece.source), says: held ? null : piece.passage, held, stance: no ? "affirms" : "denies" });
     }
   }
   for (const other of waiting) {
@@ -443,7 +457,7 @@ function againstOf(db: DatabaseSync, id: number, source: string, change: Change,
     if (!opposite(denies(other.change) ? "denies" : "affirms")) continue;
     const recording = RECORDING_SOURCE.exec(other.from_source);
     const held = recording ? recordingHoldOf(db, Number(recording[1])) : null;
-    rows.push({ link: `sosia:suggestion/${other.id}`, suggestion: other.id, source: held ? null : other.from_source, says: held ? null : other.passage, held, stance: denies(other.change) ? "denies" : "affirms" });
+    rows.push({ link: `sosia:suggestion/${other.id}`, suggestion: other.id, source: held ? null : other.from_source, sourceName: held ? null : sourceNameOf(db, other.from_source), says: held ? null : other.passage, held, stance: denies(other.change) ? "denies" : "affirms" });
   }
   return rows;
 }
