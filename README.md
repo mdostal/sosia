@@ -142,7 +142,11 @@ Nothing becomes true in your twin without your yes. A program may suggest a fact
 - **Change it first** lets you fix the name, the level or the line before your yes.
 - **Take it back** undoes a yes, unless you changed the same skill since.
 
-When two sources disagree, they stand side by side and you pick the one that is right. The other is set aside: it no longer counts, but it still opens. There is no button that says yes to everything, and nothing over MCP can say yes, no or take back. Each decision moves the keyboard on to the next suggestion, so a screen of them can be settled without a mouse. What came with a GigRadar import and the facts already on file wait here too, without buttons. In a mirror nothing has a button: GigRadar owns the twin.
+When two sources disagree, they stand side by side and you pick the one that is right. The other is set aside: it no longer counts, but it still opens. There is no button that says yes to everything (only a read-back you said yes to stores many at once, under **Answering questions**), and nothing over MCP can say yes, no or take back. Each decision moves the keyboard on to the next suggestion, so a screen of them can be settled without a mouse. What came with a GigRadar import and the facts already on file wait here too, without buttons. In a mirror nothing has a button: GigRadar owns the twin.
+
+### Answering questions
+
+**Talk to your twin** starts with what waits for you, as a short talk: about eight things at a time, skill levels first. When several sources suggest the same fact, it is one question. Answer in your own words, for example "all of them intermediate" or "Brazing expert, Fortran basic, the rest advanced", or "yes to all" for facts. **Read it back** shows what Sosia will store and what stays waiting; nothing is stored yet. **Yes, store this** stores exactly that read-back in one go, with your answer as the proof. Whatever your answer left unclear ("not sure", "maybe", two levels at once, a name with no level) keeps waiting, and so does everything when you say nothing: no answer is never taken as one. **Later: the next questions** moves on without storing anything. A source that says no to a skill, and a held recording, wait on the **Waiting** screen instead, where the words stand side by side.
 
 Once names are on (Neighbours), only the owner's own programs may suggest. The owner's own chat only reads: its `sosia mcp` gives the four reads and no `twin_suggest`.
 

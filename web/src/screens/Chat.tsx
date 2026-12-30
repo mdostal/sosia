@@ -6,12 +6,14 @@
 // hears it once, when it is done, never word by word.
 // Chats are kept on this computer (ap-18): the owner can go on with one, or
 // delete it. Pasted text is noted; it goes as material, not as the owner's words.
+// What waits for the owner is asked here too, in short talks (so-05, parts/Review.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptChat, type Claim as Checked, type ModelAnswer, type ModelView, type Side, type SidesView } from "../api.ts";
 import { timelineHref } from "../route.ts";
 import { Claim, hasWords, plainWords, sentences, Words } from "../parts/Claim.tsx";
 import { DraftCheck, PasteDraft } from "../parts/DraftCheck.tsx";
+import { Review } from "../parts/Review.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 
 type End = { kind: "done" } | { kind: "stopped" } | { kind: "error"; code: string; message: string };
@@ -214,6 +216,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
         Talk to your twin
       </h1>
       {model.state === "loading" && <p role="status">Opening…</p>}
+      {model.state !== "loading" && <Review onSessionEnded={onSessionEnded} />}
       {model.state === "none" && (
         <>
           <NoModel problem={model.problem} />
