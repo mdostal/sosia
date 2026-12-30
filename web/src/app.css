@@ -1977,7 +1977,7 @@ textarea {
    card-swap in motion.yaml); here only where things rest. */
 .vc {
   display: grid;
-  gap: var(--space-8);
+  gap: var(--space-10);
   grid-template-columns: minmax(0, 1fr);
 }
 @media (min-width: 1061px) {
@@ -1993,7 +1993,7 @@ textarea {
 }
 .vc-main {
   min-width: 0;
-  --room: 0px;
+  --room: 26px;
   --card-h: 392px;
   --lines: 7;
 }
@@ -2256,7 +2256,8 @@ textarea {
   display: grid;
   grid-template-columns: 1fr auto;
   gap: var(--space-3);
-  margin-top: var(--space-5);
+  margin-top: var(--space-6);
+  padding: 0 var(--room);
 }
 .vc-side {
   display: flex;
@@ -2454,6 +2455,7 @@ textarea {
   }
   .vc-answers {
     grid-template-columns: 1fr;
+    padding: 0;
   }
   .vc-answers .btn {
     min-height: 62px;
@@ -2465,8 +2467,13 @@ textarea {
 }
 
 @media (max-width: 760px) {
-  /* The card behind peeks out past the edge of a phone; the page never scrolls sideways for it. */
+  /* The deck reaches the edges of a phone, so the label on the tilted card behind is whole and only a
+     card in the hand is cut by the edge; the page never scrolls sideways for it. */
+  .vc-main {
+    --room: 28px;
+  }
   .vc-deck {
+    margin-inline: calc(-1 * var(--space-4));
     overflow-x: clip;
   }
 }

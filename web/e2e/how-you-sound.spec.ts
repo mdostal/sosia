@@ -237,12 +237,22 @@ for (const width of [390, 1280]) {
             const box = el.getBoundingClientRect();
             if (box.width === 0) continue;
             if (box.right > window.innerWidth + 0.5 || box.left < -0.5) cut.push(el.outerHTML.slice(0, 60));
+            // Cut by a part around it: the hand clips the cards at its own edge.
+            const deck = el.closest(".vc-deck");
+            if (deck && getComputedStyle(deck).overflowX === "clip") {
+              const edge = deck.getBoundingClientRect();
+              if (box.right > edge.right + 0.5 || box.left < edge.left - 0.5) cut.push(`by the hand: ${el.outerHTML.slice(0, 60)}`);
+            }
             const clamped = el.closest(".vc-cut, .vc-q, .visually-hidden");
             if (!clamped && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== "visible") cut.push(el.outerHTML.slice(0, 60));
           }
           return { wide: document.documentElement.scrollWidth > window.innerWidth, cut };
         });
         expect(report, step).toEqual({ wide: false, cut: [] });
+        // The answers never touch the card.
+        const card = (await page.locator("#vc-card").boundingBox())!;
+        const yes = (await page.locator(".vc-answers").boundingBox())!;
+        expect(yes.y - (card.y + card.height), step).toBeGreaterThanOrEqual(16);
         const axe = await new AxeBuilder({ page }).analyze();
         expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`), step).toEqual([]);
       }
