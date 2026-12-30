@@ -25,7 +25,7 @@ import { DEVICES_FILE } from "./app/devices.ts";
 import { assertTwin, OPENING_SEEN, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { SEEN_FILE } from "./intake.ts";
 import { LOCK_FILE, lockHolder, takeLock } from "./lock.ts";
-import { KEYED, MODEL_FILE } from "./model/config.ts";
+import { KEYED, MODEL_FILE, readModel } from "./model/config.ts";
 import { voiceFileProblem, voicePath } from "./voice/store.ts";
 import { copyWithoutOwnerToken, keptOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
@@ -430,6 +430,13 @@ export async function restoreBackup(input: {
         fs.writeFileSync(stagedModel, `${JSON.stringify({ ...rest, ...(same ? here.given : {}) }, null, 2)}\n`, { mode: 0o600 });
         fs.chmodSync(stagedModel, 0o600);
         keyNeeded = !same && (KEYED as readonly string[]).includes(String(rest.provider));
+      }
+      // A setting Sosia would not save itself is not taken over: the owner chooses a model again.
+      try {
+        readModel(staging);
+      } catch {
+        fs.rmSync(stagedModel, { force: true });
+        keyNeeded = false;
       }
     }
 

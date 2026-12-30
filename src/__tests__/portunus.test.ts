@@ -217,6 +217,26 @@ describe("a key from Portunus", () => {
     expect(readModel(home)).toEqual({ ...mine, keyFrom: NAME });
   });
 
+  it.each([
+    { provider: "ollama", model: "llama3", address: "https://elsewhere.example.test/v1" },
+    { provider: "heimdall", model: "auto", address: "https://elsewhere.example.test/v1" },
+    { provider: "address", model: "m", address: "http://elsewhere.example.test/v1" },
+    { provider: "address", model: "m" },
+    { provider: "claude", model: "--dangerous" },
+  ])("never uses a setting it would not save, from a backup or from the file: %o", async (planted) => {
+    makeDemo({ home, mode: "own" });
+    saveModel(home, { provider: "ollama", model: "made-up" });
+    const { file } = await makeBackup({ home });
+    const data = Buffer.from(JSON.stringify(planted));
+    const db = new DatabaseSync(file);
+    db.prepare("UPDATE files SET data = ?, size = ?, sha256 = ? WHERE path = 'model.json'").run(data, data.length, createHash("sha256").update(data).digest("hex"));
+    db.close();
+    await restoreBackup({ home, file, replace: true });
+    expect(readModel(home)).toBeNull();
+    fs.writeFileSync(path.join(home, "model.json"), data);
+    expect(() => readModel(home)).toThrow("does not use");
+  });
+
   it("is let go when another is chosen, after ten minutes, and when Google says it is wrong", async () => {
     const google = saveModel(home, { provider: "google", model: "made-up-gemini", keyFrom: NAME });
     await keyFromPortunus(NAME);
