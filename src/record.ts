@@ -281,7 +281,7 @@ const said = (change: Change): string => {
   }
 };
 
-function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string): { id: number; link: string } {
+function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string): { id: number; link: string } {
   const key = careerNodeKey(change.kind, change.name);
   const before = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ?", change.kind, key);
   const target = before ? `node:${Number(before.id)}` : null;
@@ -304,7 +304,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const on = { nodeId: node.id };
   const nodeTarget = `node:${node.id}`;
   addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, row.from_source), source: row.from_source, passage: row.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
-  addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.`, stance: denies ? "denies" : "affirms" }, { db, now });
+  addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
   db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
     .run(node.id, now, (db.prepare("SELECT fluency_tier FROM career_nodes WHERE id = ?").get(node.id) as { fluency_tier: string | null }).fluency_tier);
 
@@ -353,6 +353,47 @@ export function accept(home: string, ids: readonly number[], opts: { change?: Ch
       const row = waitingRow(db, id);
       return acceptOne(db, row, override ?? ChangeSchema.parse(JSON.parse(row.what)), now);
     });
+  });
+}
+
+/** One yes in decide(): a suggestion, and the owner's own wording of it when they changed it. */
+export interface Decision {
+  id: number;
+  change?: Change;
+}
+
+/** What the owner's answer may hold, as evidence, at most. */
+export const SAID_MAX = 4000;
+
+/**
+ * Many yeses and nos in one transaction (story so-05): all are written, or
+ * none. `said` is the owner's answer in their own words; each yes keeps it as
+ * the owner's evidence. A change of wording stays on the same fact: same kind,
+ * same name. A suggestion cannot get a yes and a no at once, and none is
+ * decided twice.
+ */
+export function decide(home: string, input: { yes: readonly Decision[]; no?: readonly number[]; said?: string; now?: string }): { yes: Array<{ id: number; link: string }>; no: number[] } {
+  const no = [...(input.no ?? [])];
+  const yesIds = input.yes.map((item) => item.id);
+  if (new Set([...yesIds, ...no]).size !== yesIds.length + no.length) throw new Error("A suggestion cannot get a yes and a no at once");
+  const said = input.said?.trim().slice(0, SAID_MAX) || undefined;
+  const now = input.now ?? new Date().toISOString();
+  const changes = input.yes.map((item) => (item.change ? ChangeSchema.parse(item.change) : null));
+  return write(home, (db) => {
+    for (const id of no) {
+      waitingRow(db, id);
+      db.prepare("UPDATE suggestions SET state = 'no', decided_at = ? WHERE id = ?").run(now, id);
+    }
+    const yes = input.yes.map((item, i) => {
+      const row = waitingRow(db, item.id);
+      const own = ChangeSchema.parse(JSON.parse(row.what));
+      const change = changes[i];
+      if (change && (change.kind !== own.kind || careerNodeKey(change.kind, change.name) !== careerNodeKey(own.kind, own.name))) {
+        throw new Error(`A change of wording must stay on the same fact (suggestion ${item.id})`);
+      }
+      return acceptOne(db, row, change ?? own, now, said);
+    });
+    return { yes, no };
   });
 }
 
