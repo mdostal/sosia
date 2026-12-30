@@ -420,16 +420,11 @@ export function resumeFacts(db: DatabaseSync, text: string) {
 /** What is in the twin and what is missing from it. */
 export function status(db: DatabaseSync) {
   const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
-  const has = (table: string): boolean => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
   return {
     skills: count("SELECT count(*) AS n FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL"),
     skillsWithLevel: count("SELECT count(*) AS n FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL AND fluency_tier IS NOT NULL AND fluency_tier <> 'rusty'"),
     facts: count("SELECT count(*) AS n FROM career_nodes WHERE invalidated_at IS NULL"),
     factsConfirmed: count("SELECT count(*) AS n FROM career_nodes WHERE invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'"),
-    // What Waiting lists besides facts: suggestions, then proposals that came with an import (PANT-4039).
-    suggestionsWaiting:
-      (has("suggestions") ? count("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'") : 0) +
-      (has("consolidation_proposals") ? count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'") : 0),
     /** Current facts the owner denied: answered, so they wait for no yes. */
     factsDenied: deniedFacts(db).size,
     evidence: count("SELECT count(*) AS n FROM career_evidence"),

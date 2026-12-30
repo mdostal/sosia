@@ -371,6 +371,18 @@ const wording = (change: Change): string =>
   change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "test" ? `${change.name}, at ${change.level} level: passed ${change.test}` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
 
 /**
+ * How many rows listWaiting has in all, for the window's count (PANT-4039). Kept out of
+ * status(): a suggestion changes no answer before the yes, and status is one of the answers.
+ */
+export function countWaiting(db: DatabaseSync): number {
+  const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
+  return (
+    (hasTable(db, "suggestions") ? count("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'") : 0) +
+    (hasTable(db, "consolidation_proposals") ? count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'") : 0)
+  );
+}
+
+/**
  * Suggestions that wait for the owner's yes, then proposals that came with
  * an import. Nothing here is true yet. Suggestions page as `s<id>`, proposals
  * by their id.

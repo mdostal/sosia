@@ -11,7 +11,7 @@ import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { makeDemo } from "../demo.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
-import { listWaiting } from "../owner.ts";
+import { countWaiting, listWaiting } from "../owner.ts";
 import { find, open, prove, status } from "../twin.ts";
 
 let dir: string;
@@ -51,7 +51,8 @@ describe("an empty twin", () => {
       expect(open(db, "sosia:recording/1#turn=2")).toBeNull();
       expect(open(db, "sosia:recording/1#t=65")).toBeNull();
       expect(prove(db, "Soldering")).toMatchObject({ answer: "unknown" });
-      expect(status(db)).toMatchObject({ skills: 0, evidence: 0, ownPassages: 0, held: {}, mode: "own", suggestionsWaiting: 0 });
+      expect(status(db)).toMatchObject({ skills: 0, evidence: 0, ownPassages: 0, held: {}, mode: "own" });
+      expect(countWaiting(db)).toBe(0);
     } finally {
       db.close();
     }
@@ -142,8 +143,10 @@ describe("sosia demo", () => {
     try {
       const listed = listWaiting(db, { limit: 100 });
       expect(listed.next).toBeNull();
-      expect(status(db).suggestionsWaiting).toBe(listed.items.length);
-      expect(status(db).suggestionsWaiting).toBeGreaterThan(0);
+      expect(countWaiting(db)).toBe(listed.items.length);
+      expect(countWaiting(db)).toBeGreaterThan(0);
+      // The door's status stays one of the answers a suggestion does not change before the yes.
+      expect(status(db)).not.toHaveProperty("suggestionsWaiting");
     } finally {
       db.close();
     }
