@@ -19,7 +19,7 @@ type Line = Record<string, unknown>;
  * A made-up server: /api/model and /api/open answer at once; /api/chat
  * streams the lines a test pushes, one ChatEvent per line, until it ends.
  */
-function server(model: unknown = MODEL, kept: KeptChat[] = [], sides: Array<{ id: number; name: string; tone: string }> = []) {
+function server(model: unknown = MODEL, kept: KeptChat[] = [], sides: Array<{ id: number; name: string; tone: string }> = [], state: () => unknown = () => ({ chosen: true, running: true })) {
   const chats = [...kept];
   const calls: Array<{ url: URL; init: RequestInit }> = [];
   let push: (line: Line) => void = () => {};
@@ -28,6 +28,7 @@ function server(model: unknown = MODEL, kept: KeptChat[] = [], sides: Array<{ id
     const url = new URL(String(input), "http://127.0.0.1:4000/");
     calls.push({ url, init });
     if (url.pathname === "/api/model") return Response.json(model);
+    if (url.pathname === "/api/model/state") return Response.json(state());
     if (url.pathname === "/api/sides") return Response.json({ sides, sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
     if (url.pathname === "/api/open") return Response.json({ ...OPENED, link: url.searchParams.get("link") });
     if (url.pathname === "/api/chats") return Response.json({ items: chats.map(({ turns, ...rest }) => ({ ...rest, turns: turns.length })), next: null });
@@ -72,6 +73,29 @@ const GOOD = "They brazed a tandem frame in one weekend (sosia:evidence/4).";
 const BAD = "They are faster than most builders.";
 
 describe("talk to the twin", () => {
+  it("says in one line that answers wait while the chosen model is not running, and not once it runs (PANT-4402)", async () => {
+    let running = false;
+    const { calls } = server(MODEL, [], [], () => ({ chosen: true, running }));
+    render(<Chat onSessionEnded={() => {}} />);
+    const line = await screen.findByText("Your model is not running, so answers wait.", { exact: false });
+    expect(within(line).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings");
+    // The Ask button stays: nothing is hidden.
+    expect(screen.getByRole("button", { name: "Ask" })).toBeTruthy();
+    // It never asks the model a question to know.
+    expect(calls.some((c) => c.url.pathname === "/api/model/try" || c.url.pathname === "/api/chat")).toBe(false);
+    running = true;
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await vi.waitFor(() => expect(screen.queryByText("Your model is not running", { exact: false })).toBeNull());
+  });
+
+  it("says nothing about running when the server cannot tell (PANT-4402)", async () => {
+    server(MODEL, [], [], () => ({ chosen: true, running: null }));
+    render(<Chat onSessionEnded={() => {}} />);
+    await screen.findByRole("textbox", { name: "Ask your twin" });
+    await act(async () => {});
+    expect(screen.queryByText("Your model is not running", { exact: false })).toBeNull();
+  });
+
   it("opens each claim's source beside the answer with one click (chat.steps_to_a_source = 1)", async () => {
     const s = server();
     render(<Chat onSessionEnded={() => {}} />);
