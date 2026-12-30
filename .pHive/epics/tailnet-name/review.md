@@ -4,6 +4,8 @@ skill_invoked: skills/review/SKILL.md
 
 Audit-first walk: complete (8/8 implementation acceptance criteria evidenced; criterion 9's reuse document evidenced, external posting remains the orchestrator's delivery action; story and architecture references re-read).
 
+Delivery follow-up: [feature PR #147](https://github.com/mdostal/sosia/pull/147) opened against `dev`; the requested [Vulcan #64 reuse note](https://github.com/mdostal/vulcan/issues/64#issuecomment-8231564691) is now posted. Criterion 9's external handoff is complete. The review findings below retain their original review-time wording.
+
 The default reviewer rubric passes spec fidelity for the implementation scope, domain compliance, security, architecture, conventions, performance and focused test coverage. The independent reviewer changed documentation only, not the product implementation. This is not a full integration-gate verdict.
 
 ## Findings

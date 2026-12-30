@@ -15,4 +15,7 @@ phases:
   execute: complete
   review: complete
   full_integration_gate: deferred_to_dragon
-  delivery: awaiting_pr
+  delivery: in_review
+pull_request: https://github.com/mdostal/sosia/pull/147
+baseline_fix: https://github.com/mdostal/sosia/pull/146
+reuse_note: https://github.com/mdostal/vulcan/issues/64#issuecomment-8231564691
