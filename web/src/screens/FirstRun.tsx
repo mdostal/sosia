@@ -2,6 +2,7 @@
 // else is asked first: no account, no address, no model. The other way in is a
 // look at a made-up twin, which lives in a folder of its own and can be left.
 import { useEffect, useId, useState } from "react";
+import { Desktop } from "../parts/Desktop.tsx";
 
 import { ApiError, send, type Status } from "../api.ts";
 import logoDark from "../parts/logo-color-dark.svg";
@@ -106,6 +107,7 @@ export function FirstRun({ film, onMade, onLooking, onSessionEnded }: { film: bo
               {problem}
             </p>
           )}
+          <Desktop first />
           <small className="soft">Everything is kept in one folder on this computer. No account.</small>
         </div>
       </form>
