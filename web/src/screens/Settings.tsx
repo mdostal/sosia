@@ -407,25 +407,14 @@ function CardsShown() {
     <section aria-labelledby="cards-shown">
       <h2 id="cards-shown">How cards are shown</h2>
       <small className="soft">For the cards about how you sound. A round in progress keeps its way.</small>
-      <div className="options" role="group" aria-labelledby="cards-shown">
-        {STYLES.map((o) => (
-          <Option key={o.style} title={o.title} says={o.says} pressed={style === o.style} inUse={style === o.style} onPress={() => void choose(o.style)} />
-        ))}
-      </div>
+      <Tabs
+        label="How cards are shown"
+        tabs={STYLES.map((o) => ({ id: o.style, label: o.title, hint: o.says, mark: style === o.style && <span className="chip ok">In use</span> }))}
+        on={style}
+        onPick={(id) => void choose(id)}
+      />
       {said && <p role="status">{said}</p>}
     </section>
-  );
-}
-
-function Option({ title, says, pressed, inUse, onPress }: { title: string; says: string; pressed: boolean; inUse: boolean; onPress: () => void }) {
-  return (
-    <button type="button" className={`o mo-press${pressed ? " on" : ""}`} aria-pressed={pressed} onClick={onPress}>
-      <span>
-        <b>{title}</b>
-        {inUse && <span className="chip ok">In use</span>}
-      </span>
-      <small>{says}</small>
-    </button>
   );
 }
 

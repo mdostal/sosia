@@ -44,6 +44,8 @@ describe("tabs", () => {
     for (const text of screens) expect(text).not.toMatch(/className="(view|tl-tab)\b/);
     const css = read("app.css");
     expect(css).not.toMatch(/^\.(views?|tl-tabs?)\b/m);
+    // Settings' pick-one lists (the model, how cards are shown) are tabs too, not option cards.
+    expect(read("screens/Settings.tsx")).not.toMatch(/className=\{?[`"]o\b/);
   });
 });
 
