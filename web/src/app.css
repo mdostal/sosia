@@ -724,6 +724,18 @@ select {
   margin: 0;
 }
 
+/* The source opens from beside its words, not from a line of its own. */
+.asks.rows .ask-words {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-3);
+}
+
+.asks.rows .ask > button {
+  justify-self: start;
+}
+
 @media (max-width: 760px) {
   .asks.rows .ask {
     grid-template-columns: minmax(0, 1fr);
