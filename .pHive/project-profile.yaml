@@ -5,6 +5,8 @@ source: "CLAUDE.md + README.md + docs/ARCHITECTURE.md + codebase scan + owner's 
 
 project_type: consumer-app
 has_ui: true   # a downloadable app with a chat, planned in .pHive/epics/sosia-app/. Today: command line and MCP only.
+local_names:
+  name: sosia
 
 ship_target:
   kind: github-release

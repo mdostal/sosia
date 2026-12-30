@@ -58,6 +58,7 @@ import { chooseSeen, chooseSourceSeen, nameClient, othersView, seenOf } from "..
 import { addNeighbour, changeNeighbour, NeighbourError, neighboursPath, neighboursView, openNeighbours, READS as NEIGHBOUR_READS, removeNeighbour, setNames, type NeighboursView } from "../neighbours.ts";
 import { dropSiteLink, fetchWaiting, readSiteLink, removeWaiting, saveSiteLink, SiteFetchError, SiteLinkError, SiteLinkInput, viewOfLink } from "../site-link.ts";
 import { checkKey, checkPlace } from "./guard.ts";
+import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
 import type { Session } from "./launch.ts";
 
 export const ADDRESS = "127.0.0.1";
@@ -1479,10 +1480,10 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
 
 const FIRST_RUN = new Set(["/api/twin", "/api/demo", "/api/opening", "/api/theme"]);
 
-async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking): Promise<void> {
+async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: ServerOptions, port: number, looking: Looking, localName: string | null): Promise<void> {
   // While the owner looks at the made-up twin, every read and write goes to its folder.
   const opts = looking.on ? { ...ownOpts, home: looking.demo } : ownOpts;
-  const refused = checkPlace(req, port);
+  const refused = checkPlace(req, port, localName);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
   let url: URL;
   try {
@@ -1491,6 +1492,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
     return fail(res, 400, "bad_request", "That address is not one Sosia understands.");
   }
   const { pathname, searchParams } = url;
+  if (req.method === "GET" && pathname === "/healthz") return json(res, 200, { ok: true });
   const api = pathname === "/api" || pathname.startsWith("/api/");
   if (req.method === "GET" && !api) return serveWindowFile(res, opts.files ?? WINDOW_FILES, pathname);
   if (req.method === "POST" && pathname === "/api/start") return trade(req, res, opts.session, opts.onTraded);
@@ -1595,17 +1597,33 @@ export interface ServerOptions {
   claude?: ClaudeCommand;
   /** Where the made-up twin is put while the owner looks at it; demoHome() by default, never inside `home`. */
   demoHome?: string;
+  /** Base local name to register in the per-user running-apps list (e.g. "sosia"); omitted or false to skip. */
+  localName?: string | false;
+  /** Override the per-user local-names folder (tests and packaging). */
+  localNamesDir?: string;
 }
 
 export interface AppServer {
   address: string;
   port: number;
   url: string;
+  localName: string | null;
+  namedUrl: string | null;
   close: () => Promise<void>;
+}
+
+function packageVersion(): string | null {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8")) as { version?: unknown };
+    return typeof pkg.version === "string" ? pkg.version : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let port = 0;
+  let activeName: string | null = null;
   const demo = path.resolve(opts.demoHome ?? demoHome());
   const own = path.resolve(opts.home);
   // Reject a nested configuration. Resolve links only on demo operations so a
@@ -1615,7 +1633,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   clearHalfMade(opts.home);
   const looking: Looking = { demo, on: false };
   const server = http.createServer((req, res) => {
-    handle(req, res, opts, port, looking).catch((error: unknown) => {
+    handle(req, res, opts, port, looking, activeName).catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
       if (isBusy(error)) return fail(res, 409, "busy", new BusyError(null).message);
@@ -1629,12 +1647,49 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   });
   const address = server.address() as AddressInfo;
   port = address.port;
+  const directOrigin = `http://${ADDRESS}:${port}`;
+
+  let entry: LocalNameEntry | null = null;
+  let localNamesDir: string | undefined;
+  let cleanup: (() => void) | null = null;
+  if (opts.localName) {
+    localNamesDir = opts.localNamesDir ?? registryDir();
+    try {
+      const chosen = await pickName(opts.localName, { dir: localNamesDir });
+      activeName = chosen;
+      entry = await register(
+        chosen,
+        { url: directOrigin, version: packageVersion(), health: "/healthz", connect: null },
+        { dir: localNamesDir },
+      );
+      cleanup = () => {
+        if (entry) unregister(entry.name, entry.id, { dir: localNamesDir });
+      };
+      process.once("exit", cleanup);
+    } catch {
+      // If claiming a local name fails, Sosia still runs at its direct address.
+      activeName = null;
+      entry = null;
+    }
+  }
+
   return {
     address: address.address,
     port,
-    url: `http://${ADDRESS}:${port}/`,
+    url: `${directOrigin}/`,
+    localName: activeName,
+    get namedUrl(): string | null {
+      if (!entry) return null;
+      const addr = addressFor(entry, { dir: localNamesDir });
+      return addr.named ? `${addr.url}/` : null;
+    },
     close: () =>
       new Promise<void>((resolve) => {
+        if (cleanup) {
+          cleanup();
+          process.off("exit", cleanup);
+          cleanup = null;
+        }
         server.closeAllConnections();
         server.close(() => resolve());
       }),
