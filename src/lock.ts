@@ -3,6 +3,7 @@
 // once: the second refuses and says what runs. The lock is a file in the
 // folder, made with O_EXCL, that names the process holding it. A lock whose
 // process is gone is taken over, so a crash never shuts the owner out.
+import { privateFolder } from "./private-folder.ts";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -71,7 +72,7 @@ export function lockHolder(home: string): LockHolder | null {
 
 /** Takes the lock, or throws BusyError. Returns the function that lets it go. */
 export function takeLock(home: string, what: LockWhat, now = new Date()): () => void {
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  privateFolder(home);
   const file = lockPath(home);
   const mine: LockHolder = { what, pid: process.pid, since: now.toISOString() };
   for (let attempt = 0; attempt < 3; attempt += 1) {

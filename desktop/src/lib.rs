@@ -69,6 +69,8 @@ fn server_entry(resource_dir: Option<PathBuf>) -> Result<PathBuf, String> {
         candidates.push(base.join("lib").join("sosia-desktop"));
     }
     if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)) {
+        #[cfg(windows)]
+        candidates.push(dir.clone()); // portable ZIP, including --no-window
         candidates.push(dir.join("..").join("Resources"));
         candidates.push(dir.join("..").join("lib").join("Sosia"));
         candidates.push(dir.join("..").join("lib").join("sosia-desktop"));
@@ -139,6 +141,12 @@ fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHan
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(log);
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW for bundled Node
+    }
 
     #[cfg(target_os = "linux")]
     {
