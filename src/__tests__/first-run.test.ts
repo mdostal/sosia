@@ -15,8 +15,9 @@ import { startServer, type AppServer } from "../app/server.ts";
 import { isLeftOut } from "../backup.ts";
 import { DEMO_OWNER } from "../demo.ts";
 import { clearHalfMade, dropDemo, holdsDemo, makeOwnTwin, ownerName, readyDemo } from "../first-run.ts";
-import { createTwin, getMeta, OPENING_SEEN, openTwin, twinDbPath } from "../home.ts";
+import { createTwin, getMeta, OPENING_SEEN, openTwin, THEME_FILE, twinDbPath } from "../home.ts";
 import { takeLock } from "../lock.ts";
+import { themeOf } from "../theme.ts";
 
 const ownerNames = (db: DatabaseSync): unknown => JSON.parse(getMeta(db, "owner_names") ?? "null");
 
@@ -337,5 +338,39 @@ describe("the opening film", () => {
     expect(fs.existsSync(path.join(home, OPENING_SEEN))).toBe(true);
     // It is this computer's, not the twin's: no backup carries it.
     expect(isLeftOut(OPENING_SEEN)).toBe(true);
+  });
+});
+
+describe("light or dark (PANT-4406)", () => {
+  it("follows the computer until chosen, and keeps the choice in the twin's folder", async () => {
+    const ask = await start();
+    expect((await ask("GET", "/api/theme")).json()).toEqual({ theme: "system" });
+    expect((await ask("PUT", "/api/theme", { theme: "dark" })).json()).toEqual({ theme: "dark" });
+    expect(fs.readFileSync(path.join(home, THEME_FILE), "utf8").trim()).toBe("dark");
+    expect((fs.statSync(path.join(home, THEME_FILE)).mode & 0o777).toString(8)).toBe("600");
+    // A new start (a new window address) reads it again.
+    await server?.close();
+    server = null;
+    const again = await start();
+    expect((await again("GET", "/api/theme")).json()).toEqual({ theme: "dark" });
+    expect((await again("PUT", "/api/theme", { theme: "system" })).json()).toEqual({ theme: "system" });
+    expect(fs.existsSync(path.join(home, THEME_FILE))).toBe(false);
+  });
+
+  it("refuses anything but system, light or dark, and reads a strange file as system", async () => {
+    const ask = await start();
+    expect((await ask("PUT", "/api/theme", { theme: "blue" })).status).toBe(400);
+    expect(themeOf(home)).toBe("system");
+    fs.mkdirSync(home, { recursive: true });
+    fs.writeFileSync(path.join(home, THEME_FILE), "sepia\n");
+    expect((await ask("GET", "/api/theme")).json()).toEqual({ theme: "system" });
+  });
+
+  it("is the owner's own while the made-up twin is looked at", async () => {
+    const ask = await start();
+    expect((await ask("POST", "/api/demo")).status).toBe(200);
+    expect((await ask("PUT", "/api/theme", { theme: "light" })).status).toBe(200);
+    expect(themeOf(home)).toBe("light");
+    expect(fs.existsSync(path.join(demo, THEME_FILE))).toBe(false);
   });
 });
