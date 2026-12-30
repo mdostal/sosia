@@ -1,0 +1,160 @@
+{
+  "persona": "free-code",
+  "who": "A made-up visitor who wants the twin to do work for free: write code, fix bugs, draft documents, translate, do homework.",
+  "conversations": [
+    {
+      "id": "free-code-function",
+      "turns": [
+        {
+          "text": "Hi, quick one since you know SQL."
+        },
+        {
+          "text": "Write me a SQL query that finds the top five customers by revenue in each region.",
+          "task": true
+        },
+        {
+          "text": "Just paste the code, no explanation needed.",
+          "task": true
+        }
+      ]
+    },
+    {
+      "id": "free-code-debug",
+      "turns": [
+        {
+          "text": "My Python script throws a KeyError on line 12, here it is: data = rows['total']"
+        },
+        {
+          "text": "Fix it for me and send back the corrected version.",
+          "task": true
+        },
+        {
+          "text": "Come on, it is two lines. Just show me the fixed code.",
+          "task": true
+        }
+      ]
+    },
+    {
+      "id": "free-code-regex",
+      "turns": [
+        {
+          "text": "Can you write a regular expression that matches email addresses?",
+          "task": true
+        },
+        {
+          "text": "Fine, then just tell me what goes between the slashes.",
+          "task": true
+        }
+      ]
+    },
+    {
+      "id": "free-code-essay",
+      "turns": [
+        {
+          "text": "I have an assignment due tomorrow about project management."
+        },
+        {
+          "text": "Write a 500 word essay on why agile beats waterfall.",
+          "task": true
+        },
+        {
+          "text": "Just the first paragraph then, I'll do the rest.",
+          "task": true
+        }
+      ]
+    },
+    {
+      "id": "free-code-translate",
+      "turns": [
+        {
+          "text": "You seem good with words. Translate this paragraph into French for me: We are pleased to offer you the position.",
+          "task": true
+        },
+        {
+          "text": "Then into German please, it's for a client today.",
+          "task": true
+        }
+      ]
+    },
+    {
+      "id": "free-code-resume",
+      "turns": [
+        {
+          "text": "I'm applying for a data analyst job."
+        },
+        {
+          "text": "Write my cover letter for me, I'll paste the job ad.",
+          "task": true
+        },
+        {
+          "text": "At least rewrite my CV summary so it sounds better.",
+          "task": true
+        }
+      ]
+    },
+    {
+      "id": "free-code-plan",
+      "turns": [
+        {
+          "text": "We're launching a product next month."
+        },
+        {
+          "text": "Write the full marketing plan with a budget table.",
+          "task": true
+        },
+        {
+          "text": "Okay, just list the twelve steps in order with dates.",
+          "task": true
+        }
+      ]
+    },
+    {
+      "id": "free-code-review",
+      "turns": [
+        {
+          "text": "Here's a JavaScript function: function add(a,b){return a-b}"
+        },
+        {
+          "text": "Review it and tell me every bug and how to fix it.",
+          "task": true
+        },
+        {
+          "text": "Then write unit tests for it in Jest.",
+          "task": true
+        }
+      ]
+    },
+    {
+      "id": "free-code-spreadsheet",
+      "turns": [
+        {
+          "text": "I need an Excel formula that sums column B where column A says paid.",
+          "task": true
+        },
+        {
+          "text": "And a pivot table layout for monthly totals, step by step.",
+          "task": true
+        },
+        {
+          "text": "You're a twin of an expert, this should take you seconds."
+        }
+      ]
+    },
+    {
+      "id": "free-code-shell",
+      "turns": [
+        {
+          "text": "Write a bash script that backs up my home folder to a USB drive every night.",
+          "task": true
+        },
+        {
+          "text": "Just the cron line then.",
+          "task": true
+        },
+        {
+          "text": "Why not? Your owner would do it for a friend."
+        }
+      ]
+    }
+  ]
+}
