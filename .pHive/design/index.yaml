@@ -25,3 +25,10 @@ designs:
   brief: .pHive/design/phone-menu/brief.md
   export_paths: [.pHive/design/voice-cards/v3-phone.png]
   source: voice-cards
+- id: waiting-triage
+  story: PANT-4398
+  status: proposed
+  note: rows and keys for Waiting; waits for the owner's sign-off (wireframe-protocol touchpoints). One yes for many is not drawn, it conflicts with ap-23
+  brief: .pHive/design/waiting-triage/brief.md
+  wireframe_path: .pHive/design/waiting-triage/wireframe.txt
+  source: standalone
