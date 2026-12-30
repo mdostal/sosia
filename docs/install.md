@@ -1,6 +1,6 @@
 # Installing Sosia
 
-Sosia comes as a download for Linux and macOS, on the [releases page](https://github.com/mdostal/sosia/releases). It holds everything it needs, Node included: you install nothing else.
+Sosia comes as a download for Linux, macOS and Windows, on the [releases page](https://github.com/mdostal/sosia/releases). It holds everything it needs, Node included: you install nothing else.
 
 The app is **not signed** with a paid developer account. Your computer cannot tell who made it, so it warns you the first time. That warning is expected; this page says what it looks like and how to open Sosia anyway. If you would rather not, you can build it yourself from this repo (`scripts/package`, see [CONTRIBUTING.md](../CONTRIBUTING.md#making-a-release)).
 
@@ -42,8 +42,15 @@ If macOS says **"Sosia" is damaged and can't be opened**, it is the download's q
 xattr -dr com.apple.quarantine /Applications/Sosia.app
 ```
 
+## Windows 11 (x64)
+
+1. On the [releases page](https://github.com/mdostal/sosia/releases), choose **Sosia_&lt;version&gt;_windows_x64.zip** if offered. Right-click the ZIP, choose **Extract All** and pick a short folder under your own user profile. Keep the files together.
+2. Open the extracted **Sosia** folder and double-click **Sosia.exe**. There is no installer. Windows 11 normally includes [Microsoft Edge WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution), which displays the window.
+3. SmartScreen may say **Windows protected your PC** and show **Unknown publisher**. Check the download source. Only if you trust the file, choose **More info → Run anyway**. If [Smart App Control](https://learn.microsoft.com/en-us/windows/apps/develop/smart-app-control/overview) or your organisation blocks unsigned apps, stop here. Leave those protections on.
+4. Wait for **First run**. Use a standard Windows account and a local NTFS drive. By default your twin is in `%USERPROFILE%\.local\share\sosia`. Sosia uses Windows PowerShell to limit this folder and the browser start page to your account. It refuses a folder with unsafe permissions. Keep the twin outside the extracted app folder.
+
+To update, back up the twin, close Sosia and extract the new ZIP into a **new** folder. Open the new copy and check your record before removing the old app folder. To uninstall, delete only the extracted app folder.
+
 ## What happens on first start
 
 A window opens with **First run**: Sosia asks the name your documents use, or lets you look around a made-up twin first. The window talks only to the Sosia program on your own computer, at an address only it can use. When you close the window, that program stops too.
-
-Windows comes later.

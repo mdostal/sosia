@@ -2,7 +2,7 @@
 // Builds the desktop app (ap-08) on this machine and checks what it built. No GitHub Actions.
 //
 //   scripts/package                  build, list and check the packages for this system
-//   scripts/package --check <file>   only list and check a package (.deb, .AppImage or .app)
+//   scripts/package --check <file>   only list and check a package (.deb, .AppImage, .app or Windows .zip)
 //
 // Linux gives an AppImage and a .deb, macOS a .app with the free ad-hoc signature
 // (bundle.macOS.signingIdentity "-" in desktop/tauri.conf.json). Nothing is signed
@@ -24,10 +24,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { checkTree, stageServer, targetTriple } from "./package-check.ts";
+import { checkTree, npmCommand, stageServer, targetTriple } from "./package-check.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const desktop = path.join(root, "desktop");
+const windows = process.platform === "win32";
 const machine = { root, home: os.homedir() };
 const fail = (message) => {
   console.error(`package: ${message}`);
@@ -54,7 +55,10 @@ function missingTools() {
     else for (const lib of ["webkit2gtk-4.1", "javascriptcoregtk-4.1", "libsoup-3.0", "gtk+-3.0"]) if (!has("pkg-config", ["--exists", lib])) missing.push(`${lib} development files`);
   } else if (process.platform === "darwin") {
     if (!has("xcrun", ["--version"])) missing.push("the Xcode command line tools (xcode-select --install)");
-  } else missing.push(`a build for ${process.platform} (this script builds Linux and macOS; Windows is ap-19)`);
+  } else if (windows) {
+    if (process.arch !== "x64" || targetTriple() !== "x86_64-pc-windows-msvc") missing.push("x64 Node and the x64 MSVC Rust toolchain");
+    if (!has("tar.exe")) missing.push("Windows tar.exe");
+  } else missing.push(`a build for ${process.platform}`);
   return missing;
 }
 
@@ -76,6 +80,8 @@ function unpack(file) {
   } else if (file.endsWith(".AppImage")) {
     fs.chmodSync(file, 0o755);
     run(path.resolve(file), ["--appimage-extract"], { cwd: into, stdio: "ignore" });
+  } else if (windows && file.endsWith(".zip")) {
+    run("tar.exe", ["-xf", path.resolve(file)], { cwd: into });
   } else if (file.endsWith(".app")) {
     fs.cpSync(file, path.join(into, path.basename(file)), { recursive: true, verbatimSymlinks: true });
   } else fail(`not a package this script knows: ${path.basename(file)}`);
@@ -101,12 +107,13 @@ function check(file) {
     fail(`${path.basename(file)} holds what it must not (${findings.length})`);
   }
   if (!files.some((name) => name.endsWith(path.join("server", "src", "cli.ts")))) fail(`${path.basename(file)} has no server`);
-  if (!files.some((name) => /(^|[\\/])sosia-node(-[\w-]+)?$/.test(name))) fail(`${path.basename(file)} has no Node`);
+  if (!files.some((name) => /(^|[\\/])sosia-node(-[\w-]+)?(\.exe)?$/.test(name))) fail(`${path.basename(file)} has no Node`);
   return tree;
 }
 
 /** The shell's program inside an unpacked package. */
 function programIn(tree) {
+  if (windows) return path.join(tree, "Sosia", "Sosia.exe");
   const candidates = [path.join(tree, "squashfs-root", "usr", "bin", "sosia-desktop"), path.join(tree, "data", "usr", "bin", "sosia-desktop"), path.join(tree, "Sosia.app", "Contents", "MacOS", "sosia-desktop")];
   return candidates.find((file) => fs.existsSync(file)) ?? fail("no sosia-desktop program in the package");
 }
@@ -139,12 +146,17 @@ async function smoke(program) {
   fs.mkdirSync(empty);
   // A made-up home, so the real twin is never opened. APPDIR points the AppImage layout at itself.
   const env = { PATH: empty, HOME: path.join(sandbox, "home"), XDG_DATA_HOME: path.join(sandbox, "data"), TMPDIR: sandbox };
+  if (windows) Object.assign(env, {
+    SystemRoot: process.env.SystemRoot, USERPROFILE: env.HOME, TEMP: sandbox, TMP: sandbox,
+    LOCALAPPDATA: path.join(sandbox, "local"), APPDATA: path.join(sandbox, "roaming"),
+  });
   const appdir = program.includes("squashfs-root") ? { APPDIR: program.split(`${path.sep}usr${path.sep}bin`)[0] } : {};
   const shell = spawn(program, ["--no-window"], { env: { ...env, ...appdir }, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
   let child = 0;
   const address = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("no address within 60s")), 60_000);
+    shell.on("error", reject);
     shell.stderr.on("data", (chunk) => (output += chunk));
     shell.stdout.on("data", (chunk) => {
       output += chunk;
@@ -161,10 +173,11 @@ async function smoke(program) {
     fail(`${error.message}\n${output.split("\n").slice(-20).join("\n")}`);
   });
   const [url, code] = address.split("#");
+  const page = await get(url);
   const traded = await get(new URL("api/start", url), {}, "POST", JSON.stringify({ code }));
   const key = traded.status === 200 ? JSON.parse(traded.body).key : null;
   const status = key ? await get(new URL("api/status", url), { authorization: `Bearer ${key}` }) : null;
-  const first = status?.status === 200 && JSON.parse(status.body).twin === null;
+  const first = page.status === 200 && page.body.includes("<script") && status?.status === 200 && JSON.parse(status.body).twin === null;
   shell.kill("SIGKILL");
   await new Promise((resolve) => setTimeout(resolve, 1000));
   const left = child && alive(child);
@@ -196,7 +209,7 @@ if (missing.length) {
 }
 
 const triple = targetTriple();
-run("npm", ["run", "build:web"]);
+run(...npmCommand("run", "build:web"));
 fs.rmSync(path.join(desktop, "resources"), { recursive: true, force: true });
 fs.rmSync(path.join(desktop, "binaries"), { recursive: true, force: true });
 // Tauri copies the server beside the program and never takes a file away again; an old build's files would be packed.
@@ -208,13 +221,29 @@ run("cargo", ["tauri", "icon", path.join(root, ".pHive", "brand", "logo", "favic
 // No path of this machine in the program: Rust records source paths for its panics.
 const cargoHome = process.env.CARGO_HOME ?? path.join(os.homedir(), ".cargo");
 const rustup = process.env.RUSTUP_HOME ?? path.join(os.homedir(), ".rustup");
-const remap = [`${desktop}=sosia-desktop`, `${root}=sosia`, `${cargoHome}=cargo`, `${rustup}=rustup`, `${os.homedir()}=home`].map((pair) => `--remap-path-prefix=${pair}`).join(" ");
+const remap = [`${desktop}=sosia-desktop`, `${root}=sosia`, `${cargoHome}=cargo`, `${rustup}=rustup`, `${os.homedir()}=home`].map((pair) => `--remap-path-prefix=${pair}`);
 // NO_STRIP: linuxdeploy's own strip is too old for the libraries of a new Linux; our program is stripped by Cargo.
 const bundles = process.platform === "darwin" ? "app" : "appimage,deb";
-run("cargo", ["tauri", "build", "--bundles", bundles], { cwd: desktop, env: { ...process.env, NO_STRIP: process.env.NO_STRIP ?? "true", RUSTFLAGS: [process.env.RUSTFLAGS, remap].filter(Boolean).join(" ") } });
+const flags = process.env.CARGO_ENCODED_RUSTFLAGS?.split("\x1f") ?? process.env.RUSTFLAGS?.split(/\s+/).filter(Boolean) ?? [];
+const env = { ...process.env, NO_STRIP: process.env.NO_STRIP ?? "true", CARGO_ENCODED_RUSTFLAGS: [...flags, ...remap].join("\x1f") };
+run("cargo", ["tauri", "build", ...(windows ? ["--no-bundle"] : ["--bundles", bundles])], { cwd: desktop, env });
 
 const bundleDir = path.join(desktop, "target", "release", "bundle");
 const built = [];
+if (windows) {
+  // A portable ZIP avoids an installer or elevation. Ship only these three
+  // entries, never target/release itself (which includes build products).
+  const dir = path.join(bundleDir, "windows");
+  const app = path.join(dir, "Sosia");
+  fs.mkdirSync(app, { recursive: true });
+  fs.copyFileSync(path.join(desktop, "target", "release", "sosia-desktop.exe"), path.join(app, "Sosia.exe"));
+  fs.copyFileSync(staged.node, path.join(app, "sosia-node.exe"));
+  fs.cpSync(staged.serverDir, path.join(app, "server"), { recursive: true });
+  const version = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
+  const zip = path.join(dir, `Sosia_${version}_windows_x64.zip`);
+  run("tar.exe", ["-a", "-cf", zip, "Sosia"], { cwd: dir });
+  built.push(zip);
+}
 for (const kind of ["appimage", "deb", "macos"]) {
   const dir = path.join(bundleDir, kind);
   if (!fs.existsSync(dir)) continue;

@@ -33,8 +33,10 @@ export function machineTraces(bytes: Buffer, machine: Machine): string[] {
   const found: string[] = [];
   const root = path.resolve(machine.root);
   const home = path.resolve(machine.home);
-  if (root.length > 1 && bytes.includes(root)) found.push("the source folder");
-  else if (home.length > 1 && home !== "/" && bytes.includes(`${home}/`)) found.push("the home folder");
+  const mentions = (value: string) => bytes.includes(value) || (process.platform === "win32" &&
+    [value, value.replaceAll("\\", "/"), value.replaceAll("\\", "\\\\")].some((v) => bytes.includes(v) || bytes.includes(Buffer.from(v, "utf16le"))));
+  if (root.length > 1 && mentions(root)) found.push("the source folder");
+  else if (home.length > 1 && home !== "/" && mentions(home + path.sep)) found.push("the home folder");
   return found;
 }
 
@@ -77,6 +79,7 @@ export function targetTriple(): string {
     // No rustc: the same names from Node's own.
   }
   const triples: Record<string, string> = {
+    "win32-x64": "x86_64-pc-windows-msvc",
     "linux-x64": "x86_64-unknown-linux-gnu",
     "linux-arm64": "aarch64-unknown-linux-gnu",
     "darwin-arm64": "aarch64-apple-darwin",
@@ -85,6 +88,14 @@ export function targetTriple(): string {
   const triple = triples[`${process.platform}-${process.arch}`];
   if (!triple) throw new Error(`no desktop package for ${process.platform}-${process.arch} yet`);
   return triple;
+}
+
+// On Windows npm.cmd is a batch script. Invoke the JS entry directly
+// with the build Node, including when the install path contains spaces.
+export function npmCommand(...args: string[]): [string, string[]] {
+  if (process.platform !== "win32") return ["npm", args];
+  const cli = process.env.npm_execpath ?? path.join(path.dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+  return [process.execPath, [cli, ...args]];
 }
 
 const readJson = (file: string): Record<string, unknown> => JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
@@ -142,7 +153,7 @@ export function stageServer(input: { root: string; out: string; node: string; re
   fs.mkdirSync(serverDir, { recursive: true });
   fs.mkdirSync(binaries, { recursive: true });
 
-  const packed = JSON.parse(execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })) as { files: { path: string }[] }[];
+  const packed = JSON.parse(execFileSync(...npmCommand("pack", "--dry-run", "--json", "--ignore-scripts"), { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })) as { files: { path: string }[] }[];
   const files = packed[0]!.files.map((f) => f.path).sort();
   for (const file of files) {
     fs.mkdirSync(path.dirname(path.join(serverDir, file)), { recursive: true });
@@ -157,7 +168,8 @@ export function stageServer(input: { root: string; out: string; node: string; re
 
   const version = execFileSync(input.node, ["-p", "process.versions.node"], { encoding: "utf8" }).trim();
   if (Number(version.split(".")[0]) < 24) throw new Error(`the package needs Node 24 or newer inside; ${input.node} is ${version}`);
-  const node = path.join(binaries, `sosia-node-${input.triple ?? targetTriple()}`);
+  const triple = input.triple ?? targetTriple();
+  const node = path.join(binaries, `sosia-node-${triple}${triple.includes("-windows-") ? ".exe" : ""}`);
   fs.copyFileSync(fs.realpathSync(input.node), node);
   fs.chmodSync(node, 0o755);
   return { serverDir, node, files };

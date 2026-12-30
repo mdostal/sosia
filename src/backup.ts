@@ -14,6 +14,7 @@
 // The cards and every answer about how the owner sounds (voice.db, vt-01) go
 // in like any database, and a restore checks it is a voice store this Sosia
 // reads before anything is swapped.
+import { privateFolder, renameLocked } from "./private-folder.ts";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -158,7 +159,7 @@ export async function makeBackup(input: {
   let db: DatabaseSync | null = null;
   try {
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-    fs.mkdirSync(work, { mode: 0o700 });
+    privateFolder(work, true);
     fs.closeSync(fs.openSync(part, "wx", 0o600));
     db = new DatabaseSync(part);
     db.exec(`
@@ -266,7 +267,7 @@ export async function makeBackup(input: {
       check.close();
     }
     fsyncFile(part);
-    fs.renameSync(part, target);
+    renameLocked(part, target);
     fsyncDir(path.dirname(target));
     return { file: target, files, skipped, kept: KEPT };
   } finally {
@@ -286,7 +287,9 @@ function safeParts(rel: string): string[] | null {
   if (!rel || rel.includes("\\") || rel.includes("\0") || rel.startsWith("/")) return null;
   const parts = rel.split("/");
   if (parts.some((part) => part === "" || part === "." || part === "..")) return null;
-  if (isLeftOut(rel)) return null;
+  if (process.platform === "win32" && parts.some((part) =>
+    /[:. ]$|:|^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(part))) return null;
+  if (isLeftOut(process.platform === "win32" ? rel.toLowerCase() : rel)) return null;
   return parts;
 }
 
@@ -358,8 +361,8 @@ export async function restoreBackup(input: {
     // Yield once, so whoever started this goes on while the backup is unpacked.
     await new Promise((resolve) => setImmediate(resolve));
     let files = 0;
-    fs.mkdirSync(staging, { mode: 0o700 });
     try {
+      privateFolder(staging, true);
       for (const row of db.prepare("SELECT path, kind, mode, size, sha256, data FROM files ORDER BY path").iterate() as Iterable<{ path: string; kind: string; mode: number; size: number; sha256: string | null; data: Uint8Array | null }>) {
         const parts = safeParts(row.path);
         if (!parts) throw damaged();
@@ -436,24 +439,24 @@ export async function restoreBackup(input: {
       if (there.length) {
         aside = `${base}.before-restore-${stamp(now)}`;
         if (fs.existsSync(path.join(parent, aside))) aside = `${aside}-${randomBytes(3).toString("hex")}`;
-        fs.mkdirSync(path.join(parent, aside), { mode: 0o700 });
+        privateFolder(path.join(parent, aside), true);
         // Taken away when the swap is done: if Sosia is stopped before, the next start finds it and tells the owner.
         fs.writeFileSync(path.join(parent, aside, RESTORE_NOT_FINISHED), notFinishedNote(home, path.join(parent, aside)), { mode: 0o600 });
         fsyncDir(path.join(parent, aside));
         fsyncDir(parent);
         for (const name of there) {
-          fs.renameSync(path.join(home, name), path.join(parent, aside, name));
+          renameLocked(path.join(home, name), path.join(parent, aside, name));
           movedAside.push(name);
         }
       }
       input.midSwap?.();
       for (const name of fs.readdirSync(staging)) {
-        fs.renameSync(path.join(staging, name), path.join(home, name));
+        renameLocked(path.join(staging, name), path.join(home, name));
         movedIn.push(name);
       }
     } catch (error) {
       for (const name of movedIn) fs.rmSync(path.join(home, name), { recursive: true, force: true });
-      for (const name of movedAside) fs.renameSync(path.join(parent, aside!, name), path.join(home, name));
+      for (const name of movedAside) renameLocked(path.join(parent, aside!, name), path.join(home, name));
       if (aside) {
         fs.rmSync(path.join(parent, aside, RESTORE_NOT_FINISHED), { force: true });
         if (!fs.readdirSync(path.join(parent, aside)).length) fs.rmdirSync(path.join(parent, aside));

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { privateFolder } from "./private-folder.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -239,6 +240,7 @@ async function main(): Promise<unknown> {
     return makeDemo({ home: values.home ?? demoHome(), ...(values.mode ? { mode: values.mode } : {}) });
   }
   const home = values.home ? path.resolve(values.home) : twinHome();
+  if (command && process.platform === "win32") privateFolder(home);
   const text = rest.join(" ");
   // A restore stopped half way: the owner hears where the old twin is, on every start but sosia mcp's (another program reads that).
   if (command !== "mcp") for (const stopped of unfinishedRestores(home)) console.error(stopped.say);
