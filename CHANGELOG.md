@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Talk: a chat brought back from Your chats shows again which model answered ("Answered by …") and where the passages went ("sent to Heimdall", "… on this computer"), as it did when it was new. Chats kept before this version still say "sent to the model", because they did not keep it.
+- On the Map, the lines between words are easy to pick with the mouse: words keep more room between them, and the line can be pressed anywhere in that room. The map is a little taller for it.
 - Opening the window without a code, or with a code that was used already, now says so: "Code needed" or "Code used already", with how to get a new one (start `sosia app` again). Before, it said the window was closed from another place, and a typed code used twice said Sosia did not answer while it was running fine.
 - Record says when a skill is disputed. If its sources disagree, the Proof cell carries "Disputed" beside the proof, the same answer `sosia prove` gives, and the opened record says the sources disagree and marks the passage that says it is not so.
 - A fact you denied (Record says "Denied by you") no longer shows on Waiting or in Home's count of facts that wait for your yes. You have already answered it.
