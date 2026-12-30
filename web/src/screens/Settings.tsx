@@ -113,6 +113,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
             title="Ollama"
             pressed={picked === "ollama"}
             inUse={inUse("ollama")}
+            stopped={!ollama.running}
             onPress={() => setPicked("ollama")}
             says={
               ollama.running
@@ -366,12 +367,13 @@ function YourSides() {
   );
 }
 
-function Option({ title, says, pressed, inUse, onPress }: { title: string; says: string; pressed: boolean; inUse: boolean; onPress: () => void }) {
+function Option({ title, says, pressed, inUse, stopped = false, onPress }: { title: string; says: string; pressed: boolean; inUse: boolean; stopped?: boolean; onPress: () => void }) {
   return (
     <button type="button" className={`o mo-press${pressed ? " on" : ""}`} aria-pressed={pressed} onClick={onPress}>
       <span>
         <b>{title}</b>
-        {inUse && <span className="chip ok">In use</span>}
+        {inUse && !stopped && <span className="chip ok">In use</span>}
+        {inUse && stopped && <span className="chip stopped">Chosen, but not running</span>}
       </span>
       <small>{says}</small>
     </button>

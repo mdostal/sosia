@@ -153,6 +153,13 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
           )}
           {toConfirm <= 0 && noLevel <= 0 && held <= 0 && <li>Nothing waits for you.</li>}
         </ul>
+        {toConfirm > 0 && (
+          <p>
+            <a className="btn mo-press" href="#/waiting">
+              See everything that waits for your yes
+            </a>
+          </p>
+        )}
         {waiting.length > 0 && (
           <>
             <h3 id="waiting">Waiting for your yes</h3>

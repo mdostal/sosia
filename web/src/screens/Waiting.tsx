@@ -165,6 +165,9 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       {loaded.state === "ready" && (
         <div className="waiting-page mo-appear">
           {mirror && <State kind="mirror" />}
+          <p className="soft">
+            <Mark tone="ask" /> Nothing here is true until you say so.
+          </p>
           <ul className="asks" aria-label="Waiting for your yes">
             {rows.map((row) => {
               const done = decided[row.id];
@@ -183,12 +186,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     </p>
                   )}
                   {disputed ? <Dispute row={row} onOpen={onOpen} onPick={done ? null : (side) => pick(row, side)} busy={busy} /> : <Words row={row} onOpen={onOpen} />}
-                  {!done && (
-                    <p className="soft">
-                      <Mark tone="ask" /> Nothing is true until you say so.
-                      {row.type === "proposal" && !mirror && " Sosia cannot say yes to what came with an import yet."}
-                    </p>
-                  )}
+                  {!done && row.type === "proposal" && !mirror && <p className="soft">Sosia cannot say yes to what came with an import yet.</p>}
                   {done?.state === "yes" && (
                     <p role="status" className="mo-appear">
                       <Mark tone="ok" /> Yes. It is on your record now.{" "}
@@ -251,9 +249,6 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                 <p className="soft">
                   {fact.kind}
                   {fact.level ? `, ${fact.level}` : ", level not set"} · {fact.proofMeans}
-                </p>
-                <p>
-                  <Mark tone="ask" /> Nothing is true until you say so.
                 </p>
                 <button type="button" className="btn mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
                   Where it comes from

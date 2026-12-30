@@ -291,10 +291,10 @@ function Skills({ onOpen, failed }: { onOpen: OnOpen; failed: Failed }) {
                 {items.map((fact) => (
                   <tr key={fact.link}>
                     <NameCell fact={fact} onOpen={onOpen} />
-                    <td>{fact.level ? upper(fact.level) : "Not set"}</td>
-                    <td>{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
-                    <td>{lastUsed(fact)}</td>
-                    <td>{yesOf(fact)}</td>
+                    <td data-label="Level">{fact.level ? upper(fact.level) : "Not set"}</td>
+                    <td data-label="Proof">{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
+                    <td data-label="Last used">{lastUsed(fact)}</td>
+                    <td data-label="Your yes">{yesOf(fact)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -330,9 +330,9 @@ function Facts({ kind, label, onOpen, failed }: { kind: string; label: string; o
                 {items.map((fact) => (
                   <tr key={fact.link}>
                     <NameCell fact={fact} onOpen={onOpen} />
-                    <td>{span(fact)}</td>
-                    <td>{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
-                    <td>{yesOf(fact)}</td>
+                    <td data-label="When">{span(fact)}</td>
+                    <td data-label="Proof">{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
+                    <td data-label="Your yes">{yesOf(fact)}</td>
                   </tr>
                 ))}
               </tbody>

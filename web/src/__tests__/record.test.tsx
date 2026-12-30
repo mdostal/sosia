@@ -606,7 +606,7 @@ describe("what waits", () => {
     ).toBeTruthy();
     expect(document.body.textContent).toMatch(/may be private/);
     expect(
-      screen.getAllByText(/Nothing is true until you say so/).length,
+      screen.getAllByText(/Nothing here is true until you say so/).length,
     ).toBeGreaterThan(0);
     for (const word of [/^yes$/i, /^no$/i, /change it/i, /^later$/i])
       expect(screen.queryByRole("button", { name: word })).toBeNull();
@@ -625,8 +625,8 @@ describe("what waits", () => {
     const card = await screen.findByRole("listitem", { name: "Wheel truing" });
     expect(within(card).getByText(/Trued forty wheels/)).toBeTruthy();
     expect(
-      within(card).getByText(/Nothing is true until you say so/),
-    ).toBeTruthy();
+      screen.getAllByText(/Nothing here is true until you say so/),
+    ).toHaveLength(1);
     await userEvent.click(
       within(card).getByRole("button", { name: "Where it comes from" }),
     );

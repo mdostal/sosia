@@ -159,6 +159,17 @@ main:focus {
   outline: none;
 }
 
+/* A plain link in the page reads as the twin's own, not the browser's blue. */
+main a {
+  color: var(--twin-text);
+  text-underline-offset: 0.2em;
+}
+
+/* "Back to settings" and its kind: a way back, with an arrow before it. */
+.back::before {
+  content: "\2190\00a0";
+}
+
 /* ---------- controls ---------- */
 .btn,
 .row-button,
@@ -499,6 +510,40 @@ select {
   font-weight: var(--weight-medium);
 }
 
+/* A narrow window: each row is a small card, its column names beside the values, so no word is broken. */
+@media (max-width: 760px) {
+  .table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .table th,
+  .table td {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+    border-bottom: 0;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+  .table th[scope="row"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .table td::before {
+    content: attr(data-label);
+    color: var(--soft);
+  }
+}
+
 .cell-button {
   font: inherit;
   min-height: var(--min-target);
@@ -682,6 +727,22 @@ select {
 
 .tl-scroll {
   overflow-x: auto;
+}
+
+.tl-slide {
+  display: none;
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 760px) {
+  .tl-slide {
+    display: block;
+  }
+  /* Wide enough that the smallest label is 12px or more once the chart is drawn. */
+  .tl-chart {
+    min-width: 800px;
+  }
 }
 
 .tl-chart {
@@ -1107,12 +1168,36 @@ select {
     height: 44px;
   }
 
+  /* One row that moves sideways under the thumb instead of four ragged rows; the faded edge says there is more. */
+  .side .brand .name {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
   .nav {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-2);
-    justify-content: flex-end;
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    gap: 0 var(--space-1);
     min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--space-6)), transparent);
+  }
+
+  .nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav li {
+    flex: none;
+  }
+
+  .nav a {
+    white-space: nowrap;
   }
 
   main {
@@ -1135,6 +1220,7 @@ select {
 
 .settings section > small {
   display: block;
+  font-size: var(--text-sm);
   margin-bottom: var(--space-3);
 }
 
@@ -1173,6 +1259,7 @@ select {
 
 .o small {
   display: block;
+  font-size: var(--text-sm);
   margin-top: var(--space-1);
   color: var(--soft);
 }
@@ -1188,6 +1275,11 @@ select {
 .chip.ok {
   background: var(--done-pale);
   color: var(--done);
+}
+
+.chip.stopped {
+  background: var(--stopped-pale);
+  color: var(--stopped);
 }
 
 .pick,
@@ -1336,6 +1428,13 @@ textarea {
   color: var(--on-twin);
 }
 
+/* A twin button that cannot be pressed yet stays readable: soft words on the page, not grey on teal. */
+.btn-twin:disabled {
+  background: var(--lift);
+  border-color: var(--edge);
+  color: var(--soft);
+}
+
 .text-button {
   font: inherit;
   min-height: var(--min-target);
@@ -1482,7 +1581,36 @@ textarea {
 .outside {
   font-family: var(--font-body);
   font-size: var(--text-sm);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+/* A box to tick is its own size, beside its words, never stretched to the row like a text field. */
+.pick input[type="checkbox"],
+.pick input[type="radio"] {
+  width: auto;
+}
+
+fieldset.seen-it {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.seen-level input[type="checkbox"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 2px 0 0;
+  accent-color: var(--twin);
+  align-self: flex-start;
+}
+
+.seen-level b {
+  font-weight: var(--weight-bold);
 }
 
 /* Who may see a piece (so-03). */

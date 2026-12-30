@@ -85,7 +85,7 @@ try {
           document.querySelector("main")!.appendChild(el);
           const anims = el.getAnimations();
           if (anims.length === 0) { el.remove(); return { plays: false }; }
-          const a = anims[0];
+          const a = anims[0]!;
           const t = a.effect!.getComputedTiming();
           const ms = Number(t.duration) || 0;
           const delay = t.delay ?? 0;
@@ -119,7 +119,7 @@ try {
 
 /** Judge each row against motion.yaml: time and distance kept; with less motion, nothing travels or grows. */
 const verdicts = rows.map((r: any) => {
-  const w = WANT[r.cls];
+  const w = WANT[r.cls]!;
   const less = lessMode(r.mode);
   const fails: string[] = [];
   if (less) {
@@ -158,8 +158,9 @@ function sameValue(got: string, want: string): boolean {
   return n(got) === n(want);
 }
 const tokenVerdicts = tokenRows.map((t: any) => {
-  const want = lessMode(t.mode) ? TOKENS[t.token].less : TOKENS[t.token].full;
-  return { ...t, moment: TOKENS[t.token].moment, want, ok: sameValue(t.value, want) };
+  const tok = TOKENS[t.token]!;
+  const want = lessMode(t.mode) ? tok.less : tok.full;
+  return { ...t, moment: tok.moment, want, ok: sameValue(t.value, want) };
 });
 fs.writeFileSync(out, JSON.stringify({ measuredAt: new Date().toISOString(), animations: verdicts, tokens: tokenVerdicts }, null, 2));
 const bad = [...verdicts, ...tokenVerdicts].filter((v) => !v.ok);

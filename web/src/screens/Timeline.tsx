@@ -387,6 +387,13 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
   });
   const pin = picked ? dots.flat().find((d) => d.theme.link === picked.theme && d.moment.link === picked.link) : undefined;
 
+  // On a narrow window the chart is wider than the page: open it on the newest end, where the latest life is.
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    if (box && box.scrollWidth > box.clientWidth) box.scrollLeft = box.scrollWidth;
+  }, [scale, win.label]);
+
   useLayoutEffect(() => {
     stretch.current?.style.setProperty("--mo-x", `${pin?.cx ?? (LEFT + RIGHT) / 2}px`);
   });
@@ -431,7 +438,8 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
           </div>
         )}
       </div>
-      <div className="tl-scroll">
+      <p className="tl-slide soft">Slide the chart sideways to see every year. It opens on the newest.</p>
+      <div className="tl-scroll" ref={scroller}>
         <svg ref={svg} className="tl-chart" viewBox={`0 0 ${W} ${height}`} role="group" aria-label={label}>
           <defs>
             <clipPath id="tl-names">

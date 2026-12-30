@@ -69,7 +69,7 @@ export function Public({ onSessionEnded }: { onSessionEnded: () => void }) {
     <div className="settings seen public">
       <h1>Public copy</h1>
       <p className="soft">
-        <a className="mo-link" href="#/settings">
+        <a className="mo-link back" href="#/settings">
           Back to settings
         </a>
       </p>
