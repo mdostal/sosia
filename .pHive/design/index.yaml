@@ -43,3 +43,8 @@ designs:
   status: proposed
   brief: .pHive/design/desktop-settings/brief.md
   source: standalone
+- id: connections
+  story: PANT-4481
+  status: proposed
+  brief: .pHive/design/connections/brief.md
+  source: standalone
