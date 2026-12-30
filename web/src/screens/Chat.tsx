@@ -40,7 +40,8 @@ type Model = { state: "loading" } | { state: "none"; problem: string | null } | 
 
 const FIX_IN_SETTINGS = new Set(["no_model", "bad_key", "not_signed_in", "too_many", "unknown_model", "model_not_running"]);
 
-export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
+/** `ask`: a question put in the box, not sent (Home's sample question). */
+export function Chat({ ask: asked = null, onSessionEnded }: { ask?: string | null; onSessionEnded: () => void }) {
   const [model, setModel] = useState<Model>({ state: "loading" });
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
@@ -219,6 +220,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       {model.state !== "loading" && <Review onSessionEnded={onSessionEnded} />}
       {model.state === "none" && (
         <>
+          {asked && <p className="talk-asked">To ask “{asked}”, your twin needs a model first.</p>}
           <NoModel problem={model.problem} />
           <PasteDraft sides={sides} onSessionEnded={onSessionEnded} />
         </>
@@ -279,6 +281,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
               aria-label="Ask your twin"
               aria-describedby={pasted ? "talk-pasted-note" : undefined}
               placeholder="Ask your twin…"
+              defaultValue={asked ?? undefined}
               maxLength={8000}
               autoComplete="off"
               onPaste={() => setPasted(true)}

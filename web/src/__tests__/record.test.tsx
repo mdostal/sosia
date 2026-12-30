@@ -237,6 +237,8 @@ describe("the address", () => {
     });
     expect(recordHref({})).toBe("#/record");
     expect(readRoute("#/waiting")).toEqual({ screen: "waiting" });
+    expect(readRoute("#/talk")).toEqual({ screen: "talk", ask: null });
+    expect(readRoute(`#/talk?ask=${encodeURIComponent("What & why?")}`)).toEqual({ screen: "talk", ask: "What & why?" });
     expect(readRoute("#/recording/4?turn=3")).toEqual({
       screen: "recording",
       id: 4,
