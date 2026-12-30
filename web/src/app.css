@@ -323,6 +323,29 @@ select {
   margin-top: 0;
 }
 
+/* Try a question and First steps (PANT-4409, design home-first-steps). */
+.homecard .sample-question {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+  font-size: var(--text-lg);
+}
+
+.first-steps {
+  margin: var(--space-3) 0 0;
+  padding-left: var(--space-6);
+}
+
+.first-steps li {
+  min-height: var(--min-target);
+}
+
+.first-steps li a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--min-target);
+}
+
 .homecard a.btn {
   text-decoration: none;
 }
@@ -462,6 +485,14 @@ select {
   flex: 1 1 240px;
 }
 
+/* "Only" and its select wrap as one, never apart. */
+.find-kind {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .find-kind-label {
   font-size: var(--text-sm);
   color: var(--soft);
@@ -513,6 +544,31 @@ select {
 .table thead th {
   color: var(--soft);
   font-weight: var(--weight-medium);
+}
+
+.table-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.sort-button {
+  font: inherit;
+  min-height: var(--min-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: inherit;
+  text-align: left;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
+.table thead th[aria-sort] .sort-button {
+  color: var(--ink);
+  font-weight: var(--weight-bold);
 }
 
 .cell-button {
@@ -945,6 +1001,54 @@ select {
   gap: var(--space-3);
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--line);
+}
+
+/* The chart's periods as a list, newest first: the phone's default, a press away everywhere. */
+.tl-list,
+.tl-list-did,
+.tl-list-came,
+.tl-list-moments {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.tl-list > li {
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tl-list-when {
+  margin: 0 0 var(--space-2);
+}
+
+.tl-list-lab {
+  margin: var(--space-3) 0 var(--space-1);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--soft);
+}
+
+.tl-list-did li {
+  padding: var(--space-1) 0;
+}
+
+.tl-list-did .tl-open .fact-name {
+  text-decoration: underline dashed var(--edge);
+  text-underline-offset: 0.25em;
+}
+
+.tl-list-came > li + li {
+  margin-top: var(--space-2);
+}
+
+.tl-list-came .row-button.is-picked {
+  border: 2px solid var(--ink);
+}
+
+.tl-list-moments {
+  padding: var(--space-1) var(--space-4);
 }
 
 /* The same years and themes for a screen reader; out of sight, never out of reach. A block holds the

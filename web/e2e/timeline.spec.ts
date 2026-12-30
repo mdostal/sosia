@@ -92,9 +92,43 @@ test("passes axe with nothing serious", async ({ page, serve }) => {
   expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
 });
 
-test("390 wide: only the chart scrolls sideways, not the page", async ({ page, serve }) => {
+test("390 wide: a list by year, newest first, every name in view and nothing narrower than 14 px", async ({ page, serve }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await openTimeline(page, await serve("demo"));
+  await openWindow(page, await serve("demo"));
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.waitForFunction(() => sessionStorage.getItem("sosia-key") !== null);
+  await page.getByRole("link", { name: "Timeline" }).click();
+  const years = page.getByRole("list", { name: /newest first/ });
+  await expect(years).toBeVisible();
+  const report = await page.evaluate(() => {
+    const cut: string[] = [];
+    const small: string[] = [];
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("main *"))) {
+      // The table is out of sight for screen readers, clipped to 1 px.
+      if (el.offsetParent === null || el.closest(".tl-table")) continue;
+      const box = el.getBoundingClientRect();
+      if (box.width > 0 && (box.right > window.innerWidth + 0.5 || box.left < -0.5)) cut.push(el.outerHTML.slice(0, 60));
+      const own = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== "");
+      if (own && el.closest(".tl-list") && parseFloat(getComputedStyle(el).fontSize) < 14) small.push(el.outerHTML.slice(0, 60));
+    }
+    const headings = Array.from(document.querySelectorAll(".tl-list-when")).map((h) => Number(h.textContent));
+    return { wide: document.documentElement.scrollWidth > window.innerWidth, cut, small, newestFirst: headings.every((y, i) => i === 0 || y < headings[i - 1]!) };
+  });
+  expect(report).toEqual({ wide: false, cut: [], small: [], newestFirst: true });
+  // Each thing the owner did is named in words, with its dates, in the years it spans.
+  const did = years.locator(".tl-list-did li");
+  expect(await did.count()).toBeGreaterThan(0);
+  for (const item of await did.all()) await expect(item.locator(".fact-name")).not.toBeEmpty();
+});
+
+test("390 wide: the chart is a press away, and only it scrolls sideways, not the page", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openWindow(page, await serve("demo"));
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.waitForFunction(() => sessionStorage.getItem("sosia-key") !== null);
+  await page.getByRole("link", { name: "Timeline" }).click();
+  await page.getByRole("button", { name: "Chart" }).click();
+  await expect(page.getByRole("group", { name: /years: what you did/ })).toBeVisible();
   const report = await page.evaluate(() => {
     const cut: string[] = [];
     for (const el of Array.from(document.querySelectorAll<HTMLElement>("main *"))) {
