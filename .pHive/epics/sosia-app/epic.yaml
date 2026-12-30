@@ -159,7 +159,7 @@ stories:
   complexity: medium
   wave: W5
   depends_on: [ap-08-download]
-  status: pending
+  status: done
 - id: ap-07-neighbours
   title: Connect other programs
   complexity: medium

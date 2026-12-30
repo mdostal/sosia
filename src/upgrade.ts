@@ -4,6 +4,7 @@
 // the four reads), keep the old file as a snapshot, and only then rename the
 // copy over it. A step that fails, or a crash anywhere, leaves the old twin
 // exactly as it was, and the next start tries again.
+import { renameLocked } from "./private-folder.ts";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -179,7 +180,7 @@ export function upgradeTwin(home: string, opts: { now?: Date; stop?: (step: Upgr
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(copy, file);
+    renameLocked(copy, file);
     placed = true;
     return { from, to: TWIN_FORMAT, snapshot: path.basename(snapshot) };
   } finally {
