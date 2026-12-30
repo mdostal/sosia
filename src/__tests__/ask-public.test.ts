@@ -228,6 +228,18 @@ describe("AC6: the day's cap", () => {
     expect(answer.kind).toBe("error");
     expect(answer.offer).toBe("message");
     expect(answer.code).toBe("offline");
+    // PANT-4345: the owner sees the question, and a call that never answered costs the day nothing.
+    expect(t.kept).toEqual(["kilns?"]);
+    expect(t.ledger.spentToday("2026-07-02")).toBe(0);
+  });
+
+  it("counts a failure that may have been billed: one after the model began, and one nobody can explain", async () => {
+    for (const steps of [[{ call: "find", query: "kilns" }, { fail: "offline" }], [{ fail: "failed" }]] as const) {
+      const t = deps([...steps]);
+      await askPublic({ question: "kilns?", visitor: "v" }, t.deps);
+      expect(t.ledger.spentToday("2026-07-02")).toBe(DEFAULT_LIMITS.centsPerAnswer);
+      expect(t.kept).toEqual(["kilns?"]);
+    }
   });
 });
 

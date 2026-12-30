@@ -311,6 +311,8 @@ export interface Ledger {
   spentToday(day: string): number;
   /** Adds an answer's cost before the model is asked. */
   charge(day: string, cents: number): void;
+  /** Takes back a charge for an answer that never came. */
+  refund(day: string, cents: number): void;
   askedToday(visitor: string, day: string): number;
 }
 
@@ -424,6 +426,9 @@ export interface AskInput {
   visitor: string;
 }
 
+/** The failures in which the model did no work. */
+const NEVER_ANSWERED: ReadonlySet<string> = new Set(["offline", "model_not_running", "bad_key", "too_many", "unknown_model", "not_signed_in", "no_model"]);
+
 export interface AskDeps {
   copy: DatabaseSync;
   engine: PublicEngine | null;
@@ -455,15 +460,20 @@ export async function askPublic(input: AskInput, deps: AskDeps): Promise<PublicA
   if (topic === "price") return plain(PRICE_SAID, "message", "price", about.offers.trim() ? [OFFERS_SAID(about.offers)] : []);
   if (!deps.engine || capReached(deps.ledger, deps.limits, input.visitor, now())) return plain(CAP_SAID, "message", "cap");
 
-  deps.ledger.charge(dayOf(now()), deps.limits.centsPerAnswer);
+  // Charged before the call, so questions at the same moment cannot pass the cap together.
+  const day = dayOf(now());
+  deps.ledger.charge(day, deps.limits.centsPerAnswer);
+  let looked = false;
   const sent = new Map<string, PublicPassage>();
   const tools: PublicTools = {
     find: ({ query }) => {
+      looked = true;
       const passages = findPublic(deps.copy, query);
       for (const p of passages) sent.set(p.link, p);
       return { passages };
     },
     open: ({ link }) => {
+      looked = true;
       const passage = openPublic(deps.copy, link);
       if (!passage) return { error: "Nothing public is stored under that link." };
       sent.set(passage.link, passage);
@@ -476,6 +486,10 @@ export async function askPublic(input: AskInput, deps: AskDeps): Promise<PublicA
     for await (const chunk of deps.engine.run({ system: systemForPublic(about), said: [...(input.earlier ?? []), { by: "visitor", text: question }], tools, signal: deps.signal ?? new AbortController().signal })) text += chunk;
   } catch (error) {
     const code = error instanceof ModelError ? error.code : "failed";
+    // A model that was never reached, or said no at the door, bills nothing. One that began, or failed for a reason nobody knows, may have.
+    if (!text && !looked && NEVER_ANSWERED.has(code)) deps.ledger.refund(day, deps.limits.centsPerAnswer);
+    // The visitor heard that the owner will answer: so the owner must see it (PANT-4345).
+    deps.keepForOwner(question);
     return { ...plain(ERROR_SAID, "message", "error"), code };
   }
   return checkPublicAnswer(text, sent, about, () => deps.keepForOwner(question));

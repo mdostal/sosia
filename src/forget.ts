@@ -16,7 +16,7 @@ import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError,
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
 import { takeLock } from "./lock.ts";
-import { type CopyState, shrinkCopy } from "./public-copy.ts";
+import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
 import { SOSIA_CHAT, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
 
@@ -53,7 +53,7 @@ export interface WhatGoes {
   backups: number;
   /** What is out of reach and stays as it is. */
   outOfReach: string;
-  /** Public copies outside the folder that held it: they must be replaced. The copy in the folder is made again without it. */
+  /** Public copies outside the folder that hold it: they must be replaced. Said before the yes and after. The copy in the folder is made again without it. */
   publicCopies?: CopyState[];
 }
 
@@ -357,6 +357,7 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
     const writingPrints = p.documents.map((row) => documentPrint(row.text)).filter(Boolean);
     const work: Work = { prints, files: files.map((f) => `files/${path.basename(f)}`), links, chats, writingPrints };
     const mirror = getMeta(db, "mode") === "mirror";
+    const copies = copiesHolding(home, links);
     return {
       kind,
       work,
@@ -372,6 +373,7 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
         writing: chats.length + writingPrints.length,
         snapshots: snapshotsIn(home).length,
         backups: backupsIn(home).length,
+        ...(copies.length ? { publicCopies: copies } : {}),
       },
     };
   } finally {

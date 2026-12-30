@@ -355,6 +355,8 @@ export interface WhatGoes {
   snapshots: number;
   backups: number;
   outOfReach: string;
+  /** Public copies elsewhere that hold it and must be replaced. */
+  publicCopies?: Array<{ file: string }>;
 }
 
 export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
@@ -767,16 +769,26 @@ export interface PublicCopyState {
   missing: boolean;
 }
 
+/** One piece in a list of changes: enough to tell it from the others. */
+export interface PublicItem {
+  link: string;
+  title: string | null;
+  words: string | null;
+  from: string | null;
+}
+
 export interface PublicPlan {
   print: string;
   about: PublicAbout;
   skills: PublicSkill[];
   pieces: PublicPiece[];
-  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number };
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number };
+  /** Skills and facts that would go once the owner says yes to them. */
+  waiting: PublicItem[];
   changes: {
-    added: Array<{ link: string; title: string | null }>;
-    removed: Array<{ link: string; title: string | null }>;
-    changed: Array<{ link: string; title: string | null }>;
+    added: PublicItem[];
+    removed: PublicItem[];
+    changed: PublicItem[];
     skillsAdded: string[];
     skillsRemoved: string[];
     about: boolean;
