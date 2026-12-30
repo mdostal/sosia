@@ -741,3 +741,9 @@ export interface PublicPlan {
   } | null;
   copies: PublicCopyState[];
 }
+
+/** The owner's website (ap-31): its address, never the token, and what waits there. */
+export type SiteView = { address: string; token: true } | null;
+export type SiteQuestion = { id: string; chat: string | null; question: string; at: string };
+export type SiteMessage = { id: string; chat: string | null; name: string | null; reach: string; text: string; at: string };
+export type SiteWaiting = { questions: SiteQuestion[]; messages: SiteMessage[] };
