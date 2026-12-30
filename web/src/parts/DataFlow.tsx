@@ -45,11 +45,7 @@ export function DataFlow({ model }: { model: ModelView | null }) {
           </p>
           <div className="flow-out">
             <b>Neighbours and agents</b>
-            <small>
-              <a className="mo-link" href="#/seen">
-                Choose who may see what
-              </a>
-            </small>
+            <small>Chosen under Who may see it, below.</small>
           </div>
         </div>
       </div>

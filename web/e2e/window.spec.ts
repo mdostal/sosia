@@ -239,7 +239,7 @@ test("a running Ollama's models are offered without a key, and answer once chose
   await expect(inUse).toContainText("made-up-large:8b");
   await inUse.getByRole("button", { name: "Try it" }).click();
   await expect(inUse).toContainText("It answered");
-  await expect(page.locator(".o.on .chip")).toHaveText("In use");
+  await expect(ollama.locator(".chip")).toHaveText("In use");
 });
 
 // Sides of one life (so-17): made on the demo twin, kept in choices.db, read back.

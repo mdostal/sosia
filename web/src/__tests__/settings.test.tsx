@@ -96,7 +96,8 @@ describe("settings", () => {
     expect(flow.textContent).toMatch(/On this computer/);
     expect(flow.textContent).toMatch(/Held pieces never/);
     expect(flow.textContent).toMatch(/None chosen yet, so nothing is sent/);
-    expect(within(flow).getByRole("link", { name: "Choose who may see what" }).getAttribute("href")).toBe("#/seen");
+    expect(flow.textContent).toContain("Chosen under Who may see it, below.");
+    expect(within(flow).queryAllByRole("link")).toHaveLength(0);
     unmount();
 
     fakeServer({ "/api/model": { body: { ...nothing, model: view({}) } } });
