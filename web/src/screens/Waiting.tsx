@@ -1,4 +1,4 @@
-// What waits for the owner's yes: suggestions to say yes or no to, facts not yet confirmed, and proposals
+// What waits for the owner's yes: suggestions and facts not yet confirmed, each to say yes or no to, and proposals
 // that came with an import. Each suggestion stands beside the words it was read from, and its source opens.
 // One button decides one suggestion: there is no yes to everything (ap-23). On a mirror nothing has a button.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
@@ -49,6 +49,11 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [working, setWorking] = useState<number | null>(null);
   const [failed, setFailed] = useState<{ id: number; message: string } | null>(null);
   const [focusOn, setFocusOn] = useState<number | "top" | null>(null);
+  /** What the owner decided here on a fact that waits, by its link (PANT-4410). */
+  const [factDecided, setFactDecided] = useState<Record<string, "yes" | "no">>({});
+  const [factWorking, setFactWorking] = useState<string | null>(null);
+  const [factFailed, setFactFailed] = useState<{ link: string; message: string } | null>(null);
+  const [factFocus, setFactFocus] = useState<string | "top" | null>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
 
@@ -78,6 +83,12 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
     else document.querySelector<HTMLElement>(`[data-ask="${focusOn}"] [data-first]`)?.focus();
     setFocusOn(null);
   }, [focusOn]);
+  useEffect(() => {
+    if (factFocus === null) return;
+    if (factFocus === "top") top.current?.focus();
+    else document.querySelector<HTMLElement>(`[data-fact="${factFocus}"] [data-first]`)?.focus();
+    setFactFocus(null);
+  }, [factFocus]);
 
   const onOpen: Opener = (link, button) => {
     opener.current = button;
@@ -146,8 +157,29 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
     return no(row, true);
   };
 
-  const left = loaded.state === "ready" ? loaded.facts.items.length + rows.filter((row) => !decided[row.id]).length : 0;
-  const busy = working !== null;
+  const facts = loaded.state === "ready" ? loaded.facts.items : [];
+  /** The owner's yes or no to one fact that waits; the keyboard goes on to the next one. */
+  async function decideFact(fact: FactRow, what: "yes" | "no") {
+    setFactWorking(fact.link);
+    setFactFailed(null);
+    try {
+      await send("POST", `/api/facts/${what}`, { id: Number(fact.link.slice("sosia:fact/".length)) });
+      const now = { ...factDecided, [fact.link]: what };
+      setFactDecided(now);
+      const at = facts.indexOf(fact);
+      const waiting = facts.filter((other) => !now[other.link]);
+      setFactFocus((waiting.find((other) => facts.indexOf(other) > at) ?? waiting[0])?.link ?? "top");
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      const code = error instanceof ApiError ? error.code : "";
+      setFactFailed({ link: fact.link, message: code === "not_found" ? "This fact is no longer in the twin. Nothing was changed." : failure(error) });
+    } finally {
+      setFactWorking(null);
+    }
+  }
+
+  const left = loaded.state === "ready" ? facts.filter((fact) => !factDecided[fact.link]).length + rows.filter((row) => !decided[row.id]).length : 0;
+  const busy = working !== null || factWorking !== null;
 
   return (
     <>
@@ -245,21 +277,59 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                 </li>
               );
             })}
-            {loaded.facts.items.map((fact) => (
-              <li key={fact.link} className="ask">
-                <h2>{fact.name}</h2>
-                <p className="soft">
-                  {fact.kind}
-                  {fact.level ? `, ${fact.level}` : ", level not set"} · {fact.proofMeans}
-                </p>
-                <p>
-                  <Mark tone="ask" /> Nothing is true until you say so.
-                </p>
-                <button type="button" className="btn mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
-                  Where it comes from
-                </button>
-              </li>
-            ))}
+            {facts.map((fact) => {
+              const done = factDecided[fact.link];
+              const heading = `fact-${fact.link.slice("sosia:fact/".length)}`;
+              return (
+                <li key={fact.link} className="ask" data-fact={fact.link} aria-labelledby={heading}>
+                  <h2 id={heading}>{fact.name}</h2>
+                  <p className="soft">
+                    {fact.kind}
+                    {fact.level ? `, ${fact.level}` : ", level not set"} · {fact.proofMeans}
+                  </p>
+                  {!done && (
+                    <p>
+                      <Mark tone="ask" /> Nothing is true until you say so.
+                    </p>
+                  )}
+                  {done === "yes" && (
+                    <p role="status" className="mo-appear">
+                      <Mark tone="ok" /> Yes. It is on your record now.{" "}
+                      <a className="mo-link" href={openHref(fact.link)}>
+                        See it on the record
+                      </a>
+                    </p>
+                  )}
+                  {done === "no" && (
+                    <p role="status" className="mo-appear">
+                      <Mark tone="no" /> No. It is off your record and will not come back.
+                    </p>
+                  )}
+                  {factFailed?.link === fact.link && (
+                    <p role="alert" className="mo-appear">
+                      {factFailed.message}
+                    </p>
+                  )}
+                  <div className="ask-buttons">
+                    {!mirror && !done && (
+                      <>
+                        <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-describedby={heading} onClick={() => decideFact(fact, "yes")}>
+                          Yes
+                        </button>
+                        <button type="button" className="btn mo-press" disabled={busy} aria-describedby={heading} onClick={() => decideFact(fact, "no")}>
+                          No
+                        </button>
+                      </>
+                    )}
+                    {done !== "no" && (
+                      <button type="button" className="btn mo-press" aria-describedby={heading} onClick={(e) => onOpen(fact.link, e.currentTarget)}>
+                        Where it comes from
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
           <FromWebsite onSessionEnded={onSessionEnded} />
         </div>
