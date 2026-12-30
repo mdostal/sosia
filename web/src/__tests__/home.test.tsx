@@ -31,8 +31,8 @@ describe("home", () => {
     expect(missing.textContent).toMatch(/4\s*facts wait for your yes/);
     expect(missing.textContent).toMatch(/2\s*skills have no level yet/);
     expect(missing.textContent).toMatch(/4\s*pieces are held/);
-    // Waiting is under More on a phone; the line takes you there in one tap.
-    expect(within(missing).getByRole("link", { name: /4\s*facts wait for your yes/ }).getAttribute("href")).toBe("#/waiting");
+    // Waiting is under More on a phone; Home takes you there in one tap.
+    expect(screen.getByRole("link", { name: "See everything that waits for your yes" }).getAttribute("href")).toBe("#/waiting");
     // Unknown is never "no".
     expect(document.body.textContent).not.toMatch(/\bno skills\b/i);
   });
@@ -42,6 +42,7 @@ describe("home", () => {
     render(<Home onSessionEnded={() => {}} />);
     const missing = await screen.findByRole("list", { name: "What is missing" });
     expect(missing.textContent).toMatch(/Nothing waits for you/);
+    expect(screen.queryByRole("link", { name: "See everything that waits for your yes" })).toBeNull();
   });
 
   it("with no twin yet, starts first run: a name, or a look at a made-up one", async () => {

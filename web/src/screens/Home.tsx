@@ -131,10 +131,9 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
           {toConfirm > 0 && (
             <li>
               <Mark tone="ask" />
-              {/* A link: on a phone Waiting sits under More, and this keeps it one tap from Home. */}
-              <a className="mo-link" href="#/waiting">
+              <span>
                 <strong>{toConfirm.toLocaleString("en")}</strong> {plural(toConfirm, "fact waits for your yes", "facts wait for your yes")}
-              </a>
+              </span>
             </li>
           )}
           {noLevel > 0 && (
@@ -155,6 +154,13 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
           )}
           {toConfirm <= 0 && noLevel <= 0 && held <= 0 && <li>Nothing waits for you.</li>}
         </ul>
+        {toConfirm > 0 && (
+          <p>
+            <a className="btn mo-press" href="#/waiting">
+              See everything that waits for your yes
+            </a>
+          </p>
+        )}
         {waiting.length > 0 && (
           <>
             <h3 id="waiting">Waiting for your yes</h3>
