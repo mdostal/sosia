@@ -97,7 +97,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
           <p>Papers, notes, documents, transcripts, a LinkedIn export. PDF, Word, text, or LinkedIn's zip.</p>
         </div>
         {/* The browser's own input takes the keyboard and the screen reader; the label is what shows. */}
-        <span className="pick">
+        <span className="file-pick">
           <input
             id="add-files"
             className="visually-hidden"

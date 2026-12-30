@@ -46,3 +46,21 @@ describe("tabs", () => {
     expect(css).not.toMatch(/^\.(views?|tl-tabs?)\b/m);
   });
 });
+
+describe("file pickers", () => {
+  it("are all the styled one: the browser's input hidden but kept, a button-looking label after it", () => {
+    const screens = fs.readdirSync(path.join(SRC, "screens")).filter((f) => f.endsWith(".tsx"));
+    const found = screens.flatMap((f) => {
+      const text = read(path.join("screens", f));
+      return [...text.matchAll(/<input\b[^>]*?type="file"/g)].map((m) => ({ f, text, at: m.index }));
+    });
+    expect(found.map(({ f }) => f).sort()).toEqual(["Add.tsx", "Settings.tsx"]);
+    for (const { f, text, at } of found) {
+      const tag = text.slice(text.lastIndexOf("<input", at), text.indexOf("/>", at));
+      expect(tag, f).toContain('className="visually-hidden"');
+      expect(tag, f).not.toContain("tabIndex");
+      expect(text.slice(text.lastIndexOf("<span", at), at), f).toContain('className="file-pick"');
+      expect(text.slice(at, text.indexOf("</span>", at)), f).toMatch(/<label htmlFor=[^>]*className="btn mo-press"/);
+    }
+  });
+});

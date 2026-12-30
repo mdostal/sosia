@@ -285,18 +285,24 @@ export function BackUp({ onSessionEnded }: { onSessionEnded: () => void }) {
         </button>
       </p>
       <p>
-        <label htmlFor={fileId}>Restore from a backup file</label>{" "}
-        <input
-          id={fileId}
-          type="file"
-          accept=".sosia"
-          disabled={working}
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = "";
-            if (file) void putBack(file, false);
-          }}
-        />
+        {/* The browser's own input takes the keyboard and the screen reader; the label is what shows. */}
+        <span className="file-pick">
+          <input
+            id={fileId}
+            className="visually-hidden"
+            type="file"
+            accept=".sosia"
+            disabled={working}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void putBack(file, false);
+            }}
+          />
+          <label htmlFor={fileId} className="btn mo-press">
+            Restore from a backup file
+          </label>
+        </span>
       </p>
       {pending?.asking && (
         <div role="alertdialog" aria-labelledby={askId} className="backup-ask mo-appear">

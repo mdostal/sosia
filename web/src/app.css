@@ -2146,13 +2146,26 @@ textarea {
 }
 
 /* The file input is hidden but keeps focus; its label shows the ring instead. */
-.pick input:focus-visible + label {
+.file-pick input:focus-visible + label {
   outline: 3px solid var(--ink);
   outline-offset: 3px;
 }
 
-.pick label {
+.file-pick label {
   white-space: nowrap;
+}
+
+/* The hidden input keeps no box of its own from the field rules above. */
+.file-pick input {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.file-pick input:disabled + label {
+  color: var(--soft);
+  border-color: var(--edge);
+  cursor: default;
 }
 
 .ways {
