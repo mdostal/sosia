@@ -439,3 +439,20 @@ describe("a draft in a kept chat (ap-12 with ap-18)", () => {
     expect(s.checks[0]).toEqual({ text: DRAFT, side: 2 });
   });
 });
+
+describe("a question from Home", () => {
+  it("is put in the box and not sent", async () => {
+    const { calls } = server();
+    render(<Chat ask="What am I best at, and what shows it?" onSessionEnded={() => {}} />);
+    const box = (await screen.findByLabelText("Ask your twin")) as HTMLInputElement;
+    expect(box.value).toBe("What am I best at, and what shows it?");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.some((c) => c.url.pathname === "/api/chat")).toBe(false);
+  });
+
+  it("with no model yet, says the question needs one", async () => {
+    server(NO_MODEL);
+    render(<Chat ask="What am I best at, and what shows it?" onSessionEnded={() => {}} />);
+    expect(await screen.findByText("To ask “What am I best at, and what shows it?”, your twin needs a model first.")).toBeTruthy();
+  });
+});

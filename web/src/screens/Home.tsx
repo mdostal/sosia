@@ -1,10 +1,11 @@
 // Home: what is in the twin, and what is missing.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, type FactRow, type Page, type Status, type VoiceRound } from "../api.ts";
+import { ApiError, get, type FactRow, type ModelAnswer, type Page, type Status, type VoiceRound } from "../api.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
+import { askHref } from "../route.ts";
 import { FirstRun } from "./FirstRun.tsx";
 
 type Loaded =
@@ -100,13 +101,23 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
           <State kind="empty">
             <NextSteps />
           </State>
+          <div className="home">
+            <TryAQuestion />
+            <FirstSteps twin={twin} />
+          </div>
         </div>
       );
     }
     return (
-      <State kind="empty">
-        <NextSteps />
-      </State>
+      <>
+        <State kind="empty">
+          <NextSteps />
+        </State>
+        <div className="home mo-appear">
+          <TryAQuestion />
+          <FirstSteps twin={twin} />
+        </div>
+      </>
     );
   }
   const toConfirm = twin.facts - twin.factsConfirmed;
@@ -115,6 +126,8 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
   return (
     <div className="home mo-appear">
       {twin.mode === "mirror" && <State kind="mirror" />}
+      <TryAQuestion />
+      <FirstSteps twin={twin} />
       <HowYouSoundCard />
       <section aria-labelledby="in-it">
         <h2 id="in-it">In it</h2>
@@ -174,6 +187,73 @@ function Ready({ twin, waiting, made, onOpen }: { twin: Status; waiting: FactRow
         )}
       </section>
     </div>
+  );
+}
+
+/** The question Home offers to try (PANT-4409): it opens Talk with the question in the box, not sent. */
+export const SAMPLE_QUESTION = "What am I best at, and what shows it?";
+
+function TryAQuestion() {
+  return (
+    <section className="homecard" aria-labelledby="try-a-question">
+      <h2 id="try-a-question">Try a question</h2>
+      <p>
+        <a className="mo-link sample-question" href={askHref(SAMPLE_QUESTION)}>
+          “{SAMPLE_QUESTION}”
+        </a>
+      </p>
+      <p className="soft">Each sentence of the answer links to where it came from.</p>
+    </section>
+  );
+}
+
+/**
+ * Four first steps (PANT-4409), gone once all four are done. Drawn only after the model and the chats
+ * were read, so no line pops in later. What could not be read stays a step to do: unknown is never "no".
+ */
+function FirstSteps({ twin }: { twin: Status }) {
+  const [read, setRead] = useState<{ model: boolean; asked: boolean } | null>(null);
+  useEffect(() => {
+    let live = true;
+    Promise.all([
+      get<ModelAnswer>("/api/model").then((a) => a.model !== null, () => false),
+      get<{ items: unknown[] }>("/api/chats").then((page) => page.items.length > 0, () => false),
+    ]).then(([model, asked]) => live && setRead({ model, asked }));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!read) return null;
+  const steps = [
+    { done: twin.evidence > 0 || twin.ownPassages > 0 || twin.facts > 0, href: "#/add", says: "Add a file" },
+    { done: twin.factsConfirmed > 0, href: "#/waiting", says: "Say yes to a fact" },
+    { done: read.model, href: "#/settings", says: "Choose who thinks with your twin" },
+    { done: read.asked, href: askHref(SAMPLE_QUESTION), says: "Ask your twin something" },
+  ];
+  const done = steps.filter((step) => step.done).length;
+  if (done === steps.length) return null;
+  return (
+    <section className="homecard" aria-labelledby="first-steps">
+      <h2 id="first-steps">First steps</h2>
+      <p className="soft">
+        {done} of {steps.length} done
+      </p>
+      <ol className="first-steps" aria-label="First steps">
+        {steps.map((step) =>
+          step.done ? (
+            <li key={step.says}>
+              <Mark tone="ok" /> <span>{step.says}</span>
+            </li>
+          ) : (
+            <li key={step.says}>
+              <a className="mo-link" href={step.href}>
+                {step.says}
+              </a>
+            </li>
+          ),
+        )}
+      </ol>
+    </section>
   );
 }
 
