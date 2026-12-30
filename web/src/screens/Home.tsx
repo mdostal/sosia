@@ -216,7 +216,7 @@ function Ready({ twin: first, waiting, made, onOpen, onSessionEnded }: { twin: S
 /** One thing that waits: a suggestion or a fact. Its key is its link. */
 type Ask = { type: "suggestion"; row: WaitingRow } | { type: "fact"; fact: FactRow };
 /** A yes or a no said on Home. A yes to a suggestion keeps the fact it wrote, for the record's link. */
-type Said = { what: "yes"; fact: string } | { what: "no" };
+type Answer = { what: "yes"; fact: string } | { what: "no" };
 
 const keyOf = (ask: Ask): string => (ask.type === "fact" ? ask.fact.link : ask.row.link);
 /** Ready: one Yes or one No decides it, as in Waiting. A dispute wants a side picked, there. */
@@ -234,7 +234,7 @@ function why(row: WaitingRow): string {
  * `total` is the one count of what waits (PANT-4039); the list shows `SHORT` of it and links to the rest.
  */
 function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { waiting: Waits; total: number; mirror: boolean; onOpen: Opener; onDecided: () => void; onSessionEnded: () => void }) {
-  const [said, setSaid] = useState<Record<string, Said>>({});
+  const [said, setSaid] = useState<Record<string, Answer>>({});
   const [working, setWorking] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
   const [news, setNews] = useState("");
@@ -259,7 +259,7 @@ function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { w
     setWorking(key);
     setFailed(null);
     try {
-      let done: Said = { what: "no" };
+      let done: Answer = { what: "no" };
       if (ask.type === "fact") {
         await send("POST", `/api/facts/${what}`, { id: Number(ask.fact.link.slice("sosia:fact/".length)) });
         if (what === "yes") done = { what: "yes", fact: ask.fact.link };

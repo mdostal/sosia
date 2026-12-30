@@ -1173,6 +1173,7 @@ describe("the record's tables (PANT-4405)", () => {
           const kind = url.searchParams.get("kind") ?? "";
           if (kind === "employer") return page([shop]);
           if (kind.includes(",")) return page([course, way]);
+          if (!url.searchParams.has("kind")) return page([shop, course, way]);
           return page(kind === "skill" ? SKILLS : []);
         },
       }),
@@ -1194,6 +1195,11 @@ describe("the record's tables (PANT-4405)", () => {
     expect(asked[0]).not.toContain("employer");
     expect(asked[0]).toContain("client");
     expect(asked[0]).toContain("certification");
+    // All facts is every kind at once: what Home's count of facts counts (PANT-4401).
+    await userEvent.click(screen.getByRole("button", { name: "All facts" }));
+    const every = await screen.findByRole("table", { name: "All facts" });
+    expect(names(every)).toEqual(["Bramble Frames", "Frame building course", "Lean shop floor"]);
+    expect(location.hash).toBe("#/record?view=facts");
   });
 
   it("says when nothing waits for a yes, and the filter can be turned off", async () => {
