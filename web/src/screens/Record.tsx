@@ -298,6 +298,19 @@ const lastUsed = (fact: FactRow): string => {
   return `${when}${fact.fresh.rusty ? ", rusty" : ""}`;
 };
 
+/** The proof, and beside it the word when sources disagree: prove() then answers "disputed", whatever the proof. */
+const ProofCell = ({ fact }: { fact: FactRow }) => (
+  <td data-label="Proof">
+    {PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}
+    {fact.answer === "disputed" && (
+      <>
+        {" "}
+        <Mark tone="ask">Disputed</Mark>
+      </>
+    )}
+  </td>
+);
+
 const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
   <th scope="row">
     <button type="button" className="cell-button mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
@@ -394,7 +407,7 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
                       <tr key={fact.link}>
                         <NameCell fact={fact} onOpen={onOpen} />
                         <td data-label="Level">{fact.level ? upper(fact.level) : "Not set"}</td>
-                        <td data-label="Proof">{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
+                        <ProofCell fact={fact} />
                         <td data-label="Last used">{lastUsed(fact)}</td>
                         <td data-label="Your yes">{yesOf(fact)}</td>
                       </tr>
@@ -440,7 +453,7 @@ function Facts({ kind, label, onOpen, failed, ...tools }: { kind: string; label:
                       <tr key={fact.link}>
                         <NameCell fact={fact} onOpen={onOpen} />
                         <td data-label="When">{span(fact)}</td>
-                        <td data-label="Proof">{PROOF_WORDS[fact.proof] ?? upper(fact.proofMeans)}</td>
+                        <ProofCell fact={fact} />
                         <td data-label="Your yes">{yesOf(fact)}</td>
                       </tr>
                     ))}

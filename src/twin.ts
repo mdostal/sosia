@@ -122,7 +122,8 @@ export function open(db: DatabaseSync, link: string) {
       versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence) })),
       edges: detail.edges.map((edge) => ({ ...edge, evidence: shown(db, edge.evidence) })),
     };
-    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, fact };
+    // The same answer prove() gives, so the window can say a disputed fact is disputed.
+    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, fact };
   }
   if (kind === "evidence") {
     const row = db.prepare("SELECT * FROM career_evidence WHERE id = ?").get(id) as { source: string; source_kind: CareerEvidence["sourceKind"] } | undefined;
