@@ -205,12 +205,14 @@ fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHan
 
 /// Presence snapshots may be dropped, but a rejection must eventually unfreeze the server.
 fn reply_restart(handle: &AppHandle, accepted: bool) {
+    // One write smaller than PIPE_BUF is atomic, including on the nonblocking pipe.
+    let line = format!("SOSIA_DESKTOP_RESTART_{}\n", if accepted { "ACCEPTED" } else { "REJECTED" });
     loop {
         let retry = if let Ok(mut server) = handle.state::<Server>().0.lock() {
             if let Some(child) = server.as_mut() {
                 if !matches!(child.try_wait(), Ok(None)) { return; }
                 child.stdin.as_mut().is_some_and(|stdin| {
-                    matches!(writeln!(stdin, "SOSIA_DESKTOP_RESTART_{}", if accepted { "ACCEPTED" } else { "REJECTED" }), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock || error.kind() == std::io::ErrorKind::Interrupted)
+                    matches!(stdin.write_all(line.as_bytes()), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock || error.kind() == std::io::ErrorKind::Interrupted)
                 })
             } else { false }
         } else { false };
@@ -403,7 +405,8 @@ pub fn run() {
                     let visible = handle.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(true);
                     if let Ok(mut server) = handle.state::<Server>().0.lock() {
                         if let Some(stdin) = server.as_mut().and_then(|child| child.stdin.as_mut()) {
-                            let _ = writeln!(stdin, "SOSIA_DESKTOP_VISIBILITY {}", if visible { "visible" } else { "hidden" });
+                            let line = if visible { b"SOSIA_DESKTOP_VISIBILITY visible\n".as_slice() } else { b"SOSIA_DESKTOP_VISIBILITY hidden\n".as_slice() };
+                            let _ = stdin.write_all(line);
                         }
                     }
                     thread::sleep(Duration::from_millis(250));
