@@ -220,6 +220,7 @@ export function Chat({ ask: asked = null, onSessionEnded }: { ask?: string | nul
       {model.state !== "loading" && <Review onSessionEnded={onSessionEnded} />}
       {model.state === "none" && (
         <>
+          {asked && <p className="talk-asked">To ask “{asked}”, your twin needs a model first.</p>}
           <NoModel problem={model.problem} />
           <PasteDraft sides={sides} onSessionEnded={onSessionEnded} />
         </>

@@ -6,7 +6,7 @@ Made with `/plugin-hive:design` read from its `SKILL.md` and followed by hand, h
 
 ## What it adds
 
-1. **Try a question** (`homecard`, always on Home once a twin exists). One sample question, written as a link: *"What am I best at, and what shows it?"* Pressing it opens Talk with the question already in the box. It is **not sent**: the owner reads it, can change it, and presses Ask. One line under it says why it is worth trying: "Each sentence of the answer links to where it came from."
+1. **Try a question** (`homecard`, always on Home once a twin exists). One sample question, written as a link: *"What am I best at, and what shows it?"* Pressing it opens Talk with the question already in the box. It is **not sent**: the owner reads it, can change it, and presses Ask. One line under it says why it is worth trying: "Each sentence of the answer links to where it came from." With no model chosen yet, Talk has no box; it says "To ask “…”, your twin needs a model first." above its usual no-model note, so the question is never a dead end.
 2. **First steps** (`homecard`, an ordered list of four). Each step is a link while it waits and a tick with "Done" once done:
    | Step | Done when | Goes to |
    | --- | --- | --- |

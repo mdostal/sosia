@@ -228,6 +228,8 @@ describe("the address", () => {
       ),
     ).toEqual({ screen: "record", open: "sosia:recording/2#turn=1" });
     expect(readRoute("#/waiting")).toEqual({ screen: "waiting" });
+    expect(readRoute("#/talk")).toEqual({ screen: "talk", ask: null });
+    expect(readRoute(`#/talk?ask=${encodeURIComponent("What & why?")}`)).toEqual({ screen: "talk", ask: "What & why?" });
     expect(readRoute("#/recording/4?turn=3")).toEqual({
       screen: "recording",
       id: 4,
