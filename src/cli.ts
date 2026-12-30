@@ -16,7 +16,7 @@ import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
 import { makeCopy, planCopy, setAbout } from "./public-copy.ts";
 import { switchBack, switchCheck, switchOver, switchState } from "./switch.ts";
-import { open, prove, status } from "./twin.ts";
+import { bears, named, open, prove, status } from "./twin.ts";
 import { addDeckFile, cardCounts } from "./voice/cards.ts";
 import { openVoice } from "./voice/store.ts";
 import { twinFormat, upgradeTwin } from "./upgrade.ts";
@@ -28,6 +28,8 @@ sosia meaning use <address> [--token-file <file>]   search by meaning through So
 sosia meaning off | sync | status | layers   layers prints the layer file to install the instance with
 sosia open <link>
 sosia prove <skill>
+sosia named <text>     the skills a text (a job listing) names, each as prove gives it
+sosia bears <skill>    the transferable experience that bears on one skill or domain, with the owner's reason; never direct
 sosia status
 sosia check [--cases <file>] [--save]   the held-back answers check; the set is <home>/held-back.json, --save keeps the scores as the baseline
 sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-up person to try things on
@@ -263,6 +265,8 @@ async function main(): Promise<unknown> {
     },
     open: (db) => open(db, text) ?? "Nothing is stored under that link",
     prove: (db) => prove(db, text),
+    named: (db) => named(db, text),
+    bears: (db) => bears(db, text),
     status,
   };
   const read = command ? reads[command] : undefined;

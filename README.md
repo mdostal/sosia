@@ -103,6 +103,8 @@ The window shows everything on file: skills with their level, proof, last use an
 
 Nothing in a document becomes true on its own. Open it with **Read and mark**, mark a line or a first and last line, and say which skill they show: that is a suggestion, and it waits for your yes in **Waiting** like any other. Once you say yes, its evidence opens the document at that line.
 
+**Read it for me** has your model read the document and suggest skills, levels and evidence, each with the words it came from. Sosia keeps a suggestion only when those words are in the document as written, spaces and line breaks aside, and says how many it dropped. Every one waits in **Waiting** for your yes, and one you said no to is not suggested again, however the model words it next time. Without a model, marking by hand still works.
+
 A transcript becomes a recording, with the same holds as an import: it is held when it may be private or when no speaker carries your name. When it says "Speaker 1", press **that is me** beside the one who is you, and your words become searchable. **It is not private** releases a recording held for that reason; **Hold it** holds it again, whatever else is true. A mirror refuses all of this: GigRadar owns the twin.
 
 **A LinkedIn export.** LinkedIn lets you download a zip of your data (Settings, Data privacy, Get a copy of your data). Drop that zip on **Add**. Sosia reads only your positions, skills, education and publications from it, and each one waits for your yes in **Waiting**, opening at its line. Messages and contacts are never read: those are other people's. The zip is not kept, only those four parts' lines. A newer export later suggests only what is new.
