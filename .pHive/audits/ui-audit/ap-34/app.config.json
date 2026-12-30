@@ -1,0 +1,105 @@
+{
+  "target": "sosia",
+  "startUrl": "${APP_URL}#audit-code",
+  "role": {
+    "name": "owner"
+  },
+  "budget": {
+    "maxStates": 160,
+    "maxDepth": 5,
+    "timeLimitSec": 1500,
+    "perRouteCap": 6,
+    "maxActionsPerState": 60,
+    "maxSelectOptions": 2,
+    "hardMaxStates": 220
+  },
+  "politeness": {
+    "actionDelayMs": 250,
+    "settleTimeoutMs": 5000,
+    "navigationTimeoutMs": 30000,
+    "maxLoadAvg": 400,
+    "loadWaitSec": 60
+  },
+  "safety": {
+    "allowedOrigins": [],
+    "blockMutatingRequests": true,
+    "mutatingAllowPatterns": [
+      "/api/start$",
+      "/api/chat$"
+    ],
+    "respectRobots": false,
+    "robotsOptOutReason": "Sosia's own window on 127.0.0.1, served by web/e2e/audit-serve.ts on a made-up demo twin in a temp folder; crawled by its builder for UI measurement."
+  },
+  "typing": [
+    {
+      "match": "ask your twin",
+      "value": "What do they write every day?"
+    }
+  ],
+  "excludeRoutes": [
+    "^/api/",
+    "^/assets/"
+  ],
+  "screenshots": {
+    "enabled": true,
+    "maskSelectors": []
+  },
+  "queue": {
+    "appVersionChange": "warn"
+  },
+  "outDir": "${KIT_RUNS}",
+  "contrast": {
+    "themes": [
+      {
+        "name": "light",
+        "colorScheme": "light"
+      },
+      {
+        "name": "dark",
+        "colorScheme": "dark"
+      }
+    ],
+    "maxStates": 80
+  },
+  "measure": {
+    "flows": [
+      {
+        "name": "ask and open a source",
+        "description": "A source opened beside what the twin says (the crawl does not type a question; asking is one typed field more).",
+        "goal": {
+          "heading": "^Source$"
+        }
+      },
+      {
+        "name": "add a document",
+        "description": "Home to adding a document.",
+        "goal": {
+          "route": "#/add$"
+        }
+      },
+      {
+        "name": "say yes",
+        "description": "Home to what waits for a yes.",
+        "goal": {
+          "route": "#/waiting$"
+        }
+      },
+      {
+        "name": "find a skill on the map",
+        "description": "Home to one skill (TypeScript) opened on the map.",
+        "goal": {
+          "route": "#/map",
+          "heading": "^TypeScript$"
+        }
+      },
+      {
+        "name": "write a message",
+        "description": "Home to Talk, with the draft checker open.",
+        "steps": [
+          "\"Talk\"$",
+          "\"Check a draft you wrote\"$"
+        ]
+      }
+    ]
+  }
+}

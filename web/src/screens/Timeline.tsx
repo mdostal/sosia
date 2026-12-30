@@ -398,6 +398,13 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
   });
   const pin = picked ? dots.flat().find((d) => d.theme.link === picked.theme && d.moment.link === picked.link) : undefined;
 
+  // On a narrow window the chart is wider than the page: open it on the newest end, where the latest life is.
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = scroller.current;
+    if (box && box.scrollWidth > box.clientWidth) box.scrollLeft = box.scrollWidth;
+  }, [scale, win.label]);
+
   useLayoutEffect(() => {
     stretch.current?.style.setProperty("--mo-x", `${pin?.cx ?? (LEFT + RIGHT) / 2}px`);
   });
@@ -449,7 +456,8 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
         <PeriodList ribbons={ribbons} bars={bars} win={win} scale={scale} units={units} theme={theme} picked={picked} onTheme={onTheme} onPick={onPick} />
       ) : (
       <>
-      <div className="tl-scroll">
+      <p className="tl-slide soft">Slide the chart sideways to see every year. It opens on the newest.</p>
+      <div className="tl-scroll" ref={scroller}>
         <svg ref={svg} className="tl-chart" viewBox={`0 0 ${W} ${height}`} role="group" aria-label={label}>
           <defs>
             <clipPath id="tl-names">
@@ -544,6 +552,21 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
               );
             }),
           )}
+        </svg>
+        {/* On a narrow window the names stay at the left edge while the years slide under them. */}
+        <svg className="tl-pinned" viewBox={`0 0 ${LEFT} ${height}`} aria-hidden="true">
+          <rect className="tl-pinned-bg" x="0" y="0" width={LEFT} height={height} />
+          <text className="lab" x="0" y={barsTop + 20}>
+            What you did
+          </text>
+          <text className="lab" x="0" y={cameTop}>
+            What came up
+          </text>
+          {ribbons.map((t, row) => (
+            <text key={t.link} className={t.link === theme ? "tl-name is-picked" : "tl-name"} x="0" y={ribbonsTop + row * ROW + ROW / 2 + 5} clipPath="url(#tl-names)">
+              {t.name}
+            </text>
+          ))}
         </svg>
       </div>
       <div className="tl-table">

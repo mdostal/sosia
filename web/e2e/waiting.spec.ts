@@ -20,7 +20,8 @@ test("a suggestion stands beside its words, and its source opens", async ({ page
   await expect(page.getByRole("heading", { level: 1, name: "12 things wait for your yes" })).toBeVisible();
   const one = card(page, SUGGESTED[0]!);
   await expect(one).toContainText(`Did ${SUGGESTED[0]!.toLowerCase()} this week.`);
-  await expect(one).toContainText("Nothing is true until you say so.");
+  // The page says once, above every card, that nothing here is true until the owner says so.
+  await expect(page.getByText("Nothing here is true until you say so.")).toBeVisible();
   // Its source is the note, and it opens at the line the suggestion was read from.
   await expect(one).not.toContainText("From sosia:document/");
   await expect(one).toContainText("From workshop-notes.txt, line 1");

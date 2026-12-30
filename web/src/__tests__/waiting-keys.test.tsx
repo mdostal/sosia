@@ -200,12 +200,13 @@ describe("rows on Waiting", () => {
     await opened();
     const cards = screen.getByRole("button", { name: "Cards" });
     expect(cards.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getAllByText(/Nothing is true until you say so/)).toHaveLength(3);
+    // The rule is said once, above every card, in either view (ap-34).
+    expect(screen.getAllByText(/Nothing here is true until you say so/)).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: "Rows" }));
     expect(screen.getByRole("button", { name: "Rows" }).getAttribute("aria-pressed")).toBe("true");
     const list = screen.getByRole("list", { name: "Waiting for your yes" });
     expect(list.classList.contains("rows")).toBe(true);
-    expect(screen.getAllByText(/Nothing is true until you say so/)).toHaveLength(1);
+    expect(screen.getAllByText(/Nothing here is true until you say so/)).toHaveLength(1);
     // The words it was read from still stand beside each one.
     for (const name of ["Wheel truing", "Rim taping", "Spoke lacing"]) expect(within(item(name)).getByText(new RegExp(`Did ${name.toLowerCase()}`))).toBeTruthy();
     unmount();

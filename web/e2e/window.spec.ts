@@ -91,6 +91,8 @@ test("a key that stopped working ends the session, nothing is lost", async ({ pa
 test("the keyboard reaches every control in order, with focus showing", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await counts(page);
+  // Home's first steps are drawn once the model and the chats were read; wait for those reads.
+  await page.waitForLoadState("networkidle");
   const controls = await page.locator("a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex='-1'])").evaluateAll((els) =>
     els.filter((el) => (el as HTMLElement).offsetParent !== null || el.matches(".skip")).map((el) => el.outerHTML),
   );
