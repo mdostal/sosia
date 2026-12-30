@@ -9,7 +9,7 @@
 // What waits for the owner is asked here too, in short talks (so-05, parts/Review.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptChat, type Claim as Checked, type ModelAnswer, type ModelView, type Side, type SidesView } from "../api.ts";
+import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptChat, type Claim as Checked, type ModelAnswer, type ModelView, type SentTo, type Side, type SidesView } from "../api.ts";
 import { timelineHref } from "../route.ts";
 import { Claim, hasWords, plainWords, sentences, Words } from "../parts/Claim.tsx";
 import { DraftCheck, PasteDraft } from "../parts/DraftCheck.tsx";
@@ -33,7 +33,7 @@ interface Turn {
   claims: Checked[] | null;
   /** The model that answered, by name, when the server said so. */
   model: string | null;
-  destination: ModelView | null;
+  destination: SentTo | null;
   end: End | null;
 }
 
@@ -328,7 +328,7 @@ function turnsOf(chat: KeptChat): Turn[] {
   const out: Turn[] = [];
   for (const said of chat.turns) {
     if (said.by === "owner") out.push({ question: said.text, ...(said.pasted ? { pasted: true } : {}), text: "", sent: [], claims: [], model: null, destination: null, end: { kind: "done" } });
-    else if (out.length) out[out.length - 1] = { ...out[out.length - 1]!, text: said.text, sent: said.sent ?? [], claims: said.claims ?? [] };
+    else if (out.length) out[out.length - 1] = { ...out[out.length - 1]!, text: said.text, sent: said.sent ?? [], claims: said.claims ?? [], model: said.answeredBy ?? null, destination: said.sentTo ?? null };
   }
   return out;
 }
@@ -401,7 +401,7 @@ function spoken(turn: Turn): string {
   return `${words}${bad ? ` ${bad === 1 ? "One sentence is" : `${bad} sentences are`} not from your twin.` : ""}`;
 }
 
-function Answer({ turn, to, onOpen }: { turn: Turn; to: ModelView | null; onOpen: (link: string, from: HTMLElement) => void }) {
+function Answer({ turn, to, onOpen }: { turn: Turn; to: SentTo | null; onOpen: (link: string, from: HTMLElement) => void }) {
   const coming = turn.end === null;
   const notes = (turn.claims ?? []).filter((claim) => claim.good);
   return (
@@ -449,7 +449,7 @@ function Answer({ turn, to, onOpen }: { turn: Turn; to: ModelView | null; onOpen
   );
 }
 
-function Sent({ sent, to, coming }: { sent: string[]; to: ModelView | null; coming: boolean }) {
+function Sent({ sent, to, coming }: { sent: string[]; to: SentTo | null; coming: boolean }) {
   const where = to ? (to.online ? to.to : `${to.model} on this computer`) : "the model";
   const what = sent.length === 0 ? "Nothing from your twin" : sent.length === 1 ? "1 passage from your twin" : `${sent.length.toLocaleString("en")} passages from your twin`;
   const verb = coming ? (sent.length === 1 ? "has been" : "have been") : sent.length === 1 || sent.length === 0 ? "was" : "were";

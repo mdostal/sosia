@@ -6,15 +6,19 @@
 // browser is handed the file's path, so no code or key is ever in a command
 // line. A packaged browser may not be able to read that page, so the terminal
 // also shows a short code to type in, which works once too.
+import { privateFolder } from "../private-folder.ts";
 import { randomBytes, randomInt } from "node:crypto";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { HARD_STOP_MS, isDesktop, readyLine } from "./desktop.ts";
 import { same } from "./guard.ts";
+import { registryDir } from "./local-names.ts";
 import { exitWithParent } from "./parent.ts";
 import { demoHome } from "../demo.ts";
+import { installed } from "./installed.ts";
 import { startServer } from "./server.ts";
 
 /** Wrong codes in a row after which every code of this start is void. */
@@ -59,7 +63,8 @@ export class Session {
 /** Writes the start page in a new folder only the owner can read. */
 export function writeStartPage(url: string, code: string): { file: string; remove: () => void } {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-start-"));
-  fs.chmodSync(folder, 0o700);
+  if (process.platform === "win32") privateFolder(folder);
+  else fs.chmodSync(folder, 0o700);
   const file = path.join(folder, "start.html");
   const target = `${url}#${code}`;
   fs.writeFileSync(
@@ -91,17 +96,38 @@ export function opener(file: string, env: Record<string, string | undefined>, pl
 }
 
 /** Runs the app until it is stopped (Ctrl-C, SIGTERM, or the desktop shell going away). */
-export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; print?: (line: string) => void }): Promise<void> {
+export async function launch(input: { home: string; background?: boolean; env?: NodeJS.ProcessEnv; print?: (line: string) => void }): Promise<void> {
   const env = input.env ?? process.env;
   const print = input.print ?? ((line: string) => console.log(line));
   const session = new Session();
   let page: { file: string; remove: () => void } | null = null;
-  const server = await startServer({ home: input.home, session, demoHome: demoHome(env), onTraded: (which) => which === "page" && page?.remove() });
-  page = writeStartPage(server.url, session.pageCode);
-  print(`Sosia is open at ${server.url}`);
-  print(`If no window opened, go there and type this code. It works once: ${session.typedCode}`);
-  const how = opener(page.file, env);
-  if (how) {
+  const desktop = isDesktop(env);
+  const background = Boolean(input.background);
+  const settings = desktop && env.SOSIA_CONFIG && env.SOSIA_EXEC && env.HOME ? installed(env) : undefined;
+  const server = await startServer({
+    desktop: settings,
+    home: input.home,
+    session,
+    demoHome: demoHome(env),
+    localName: "sosia",
+    localNamesDir: registryDir(env),
+    onTraded: (which) => which === "page" && page?.remove(),
+  });
+  if (desktop) {
+    // The shell reads this line from the pipe and opens its own window; see desktop.ts.
+    process.stdout.write(`${readyLine(server.url, session.pageCode)}\n`);
+  } else if (background) {
+    const openUrl = server.namedUrl ?? server.url;
+    print(`Sosia is running in the background at ${openUrl}`);
+    if (server.tailnetUrl) print(`On your other devices: ${server.tailnetUrl}`);
+  } else {
+    const openUrl = server.namedUrl ?? server.url;
+    page = writeStartPage(openUrl, session.pageCode);
+    print(`Sosia is open at ${openUrl}`);
+    print(`If no window opened, go there and type this code. It works once: ${session.typedCode}`);
+  }
+  const how = page ? opener(page.file, env) : null;
+  if (page && how) {
     const browser = spawn(how.command, how.args, { detached: true, stdio: "ignore" });
     browser.on("error", () => print("No browser could be opened. Go to the address above and type the code."));
     browser.unref();
@@ -113,6 +139,8 @@ export async function launch(input: { home: string; env?: NodeJS.ProcessEnv; pri
       stopping = true;
       unwatch();
       page?.remove();
+      // Under the shell, a window closed or a shell killed leaves no Sosia behind: close, or end anyway.
+      if (desktop) setTimeout(() => process.exit(0), HARD_STOP_MS).unref();
       server.close().then(resolve, resolve);
     };
     const unwatch = exitWithParent(env, stop);

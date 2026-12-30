@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { readPassedRun } from "../src/check/score.ts";
-import { BREAKING_SUBJECT, compareVersions, describeCommits, fileEntry, installedVersion, MANIFEST, newUpdateKey, PRODUCT, SCHEMA, SIGNATURE, signManifest, UPDATE_KEY_FILE } from "../src/app/update.ts";
+import { assertReleasePackages, BREAKING_SUBJECT, compareVersions, describeCommits, fileEntry, installedVersion, MANIFEST, newUpdateKey, PRODUCT, SCHEMA, SIGNATURE, signManifest, UPDATE_KEY_FILE } from "../src/app/update.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const run = (cmd, args, options = {}) => execFileSync(cmd, args, { cwd: root, encoding: "utf8", ...options }).trim();
@@ -84,6 +84,27 @@ const out = path.join(root, "release", version);
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 const packed = JSON.parse(run("npm", ["pack", "--json", "--pack-destination", out]))[0].filename;
+const bundle = path.join(root, "desktop", "target", "release", "bundle");
+const packages = [];
+const walk = (dir) => {
+  if (!fs.existsSync(dir)) return;
+  for (const name of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, name.name);
+    if (name.isDirectory() && name.name.endsWith(".app")) packages.push(full);
+    else if (name.isDirectory()) walk(full);
+    else if (/\.(AppImage|deb)$/.test(name.name)) packages.push(full);
+  }
+};
+walk(bundle);
+const listed = [packed];
+for (const file of packages) {
+  const name = path.basename(file).endsWith(".app") ? `${path.basename(file)}.tar` : path.basename(file);
+  const dest = path.join(out, name);
+  if (file.endsWith(".app")) execFileSync("tar", ["-cf", dest, "-C", path.dirname(file), path.basename(file)]);
+  else fs.copyFileSync(file, dest);
+  listed.push(name);
+}
+assertReleasePackages(listed);
 const manifest = {
   schema: SCHEMA,
   product: PRODUCT,
@@ -97,7 +118,7 @@ const manifest = {
   data_reversible: kind === "easy",
   checks: { gate: "passed", steps: ["verify"] },
   breaking_versions: breakingVersions,
-  files: [fileEntry(packed, fs.readFileSync(path.join(out, packed)))],
+  files: listed.map((name) => fileEntry(name, fs.readFileSync(path.join(out, name)))),
 };
 const { bytes, signature } = signManifest(manifest, privateKey);
 fs.writeFileSync(path.join(out, MANIFEST), bytes);
@@ -110,5 +131,5 @@ if (values.publish) {
   git("tag", "-a", tag, "-m", `Sosia ${version} (${kind})`);
   git("push", "origin", tag);
   const notes = [manifest.summary, "", ...changes.map((c) => `- ${c}`), ...breaks.map((b) => `- Breaking: ${b.plain}`)].join("\n");
-  execFileSync("gh", ["release", "create", tag, "--title", `Sosia ${version}`, "--notes", notes, ...[packed, MANIFEST, SIGNATURE].map((f) => path.join(out, f))], { cwd: root, stdio: ["ignore", "inherit", "inherit"] });
+  execFileSync("gh", ["release", "create", tag, "--title", `Sosia ${version}`, "--notes", notes, ...[...listed, MANIFEST, SIGNATURE].map((f) => path.join(out, f))], { cwd: root, stdio: ["ignore", "inherit", "inherit"] });
 }

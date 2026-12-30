@@ -10,7 +10,7 @@ import { getMeta } from "./home.ts";
 import { CHECKED_SOURCES } from "./index-recordings.ts";
 import { ChangeSchema, DOCUMENT, type Change } from "./record.ts";
 import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
-import { clock, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
+import { clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
 export interface Page<T> {
@@ -67,16 +67,22 @@ export interface FactRow {
   held: number;
 }
 
-/** Every fact, withdrawn ones too, marked. `waiting`: current facts without the owner's yes. `text`: in the name or summary. */
-export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKind; waiting?: boolean; text?: string } = {}): Page<FactRow> {
+/** Every fact, withdrawn ones too, marked. `waiting`: current facts without the owner's yes that the owner has not denied. `text`: in the name or summary. */
+export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKind | CareerNodeKind[]; waiting?: boolean; text?: string } = {}): Page<FactRow> {
   const limit = limitOf(opts.limit);
   const where = ["n.id > ?"];
   const args: Array<string | number> = [afterOf(opts.after)];
-  if (opts.kind) {
-    where.push("n.kind = ?");
-    args.push(opts.kind);
+  // One kind, or several: Record's last tab browses every kind no other tab shows (PANT-4042).
+  const kinds = opts.kind === undefined ? [] : [opts.kind].flat();
+  if (kinds.length) {
+    where.push(`n.kind IN (${kinds.map(() => "?").join(", ")})`);
+    args.push(...kinds);
   }
-  if (opts.waiting) where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed'");
+  if (opts.waiting) {
+    // A fact the owner denied has its answer, a no; it waits for nothing (PANT-4037).
+    where.push("n.invalidated_at IS NULL AND n.confirmation_state <> 'owner_confirmed' AND n.id NOT IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify([...deniedFacts(db)]));
+  }
   if (opts.text?.trim()) {
     where.push("(n.name LIKE ? ESCAPE '\\' OR COALESCE(n.summary, '') LIKE ? ESCAPE '\\')");
     args.push(like(opts.text.trim()), like(opts.text.trim()));
@@ -363,6 +369,18 @@ function sourceNameOf(db: DatabaseSync, source: string | null): string | null {
 const denies = (change: Change): boolean => change.do === "evidence" && change.stance === "denies";
 const wording = (change: Change): string =>
   change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "test" ? `${change.name}, at ${change.level} level: passed ${change.test}` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
+
+/**
+ * How many rows listWaiting has in all, for the window's count (PANT-4039). Kept out of
+ * status(): a suggestion changes no answer before the yes, and status is one of the answers.
+ */
+export function countWaiting(db: DatabaseSync): number {
+  const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
+  return (
+    (hasTable(db, "suggestions") ? count("SELECT count(*) AS n FROM suggestions WHERE state = 'waiting'") : 0) +
+    (hasTable(db, "consolidation_proposals") ? count("SELECT count(*) AS n FROM consolidation_proposals WHERE status = 'proposed'") : 0)
+  );
+}
 
 /**
  * Suggestions that wait for the owner's yes, then proposals that came with

@@ -37,16 +37,38 @@ describe("the window", () => {
   });
 
   it("asks for the typed code when there is no key, and goes on with it", async () => {
-    fakeServer({ ...twin, "/api/start": (_url, init) => (JSON.parse(String(init.body)).code === "ABCDE-FGHJK" ? { body: { key: "k-2" } } : { status: 403, body: { error: { code: "forbidden", message: "That code is not right." } } }) });
+    fakeServer({ ...twin, "/api/start": (_url, init) => (JSON.parse(String(init.body)).code === "ABCDE-FGHJK" ? { body: { key: "k-2" } } : { status: 401, body: { error: { code: "session_ended", message: "That code does not work, or was used already." } } }) });
     render(<App />);
-    expect(await screen.findByRole("region", { name: "Session ended" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "Code needed" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Session ended" })).toBeNull();
     const field = screen.getByLabelText("Code from the terminal");
     await userEvent.type(field, "WRONG-CODE0{Enter}");
-    expect(await screen.findByRole("alert")).toBeTruthy();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/used already/);
+    expect(alert.textContent).toMatch(/sosia app/);
+    expect(alert.textContent).not.toMatch(/did not answer/);
     await userEvent.clear(field);
     await userEvent.type(field, "abcde-fghjk{Enter}");
     expect(await screen.findByRole("list", { name: "In your twin" })).toBeTruthy();
     expect(sessionStorage.getItem("sosia-key")).toBe("k-2");
+  });
+
+  it("says a code in the address that was used already is used, not that Sosia is down", async () => {
+    history.replaceState(null, "", "/#usedcode123");
+    fakeServer({ "/api/start": { status: 401, body: { error: { code: "session_ended", message: "That code does not work, or was used already." } } } });
+    render(<App />);
+    const state = await screen.findByRole("region", { name: "Code used already" });
+    expect(state.textContent).toMatch(/sosia app/);
+    expect(state.textContent).not.toMatch(/closed from another place|did not answer/);
+    expect(screen.getByLabelText("Code from the terminal")).toBeTruthy();
+  });
+
+  it("says Sosia did not answer only when it did not", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))));
+    render(<App />);
+    expect(await screen.findByRole("region", { name: "Code needed" })).toBeTruthy();
+    await userEvent.type(screen.getByLabelText("Code from the terminal"), "ABCDE-FGHJK{Enter}");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/did not answer/);
   });
 
   it("drops a key the server no longer takes and asks again", async () => {

@@ -95,6 +95,51 @@ test("a picked line says why the two are joined, and its links open", async ({ p
   await expect(panel).toHaveCount(0);
 });
 
+for (const [width, height] of [
+  [1280, 900],
+  [390, 844],
+] as const) {
+  test(`at ${width} wide every line has a stretch the mouse can pick`, async ({ page, serve }) => {
+    await page.setViewportSize({ width, height });
+    const served = await serve("demo");
+    await openWindow(page, served);
+    await openMap(page);
+    await still(page);
+    const lines = page.locator("g.map-line");
+    expect(await lines.count()).toBeGreaterThan(0);
+    for (const line of await lines.all()) {
+      await line.scrollIntoViewIfNeeded();
+      // Walk the line a pixel at a time and keep the longest stretch where the line, not a word, is under the mouse.
+      const stretch = await line.evaluate((g) => {
+        const ink = g.querySelector<SVGLineElement>(".map-line-ink")!;
+        const m = ink.getScreenCTM()!;
+        const end = (x: number, y: number) => ({ x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f });
+        const a = end(ink.x1.baseVal.value, ink.y1.baseVal.value);
+        const b = end(ink.x2.baseVal.value, ink.y2.baseVal.value);
+        const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y));
+        let run = 0;
+        let best = { length: 0, x: 0, y: 0 };
+        for (let i = 0; i <= steps; i += 1) {
+          const x = a.x + ((b.x - a.x) * i) / steps;
+          const y = a.y + ((b.y - a.y) * i) / steps;
+          run = g.contains(document.elementFromPoint(x, y)) ? run + 1 : 0;
+          if (run > best.length) best = { length: run, x, y };
+        }
+        // The middle of the longest stretch.
+        const back = best.length / 2 / Math.max(1, steps);
+        return { length: best.length, x: best.x - (b.x - a.x) * back, y: best.y - (b.y - a.y) * back };
+      });
+      const name = (await line.getAttribute("aria-label")) ?? "";
+      // The layout leaves 24 px between boxes; a word's tick and outline stand up to 5 px past its box.
+      expect(stretch.length, `free stretch of ${name}`).toBeGreaterThanOrEqual(18);
+      await page.mouse.click(stretch.x, stretch.y);
+      await expect(line, name).toHaveAttribute("aria-pressed", "true");
+      await page.mouse.click(stretch.x, stretch.y);
+      await expect(line, name).toHaveAttribute("aria-pressed", "false");
+    }
+  });
+}
+
 test("a picked word keeps only its neighbours in front and can become the centre", async ({ page, serve }) => {
   const served = await serve("demo");
   await openWindow(page, served);

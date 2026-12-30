@@ -217,6 +217,24 @@ describe("settings", () => {
     }
   });
 
+  // PANT-4064: a refused key stayed on screen under Ollama after Ollama was saved.
+  it("drops the last try's result when another model is saved", async () => {
+    const ollamaView = view({ provider: "ollama", model: "made-up-large:8b", address: "http://127.0.0.1:11434", hasKey: false, online: false, to: "this computer", sends: undefined });
+    fakeServer({
+      "/api/model": (_url, init): Reply => (init.method === "PUT" ? { body: { model: ollamaView } } : { body: { ...withOllama, model: view({ provider: "address", model: "made-up-chat", address: "https://models.example.test/v1", to: "models.example.test" }) } }),
+      "/api/model/try": { body: { ok: false, error: { code: "bad_key", message: "The key was refused by models.example.test." } } },
+    });
+    render(<Settings onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Try it" }));
+    expect(await screen.findByText(/The key was refused/)).toBeTruthy();
+    await userEvent.click(await option(/Ollama/));
+    const form = screen.getByRole("form", { name: "Ollama" });
+    await userEvent.selectOptions(within(form).getByLabelText("Model"), "made-up-large:8b");
+    await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
+    expect((await screen.findByRole("group", { name: "In use" })).textContent).toMatch(/made-up-large:8b/);
+    expect(screen.queryByText(/The key was refused/)).toBeNull();
+  });
+
   it("says when the model answered", async () => {
     fakeServer({ "/api/model": { body: { ...nothing, model: view({}) } }, "/api/model/try": { body: { ok: true, model: "made-up-sonnet" } } });
     render(<Settings onSessionEnded={() => {}} />);
@@ -354,4 +372,39 @@ describe("settings: light and dark (PANT-4406)", () => {
     expect(document.documentElement.dataset.theme).toBeUndefined();
     expect(within(group).getByRole("button", { name: /^System/ }).getAttribute("aria-pressed")).toBe("true");
   });
+});
+
+it("shows the breaking change and agrees to the displayed version only", async () => {
+  const { calls } = fakeServer({
+    "/api/model": { body: nothing },
+    "/api/update": (_, init) => ({ body: init.method === "POST" ? { on: true, say: "Installed." } : {
+      on: true, waiting: true, offer: {
+        version: "9.0.0", kind: "breaking", summary: "Demo check.",
+        changes: ["Demo check.", "Demo search is faster.", "Demo opens faster."],
+        breaks: [{ plain: "New format" }],
+      },
+    } }),
+  });
+  render(<Settings onSessionEnded={() => {}} />);
+  await screen.findByText("New format");
+  const updates = within(screen.getByRole("region", { name: "Updates" }));
+  expect(updates.getByText("9.0.0, breaking. Demo check.")).toBeTruthy();
+  expect(within(updates.getByRole("list")).getAllByRole("listitem").map(item => item.textContent))
+    .toEqual(["Demo search is faster.", "Demo opens faster."]);
+  expect(calls.some(c => c.init.method === "POST")).toBe(false);
+  await userEvent.click(await option(/Install this update/));
+  await screen.findByText("Installed.");
+  expect(JSON.parse(String(calls.find(c => c.init.method === "POST")?.init.body))).toEqual({ agree: true, version: "9.0.0" });
+});
+
+it("shows a summary-only update without an empty list", async () => {
+  fakeServer({
+    "/api/model": { body: nothing },
+    "/api/update": { body: { on: true, offer: {
+      version: "9.0.0", kind: "easy", summary: "Demo check.", changes: ["Demo check."], breaks: [],
+    } } },
+  });
+  render(<Settings onSessionEnded={() => {}} />);
+  await screen.findByText("9.0.0, easy. Demo check.");
+  expect(within(screen.getByRole("region", { name: "Updates" })).queryByRole("list")).toBeNull();
 });

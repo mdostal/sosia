@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { compareScores, doorAnswer, fingerprint, readCases, runCheck, voiceScore, type Answerer, type HeldBackCase, type Scores } from "../check.ts";
 import { DEMO_CASES } from "../check-demo.ts";
@@ -182,10 +182,17 @@ describe("withheld means withheld", () => {
 
   it("twin.db is the same file after the check, and the copy is gone", async () => {
     const before = hash(twinDbPath(home));
-    const tmpBefore = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("sosia-held-back-")).length;
-    await runCheck(twinDbPath(home), DEMO_CASES, doorAnswer);
+    // A folder of this test's own: another run on this computer makes copies in the shared one.
+    const tmp = path.join(dir, "tmp");
+    fs.mkdirSync(tmp);
+    vi.stubEnv("TMPDIR", tmp);
+    try {
+      await runCheck(twinDbPath(home), DEMO_CASES, doorAnswer);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     expect(hash(twinDbPath(home))).toBe(before);
-    expect(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("sosia-held-back-")).length).toBe(tmpBefore);
+    expect(fs.readdirSync(tmp)).toEqual([]);
   });
 
   it("refuses a withhold that is not a twin link", async () => {

@@ -1,5 +1,22 @@
 # What changed
 
+## 0.6.0: an app you download
+
+The first download. Sosia is an app of its own for Linux and macOS, with everything it needs inside, and it keeps itself up to date.
+
+- An app for Linux (AppImage and .deb) and for Macs with an Apple chip. It opens in its own window. Starting it twice brings the first window forward, and closing it leaves nothing running.
+- It takes any free port at each start, never a fixed one.
+- Updates install themselves. Sosia looks for a new release on GitHub, checks its signature, and puts it in place. If the new version does not start, the one before comes back. A release that breaks something waits for your yes. A .deb is shown with how to install it.
+- Settings, On this computer: add Sosia to the app menu, start it at login, keep it running when the window is closed.
+- Already have a twin? Choose its folder at the first start, or later in Settings. Sosia opens it where it is.
+- A local name: with a front door for local names running, `sosia app` opens at `http://sosia.localhost`. Other apps on this computer can see that Sosia is there, and nothing about you.
+- On my other devices: open your twin from your phone or another computer on your own Tailscale network. Off until you turn it on in Settings. Each device is paired once with a short code, and you can remove it at any time. Never from the internet.
+- Talk answers shorter and as your twin: the answer first, in a few sentences, with level and proof only when you ask how good or how proven. It finds where you work from your role, and it no longer quotes something you took back.
+- Home shows what is ready for a Yes or No first, and its counts open the record.
+- How you sound shows its cards in three ways: a hand of two, both on one card, or one at a time. "Mix it up" changes between them.
+
+The app is not signed with a paid account, so your computer warns once: docs/install.md says what you will see. There is no download for Windows or for Macs with an Intel chip yet.
+
 ## 0.5.0: fill it
 
 You no longer need GigRadar to have a twin. Make one with your name, give it your documents, recordings and a LinkedIn export, say yes to what it suggests, and answer its questions by talking. It shows the strong skills the world hardly sees.
@@ -16,6 +33,14 @@ You no longer need GigRadar to have a twin. Make one with your name, give it you
 
 Also changed:
 
+- Home and Waiting now count the same things. Home says how many facts and how many suggestions wait for your yes on lines of their own, which add up to Waiting's number, and its short list of facts says "and N more" with a way to Waiting.
+- Talk: a chat brought back from Your chats shows again which model answered ("Answered by …") and where the passages went ("sent to Heimdall", "… on this computer"), as it did when it was new. Chats kept before this version still say "sent to the model", because they did not keep it.
+- `sosia --help` and `sosia -h` print the usage and exit 0, and `sosia <command> --help` prints that command's lines. Before, `--help` was an unknown option.
+- On the Map, the lines between words are easy to pick with the mouse: words keep more room between them, and the line can be pressed anywhere in that room. The map is a little taller for it.
+- Opening the window without a code, or with a code that was used already, now says so: "Code needed" or "Code used already", with how to get a new one (start `sosia app` again). Before, it said the window was closed from another place, and a typed code used twice said Sosia did not answer while it was running fine.
+- Record says when a skill is disputed. If its sources disagree, the Proof cell carries "Disputed" beside the proof, the same answer `sosia prove` gives, and the opened record says the sources disagree and marks the passage that says it is not so.
+- A fact you denied (Record says "Denied by you") no longer shows on Waiting or in Home's count of facts that wait for your yes. You have already answered it.
+- Record has an Employers tab, and an Other tab for every other kind of fact (clients, education, certifications, ways of working and the rest), each named in a Kind column. Before, an employer could only be found by searching.
 - On the Map, the outline now says only how strong the evidence is: solid when you said it or there is something to show, dashed when it is weaker. Your yes has its own tick on the word, so a skill you confirmed no longer looks unconfirmed. The legend names both.
 - Waiting: a fact that waits for your yes now has Yes and No, like a suggested skill. Yes puts it on your record as it stands; No takes it off, and it does not come back with the next import. Before, the window could only open where it came from.
 - Settings has Light and dark: System, Light or Dark. The choice is kept with your twin, so the window looks the same at every start.
@@ -28,10 +53,11 @@ Also changed:
 - Forgetting a source or taking a piece back says which public copies must be replaced.
 - Waiting names a suggestion's document by its file and line ("From workshop-notes.txt, line 1"), and the name opens the passage.
 - Record's tables sort: press Level, Proof, Last used or Your yes to put the most first, and again to turn it round. What is not on file stays last either way. "Only not yet" shows just what still waits for your yes. The view, the sort and the filter are kept in the address, so a reload keeps them. "Only" stays beside its select on a phone.
+- On Waiting, every button now says which item it decides to a screen reader ("Yes, Spoke lacing"), facts that wait and named documents included. After each decision a polite line says what became of it and how many still wait, and the place the words stand on ("line 1") is larger.
 
 Also in this release, from work that comes ahead of its own slice: Neighbours (other programs may ask your twin what you let them, Settings, Neighbours), forgetting a source (`sosia forget`), folders and repositories that Sosia reads new material from, the switch from GigRadar (`sosia switch`), Ask my twin for your own website, and How you sound. The README describes each one.
 
-There is no download yet. That comes in a later release.
+There was no download yet; 0.6.0 is the first.
 
 ## 0.4.0: sides and drafts
 
