@@ -44,7 +44,7 @@ describe("what a model sees", () => {
 
   it("opens a role with the employer it is linked to, by name and link only", () => {
     const linked = openFact("Frame builder and tools developer").find((passage) => passage.link === `sosia:fact/${factId("Bramblewick Cycles")}`);
-    expect(linked?.text).toBe("Linked (role at): employer: Bramblewick Cycles");
+    expect(linked?.text).toBe("Linked: the role Frame builder and tools developer is a role at the employer Bramblewick Cycles");
   });
 
   it("leaves a withdrawn fact out of what another is linked to", () => {
@@ -59,6 +59,35 @@ describe("what a model sees", () => {
     expect(evidence).toMatchObject({ from: "the owner's own answer", who: "owner", date: null });
     const said = forModel({ tool: "find", result: find(db, "silver brazing", { kind: "recording" }) }).passages[0];
     expect(said!.date).toMatch(/^2025-03-14/);
+  });
+});
+
+describe("how a fact is described to a model", () => {
+  it("is the twin's own entry, never a document", () => {
+    const facts = [...forModel({ tool: "find", result: find(db, "project") }).passages, ...openFact("Jig planner"), ...forModel({ tool: "prove", result: prove(db, "TypeScript") }).passages].filter((passage) => passage.link.startsWith("sosia:fact/"));
+    expect(facts.length).toBeGreaterThan(3);
+    expect(facts.every((passage) => passage.who === "entry" && passage.from === "the twin's own entry")).toBe(true);
+  });
+
+  it("reads a link the way it goes, from either end", () => {
+    const line = "Linked: the project Jig planner is part of the employer Bramblewick Cycles";
+    expect(openFact("Jig planner").map((passage) => passage.text)).toContain(line);
+    expect(openFact("Bramblewick Cycles").map((passage) => passage.text)).toContain(line);
+  });
+
+  it("says a fact the owner denied is denied, and not that it waits for a yes", () => {
+    const told = [...forModel({ tool: "find", result: find(db, "Salesforce", { kind: "fact" }) }).passages, ...openFact("Salesforce"), ...forModel({ tool: "prove", result: prove(db, "Salesforce") }).passages].filter((passage) => passage.link === `sosia:fact/${factId("Salesforce")}`);
+    expect(told).toHaveLength(3);
+    for (const passage of told) {
+      expect(passage.text).toContain("denied by the owner");
+      expect(passage.text).not.toMatch(/not confirmed/i);
+    }
+  });
+
+  it("names the opened fact in no linked passage when that fact is in another side", () => {
+    const opened = `sosia:fact/${factId("Jig planner")}`;
+    const { passages } = forModel({ tool: "open", result: open(db, opened) }, (link) => (link === opened ? "elsewhere" : "here"));
+    expect(JSON.stringify(passages.filter((passage) => passage.link.startsWith("sosia:fact/")))).toBe("[]");
   });
 });
 

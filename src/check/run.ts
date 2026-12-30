@@ -88,7 +88,7 @@ export function priceText(questions: Question[], price: Rates | null, judgePrice
  * "on 2 September you said" would look as if nothing backed it.
  */
 export function shownToJudge(passage: Passage): string {
-  const who = passage.who === "owner" ? "the owner's own words" : passage.who === "other" ? "said by somebody else" : "written, not said";
+  const who = passage.who === "owner" ? "the owner's own words" : passage.who === "other" ? "said by somebody else" : passage.who === "entry" ? "noted, not said" : "written, not said";
   const about = [who, ...(passage.from ? [`from ${passage.from}`] : []), ...(passage.date ? [`dated ${passage.date}`] : [])];
   return `${passage.text}\n[${about.join("; ")}]`;
 }

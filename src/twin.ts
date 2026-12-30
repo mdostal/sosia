@@ -35,6 +35,8 @@ export interface Hit {
   date: string | null;
   /** fact: how far it is confirmed. evidence: where it came from. recording: always "said, not confirmed". */
   standing: string;
+  /** A fact the owner denied. */
+  denied?: true;
 }
 
 const clip = (text: string, max = 400): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
@@ -59,7 +61,7 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | n
   if (kind === "fact") {
     const node = getCareerNode(id, { db });
     if (node?.invalidatedAt) return null;
-    return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState };
+    return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState, ...(node.confirmationState !== "owner_confirmed" && standing(db, node).answer === "denied by the owner" ? { denied: true as const } : {}) };
   }
   if (evidenceHold(db, id) !== null) return null;
   const row = db.prepare("SELECT source_kind, source, passage, created_at FROM career_evidence WHERE id = ?").get(id) as { source_kind: string; source: string; passage: string; created_at: string } | undefined;

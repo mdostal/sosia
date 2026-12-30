@@ -144,7 +144,7 @@ const passageShape = z.object({
   link: z.string().regex(/^sosia:(?:fact|evidence|recording)\/\d+(?:#(?:turn|t)=\d+)?$/),
   text: z.string().max(20_000),
   date: z.string().max(50).nullable(),
-  who: z.enum(["owner", "other", "document"]),
+  who: z.enum(["owner", "other", "document", "entry"]),
   from: z.string().max(100).optional(),
 });
 const toolAnswer = z.object({

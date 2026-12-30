@@ -7,14 +7,15 @@
 // What a model may quote comes as passages, each with its own link. A
 // recording gives one passage per turn, so a claim can point at the turn it
 // came from. The chat counts a claim only when its link is one of these.
+import type { CareerEdgeRelation } from "../graph/index.ts";
 import type { Hit, open, prove, status } from "../twin.ts";
 
 export interface Passage {
   link: string;
   text: string;
   date: string | null;
-  /** Who said it: the owner, another speaker in a recording, or a document (a fact, a profile, a repository). */
-  who: "owner" | "other" | "document";
+  /** Who said it: the owner, another speaker in a recording, a document (a profile, a repository), or nobody: a fact, the twin's own entry. */
+  who: "owner" | "other" | "document" | "entry";
   /** Where a fact or a piece of evidence came from, in words ("the twin's own entry", "LinkedIn", "a repository"). */
   from?: string;
 }
@@ -78,8 +79,8 @@ const OWNER_KINDS = new Set(["answer", "owner"]);
 
 /** A fact in words: what it is, whether the owner said yes to it, and since when. */
 const STANDS: Readonly<Record<string, string>> = { owner_confirmed: "confirmed by the owner", proposed: "not confirmed by the owner yet", inferred: "not confirmed by the owner yet" };
-const factText = (title: string, standing: string, since: string | null, summary: string | null): string =>
-  `${title} (${STANDS[standing] ?? standing}${since ? `, since ${since}` : ""})${summary ? `: ${summary}` : ""}`;
+const factText = (title: string, standing: string, since: string | null, summary: string | null, denied = false): string =>
+  `${title} (${denied ? "denied by the owner" : (STANDS[standing] ?? standing)}${since ? `, since ${since}` : ""})${summary ? `: ${summary}` : ""}`;
 /**
  * Only a recording was said on its date. A fact's date is when it began, which
  * its words say; a piece of evidence has only the date it was added to the
@@ -89,14 +90,31 @@ const dateOf = (kind: Hit["kind"], date: string | null): string | null => (kind 
 const FROM: Readonly<Record<string, string>> = { linkedin: "LinkedIn", document: "a document", answer: "the owner's own answer", owner: "the owner's own words", site: "a website", repo: "a repository", test: "a passed test" };
 const fromOf = (sourceKind: string): { from: string } => ({ from: FROM[sourceKind] ?? sourceKind });
 /** A fact is the twin's own entry, not a document that says so. */
-const ENTRY = { who: "document", from: "the twin's own entry" } as const;
+const ENTRY = { who: "entry", from: "the twin's own entry" } as const;
 /** At most this many facts linked to one that is opened. */
 const LINKED_AT_MOST = 20;
+/** How two facts are linked, as a sentence: from, these words, to. */
+const LINK_WORDS: Readonly<Record<CareerEdgeRelation, string>> = {
+  role_at: "is a role at",
+  client_of: "is a client of",
+  part_of: "is part of",
+  uses_skill: "uses",
+  in_domain: "is in",
+  deployed_as: "is deployed as",
+  achieved: "achieved",
+  cross_knowledge: "carries over to",
+  related_to: "is related to",
+  prerequisite_of: "is needed before",
+  transfers_to: "carries over to",
+  practiced_in: "is practiced in",
+  learned_in: "was learned in",
+  evidenced_by: "is shown by",
+};
 
 function fromHit(hit: Hit): Passage {
   // Only the owner's own turns are in the word index, so a recording hit is the owner speaking.
-  const who = hit.kind === "recording" ? "owner" : hit.kind === "evidence" && OWNER_KINDS.has(hit.standing) ? "owner" : "document";
-  const text = hit.kind === "fact" ? factText(hit.title, hit.standing, hit.date, hit.text) : hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text;
+  const who = hit.kind === "recording" ? "owner" : hit.kind === "fact" ? ENTRY.who : OWNER_KINDS.has(hit.standing) ? "owner" : "document";
+  const text = hit.kind === "fact" ? factText(hit.title, hit.standing, hit.date, hit.text, hit.denied) : hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text;
   return { link: hit.link, text, date: dateOf(hit.kind, hit.date), who, ...(hit.kind === "evidence" ? fromOf(hit.standing) : hit.kind === "fact" ? { from: ENTRY.from } : {}) };
 }
 
@@ -113,13 +131,17 @@ function openPassages(result: OpenResult): Passage[] {
     // A withdrawn fact backs nothing, so there is nothing in it to quote.
     if (result.withdrawn) return [];
     const { node, evidence, versions, edges } = result.fact;
-    const passages: Passage[] = [{ link: result.link, text: factText(`${node.kind}: ${node.name}`, node.confirmationState, node.validFrom, node.summary), date: null, ...ENTRY }];
+    const passages: Passage[] = [{ link: result.link, text: factText(`${node.kind}: ${node.name}`, node.confirmationState, node.validFrom, node.summary, result.answer === "denied by the owner"), date: null, ...ENTRY }];
     const items = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];
     const seen = new Set<number>();
     for (const item of items) if (!seen.has(item.id) && seen.add(item.id)) passages.push(fromEvidence(item));
     // The facts it is linked to, each under its own link, so a side leaves out what is not in it.
     const linked = new Map(edges.filter((edge) => !edge.other.withdrawn).map((edge) => [edge.other.id, edge]));
-    for (const edge of [...linked.values()].slice(0, LINKED_AT_MOST)) passages.push({ link: `sosia:fact/${edge.other.id}`, text: `Linked (${edge.relation.replaceAll("_", " ")}): ${edge.other.kind}: ${edge.other.name}`, date: null, ...ENTRY });
+    for (const edge of [...linked.values()].slice(0, LINKED_AT_MOST)) {
+      const [this_, other] = [`the ${node.kind} ${node.name}`, `the ${edge.other.kind} ${edge.other.name}`];
+      const [from, to] = edge.fromId === node.id ? [this_, other] : [other, this_];
+      passages.push({ link: `sosia:fact/${edge.other.id}`, text: `Linked: ${from} ${LINK_WORDS[edge.relation]} ${to}`, date: null, ...ENTRY });
+    }
     return passages;
   }
   if (result.held) return [];
@@ -149,7 +171,8 @@ function provenText(result: Exclude<ProveResult, { answer: "unknown" | "withdraw
     result.level ? `Level: ${result.level}` : "No level on file",
     `Proof ${result.proof} of 3: ${result.proofMeans}`,
     `Freshness: ${used}${rusty === null ? "" : rusty ? ", rusty" : ", not rusty"}`,
-    result.confirmed ? "Confirmed by the owner" : "Not confirmed by the owner yet",
+    // The owner has answered a denied skill with a no; it does not wait for a yes.
+    ...(result.answer === "denied by the owner" ? [] : [result.confirmed ? "Confirmed by the owner" : "Not confirmed by the owner yet"]),
   ].join(". ");
 }
 
@@ -202,7 +225,10 @@ export function forModel(call: DoorCall, limit?: SideOf): ForModel {
     if (away > 0) Object.assign(answer, { elsewhere: away, say: IN_ANOTHER_SIDE });
   }
   if (answer?.link && !once(answer.link)) return { passages: [], left };
-  return { ...all, passages: all.passages.filter((passage) => once(passage.link)), left };
+  // A linked fact's words name the fact that was opened, so they go only where that one may.
+  const opened = call.tool === "open" && call.result && "fact" in call.result ? call.result.link : null;
+  const named = opened === null || once(opened);
+  return { ...all, passages: all.passages.filter((passage) => (named || !passage.link.startsWith("sosia:fact/")) && once(passage.link)), left };
 }
 
 function everything(call: DoorCall): ForModel {
