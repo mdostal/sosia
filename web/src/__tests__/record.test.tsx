@@ -628,9 +628,37 @@ describe("what waits", () => {
       within(card).getByText(/Nothing is true until you say so/),
     ).toBeTruthy();
     await userEvent.click(
-      within(card).getByRole("button", { name: "Where it comes from" }),
+      within(card).getByRole("button", { name: "Where it comes from, Wheel truing" }),
     );
     expect(await within(await screen.findByRole("complementary", { name: "Source" })).findByText("Trued forty wheels for the club.")).toBeTruthy();
+  });
+
+  it("names the item on every button, so a list of buttons tells them apart", async () => {
+    fakeServer(
+      opens({
+        "/api/facts": page([]),
+        "/api/waiting": page([
+          suggestion(5, "Wheel truing", { from: "sosia:evidence/7" }),
+          suggestion(6, "Rim taping", { from: "sosia:evidence/8" }),
+        ]),
+      }),
+    );
+    render(<Waiting onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { level: 1, name: "2 things wait for your yes" });
+    const names = screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"));
+    expect(names).toEqual([
+      "Where it comes from, Wheel truing",
+      "Yes, Wheel truing",
+      "No, Wheel truing",
+      "Change it first, Wheel truing",
+      "Where it comes from, Rim taping",
+      "Yes, Rim taping",
+      "No, Rim taping",
+      "Change it first, Rim taping",
+    ]);
+    // Each name starts with the words on the button (label in name).
+    for (const button of screen.getAllByRole("button"))
+      expect(button.getAttribute("aria-label")!.startsWith(button.textContent!.trim())).toBe(true);
   });
 
   it("says yes to one suggestion, shows it on the record, and takes it back", async () => {
@@ -673,7 +701,7 @@ describe("what waits", () => {
     );
     expect(JSON.parse(String(accept?.init.body))).toEqual({ id: 5 });
     await userEvent.click(
-      within(card).getByRole("button", { name: "Take it back" }),
+      within(card).getByRole("button", { name: "Take it back, Wheel truing" }),
     );
     expect(
       await within(card).findByRole("button", { name: /^Yes/ }),
@@ -702,7 +730,7 @@ describe("what waits", () => {
       level: 1,
       name: "3 things wait for your yes",
     });
-    expect(screen.getAllByRole("button", { name: /^Yes$/ })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: /^Yes, / })).toHaveLength(3);
     for (const button of screen.getAllByRole("button"))
       expect(button.textContent).not.toMatch(/\ball\b|every|by talking/i);
   });
@@ -728,7 +756,7 @@ describe("what waits", () => {
     );
     render(<Waiting onSessionEnded={() => {}} />);
     await userEvent.click(
-      await screen.findByRole("button", { name: "Change it first" }),
+      await screen.findByRole("button", { name: "Change it first, Wheel truing, at advanced level" }),
     );
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "Level" }),
@@ -784,25 +812,25 @@ describe("what waits", () => {
     );
     render(<Waiting onSessionEnded={() => {}} />);
     const sides = await screen.findByRole("group", {
-      name: "Two sources disagree",
+      name: "Two sources disagree: Not Wheel truing",
     });
     expect(within(sides).getByText(/Never trued a wheel/)).toBeTruthy();
     expect(within(sides).getByText(/Trued forty wheels/)).toBeTruthy();
     expect(
-      within(sides).getAllByRole("button", { name: "This one is right" }),
-    ).toHaveLength(2);
+      within(sides).getAllByRole("button", { name: /^This one is right/ }).map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["This one is right: says no, this suggestion, Not Wheel truing", "This one is right: says yes, on file, Not Wheel truing"]);
     await userEvent.click(
-      within(sides).getAllByRole("button", { name: "This one is right" })[1]!,
+      within(sides).getAllByRole("button", { name: /^This one is right/ })[1]!,
     );
     expect(await screen.findByText(/What was on file stands/)).toBeTruthy();
     expect(
       calls.some((call) => call.url.pathname === "/api/suggestions/refuse"),
     ).toBe(true);
     expect(
-      within(sides).queryByRole("button", { name: "This one is right" }),
+      within(sides).queryByRole("button", { name: /^This one is right/ }),
     ).toBeNull();
     await userEvent.click(
-      within(sides).getByRole("button", { name: "Where it comes from" }),
+      within(sides).getByRole("button", { name: "Where it comes from, Not Wheel truing, says yes, on file" }),
     );
     expect(await within(await screen.findByRole("complementary", { name: "Source" })).findByText("Trued forty wheels for the club.")).toBeTruthy();
   });
@@ -848,7 +876,7 @@ describe("what waits", () => {
     });
     const yesOf = (name: string) =>
       within(screen.getByRole("listitem", { name })).getByRole("button", {
-        name: /^Yes$/,
+        name: `Yes, ${name}`,
       });
     yesOf("Wheel truing").focus();
     await userEvent.keyboard("{Enter}");
@@ -857,12 +885,15 @@ describe("what waits", () => {
       name: "2 things wait for your yes",
     });
     expect(document.activeElement).toBe(yesOf("Rim taping"));
+    // One polite line says what became of it and how many are left.
+    expect(screen.getByRole("status").textContent).toBe("Yes, Wheel truing. It is on your record now. 2 things wait for your yes.");
     await userEvent.tab();
     await userEvent.keyboard("{Enter}");
     await screen.findByRole("heading", {
       level: 1,
       name: "One thing waits for your yes",
     });
+    expect(screen.getByRole("status").textContent).toBe("No, Rim taping. It will not be suggested again. One thing waits for your yes.");
     expect(document.activeElement).toBe(yesOf("Spoke lacing"));
     await userEvent.keyboard("{Enter}");
     expect(
