@@ -278,3 +278,33 @@ test("README picture of the record", async ({ page, serve }) => {
   await expect(source(page).getByRole("status")).toHaveCount(0);
   await page.screenshot({ path: new URL("../../docs/pictures/record.png", import.meta.url).pathname });
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`forgetting a turn clears the panel and refreshes Record in ${scheme}`, async ({ page, serve }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openWindow(page, await serve("demo"));
+    await ready(page);
+    await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+    const box = page.getByRole("searchbox", { name: "Search the twin" });
+    await box.fill("jig planner");
+    await box.press("Enter");
+    const hit = page.getByRole("button", { name: /Frame shop planning at 0:40/ });
+    await hit.press("Enter");
+    const panel = source(page);
+    await expect(panel).toContainText("every tube miter");
+    await expect(panel.getByText("Who may see it")).toBeVisible();
+    await panel.getByRole("button", { name: "Forget this source" }).press("Enter");
+    await panel.getByRole("button", { name: "Forget it" }).press("Enter");
+    await expect(panel.getByRole("status")).toContainText("is forgotten here");
+    await expect(panel.getByRole("status")).toBeFocused();
+    await expect(panel).not.toContainText("every tube miter");
+    await expect(panel.getByRole("link")).toHaveCount(0);
+    await expect(panel.getByText("Who may see it")).toHaveCount(0);
+    await expect(panel.getByRole("button")).toHaveText("Close");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await expect(page.getByRole("list", { name: "Found" })).toContainText(/jig planner/i);
+    await expect(hit).toHaveCount(0);
+    await expect(page.getByText(/every tube miter/)).toHaveCount(0);
+  });
+}
