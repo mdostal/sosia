@@ -2178,6 +2178,24 @@ textarea {
   width: auto;
 }
 
+/* One box and its words on one line, the whole line big enough to press. */
+.tick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--min-target);
+}
+
+.tick input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--twin);
+}
+
 fieldset.seen-it {
   display: grid;
   gap: var(--space-2);
@@ -3318,4 +3336,8 @@ fieldset.seen-it {
   height: auto;
   border: 1px solid var(--edge);
   border-radius: var(--radius-2, 6px);
+}
+
+.app-connections {
+  overflow-wrap: anywhere;
 }

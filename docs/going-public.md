@@ -60,6 +60,9 @@ On 2026-12-30, on a copy with every branch and every pull request:
 | 76fe8c8 | desktop/tauri.conf.json | email |
 | fb62f8e | src/__tests__/app-devices.test.ts | private-host |
 | 982d111 | web/src/__tests__/other-devices.test.tsx | private-host |
+| 8070ef8 | src/__tests__/mcp-http.test.ts | private-host |
+| 8070ef8 | web/src/__tests__/neighbours.test.tsx | private-host |
+| 8070ef8 | web/src/screens/Neighbours.tsx | private-host |
 | 799d0f2 | src/__tests__/heimdall.test.ts | api-key |
 
 The row above is a made-up address in a test of the refusal of addresses that are not on this computer (so-04); the next commit replaced it with an address made for documentation.

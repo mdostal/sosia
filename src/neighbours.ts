@@ -5,7 +5,7 @@
 //
 // This is not a wall. A program the owner runs as the owner can read twin.db
 // itself; the names, tokens and switch only decide what `sosia mcp` answers.
-// This file is the only writer of neighbours.db, and it never opens twin.db.
+// App pairing also writes settings through app/connection-store.ts. Neither opens twin.db.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -25,6 +25,7 @@ export type Read = (typeof READS)[number];
 export class NeighbourError extends Error {}
 
 export interface Neighbour {
+  paired?: boolean;
   id: number;
   name: string;
   reads: Read[];
@@ -184,6 +185,9 @@ export function changeNeighbour(db: DatabaseSync, id: number, change: { name?: s
 }
 
 export function removeNeighbour(db: DatabaseSync, id: number): boolean {
+  // SQLite can reuse this row id. Detach the grant before that can happen.
+  db.prepare("UPDATE settings SET value = json_remove(value, '$.neighbour') WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') = ?").run(id);
+  db.exec("DELETE FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.held') IS NULL AND json_extract(value, '$.neighbour') IS NULL");
   db.prepare("DELETE FROM settings WHERE key = ?").run(sideKey(id));
   return Number(db.prepare("DELETE FROM neighbours WHERE id = ?").run(id).changes) > 0;
 }
@@ -221,6 +225,9 @@ export function copyWithoutOwnerToken(from: string, to: string): void {
   const db = new DatabaseSync(from);
   try {
     db.exec("DELETE FROM settings WHERE key = 'owner_token'");
+    // The other app issued this bearer to this install only.
+    db.exec("UPDATE settings SET value = json_remove(value, '$.held') WHERE key LIKE 'pair:%'");
+    db.exec("DELETE FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') IS NULL");
     db.prepare("VACUUM INTO ?").run(to);
   } finally {
     db.close();
@@ -287,15 +294,28 @@ const READ_WORDS: Record<Read, string> = {
 };
 
 /** Checks a name and its token. A wrong token answers as an unknown name: it does not tell that the name is there. */
-export function whoAsks(home: string, name: string, token: string | undefined): Caller {
+export function whoAsks(home: string, name: string, token: string | undefined, appId?: string): Caller {
   const unknown = { ok: false as const, why: "unknown" as const, say: UNKNOWN_NEIGHBOUR };
   if (!token) return unknown;
   return whenThere<Caller>(home, unknown, (db) => {
     const row = db.prepare(`SELECT ${COLUMNS}, token_hash FROM neighbours WHERE name = ?`).get(name.normalize("NFC").trim()) as (Row & { token_hash: string }) | undefined;
     if (!row || !same(row.token_hash, print(token))) return unknown;
+    // A paired bearer cannot be replayed as a manual MCP token without its app id.
+    const pair = db.prepare("SELECT key FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') = ?").get(row.id);
+    if (pair?.key !== (appId ? "pair:" + appId : undefined)) return unknown;
     const neighbour = neighbourOf(db, row);
     if (!neighbour.on) return { ok: false, why: "off", neighbour, say: switchedOff(neighbour.name) };
     return { ok: true, neighbour };
+  });
+}
+
+/** HTTP identifies an existing neighbour by its bearer token, never an owner or device key, nor a paired app's token without its app id. */
+export function neighbourForToken(home: string, token: string | undefined): Neighbour | null {
+  if (!token) return null;
+  return whenThere(home, null, (db) => {
+    const row = db.prepare(`SELECT ${COLUMNS} FROM neighbours WHERE token_hash = ?`).get(print(token)) as Row | undefined;
+    if (!row || db.prepare("SELECT 1 FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') = ?").get(row.id)) return null;
+    return neighbourOf(db, row);
   });
 }
 
@@ -319,5 +339,7 @@ export interface NeighboursView {
 }
 
 export function neighboursView(home: string): NeighboursView {
-  return whenThere<NeighboursView>(home, { names: false, neighbours: [] }, (db) => ({ names: setting(db, "names") === "1", neighbours: listNeighbours(db) }));
+  return whenThere<NeighboursView>(home, { names: false, neighbours: [] }, (db) => ({ names: setting(db, "names") === "1", neighbours: listNeighbours(db).map(n =>
+    db.prepare("SELECT 1 FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') = ?").get(n.id)
+      ? { ...n, paired: true } : n) }));
 }

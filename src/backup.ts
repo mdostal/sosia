@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 
+import { TAILNET_NODE_DIR } from "./app/tailnet-node.ts";
 import { DEVICES_FILE } from "./app/devices.ts";
 import { assertTwin, OPENING_SEEN, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { SEEN_FILE } from "./intake.ts";
@@ -37,12 +38,14 @@ export const BACKUP_SUFFIX = ".sosia";
 /** The short named list: what a backup never holds, and why. Everything else in the folder goes in. */
 export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "the model key", why: "a key belongs to this computer's owner and company account; model.json goes in without it, and the key is typed again after a restore" },
+  { what: "keys from other apps", why: "they belong to this install and stay on this computer" },
   { what: "the owner token", why: "it lets the owner's own chat read everything through sosia mcp; neighbours.db goes in without it, rebuilt so not even its bytes are left, and a restore makes a new one" },
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
   { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
   { what: SEEN_FILE, why: "which files in this computer's folders were read already; on another computer the next sync reads them again and adds nothing twice" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
+  { what: `${TAILNET_NODE_DIR}/`, why: "private Tailscale identity and keys belong to this computer and never travel in a backup" },
   { what: DEVICES_FILE, why: "paired device keys and this computer's tailnet settings belong to this computer only and never travel in a backup" },
   { what: "files being written (*.new, *.tmp, *.part-*, *.making-*, *.upgrading-*, *.restoring-*, *.stale-*)", why: "half-made files that are rebuilt or dropped" },
   { what: "database side files (*-journal, *-wal, *-shm)", why: "each database is copied whole through SQLite, so they are already in it" },
@@ -59,7 +62,7 @@ const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 /** Left in the folder a restore puts the old twin in, while the swap runs. Found beside the twin's folder, it says the swap was stopped. */
 export const RESTORE_NOT_FINISHED = "RESTORE-NOT-FINISHED.txt";
 
-const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE]);
+const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */

@@ -1,0 +1,15 @@
+skill: execute
+issue: PANT-4544
+gate_lift_fired: true
+methodology: tdd
+methodology_source: hive-config
+backend_sources:
+  executor: environment
+  parallel_teams: skill
+scope: One issue, separate backend/frontend work and independent trial/review
+nonsensical_defaults: []
+limitations:
+  - Full integration suite is deferred to the gate machine under the runtime's host safety rule.
+  - Live tailnet enrollment requires the owner's Settings consent and was not performed by an agent.
+  - No browser visual QA provider was used; existing tokens and focused component tests cover this incremental Settings flow.
+  - Mnemosyne tooling is not available in this harness; repository context and task history were read instead.

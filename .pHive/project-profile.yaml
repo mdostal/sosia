@@ -139,3 +139,6 @@ north_star:
   pain_points: "GigRadar still owns the records, so graph bugs are fixed twice. Search misses meaning: only words match. A backlog of facts, levels and recordings waits for the owner's yes."
   success: "Somebody downloads it, fills it, asks it, and every claim opens its source. Nothing is overclaimed."
   avoid: "Making resumes (GigRadar does); more than one twin in an install, accounts or sign-in here; personal data in the repo; anything true without the owner's yes; unknown turned into no. (CLAUDE.md)"
+
+product_standard:
+  connections: Settings / Neighbours, Vulcan v1 adapter in src/app/connections.ts

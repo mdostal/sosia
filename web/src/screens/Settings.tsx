@@ -46,7 +46,7 @@ const sends = (to: string) => `What your twin finds for a question is sent to ${
 const pickedFor = (model: ModelView | null): Picked => (model ? (model.provider === "ollama" || model.provider === "claude" || model.provider === "heimdall" ? model.provider : "own") : null);
 
 function claudeSays(found: ModelAnswer["here"]["claude"]): string {
-  if (found.signedIn) return "Signed in on this computer. Answers use your own plan.";
+  if (found.signedIn) return "Ready: you are signed in. It uses your own plan, no key needed.";
   if (found.installed) return "Found, not signed in. Run claude in a terminal and sign in there.";
   return "Not found on this computer.";
 }
@@ -70,7 +70,8 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
       .then((found) => {
         if (!live) return;
         setAnswer(found);
-        setPicked(pickedFor(found.model));
+        // Ready and nothing chosen yet: its button shows at once. Nothing is chosen or sent until it is pressed.
+        setPicked(pickedFor(found.model) ?? (found.here.claude.signedIn ? "claude" : null));
       })
       .catch((error: unknown) => live && setLoadError(ended(error)));
     return () => {
@@ -112,7 +113,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         ? `Found, ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"}. Nothing leaves this computer.`
         : "Not running on this computer. Free, and nothing leaves this computer.",
     },
-    { id: "claude", label: "Your claude command", hint: claudeSays(claude) },
+    { id: "claude", label: "Claude on this computer", hint: claudeSays(claude) },
     ...(showHeimdall
       ? [
           {
@@ -126,6 +127,8 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
       : []),
     { id: "own", label: "Your own key", hint: inUse("own") && model ? `${model.model}, ${model.to}` : "Anthropic, OpenAI, Google or another address" },
   ];
+  // What works at once comes first.
+  if (claude.signedIn) modelTabs.sort((a, b) => Number(b.id === "claude") - Number(a.id === "claude"));
   for (const tab of modelTabs) {
     if (!inUse(tab.id)) continue;
     tab.mark = tab.id === "ollama" && !ollama.running ? <span className="chip stopped">Chosen, but not running</span> : <span className="chip ok">In use</span>;
@@ -195,6 +198,7 @@ type UpdateAnswer = {
   package: string;
   offer?: { version: string; kind: string; summary: string; changes: string[]; breaks: { plain: string }[] };
   installed?: boolean;
+  restartAvailable?: boolean;
   waiting?: boolean;
   how?: string;
 };
@@ -205,11 +209,14 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    get<UpdateAnswer>("/api/update")
+    const refresh = () => get<UpdateAnswer>("/api/update")
       .then((found) => live && setView(found))
       .catch(() => live && setView({ on: true, looked: false, why: "unreachable", say: "Can't reach releases.", package: "none" }));
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 30_000);
     return () => {
       live = false;
+      window.clearInterval(timer);
     };
   }, [ended]);
   const agree = () => {
@@ -220,6 +227,12 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
   const toggle = () => {
     if (!view) return;
     send<UpdateAnswer>("PUT", "/api/update", { on: !view.on })
+      .then(setView)
+      .catch((err: unknown) => setError(ended(err)));
+  };
+  const act = (action: "look" | "restart") => {
+    setError(null);
+    send<UpdateAnswer>("POST", "/api/update", { [action]: true })
       .then(setView)
       .catch((err: unknown) => setError(ended(err)));
   };
@@ -245,6 +258,10 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
           )}
           {offer?.breaks.map((change, i) => <p key={i}>{change.plain}</p>)}
           {view.how && <p>{view.how}</p>}
+          {view.installed && view.restartAvailable && (
+            <p><button type="button" className="btn mo-press" onClick={() => act("restart")}>Restart to use {offer?.version}</button></p>
+          )}
+          {!view.installed && <p><button type="button" className="btn" disabled={!view.on} onClick={() => act("look")}>Look now</button></p>}
           {view.waiting && (
             <p>
               <button type="button" className="btn mo-press" onClick={agree}>
@@ -628,7 +645,7 @@ function ClaudePart({ found, model, onSaved, ended }: { found: ModelAnswer["here
 
   if (!found.signedIn) {
     return (
-      <div className="pick" role="group" aria-label="Your claude command">
+      <div className="pick" role="group" aria-label="Claude on this computer">
         {found.installed ? (
           <p>
             The claude command is on this computer but not signed in. Run <code>claude</code> in a terminal and sign in there, then open these settings again.
@@ -659,20 +676,20 @@ function ClaudePart({ found, model, onSaved, ended }: { found: ModelAnswer["here
   return (
     <form
       className="pick"
-      aria-label="Your claude command"
+      aria-label="Claude on this computer"
       onSubmit={(event) => {
         event.preventDefault();
         void use();
       }}
     >
-      <p>
-        Sosia starts the claude command you signed in to and reads its answer. It never sees your sign-in. The command reads your twin through Sosia and gets no
-        other tool, and it answers only you, never a neighbour or a caller.
-      </p>
       <p className="sends">{sends("Anthropic, on your own plan")}</p>
       <button type="submit" className="btn mo-press" disabled={busy || model?.provider === "claude"}>
-        Use this command
+        {model?.provider === "claude" ? "Claude is in use" : "Use Claude"}
       </button>
+      <small className="soft">
+        Sosia starts the claude command you signed in to and reads its answer. It never sees your sign-in. The command reads your twin through Sosia and gets no
+        other tool, and it answers only you, never a neighbour or a caller.
+      </small>
       {error && <p role="alert">{error}</p>}
     </form>
   );

@@ -17,6 +17,22 @@ const DESK = { id: 2, name: "Harbor Desk", reads: ["status"], on: false, side: n
 const MADE_UP_TOKEN = "made-up-token-for-tests-only";
 
 describe("neighbours", () => {
+  it("copies client setups for the tailnet or this computer without embedding a token", async () => {
+    const user = userEvent.setup();
+    fakeServer({
+      "/api/neighbours": { body: { names: false, neighbours: [] } },
+      "/api/neighbours/mcp": { body: { local: "http://127.0.0.1:4312/mcp", tailnet: "https://made-up.example.test/mcp" } },
+    });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    await user.click(await screen.findByRole("button", { name: "Copy the set-up for Claude Code" }));
+    expect(JSON.parse(await navigator.clipboard.readText()).mcpServers.sosia).toEqual({ type: "http", url: "https://made-up.example.test/mcp", headers: { Authorization: "Bearer ${SOSIA_TOKEN}" } });
+    await user.click(screen.getByRole("button", { name: "Copy the set-up for Codex" }));
+    expect(await navigator.clipboard.readText()).toContain('bearer_token_env_var = "SOSIA_TOKEN"');
+    await user.click(screen.getByRole("checkbox", { name: "Set up a program on this computer" }));
+    await user.click(screen.getByRole("button", { name: "Copy the set-up for Plain MCP client" }));
+    expect(JSON.parse(await navigator.clipboard.readText()).url).toBe("http://127.0.0.1:4312/mcp");
+  });
+
   it("lives at #/neighbours", () => {
     expect(readRoute("#/neighbours")).toEqual({ screen: "neighbours" });
   });
@@ -117,4 +133,28 @@ describe("neighbours", () => {
     await screen.findByText("Ledger Fox");
     expect(screen.queryByLabelText("Side for Ledger Fox")).toBeNull();
   });
+});
+
+it("shows an app that starts later and lets the owner approve only one requested read", async () => {
+  const user = userEvent.setup();
+  let started = false;
+  const { calls } = fakeServer({
+    "/api/neighbours": { body: { names: false, neighbours: [] } },
+    "/api/neighbours/connections": () => ({ body: {
+      local: started ? [{ name: "reed", id: "b", available: true }] : [],
+      connected: [], remotePending: [],
+      asks: [{ id: "ask", from: { name: "finch" }, items: [{ read: "find", why: "To look up pottery" }, { read: "open", why: "To check proof" }] }],
+    } }),
+  });
+  render(<Neighbours onSessionEnded={() => {}} />);
+  const section = await screen.findByRole("region", { name: "Asks for you" });
+  expect(screen.queryByText("reed")).toBeNull();
+  started = true;
+  await screen.findByText("reed", {}, { timeout: 4000 });
+  await user.click(screen.getByRole("button", { name: "Connect" }));
+  await user.click(within(section).getByRole("checkbox", { name: /Search/ }));
+  await user.click(within(section).getByRole("button", { name: "Allow selected" }));
+  expect(calls.filter(c => c.init.method === "POST").map(c => body(c.init))).toEqual([
+    { action: "connect", id: "b" }, { action: "allow", id: "ask", reads: ["find"] },
+  ]);
 });
