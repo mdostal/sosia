@@ -489,7 +489,14 @@ export interface KeptTurn {
   at: string;
   sent?: string[];
   claims?: Claim[];
+  /** A model turn: the model that answered, when it said so. */
+  answeredBy?: string;
+  /** A model turn: where it was sent, as it was then. Absent in a chat kept by an older Sosia. */
+  sentTo?: SentTo;
 }
+
+/** Where a model turn was sent: a company, a host, or "this computer", and the model chosen. */
+export type SentTo = Pick<ModelView, "to" | "online" | "model">;
 
 export interface KeptChat {
   id: string;

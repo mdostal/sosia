@@ -689,6 +689,19 @@ describe("kept chats (ap-18)", () => {
     expect((await app.get("/api/chats/00000000-0000-4000-8000-000000000000")).status).toBe(404);
   });
 
+  it("keeps which model answered and where it was sent, whatever the setting says later (PANT-4063)", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    let app = await boot(home, [[{ answeredBy: "made-up-llm:7b" }, "It is a jig."]]);
+    const first = await app.chat({ text: "What is the jig planner for?" });
+    const id = first.headers["sosia-chat-id"] as string;
+    saveModel(home, { provider: "anthropic", model: "made-up-online", key: "sk-made-up-key-0000" });
+    app = await boot(home, []);
+    const kept = (await app.get(`/api/chats/${id}`)).json();
+    expect(kept.turns[1]).toMatchObject({ answeredBy: "made-up-llm:7b", sentTo: { to: "this computer", online: false, model: "made-up-llm" } });
+    expect(JSON.stringify(kept)).not.toContain("sk-made-up");
+  });
+
   it("sends no word of an older chat with a new chat's first request", async () => {
     const home = demoHome();
     saveModel(home, { provider: "ollama", model: "made-up-llm" });
