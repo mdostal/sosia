@@ -56,6 +56,19 @@ export function App() {
     };
   }, [phase, round, route.screen]);
 
+  // More carries the count of what waits for the owner's yes, read again on every screen.
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    if (phase !== "ready") return;
+    let live = true;
+    get<{ twin: { facts: number; factsConfirmed: number } | null }>("/api/status")
+      .then((r) => live && setWaiting(r.twin ? Math.max(0, r.twin.facts - r.twin.factsConfirmed) : 0))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [phase, round, route.screen]);
+
   const ended = useCallback(() => setPhase("ended"), []);
   const started = useCallback(() => {
     setRound((r) => r + 1);
@@ -68,7 +81,7 @@ export function App() {
   }, [started]);
 
   return (
-    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"}>
+    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting}>
       {phase === "starting" && (
         <>
           <h1>Your twin</h1>

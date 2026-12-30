@@ -9,6 +9,9 @@ type Row = { card: number; answer: string };
 
 async function voice(page: Page): Promise<void> {
   await expect(page.getByRole("list", { name: "In your twin" })).toBeVisible();
+  // On a phone How you sound sits under More in the bar at the bottom (PANT-4307).
+  const more = page.locator("nav.bar summary");
+  if (await more.isVisible()) await more.click();
   await page.getByRole("link", { name: "How you sound" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "How you sound" })).toBeVisible();
   await expect(page.locator("#vc-card")).toBeVisible();
