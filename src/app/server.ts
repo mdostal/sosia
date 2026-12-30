@@ -1502,6 +1502,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, ownOpts: Server
   if (noKey) return fail(res, noKey.status, noKey.code, noKey.message);
   const holder = lockHolder(opts.home);
   const desktop = opts.desktop;
+  if ((!desktop || looking.on) && pathname === "/api/desktop" && req.method === "GET") return json(res, 200, null);
   if (desktop && !looking.on && pathname.startsWith("/api/desktop")) {
     const view = () => ({ home: opts.home, ...desktop.view() });
     if (pathname === "/api/desktop" && req.method === "GET") return json(res, 200, view());

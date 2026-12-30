@@ -3,9 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { createTwin, twinDbPath } from "../home.ts";
-import { installed } from "./installed.ts";
-import { Session } from "./launch.ts";
-import { startServer } from "./server.ts";
+import { installed } from "../app/installed.ts";
+import { Session } from "../app/launch.ts";
+import { startServer } from "../app/server.ts";
 
 const roots: string[] = [];
 afterEach(() => { for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
