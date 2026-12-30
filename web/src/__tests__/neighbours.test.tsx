@@ -21,11 +21,11 @@ describe("neighbours", () => {
     const user = userEvent.setup();
     fakeServer({
       "/api/neighbours": { body: { names: false, neighbours: [] } },
-      "/api/neighbours/mcp": { body: { local: "http://127.0.0.1:4312/mcp", tailnet: "https://made-up.ts.net/mcp" } },
+      "/api/neighbours/mcp": { body: { local: "http://127.0.0.1:4312/mcp", tailnet: "https://made-up.example.test/mcp" } },
     });
     render(<Neighbours onSessionEnded={() => {}} />);
     await user.click(await screen.findByRole("button", { name: "Copy the set-up for Claude Code" }));
-    expect(JSON.parse(await navigator.clipboard.readText()).mcpServers.sosia).toEqual({ type: "http", url: "https://made-up.ts.net/mcp", headers: { Authorization: "Bearer ${SOSIA_TOKEN}" } });
+    expect(JSON.parse(await navigator.clipboard.readText()).mcpServers.sosia).toEqual({ type: "http", url: "https://made-up.example.test/mcp", headers: { Authorization: "Bearer ${SOSIA_TOKEN}" } });
     await user.click(screen.getByRole("button", { name: "Copy the set-up for Codex" }));
     expect(await navigator.clipboard.readText()).toContain('bearer_token_env_var = "SOSIA_TOKEN"');
     await user.click(screen.getByRole("checkbox", { name: "Set up a program on this computer" }));

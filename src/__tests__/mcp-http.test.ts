@@ -119,7 +119,7 @@ describe("the neighbour MCP HTTP door", () => {
     expect((await post(token, { host: "wrong.invalid" })).status).toBe(403);
     expect((await post(token, { origin: "https://wrong.invalid" })).status).toBe(403);
     expect((await post(token, { "tailscale-funnel-request": "true" })).status).toBe(403);
-    const host = "made-up.tailnet.ts.net";
+    const host = "made-up.example.test";
     setTailnetConfig(home, { enabled: true, hostname: host, port: app.port, servePort: 443 });
     expect((await post(token, { host, origin: `https://${host}` })).status).toBe(200);
     expect((await post(token, { host, origin: `http://${host}` })).status).toBe(403);
