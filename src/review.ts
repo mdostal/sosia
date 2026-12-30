@@ -173,6 +173,18 @@ const UNSURE = /\b(?:maybe|perhaps|probably|unsure|not sure|no idea|guess|don'?t
 const NOT = /\b(?:not|never|no|hardly|barely)\b|n't\b/;
 const EVERY = /\b(?:all|every|each|them|these|those|both|everything|the rest|the others|others|rest)\b/;
 const PIECES = /[.;,!?\n]+|\b(?:but|while|whereas|except|apart from)\b/;
+/** Places in the question's list ("the first", "the 2nd", "the last"), in the order the question named them. */
+const PLACES: ReadonlyArray<[number, RegExp]> = [
+  [0, /\b(?:first|1st)\b(?: one)?/g],
+  [1, /\b(?:second|2nd)\b(?: one)?/g],
+  [2, /\b(?:third|3rd)\b(?: one)?/g],
+  [3, /\b(?:fourth|4th)\b(?: one)?/g],
+  [4, /\b(?:fifth|5th)\b(?: one)?/g],
+  [5, /\b(?:sixth|6th)\b(?: one)?/g],
+  [6, /\b(?:seventh|7th)\b(?: one)?/g],
+  [7, /\b(?:eighth|8th)\b(?: one)?/g],
+  [-1, /\b(?:last)\b(?: one)?/g],
+];
 
 type Value = Level | "yes" | "no";
 
@@ -215,6 +227,8 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
   let pending: Group[] = [];
   let every: Value | null = null;
   let everyUnsure = false;
+  // A value said for nobody it could place: "the rest" cannot be read without knowing who it meant.
+  let stray = false;
   for (const raw of fold(answer).split(PIECES)) {
     let piece = ` ${raw} `;
     const named: Group[] = [];
@@ -223,6 +237,15 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
       if (!at.test(piece)) continue;
       piece = piece.replace(at, " ");
       if (!named.includes(group)) named.push(group);
+    }
+    // "The first", "the last": the skill at that place in the question's list.
+    for (const [place, words] of PLACES) {
+      if (!piece.match(words)) continue;
+      piece = piece.replace(words, " ");
+      const group = place < 0 ? groups[groups.length - 1] : groups[place];
+      if (group && !named.includes(group)) named.push(group);
+      // A place the list does not have ("the fifth" of three) cannot be read.
+      else if (!group) stray = true;
     }
     const value = valueOf(piece, asks);
     if (named.length) {
@@ -242,11 +265,16 @@ function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group,
     } else if (EVERY.test(piece) || groups.length === 1) {
       if (value === "unsure" || (every && every !== value)) everyUnsure = true;
       else every = value;
-    }
+    } else stray = true;
   }
   // A name said without a value stays waiting, and "all of them" does not cover it.
   for (const group of pending) give(group, "unsure");
-  if (every && !everyUnsure) for (const group of groups) if (!got.has(group) && !unsure.has(group)) got.set(group, every);
+  // A value said for nobody leaves the rest unclear: it might have meant any of them.
+  if (stray) {
+    for (const group of groups) if (!got.has(group)) give(group, "unsure");
+  } else if (every && !everyUnsure) {
+    for (const group of groups) if (!got.has(group) && !unsure.has(group)) got.set(group, every);
+  }
   return { got, unsure };
 }
 
