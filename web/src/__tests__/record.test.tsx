@@ -304,6 +304,51 @@ describe("the record", () => {
     expect(document.activeElement).toBe(button);
   });
 
+  it("says a disputed skill is disputed, in words, in its row and in its panel (PANT-4038)", async () => {
+    const disputed = fact(5, "Frame brazing", {
+      proof: 3,
+      proofMeans: "there is something to show",
+      answer: "disputed",
+      confirmed: true,
+      confirmation: "confirmed",
+      fresh: fresh(null),
+    });
+    fakeServer(
+      opens({
+        "/api/facts": (url) => page(url.searchParams.get("kind") === "skill" ? [...SKILLS, disputed] : []),
+        "/api/open": (url) => ({
+          body: {
+            link: url.searchParams.get("link"),
+            withdrawn: false,
+            answer: "disputed",
+            fact: {
+              node: { id: 5, kind: "skill", name: "Frame brazing", summary: null },
+              evidence: [
+                { id: 21, sourceKind: "repo", source: "frame-notes", passage: "Brazed six frames.", stance: null, createdAt: "2026-10-01" },
+                { id: 22, sourceKind: "answer", source: "interview", passage: "I never brazed a frame.", stance: "denies", createdAt: "2026-10-02" },
+              ],
+            },
+          },
+        }),
+      }),
+    );
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Skills" });
+    const cells = (name: string) =>
+      within(within(table).getByRole("button", { name }).closest("tr")!)
+        .getAllByRole("cell")
+        .map((c) => c.textContent);
+    expect(cells("Frame brazing")[1]).toBe("Something to show Disputed");
+    // Only the disputed row carries the word.
+    expect(cells("Wheel truing")[1]).toBe("Something to show");
+    await userEvent.click(within(table).getByRole("button", { name: "Frame brazing" }));
+    const panel = await screen.findByRole("complementary", { name: "Source" });
+    expect(await within(panel).findByText("Disputed")).toBeTruthy();
+    expect(within(panel).getByText(/These sources disagree/)).toBeTruthy();
+    const from = [...panel.querySelectorAll(".passages p")].map((p) => p.textContent);
+    expect(from).toEqual(["repo: frame-notes", "answer: interview · says it is not so"]);
+  });
+
   it("opens the link the address names", async () => {
     fakeServer(opens());
     render(
