@@ -217,6 +217,24 @@ describe("settings", () => {
     }
   });
 
+  // PANT-4064: a refused key stayed on screen under Ollama after Ollama was saved.
+  it("drops the last try's result when another model is saved", async () => {
+    const ollamaView = view({ provider: "ollama", model: "made-up-large:8b", address: "http://127.0.0.1:11434", hasKey: false, online: false, to: "this computer", sends: undefined });
+    fakeServer({
+      "/api/model": (_url, init): Reply => (init.method === "PUT" ? { body: { model: ollamaView } } : { body: { ...withOllama, model: view({ provider: "address", model: "made-up-chat", address: "https://models.example.test/v1", to: "models.example.test" }) } }),
+      "/api/model/try": { body: { ok: false, error: { code: "bad_key", message: "The key was refused by models.example.test." } } },
+    });
+    render(<Settings onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Try it" }));
+    expect(await screen.findByText(/The key was refused/)).toBeTruthy();
+    await userEvent.click(await option(/Ollama/));
+    const form = screen.getByRole("form", { name: "Ollama" });
+    await userEvent.selectOptions(within(form).getByLabelText("Model"), "made-up-large:8b");
+    await userEvent.click(within(form).getByRole("button", { name: "Use this model" }));
+    expect((await screen.findByRole("group", { name: "In use" })).textContent).toMatch(/made-up-large:8b/);
+    expect(screen.queryByText(/The key was refused/)).toBeNull();
+  });
+
   it("says when the model answered", async () => {
     fakeServer({ "/api/model": { body: { ...nothing, model: view({}) } }, "/api/model/try": { body: { ok: true, model: "made-up-sonnet" } } });
     render(<Settings onSessionEnded={() => {}} />);
