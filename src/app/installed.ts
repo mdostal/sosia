@@ -9,13 +9,13 @@ import { promisify } from "node:util";
 import { assertTwin, twinDbPath } from "../home.ts";
 import { status } from "../twin.ts";
 
-async function choose(exe: string, mac: boolean) {
+async function choose(exe: string, mac: boolean, signal: AbortSignal) {
   const args = mac ? ["-e", 'try\nPOSIX path of (choose folder with prompt "Choose your Sosia twin folder")\non error number -128\nreturn ""\nend try'] : ["--choose-twin"];
-  const { stdout } = await promisify(execFile)(mac ? "/usr/bin/osascript" : exe, args, { timeout: 120000 });
+  const { stdout } = await promisify(execFile)(mac ? "/usr/bin/osascript" : exe, args, { timeout: 120000, signal });
   return stdout.replace(/\n$/, "");
 }
 
-function save(file: string, value: string) {
+function save(file: string, value: string | Buffer) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = file + "." + randomUUID();
   try {
@@ -78,23 +78,24 @@ export function installed(env: NodeJS.ProcessEnv, platform = process.platform, p
     login: mac ? path.join(user, "Library/LaunchAgents/app.sosia.desktop.plist") : path.join(env.XDG_CONFIG_HOME || path.join(user, ".config"), "autostart/sosia.desktop"),
   };
   const supported = { menu: !!image, background: env.SOSIA_TRAY === "1", login: mac || linux };
-  let choosing = false;
+  let choosing: AbortController | undefined;
   return {
     resolve(home: string, demo: string) {
       if (env.SOSIA_HOME || !fs.existsSync(remembered)) return home;
       try { return validate(fs.readFileSync(remembered, "utf8"), config, demo); }
       catch { return home; }
     },
+    close() { choosing?.abort(); },
     async pick(demo: string) {
       if (env.SOSIA_HOME || choosing) throw new Error("The twin folder is already set.");
-      choosing = true;
+      choosing = new AbortController();
       try {
-        const folder = await picker(shell, mac).catch(() => { throw new Error("Couldn’t open the folder picker. Try again."); });
+        const folder = await picker(shell, mac, choosing.signal).catch(() => { throw new Error("Couldn’t open the folder picker. Try again."); });
         if (!folder) return null;
         const home = validate(folder, config, demo);
         save(remembered, home);
         return home;
-      } finally { choosing = false; }
+      } finally { choosing = undefined; }
     },
     view() {
       return {
@@ -115,8 +116,7 @@ export function installed(env: NodeJS.ProcessEnv, platform = process.platform, p
       else {
         const source = fs.readdirSync(env.APPDIR!).find((f) => f.endsWith(".png"));
         if (!source) throw new Error();
-        fs.mkdirSync(config, { recursive: true, mode: 0o700 });
-        fs.copyFileSync(path.join(env.APPDIR!, source), icon, fs.constants.COPYFILE_EXCL);
+        save(icon, fs.readFileSync(path.join(env.APPDIR!, source)));
         try { save(file, launcher(exe, icon)); }
         catch (error) { fs.rmSync(icon, { force: true }); throw error; }
       }

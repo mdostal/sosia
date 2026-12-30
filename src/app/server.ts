@@ -1669,6 +1669,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     url: `http://${ADDRESS}:${port}/`,
     close: () =>
       new Promise<void>((resolve) => {
+        opts.desktop?.close();
         server.closeAllConnections();
         server.close(() => resolve());
       }),
