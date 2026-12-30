@@ -49,7 +49,7 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
   // 3. Add: the made-up notes, read by the stand-in.
   await page.getByRole("link", { name: "Add" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Give your twin something to learn from" })).toBeVisible();
-  await page.getByLabel("Files to add").setInputFiles({ name: NOTES_NAME, mimeType: "text/plain", buffer: Buffer.from(NOTES) });
+  await page.getByLabel("Choose files").setInputFiles({ name: NOTES_NAME, mimeType: "text/plain", buffer: Buffer.from(NOTES) });
   await expect(page.getByRole("list", { name: "Files sent" })).toContainText("5 lines read");
   const added = page.getByRole("list", { name: "Added lately" }).getByRole("listitem").filter({ hasText: NOTES_NAME });
   await added.getByRole("button", { name: "Read it for me" }).click();
@@ -61,7 +61,8 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
   await expect(page.getByRole("heading", { level: 1, name: "3 things wait for your yes" })).toBeVisible();
   for (const { passage } of READER_SUGGESTIONS) {
     const one = card(page, passage);
-    await one.getByRole("button", { name: "Where it comes from" }).click();
+    // The source button says the file and the line it was read from (PANT-4398).
+    await one.getByRole("button", { name: `${NOTES_NAME}, line ${LINE_OF[passage]}`, exact: true }).click();
     const source = page.getByRole("complementary", { name: "Source" });
     await expect(source).toContainText(NOTES_NAME);
     const marked = source.getByRole("list", { name: "Where it is written" }).locator('[aria-current="true"]');
@@ -101,7 +102,7 @@ test("first run to a proven skill: the film, a name, a model, a document, a yes,
   // 7. Map: a made-up public profile export that leaves the skill out. The skill is strong, but hardly shown;
   // what backs it and where it is missing both open.
   await page.getByRole("link", { name: "Add" }).click();
-  await page.getByLabel("Files to add").setInputFiles({ name: EXPORT_NAME, mimeType: "application/zip", buffer: makeZip({ ...EXPORT_FILES }) });
+  await page.getByLabel("Choose files").setInputFiles({ name: EXPORT_NAME, mimeType: "application/zip", buffer: makeZip({ ...EXPORT_FILES }) });
   await expect(page.getByRole("list", { name: "Files sent" }).getByRole("listitem").filter({ hasText: EXPORT_NAME })).toContainText("See what waits");
   await page.getByRole("link", { name: "Map" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "What you are made of" })).toBeVisible();
