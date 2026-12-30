@@ -251,6 +251,13 @@ describe("the reads", () => {
     const rest = (await get(server.port, key, `/api/facts?limit=2&after=${facts.next}`)).json();
     expect(rest.items[0].link).not.toBe(facts.items[0].link);
     expect((await get(server.port, key, "/api/facts?waiting=1&kind=skill")).status).toBe(200);
+    // Employers browse on their own, and one read can take several kinds (PANT-4042).
+    const employers = (await get(server.port, key, "/api/facts?kind=employer")).json();
+    expect(employers.items.map((row: { name: string }) => row.name)).toContain("Bramblewick Cycles");
+    const several = (await get(server.port, key, "/api/facts?kind=role,employer&limit=200")).json();
+    expect(new Set(several.items.map((row: { kind: string }) => row.kind))).toEqual(new Set(["role", "employer"]));
+    expect((await get(server.port, key, "/api/facts?kind=role,nonsense")).status).toBe(400);
+    expect((await get(server.port, key, "/api/facts?kind=")).status).toBe(400);
     expect((await get(server.port, key, "/api/evidence?fact=sosia%3Afact%2F1")).status).toBe(200);
     expect((await get(server.port, key, "/api/recordings?held=1")).json().items.length).toBeGreaterThan(0);
     expect((await get(server.port, key, "/api/waiting")).json().items.length).toBeGreaterThan(0);

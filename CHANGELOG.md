@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A fact you denied (Record says "Denied by you") no longer shows on Waiting or in Home's count of facts that wait for your yes. You have already answered it.
+- Record has an Employers tab, and an Other tab for every other kind of fact (clients, education, certifications, ways of working and the rest), each named in a Kind column. Before, an employer could only be found by searching.
 - On the Map, the outline now says only how strong the evidence is: solid when you said it or there is something to show, dashed when it is weaker. Your yes has its own tick on the word, so a skill you confirmed no longer looks unconfirmed. The legend names both.
 - Waiting: a fact that waits for your yes now has Yes and No, like a suggested skill. Yes puts it on your record as it stands; No takes it off, and it does not come back with the next import. Before, the window could only open where it came from.
 - Settings has Light and dark: System, Light or Dark. The choice is kept with your twin, so the window looks the same at every start.

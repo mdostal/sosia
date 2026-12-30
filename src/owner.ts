@@ -68,13 +68,15 @@ export interface FactRow {
 }
 
 /** Every fact, withdrawn ones too, marked. `waiting`: current facts without the owner's yes that the owner has not denied. `text`: in the name or summary. */
-export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKind; waiting?: boolean; text?: string } = {}): Page<FactRow> {
+export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKind | CareerNodeKind[]; waiting?: boolean; text?: string } = {}): Page<FactRow> {
   const limit = limitOf(opts.limit);
   const where = ["n.id > ?"];
   const args: Array<string | number> = [afterOf(opts.after)];
-  if (opts.kind) {
-    where.push("n.kind = ?");
-    args.push(opts.kind);
+  // One kind, or several: Record's last tab browses every kind no other tab shows (PANT-4042).
+  const kinds = opts.kind === undefined ? [] : [opts.kind].flat();
+  if (kinds.length) {
+    where.push(`n.kind IN (${kinds.map(() => "?").join(", ")})`);
+    args.push(...kinds);
   }
   if (opts.waiting) {
     // A fact the owner denied has its answer, a no; it waits for nothing (PANT-4037).
