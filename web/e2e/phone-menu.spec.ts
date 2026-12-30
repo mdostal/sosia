@@ -120,8 +120,9 @@ test("390 wide: every screen by keyboard alone, More opened with Enter and Space
     await expect(bar(page).locator("details")).toHaveAttribute("open", "");
     await tabTo(new RegExp(`^${label}`));
     await page.keyboard.press("Enter");
-    await expect(bar(page).getByRole("link", { name: new RegExp(`^${label}`) })).toHaveAttribute("aria-current", "page");
     await expect(more(page)).toContainText(`now on ${label}`);
+    await expect(bar(page).locator("details")).not.toHaveAttribute("open", "");
+    await expect(bar(page).locator(`details a[aria-current="page"]`)).toHaveText(new RegExp(`${label}`));
   }
 });
 
@@ -137,7 +138,8 @@ test("390 wide, by touch: More opens with a tap, closes with a tap outside, and 
     await expect(bar(page).locator("details")).not.toHaveAttribute("open", "");
     await more(page).tap();
     await bar(page).getByRole("link", { name: "Settings" }).tap();
-    await expect(bar(page).getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+    await expect(more(page)).toContainText("now on Settings");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Settings/);
     await bar(page).getByRole("link", { name: "Map", exact: true }).tap();
     await expect(bar(page).getByRole("link", { name: "Map", exact: true })).toHaveAttribute("aria-current", "page");
   } finally {
