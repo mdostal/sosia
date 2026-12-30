@@ -115,6 +115,15 @@ describe("the neighbour MCP HTTP door", () => {
     expect((await post(renewed.token)).status).toBe(200);
   });
 
+  it("refuses a connected app's token here, and leaves no note as if it had asked", async () => {
+    const before = neighboursView(home).neighbours[0];
+    const db = openNeighbours(home);
+    db.prepare("INSERT INTO settings VALUES (?, ?)").run("pair:made-up-app", JSON.stringify({ id: "made-up-app", neighbour: id }));
+    db.close();
+    expect((await post()).status).toBe(401);
+    expect(neighboursView(home).neighbours[0]?.lastAnswer).toBe(before?.lastAnswer);
+  });
+
   it("keeps Host, Origin and Funnel checks on local and tailnet requests", async () => {
     expect((await post(token, { host: "wrong.invalid" })).status).toBe(403);
     expect((await post(token, { origin: "https://wrong.invalid" })).status).toBe(403);

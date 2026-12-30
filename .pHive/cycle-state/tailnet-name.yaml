@@ -6,7 +6,7 @@ execution: team
 constraints:
   - Branch from dev; PR targets dev; review squad merges.
   - No real twin reads or live owner tailnet enrollment.
-  - No full suite or heavy builds on hive; dragon owns the full integration gate.
+  - No full suite or heavy builds on the worker; the gate machine owns the full integration gate.
   - No computer Tailscale changes except the explicitly selected existing host-port fallback.
   - No external notifications except the required final ticket result and requested Vulcan reuse note.
 phases:
@@ -14,7 +14,7 @@ phases:
   grill: complete
   execute: complete
   review: complete
-  full_integration_gate: deferred_to_dragon
+  full_integration_gate: deferred_to_gate_machine
   delivery: in_review
 pull_request: https://github.com/mdostal/sosia/pull/147
 baseline_fix: https://github.com/mdostal/sosia/pull/146

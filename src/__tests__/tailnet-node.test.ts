@@ -51,3 +51,22 @@ it("refuses unreadable Serve state instead of overwriting it", async () => {
   const runner: TailscaleRunner = async (args) => ({ ok: true, stderr: "", stdout: args[0] === "status" ? JSON.stringify({ BackendState: "Running", Self: { DNSName: "sosia.tail.test" } }) : "not-json" });
   expect((await inspectTailscale(3456, { enabled: true, port: 3456, servePort: 443 }, runner)).state).toBe("stuck");
 });
+it("stops at once while it is still starting, and leaves no folder or lock behind", async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-node-test-")); dirs.push(directory);
+  let alive = false;
+  const node = new TailnetNode({ directory, name: "sosia", runner: async () => ({ ok: false, stdout: "", stderr: "not yet" }), spawn: async () => { alive = true; return { alive: () => alive, stop: async () => { alive = false; } }; } }); nodes.push(node);
+  const before = process.listenerCount("exit");
+  const starting = node.start(false);
+  await expect.poll(() => node.socket).not.toBe("");
+  const runtime = path.dirname(node.socket);
+  expect(process.listenerCount("exit")).toBe(before + 1);
+  const from = Date.now();
+  await node.stop();
+  expect(Date.now() - from).toBeLessThan(400);
+  await starting;
+  expect(alive).toBe(false);
+  expect(fs.existsSync(runtime)).toBe(false);
+  expect(fs.existsSync(path.join(directory, "owner.lock"))).toBe(false);
+  expect(process.listenerCount("exit")).toBe(before);
+  expect((await node.status()).state).toBe("stopped");
+});

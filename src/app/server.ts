@@ -15,6 +15,7 @@ import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
@@ -81,7 +82,7 @@ import type { installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
 import { TailnetNode, TAILNET_NODE_DIR } from "./tailnet-node.ts";
-import { formatTailscaleCommand, inspectTailscale, runTailscaleServe, type TailscaleRunner, type TailscaleStatus } from "./tailscale.ts";
+import { formatTailscaleCommand, inspectTailscale, parseServeStatus, runTailscaleServe, type TailscaleRunner, type TailscaleStatus } from "./tailscale.ts";
 
 export const ADDRESS = "127.0.0.1";
 /** The built window (ap-16). Until it exists, a page of the server's own. */
@@ -1984,7 +1985,17 @@ function packageVersion(): string | null {
 /** Leads the node's own HTTPS address to Sosia, and keeps it. Says why when it cannot. */
 async function serveOnNode(home: string, port: number, node: TailnetNode): Promise<string | null> {
   const saved = readDevices(home);
-  const ts = await inspectTailscale(port, saved.mode === "node" ? { enabled: saved.enabled, port: saved.port, servePort: 443 } : NO_SERVE, node.runner);
+  const look = () => inspectTailscale(port, saved.mode === "node" ? { enabled: saved.enabled, port: saved.port, servePort: 443 } : NO_SERVE, node.runner);
+  let ts = await look();
+  if (ts.state === "ready" && ts.servePort !== 443) {
+    // The node is Sosia's alone, so what is on 443 is Sosia's own from an earlier port. Never one that Funnel opened to the internet.
+    const serve = await node.runner(["serve", "status", "--json"]);
+    const found = serve.ok ? parseServeStatus(serve.stdout) : null;
+    if (found && !found.funnelPorts.has(443)) {
+      await runTailscaleServe(["serve", "--https=443", "off"], node.runner);
+      ts = await look();
+    }
+  }
   if (ts.state !== "ready") return ts.message;
   if (ts.servePort !== 443) return "The private node cannot safely use HTTPS port 443.";
   const run = await runTailscaleServe(ts.commandOn, node.runner);
@@ -1998,15 +2009,17 @@ async function serveOnNode(home: string, port: number, node: TailnetNode): Promi
  * nothing is asked, and no sign-in is ever started here. The setting stays on
  * while Tailscale is slow or offline; Settings says so until it is back.
  */
-async function reconnectNode(home: string, port: number, node: TailnetNode, closing: () => boolean): Promise<void> {
+async function reconnectNode(home: string, port: number, node: TailnetNode, closing: AbortSignal): Promise<void> {
   await node.start(false);
-  while (!closing() && node.running) {
-    if ((await node.status()).state === "ready") {
+  while (!closing.aborted && node.running) {
+    const { state } = await node.status();
+    if (state === "ready") {
       const now = readDevices(home);
-      if (!closing() && now.enabled && now.mode === "node") await serveOnNode(home, port, node);
+      if (!closing.aborted && now.enabled && now.mode === "node") await serveOnNode(home, port, node);
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // A node on its way is there in a moment. A sign-in that ran out waits for the owner, so that is looked at rarely.
+    await sleep(state === "starting" ? 500 : 30_000, undefined, { signal: closing }).catch(() => undefined);
   }
 }
 
@@ -2030,6 +2043,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   const updateRoute = desktopUpdates(opts, busy, (value) => { restarting = value; });
   const pairing = opts.pairing ?? new PairingManager();
   let closing = false;
+  const stopReconnecting = new AbortController();
   let mutations: Promise<void> = Promise.resolve();
   const server = http.createServer((req, res) => {
     if (closing) { res.writeHead(503); res.end(); return; }
@@ -2073,7 +2087,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   const directOrigin = `http://${ADDRESS}:${port}`;
   // The trial start of an update runs on a copy of the twin beside the running
   // app: a second node with the same identity would push the first one off.
-  const reconnecting = savedDevices.enabled && savedDevices.mode === "node" && process.env.SOSIA_UPDATE_PROBE !== "1" ? reconnectNode(opts.home, port, opts.tailnetNode, () => closing).catch(() => undefined) : Promise.resolve();
+  const reconnecting = savedDevices.enabled && savedDevices.mode === "node" && process.env.SOSIA_UPDATE_PROBE !== "1" ? reconnectNode(opts.home, port, opts.tailnetNode, stopReconnecting.signal).catch(() => undefined) : Promise.resolve();
 
   let entry: LocalNameEntry | null = null;
   let localNamesDir: string | undefined;
@@ -2115,6 +2129,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     },
     close: async () => {
       closing = true;
+      stopReconnecting.abort();
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
       await mutations;

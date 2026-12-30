@@ -51,6 +51,9 @@ export class TailnetNode {
   #view: NodeView = { state: "stopped" };
   #pending: Promise<NodeView> | null = null;
   #name: string;
+  #stopping = false;
+  /** The process may end before a slow stop is through: its folder and lock go all the same. */
+  #onExit = (): void => this.#cleanup();
   constructor(opts: { directory: string; name: string; runner?: TailscaleRunner; spawn?: NodeSpawner }) {
     this.directory = path.resolve(opts.directory);
 
@@ -112,6 +115,7 @@ export class TailnetNode {
         }
         fs.writeFileSync(lock, String(process.pid), { mode: 0o600, flag: "wx" });
         this.#lock = lock;
+        process.once("exit", this.#onExit);
         this.#runtime = fs.mkdtempSync("/tmp/sosia-ts-");
         fs.chmodSync(this.#runtime, 0o700);
         this.socket = path.join(this.#runtime, "s");
@@ -119,6 +123,7 @@ export class TailnetNode {
         this.#process = await this.#spawn(["--tun=userspace-networking", "--port=0", "--no-logs-no-support", `--statedir=${this.directory}`, `--state=${path.join(this.directory, "tailscaled.state")}`, `--socket=${this.socket}`]);
         let ready = false;
         for (let n = 0; n < 30; n++) {
+          if (this.#stopping) throw new Error("stopped while starting");
           const probe = await this.runner(["status", "--json"]);
           if (probe.ok) { ready = true; break; }
           if (probe.code === "ENOENT") throw Object.assign(new Error("missing"), { code: "ENOENT" });
@@ -143,6 +148,7 @@ export class TailnetNode {
     }
   }
   #cleanup(): void {
+    process.off("exit", this.#onExit);
     if (this.#runtime) fs.rmSync(this.#runtime, { recursive: true, force: true });
     if (this.#lock) fs.rmSync(this.#lock, { force: true });
     this.socket = "";
@@ -150,11 +156,14 @@ export class TailnetNode {
     this.#lock = null;
   }
   async stop(): Promise<void> {
-    await this.#pending;
-    await this.#process?.stop();
-    this.#process = null;
-    this.#cleanup();
-    this.#view = { state: "stopped" };
+    this.#stopping = true;
+    try {
+      await this.#pending;
+      await this.#process?.stop();
+      this.#process = null;
+      this.#cleanup();
+      this.#view = { state: "stopped" };
+    } finally { this.#stopping = false; }
   }
 }
 function safeAuthUrl(value: unknown): string | undefined {

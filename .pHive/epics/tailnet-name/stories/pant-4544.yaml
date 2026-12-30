@@ -14,4 +14,4 @@ acceptance_criteria:
   - Document the reusable product-neutral boundary and post a reuse note on Vulcan issue 64.
 validation:
   local: Focused tests, typechecks, and isolated unauthenticated daemon measurement only.
-  gate: Full scripts/verify and scripts/gate-summary on dragon; prohibited on hive by agent identity.
+  gate: Full scripts/verify and scripts/gate-summary on the gate machine; prohibited on the worker by agent identity.

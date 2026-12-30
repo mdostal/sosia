@@ -50,6 +50,11 @@ fn restart_package() -> Option<PathBuf> {
     std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file())
 }
 
+/// The AppImage may have been moved or deleted since the start: then there is nothing to restart into.
+fn may_restart(package: bool, automatic: bool, hidden: bool) -> bool {
+    package && (!automatic || hidden)
+}
+
 fn parse_restart(line: &str) -> Option<(u16, bool)> {
     let (value, mode) = line.strip_prefix("SOSIA_DESKTOP_RESTART ")?.split_once(' ')?;
     if mode != "auto" && mode != "manual" { return None; }
@@ -232,16 +237,15 @@ fn wait_ready(stdout: ChildStdout, child_alive: impl Fn() -> bool, handle: Optio
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if sent {
                 if let (Some((port, automatic)), Some(handle)) = (parse_restart(&line), handle.as_ref()) {
-                    if restart_package().is_some() {
-                        let hidden = handle.get_webview_window("main").is_some_and(|w| w.is_visible().is_ok_and(|visible| !visible));
-                        let accepted = !automatic || hidden;
-                        reply_restart(handle, accepted);
-                        if !accepted { continue; }
-                        if let Ok(mut restart) = handle.state::<Restart>().0.lock() {
-                            *restart = Some((port, hidden));
-                        }
-                        handle.exit(0);
+                    let hidden = handle.get_webview_window("main").is_some_and(|w| w.is_visible().is_ok_and(|visible| !visible));
+                    let accepted = may_restart(restart_package().is_some(), automatic, hidden);
+                    // The server refuses all work until it hears an answer, so a no is always said.
+                    reply_restart(handle, accepted);
+                    if !accepted { continue; }
+                    if let Ok(mut restart) = handle.state::<Restart>().0.lock() {
+                        *restart = Some((port, hidden));
                     }
+                    handle.exit(0);
                 }
             }
             if !sent {
@@ -432,7 +436,16 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_ready, parse_restart};
+    use super::{may_restart, parse_ready, parse_restart};
+
+    #[test]
+    fn restarts_only_into_a_package_that_is_there_and_never_over_an_open_window() {
+        assert!(may_restart(true, false, false));
+        assert!(may_restart(true, true, true));
+        assert!(!may_restart(true, true, false));
+        assert!(!may_restart(false, false, false));
+        assert!(!may_restart(false, true, true));
+    }
 
     #[test]
     fn restart_accepts_only_a_real_port() {
