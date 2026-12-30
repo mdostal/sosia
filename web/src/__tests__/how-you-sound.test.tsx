@@ -41,7 +41,7 @@ describe("the menu", () => {
         <p>page</p>
       </Frame>,
     );
-    expect(screen.getByRole("link", { name: /How you sound/ })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: /How you sound/ }).getAttribute("aria-current")).toBe("page");
   });
 });
 
@@ -49,12 +49,12 @@ describe("How you sound", () => {
   it("shows the front card readable, and an arrow key brings the other forward", async () => {
     fakeServer({ "/api/voice/round": { body: view(0) }, "/api/voice/earlier": { body: { items: [] } } });
     render(<HowYouSound onSessionEnded={() => {}} />);
-    expect(await screen.findByText("Version one of note 1.")).toBeInTheDocument();
-    expect(screen.getByText("Card 1 of 5")).toBeInTheDocument();
+    expect(await screen.findByText("Version one of note 1.")).toBeTruthy();
+    expect(screen.getByText("Card 1 of 5")).toBeTruthy();
     await userEvent.keyboard("{ArrowRight}");
-    expect(screen.getByText("Version 2, in front")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Version 2 is me" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Version 1: bring it to the front" })).toBeInTheDocument();
+    expect(screen.getByText("Version 2, in front")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Version 2 is me" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Version 1: bring it to the front" })).toBeTruthy();
   });
 
   it("deals a round when none is open yet", async () => {
@@ -63,7 +63,7 @@ describe("How you sound", () => {
       "/api/voice/earlier": { body: { items: [] } },
     });
     render(<HowYouSound onSessionEnded={() => {}} />);
-    expect(await screen.findByText("Card 1 of 5")).toBeInTheDocument();
+    expect(await screen.findByText("Card 1 of 5")).toBeTruthy();
     expect(calls.some((c) => c.init.method === "POST" && c.url.pathname === "/api/voice/round")).toBe(true);
   });
 
@@ -76,12 +76,12 @@ describe("How you sound", () => {
     });
     render(<HowYouSound onSessionEnded={() => {}} />);
     await userEvent.click(await screen.findByRole("button", { name: "Version 1 is me" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Not saved.");
-    expect(screen.getByText("Card 1 of 5")).toBeInTheDocument();
+    expect((await screen.findByRole("alert")).textContent).toContain("Not saved.");
+    expect(screen.getByText("Card 1 of 5")).toBeTruthy();
     expect(screen.queryByText("Saved")).toBeNull();
     fail = false;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Card 2 of 5")).toBeInTheDocument();
+    expect(await screen.findByText("Card 2 of 5")).toBeTruthy();
     const sent = calls.filter((c) => c.url.pathname === "/api/voice/answer").map((c) => body(c.init));
     expect(sent).toEqual([
       { card: 1, answer: "first" },
@@ -108,7 +108,7 @@ describe("How you sound", () => {
     yes.focus();
     await userEvent.keyboard("{Enter}{Enter}");
     await act(async () => release());
-    expect(await screen.findByText("Card 2 of 5")).toBeInTheDocument();
+    expect(await screen.findByText("Card 2 of 5")).toBeTruthy();
     expect(calls.filter((c) => c.url.pathname === "/api/voice/answer")).toHaveLength(1);
   });
 
@@ -129,10 +129,10 @@ describe("How you sound", () => {
     const field = screen.getByLabelText("How would you say it?");
     await userEvent.clear(field);
     await userEvent.click(screen.getByRole("button", { name: "Save my words" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Write something first, or cancel.");
+    expect((await screen.findByRole("alert")).textContent).toContain("Write something first, or cancel.");
     await userEvent.type(field, "My made-up words.");
     await userEvent.click(screen.getByRole("button", { name: "Save my words" }));
-    expect(await screen.findByText("Card 2 of 5")).toBeInTheDocument();
+    expect(await screen.findByText("Card 2 of 5")).toBeTruthy();
     expect(calls.filter((c) => c.url.pathname === "/api/voice/answer").map((c) => body(c.init).answer)).toEqual(["later", "neither"]);
     expect(body(calls.find((c) => c.url.pathname === "/api/voice/fix")!.init)).toEqual({ card: 1, words: "My made-up words." });
   });
@@ -146,10 +146,10 @@ describe("How you sound", () => {
     render(<HowYouSound onSessionEnded={() => {}} />);
     const earlier = await screen.findByRole("complementary", { name: "Earlier answers" });
     await userEvent.click(within(earlier).getAllByRole("button", { name: /^Change:/ })[1]!);
-    expect(screen.getByText("Earlier answer")).toBeInTheDocument();
-    expect(screen.getByText("Version one of note 1.")).toBeInTheDocument();
+    expect(screen.getByText("Earlier answer")).toBeTruthy();
+    expect(document.getElementById("vc-msg")?.textContent).toContain("Version one of note 1.");
     await userEvent.click(screen.getByRole("button", { name: "Neither" }));
-    expect(await screen.findByText("Card 3 of 5")).toBeInTheDocument();
+    expect(await screen.findByText("Card 3 of 5")).toBeTruthy();
     expect(body(calls.find((c) => c.url.pathname === "/api/voice/change")!.init)).toEqual({ card: 1, answer: "neither" });
   });
 
@@ -160,11 +160,11 @@ describe("How you sound", () => {
       "/api/voice/earlier": { body: { items: [] } },
     });
     render(<HowYouSound onSessionEnded={() => {}} />);
-    expect(await screen.findByRole("button", { name: "Five more" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Five more" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Done" })).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/made-up-(plain|warm)|score|streak/i);
     await userEvent.click(screen.getByRole("button", { name: "Five more" }));
-    expect(await screen.findByText("Card 1 of 5")).toBeInTheDocument();
+    expect(await screen.findByText("Card 1 of 5")).toBeTruthy();
     expect(calls.some((c) => c.init.method === "POST" && c.url.pathname === "/api/voice/round")).toBe(true);
   });
 });

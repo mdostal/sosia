@@ -1,5 +1,5 @@
 // The frame: a way past the navigation, the navigation, and one main part.
-// A screen that is not built yet is left out of the navigation.
+// A screen that is not built yet is left out of the navigation. How you sound shows only when there are cards.
 import logoDark from "./logo-color-dark.svg";
 import logoLight from "./logo-color.svg";
 
@@ -11,9 +11,13 @@ export const NAV = [
   { id: "map", label: "Map", href: "#/map" },
   { id: "add", label: "Add", href: "#/add" },
   { id: "waiting", label: "Waiting", href: "#/waiting" },
+  { id: "voice", label: "How you sound", href: "#/voice" },
   { id: "settings", label: "Settings", href: "#/settings" },
 ] as const;
 export type NavId = (typeof NAV)[number]["id"];
+
+/** The navigation as shown: How you sound only when there are cards to answer or answered. */
+export const navFor = (voice: boolean) => NAV.filter((item) => item.id !== "voice" || voice);
 
 /** Moves focus to the page without putting #main in the address, where a code would be looked for. */
 function skip(event: React.MouseEvent<HTMLAnchorElement>) {
@@ -21,7 +25,7 @@ function skip(event: React.MouseEvent<HTMLAnchorElement>) {
   document.getElementById("main")?.focus();
 }
 
-export function Frame({ current, children }: { current: NavId | null; children: React.ReactNode }) {
+export function Frame({ current, voice = false, children }: { current: NavId | null; voice?: boolean; children: React.ReactNode }) {
   return (
     <div className="frame">
       <a className="skip" href="#main" onClick={skip}>
@@ -34,7 +38,7 @@ export function Frame({ current, children }: { current: NavId | null; children: 
           <span className="name">Sosia</span>
         </div>
         <ul className="nav">
-          {NAV.map((item) => (
+          {navFor(voice).map((item) => (
             <li key={item.id}>
               <a className="mo-link" href={item.href} aria-current={item.id === current ? "page" : undefined}>
                 {item.id === current && (
