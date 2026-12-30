@@ -4,10 +4,11 @@ import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
 import { createPrivateKey, createPublicKey } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assertReleasePackages, checkFile, describeCommits, fileEntry, installRelease, look, newUpdateKey, packageFile, PRODUCT, SCHEMA, setUpdates, signManifest, updatesOn, UpdateError, type Get, type Manifest } from "../app/update.ts";
 
@@ -285,7 +286,7 @@ describe("installed desktop updates", () => {
       if (scenario === "easy") {
         // The desktop starts the check even when Settings has never opened.
         expect(requests.length).toBeGreaterThan(0);
-        expect(await call()).toMatchObject({ installed: true, say: "Sosia 9.0.0 is installed." });
+        expect(await call()).toMatchObject({ installed: true, say: "Restart to use 9.0.0" });
       } else if (scenario === "breaking") {
         expect(await call()).toMatchObject({ waiting: true, offer: {
           version: "9.0.0", kind: "breaking", summary: "Demo check.",
@@ -306,6 +307,86 @@ describe("installed desktop updates", () => {
     } finally {
       await server.close();
     }
+  });
+
+  it("keeps an installed release, protects owner presence, and retries a rejected quiet restart", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const session = new Session();
+    const name = "Sosia.AppImage";
+    const release = manifest({ version: "9.0.0", files: [fileEntry(name, Buffer.from(ready))] });
+    const { get, requests } = page({ ...published(release), [name]: ready });
+    let visible = true;
+    const restart = vi.fn(async () => false);
+    const server = await startServer({ home, session, updates: { current, key, get, address: ADDRESS }, onUpdateRestart: restart, updateWindowVisible: () => visible });
+    const call = async (body?: object) => (await fetch(server.url + "api/update", {
+      headers: { Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json" },
+      method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
+    })).json();
+    try {
+      expect(await call()).toMatchObject({ installed: true, restartAvailable: true });
+      const fetched = requests.length;
+      await call({ look: true });
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      expect(requests).toHaveLength(fetched);
+      expect(restart).not.toHaveBeenCalled();
+      await call({ present: true });
+      visible = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(restart).not.toHaveBeenCalled();
+      fs.writeFileSync(path.join(home, "sosia.lock"), JSON.stringify({ pid: process.pid, what: "record", since: new Date().toISOString() }));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(restart).not.toHaveBeenCalled();
+      fs.unlinkSync(path.join(home, "sosia.lock"));
+      // A write whose body has not arrived still holds the server busy.
+      const slow = http.request(server.url + "api/update", { method: "PUT", headers: {
+        Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json", "Content-Length": "11",
+      } });
+      slow.on("error", () => {});
+      slow.write("{");
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(await call({ restart: true })).toMatchObject({ error: { code: "busy" } });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(restart).not.toHaveBeenCalled();
+      slow.end('"on":true}');
+      await new Promise(resolve => setTimeout(resolve, 20));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(restart).toHaveBeenLastCalledWith(true);
+      expect(await call()).toMatchObject({ installed: true });
+      await call({ restart: true });
+      expect(restart).toHaveBeenLastCalledWith(false);
+      restart.mockResolvedValueOnce(true);
+      await call({ restart: true });
+      expect(await call()).toMatchObject({ error: { code: "busy" } });
+      await server.close();
+      const attempts = restart.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(restart).toHaveBeenCalledTimes(attempts);
+    } finally {
+      await server.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("looks again only on explicit request and preserves the restart port", async () => {
+    const session = new Session();
+    const { get, requests } = page({});
+    const options = { home, session, updates: { current, key, get, address: ADDRESS } };
+    const server = await startServer(options);
+    const call = async (body?: object) => fetch(server.url + "api/update", {
+      headers: { Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json" },
+      method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
+    });
+    try {
+      await call();
+      const attempted = requests.length;
+      await call();
+      expect(requests).toHaveLength(attempted);
+      await call({ look: true });
+      expect(requests.length).toBeGreaterThan(attempted);
+    } finally { await server.close(); }
+    const next = await startServer({ ...options, port: server.port });
+    expect(next.port).toBe(server.port);
+    await next.close();
   });
 
   it.each([true, false])("unpacks and probes the bundle before swapping (starts=%s)", async (starts) => {

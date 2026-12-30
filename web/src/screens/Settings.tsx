@@ -195,6 +195,7 @@ type UpdateAnswer = {
   package: string;
   offer?: { version: string; kind: string; summary: string; changes: string[]; breaks: { plain: string }[] };
   installed?: boolean;
+  restartAvailable?: boolean;
   waiting?: boolean;
   how?: string;
 };
@@ -205,11 +206,14 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    get<UpdateAnswer>("/api/update")
+    const refresh = () => get<UpdateAnswer>("/api/update")
       .then((found) => live && setView(found))
       .catch(() => live && setView({ on: true, looked: false, why: "unreachable", say: "Can't reach releases.", package: "none" }));
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 30_000);
     return () => {
       live = false;
+      window.clearInterval(timer);
     };
   }, [ended]);
   const agree = () => {
@@ -220,6 +224,12 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
   const toggle = () => {
     if (!view) return;
     send<UpdateAnswer>("PUT", "/api/update", { on: !view.on })
+      .then(setView)
+      .catch((err: unknown) => setError(ended(err)));
+  };
+  const act = (action: "look" | "restart") => {
+    setError(null);
+    send<UpdateAnswer>("POST", "/api/update", { [action]: true })
       .then(setView)
       .catch((err: unknown) => setError(ended(err)));
   };
@@ -245,6 +255,10 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
           )}
           {offer?.breaks.map((change, i) => <p key={i}>{change.plain}</p>)}
           {view.how && <p>{view.how}</p>}
+          {view.installed && view.restartAvailable && (
+            <p><button type="button" className="btn mo-press" onClick={() => act("restart")}>Restart to use {offer?.version}</button></p>
+          )}
+          {!view.installed && <p><button type="button" className="btn" disabled={!view.on} onClick={() => act("look")}>Look now</button></p>}
           {view.waiting && (
             <p>
               <button type="button" className="btn mo-press" onClick={agree}>
