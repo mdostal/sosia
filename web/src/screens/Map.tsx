@@ -1,6 +1,7 @@
 // The map of skills and knowledge (ap-28): what the owner is made of, as words.
 // A bigger word comes up more, a thicker line means two meet more often, a solid
-// outline means proven and a dashed one not yet. Words stay where they are: the layout
+// outline means strong evidence (the owner said it, or something to show) and a dashed
+// one weaker, and a tick means the owner said yes. Words stay where they are: the layout
 // is worked out, never simulated. The list holds the same words, numbers and connections.
 // Nothing here changes a fact. "Strong, but hardly shown" (ap-29) may make a suggestion that waits for the
 // owner's yes, or keep the owner's choices about the two lists. Unknown is "not on file", never "no".
@@ -29,6 +30,10 @@ type OnOpen = (link: string, from: HTMLElement) => void;
 
 const weightOf = (theme: Theme): number => theme.moments.length;
 const proven = (theme: Theme): boolean => theme.answer === "proven";
+/** The outline shows how strong the evidence is, nothing else: the owner's yes has its own tick. */
+const strongEvidence = (theme: Theme): boolean => theme.proof >= 2;
+/** The outline in words, for the label: which outline, and the proof it stands for. Never "strong", which is isStrong(). */
+const outlineSays = (theme: Theme): string => `${strongEvidence(theme) ? "solid" : "dashed"} outline: ${PROOF_SAYS[theme.proof].toLowerCase()}`;
 const lineKey = (c: Connection): string => `${c.a.link} ${c.b.link}`;
 const together = (c: Connection): number => c.reasons.filter((r) => r.why !== "edge" && r.why !== "close in meaning").length;
 const year = (iso: string | null): string | null => (iso ? iso.slice(0, 4) : null);
@@ -239,7 +244,7 @@ function Drawn({ today, then, until, onUntil, view, onView, picked, onPick, cent
         onPick={onView}
       />
       <p className="map-key">
-        <span>Bigger: comes up more</span> <span>Thicker line: they meet more often</span> <span>Solid outline: proven. Dashed: not yet</span>
+        <span>Bigger: comes up more</span> <span>Thicker line: they meet more often</span> <span>Solid outline: strong evidence. Dashed: weaker evidence</span> <span>Tick: you said yes</span>
         {hidden.size > 0 && <span> Thick ink outline: strong, but hardly shown</span>}
       </p>
       {years.length > 0 ? (
@@ -419,8 +424,8 @@ function Word({ p, theme, hidden, heaviest, width, past, picked, back, onPick }:
   const then = pill(theme.name, size, p.bold);
   const w = past ? Math.min(p.w, then.w) : p.w;
   const h = past ? Math.min(p.h, then.h) : p.h;
-  const cls = ["map-word", proven(theme) ? "proven" : "unproven", theme.strong ? "strong" : "", hidden ? "hidden" : "", picked ? "picked" : "", back ? "back" : "", p.bold ? "bold" : ""].filter(Boolean).join(" ");
-  const label = `${theme.name}: ${plural(weightOf(theme), "moment")}, ${proven(theme) ? "proven" : "not proven yet"}${theme.strong ? ", strong" : ""}${hidden ? ", hardly shown" : ""}`;
+  const cls = ["map-word", strongEvidence(theme) ? "solid" : "dashed", theme.confirmed ? "confirmed" : "", theme.strong ? "strong" : "", hidden ? "hidden" : "", picked ? "picked" : "", back ? "back" : "", p.bold ? "bold" : ""].filter(Boolean).join(" ");
+  const label = `${theme.name}: ${plural(weightOf(theme), "moment")}, ${proven(theme) ? "proven" : "not proven yet"}, ${outlineSays(theme)}${theme.confirmed ? ", you said yes" : ""}${theme.strong ? ", strong" : ""}${hidden ? ", hardly shown" : ""}`;
   return (
     <g className={cls} role="button" tabIndex={0} aria-pressed={picked} aria-label={label} data-word={theme.name} onClick={onPick} onKeyDown={(event) => pressed(event, onPick)}>
       <rect className="map-word-hit" x={p.box.x} y={p.box.y} width={p.box.w} height={p.box.h} />
@@ -428,6 +433,13 @@ function Word({ p, theme, hidden, heaviest, width, past, picked, back, onPick }:
       <text x={p.x} y={p.y} textAnchor="middle" dominantBaseline="central" fontSize={size} data-room={Math.max(1, w - 16)}>
         {theme.name}
       </text>
+      {theme.confirmed && (
+        // The owner's yes: a tick on the pill's corner, in the same shape as the "done" mark.
+        <g className="map-word-yes" transform={`translate(${p.x + w / 2 - 4} ${p.y - h / 2 + 3})`} aria-hidden="true">
+          <circle r={8} />
+          <path d="M-4 0.5l2.5 2.5 5-5" />
+        </g>
+      )}
     </g>
   );
 }
@@ -616,6 +628,8 @@ function WordList({ themes, onMapCount, connections, past, onOpen }: { themes: T
                 <span className="fact-name">{theme.name}</span>
                 <span>
                   {plural(weightOf(theme), "moment")} · <Mark tone={proven(theme) ? "ok" : "ask"}>{proven(theme) ? "Proven" : "Not proven yet"}</Mark>
+                  {` · ${PROOF_SAYS[theme.proof]}`}
+                  {theme.confirmed ? " · You said yes" : ""}
                   {theme.strong ? " · Strong" : ""}
                 </span>
                 <span className="soft">{meets.length ? `Meets ${meets.map(({ c, other }) => `${other.name} (${joined(c)})`).join(", ")}` : "Meets nothing on file yet"}</span>

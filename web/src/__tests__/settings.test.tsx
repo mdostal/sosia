@@ -313,3 +313,45 @@ describe("settings: how cards are shown (vt-06)", () => {
     expect(calls.some((c) => c.url.pathname === "/api/voice/style")).toBe(false);
   });
 });
+
+describe("settings: light and dark (PANT-4406)", () => {
+  const themed = (start: string, refuse = false) => {
+    let theme = start;
+    return fakeServer({
+      "/api/model": { body: nothing },
+      "/api/theme": (_url, init): Reply => {
+        if (init.method !== "PUT") return { body: { theme } };
+        if (refuse) return { status: 400, body: { error: { code: "bad_input", message: "Choose system, light or dark." } } };
+        theme = (JSON.parse(String(init.body)) as { theme: string }).theme;
+        return { body: { theme } };
+      },
+    });
+  };
+  afterEach(() => delete document.documentElement.dataset.theme);
+
+  it("offers system, light and dark, shows the one kept in the twin, and switches the window at once", async () => {
+    const { calls } = themed("light");
+    render(<Settings onSessionEnded={() => {}} />);
+    const group = await screen.findByRole("group", { name: "Light and dark" });
+    const names = within(group).getAllByRole("button").map((b) => b.querySelector("b")!.textContent);
+    expect(names).toEqual(["System", "Light", "Dark"]);
+    expect(within(group).getByRole("button", { name: /^Light/ }).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(within(group).getByRole("button", { name: /^Dark/ }));
+    const put = calls.find((c) => c.url.pathname === "/api/theme" && c.init.method === "PUT")!;
+    expect(JSON.parse(String(put.init.body))).toEqual({ theme: "dark" });
+    await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBe("dark"));
+    expect(within(group).getByRole("button", { name: /^Dark/ }).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(within(group).getByRole("button", { name: /^System/ }));
+    await vi.waitFor(() => expect(document.documentElement.dataset.theme).toBeUndefined());
+  });
+
+  it("says when the choice could not be kept, and leaves the window as it was", async () => {
+    themed("system", true);
+    render(<Settings onSessionEnded={() => {}} />);
+    const group = await screen.findByRole("group", { name: "Light and dark" });
+    await userEvent.click(within(group).getByRole("button", { name: /^Dark/ }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/system, light or dark/);
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(within(group).getByRole("button", { name: /^System/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+});

@@ -242,6 +242,28 @@ test("a running Ollama's models are offered without a key, and answer once chose
   await expect(ollama.locator(".chip")).toHaveText("In use");
 });
 
+// Light and dark (PANT-4406): chosen in Settings, kept in the twin's folder, applied when the window opens again.
+test("dark chosen in Settings is there again after the window reloads, and system gives it back to the computer", async ({ page, serve }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  await openSettings(page);
+  const themes = page.getByRole("group", { name: "Light and dark" });
+  await themes.getByRole("button", { name: /^Dark/ }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(themes.getByRole("button", { name: /^Dark/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  // The computer says light; the page is drawn on dark paper all the same.
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe("rgb(17, 25, 23)");
+  await themes.getByRole("button", { name: /^System/ }).click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+  await page.reload();
+  await expect(themes.getByRole("button", { name: /^System/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe("rgb(242, 245, 244)");
+});
+
 // Sides of one life (so-17): made on the demo twin, kept in choices.db, read back.
 async function openSides(page: Page) {
   await openSettings(page);

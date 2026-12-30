@@ -38,8 +38,8 @@ describe("tabs", () => {
     expect(screen.getByRole("button", { name: /Made-up model/ }).textContent).toBe("Made-up modelIn useRuns here.");
   });
 
-  it("are the only tab look: Record, Timeline, Map and Settings use them, and no screen draws its own", () => {
-    for (const screenFile of ["screens/Record.tsx", "screens/Timeline.tsx", "screens/Map.tsx", "screens/Settings.tsx"]) expect(read(screenFile), screenFile).toMatch(/<Tabs\b/);
+  it("are the only tab look: Record, Timeline, Map, Settings and Waiting use them, and no screen draws its own", () => {
+    for (const screenFile of ["screens/Record.tsx", "screens/Timeline.tsx", "screens/Map.tsx", "screens/Settings.tsx", "screens/Waiting.tsx"]) expect(read(screenFile), screenFile).toMatch(/<Tabs\b/);
     const screens = fs.readdirSync(path.join(SRC, "screens")).map((f) => read(path.join("screens", f)));
     for (const text of screens) expect(text).not.toMatch(/className="(view|tl-tab)\b/);
     const css = read("app.css");

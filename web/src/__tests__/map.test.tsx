@@ -72,13 +72,40 @@ describe("the map", () => {
     expect(readRoute("#/map")).toEqual({ screen: "map" });
   });
 
-  it("draws every word but the denied ones, proven solid and the rest dashed, and says so in words", async () => {
+  it("draws every word but the denied ones, strong evidence solid and the rest dashed, the owner's yes as a tick, and says so in words", async () => {
     await open();
     const map = screen.getByRole("group", { name: /Map of 3 words/ });
-    expect(within(map).getByRole("button", { name: /Wheel truing: 3 moments, proven/ }).getAttribute("class")).toContain("proven");
-    expect(within(map).getByRole("button", { name: /Brazing: 1 moment, not proven yet/ }).getAttribute("class")).toContain("unproven");
+    const wheels = within(map).getByRole("button", { name: /^Wheel truing: 3 moments, proven, solid outline: there is something to show, you said yes/ });
+    expect(wheels.getAttribute("class")).toContain("solid");
+    expect(wheels.querySelector(".map-word-yes")).not.toBeNull();
+    const braze = within(map).getByRole("button", { name: /^Brazing: 1 moment, not proven yet, dashed outline: only mentioned$/ });
+    expect(braze.getAttribute("class")).toContain("dashed");
+    expect(braze.getAttribute("aria-label")).not.toContain("you said yes");
+    expect(braze.querySelector(".map-word-yes")).toBeNull();
     expect(within(map).queryByRole("button", { name: /Unicycles/ })).toBeNull();
-    expect(screen.getByText("Solid outline: proven. Dashed: not yet")).toBeTruthy();
+    expect(screen.getByText("Solid outline: strong evidence. Dashed: weaker evidence")).toBeTruthy();
+    expect(screen.getByText("Tick: you said yes")).toBeTruthy();
+  });
+
+  it("a yes on weak evidence keeps the dashed outline and gets the tick, so dashed never reads as 'you have not said yes'", async () => {
+    const said = theme(2, "Brazing", [moment(R2, "2024-05-01")], { proof: 1, confirmed: true });
+    await open({ "/api/themes": { body: [WHEELS, said, GLUE, DENIED] } });
+    const braze = screen.getByRole("button", { name: /^Brazing: 1 moment, not proven yet, dashed outline: on a profile or in a document, you said yes$/ });
+    expect(braze.getAttribute("class")).toContain("dashed");
+    expect(braze.getAttribute("class")).toContain("confirmed");
+    expect(braze.querySelector(".map-word-yes")).not.toBeNull();
+  });
+
+  it("says a solid outline in words even when the word is not proven, so a screen reader can tell solid from dashed", async () => {
+    const disputed = theme(2, "Brazing", [moment(R2, "2024-05-01")], { proof: 3, confirmed: true, answer: "disputed" });
+    await open({ "/api/themes": { body: [WHEELS, disputed, GLUE, DENIED] } });
+    const braze = screen.getByRole("button", { name: /^Brazing: 1 moment, not proven yet, solid outline: there is something to show, you said yes$/ });
+    expect(braze.getAttribute("class")).toContain("solid");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "List" }));
+    const row = within(screen.getByRole("list", { name: "Words" })).getByRole("button", { name: /^Brazing/ });
+    expect(row.textContent).toContain("Not proven yet · There is something to show · You said yes");
+    expect(row.textContent).not.toContain("Strong");
   });
 
   it("a picked word shows its level, proof, last use and yes, keeps its neighbours in front and can be put in the middle", async () => {
@@ -140,7 +167,9 @@ describe("the map", () => {
     const list = screen.getByRole("list", { name: "Words" });
     const wheels = within(list).getByRole("button", { name: /^Wheel truing/ });
     expect(wheels.textContent).toContain("3 moments");
-    expect(wheels.textContent).toContain("Proven");
+    expect(wheels.textContent).toContain("Proven · There is something to show · You said yes");
+    expect(within(list).getByRole("button", { name: /^Glue-ups/ }).textContent).toContain("Only mentioned");
+    expect(within(list).getByRole("button", { name: /^Glue-ups/ }).textContent).not.toContain("You said yes");
     expect(wheels.textContent).toContain("Meets Brazing (together 1 time, linked on file)");
     expect(within(list).getByRole("button", { name: /Unicycles/ })).toBeTruthy();
     await user.click(wheels);

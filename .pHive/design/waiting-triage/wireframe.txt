@@ -1,0 +1,35 @@
+Waiting, Rows, 1440 wide (text wireframe: no Frame0 on this machine)
+
++--------+-----------------------------------------------------------------------------------+
+| menu   | 12 things wait for your yes                                                       |
+|        |                                                                                   |
+|        | Show as  [ Cards ] [*Rows*]                                                       |
+|        | Keys: [J] and [K] move · [Y] yes · [N] no · [C] change it first · [U] take it back |
+|        | ? Nothing is true until you say so.                                               |
+|        | --------------------------------------------------------------------------------- |
+|        | Wheel truing   Suggested · skill · 3 Dec            [Yes Y] [No N] [Change it C]  |
+|        | "Did wheel truing this week."  workshop-notes.txt:4   [Where it comes from]       |
+|        | --------------------------------------------------------------------------------- |
+|        | Disc brake bleeding   Suggested · skill · 3 Dec      [Yes Y] [No N] [Change it C] |
+|        | "Did disc brake bleeding this week."                  [Where it comes from]       |
+|        | --------------------------------------------------------------------------------- |
+|        | (decided) Hub servicing   Suggested · skill                                       |
+|        | v Yes. It is on your record now.  See it on the record          [Take it back U]  |
+|        | --------------------------------------------------------------------------------- |
+|        | Not frame building   Suggested · evidence                                         |
+|        |  +-- Says no: this suggestion ---+  +-- Says yes: on file ---------+              |
+|        |  | "..."   [Where it comes from] |  | "..."  [Where it comes from] |              |
+|        |  | [This one is right]           |  | [This one is right]          |              |
+|        |  +-------------------------------+  +------------------------------+              |
+|        | --------------------------------------------------------------------------------- |
+|        | Bramblewick Cycles   employer, level not set · ...       [Where it comes from]    |
++--------+-----------------------------------------------------------------------------------+
+
+Waiting, Rows, 390 wide: the same, the buttons drop under the words, full width wrap.
+
+| Wheel truing                     |
+| Suggested · skill · 3 Dec        |
+| "Did wheel truing this week."    |
+| [Where it comes from]            |
+| [Yes Y] [No N] [Change it C]     |
+| -------------------------------- |
