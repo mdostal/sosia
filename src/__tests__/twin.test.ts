@@ -13,7 +13,7 @@ import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
 import { buildServer } from "../mcp.ts";
 import { holdReason, isOwner, parseTranscript } from "../recordings.ts";
-import { find, open, prove, status } from "../twin.ts";
+import { find, named, open, prove, status } from "../twin.ts";
 
 const OWNER = "Robin Vale";
 let dir: string, home: string, source: string;
@@ -145,6 +145,14 @@ describe("the door", () => {
     expect(answer).toMatchObject({ answer: "unknown" });
     expect(answer).not.toHaveProperty("say"); // the wording is the caller's
     expect(answer).not.toHaveProperty("level");
+  });
+  it("answers which of the owner's skills a listing names, and lists nothing else (so-25)", () => {
+    const answers = named(db, "Wanted: hand soldering and Terraform. Bonus: welding, perlite, Go.") as Array<{ skill: string; answer: string; mentions?: unknown }>;
+    expect(answers.map((item) => [item.skill, item.answer])).toEqual([["Soldering", "proven"], ["Terraform", "disputed"]]);
+    expect(named(db, "Soldering, PERL").map((item) => [item.skill, item.answer])).toEqual([["Perl", "not proven yet"], ["Soldering", "proven"]]);
+    expect(answers[0]).not.toHaveProperty("mentions");
+    expect(named(db, "")).toEqual([]);
+    for (const text of ['"', "C++ (.net)", "*", "--kind fact"]) expect(() => named(db, text)).not.toThrow();
   });
   it("every link it hands out opens", () => {
     const links = ["kiln", "soldering", "terraform", "perl"].flatMap((word) => find(db, word)).map((hit) => hit.link);

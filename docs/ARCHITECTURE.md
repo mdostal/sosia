@@ -204,7 +204,7 @@ Each answers a different question. Only the first two are the truth. The other t
 | **Files** | words the owner would edit: stories, positions, rules; documents the owner added, as they came | plain text; the original files (ap-09) | documents **built**, owner-edited files planned |
 | **Database** (`twin.db`) | counting, joining, dates, proof | facts, links between them, evidence, recordings, decisions | **built** |
 | **Index** | "where did I say that?" | short entries with a link | word search and search by meaning (Sosia's own Mnemosyne instance) **built** |
-| **Personal model** | sounding like the owner | a small add-on trained on the owner's own words | trial |
+| **Voice** (was "personal model") | sounding like the owner | a small add-on trained on the owner's own words; the cards that judge it in `voice.db` | trial; cards **built** (vt-01) |
 
 **An index says where, the record says what.** Anything sent, printed or decided is read from the record.
 
@@ -262,9 +262,9 @@ Through a Mnemosyne instance of Sosia's own on this computer (so-04), with `src/
 - **Sync by link.** `sosia meaning sync` saves a piece again when its text changed (the instance replaces the note under that link) and forgets a piece that went away, was held or withdrawn. What was sent is kept as link and hash, never text, in `<home>/meaning-sent.json`, outside `twin.db`, so a mirror stays untouched. Nothing here writes to `twin.db`.
 - **Setup.** `sosia meaning layers` prints the layer file; `mnemosyne install --home <folder> --local-only --layer-file <file>` makes the instance; `sosia meaning use <address> [--token-file <file>]` keeps its address in `<home>/meaning.json`; `sosia meaning status` says whether it answers; `sosia meaning off` goes back to words alone.
 
-### The personal model
+### The voice (was "the personal model")
 
-A small open model with an add-on (LoRA) trained on the owner's own words, on the owner's own machine.
+A **voice** is a small open model with an add-on (LoRA) trained on the owner's own words, on the owner's own machine.
 
 - **It gives voice, never facts.** It rewrites a draft whose facts and links are already fixed. A name, number or claim that is not in the draft fails the draft.
 - **Why it may work.** [StyleTunedLM](https://arxiv.org/html/2409.04574v1) found add-on training catches a writer's style better than prompting. [Panza](https://arxiv.org/html/2407.10994v4) reports a convincing imitation from 50 to 100 of a person's emails, all on local hardware. [Another study](https://arxiv.org/html/2509.14543v1) found that large models given only a few samples still struggle to imitate an individual.
@@ -282,6 +282,20 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
 - **What it is measured against.** The same draft written by a large model with a few of the owner's samples. If the owner cannot tell which is better in a blind test, the trained model is dropped.
 - **What it may never do.** Leave the machine, train on other people's words or on held recordings, or be published. Forgetting a source means training again without it.
 
+### The cards *(built, vt-01)*
+
+`src/voice/store.ts`, `src/voice/cards.ts`. The owner judges voices by answering cards; the answers are lessons for the next training. They live in `voice.db` beside the twin: mode 0600, application id `SOSV`, its format in `user_version` (the number of steps in `VOICE_STEPS`; an older file is taken forward in one transaction, a newer one is refused with nothing changed), `secure_delete` on. It is made on first use, never for a read. The twin is never opened by the cards, so a mirror's `twin.db` is not touched.
+
+- **A deck comes in once.** `sosia voice cards add <file>` reads a deck as `training/voice.py cards` writes it (a list of `{id, to, about, plain, versions: [{voice, text}, {voice, text}], teaches}`), prints counts only, and deletes the file once the store has it. A card already there by its id is not added again. A deck that is not one Sosia reads is refused whole, the file kept, and the error names the card's number, never its words. A folder without a twin gets nothing.
+- **The order of the two versions** is drawn at random per card when it is added, and kept.
+- **A round** deals five cards, at most one of them a test card (one that does not teach). Where it stands is read again from its answer rows, so a window or a server that goes away opens the round at the next card.
+- **An answer is a new row**, written before the reply: `first`, `second`, `neither`, `later`, or a fix (`fixed`, with the owner's words). Undo adds a row that names the row it takes back (only in the latest round, at most 40 steps). Changing an earlier answer adds a row too. What counts for a card is its latest answer or change that was not taken back. Nothing is overwritten.
+- **Later** puts the card behind the next three, and counts for nobody. Later on the last card ends the round; the card waits for a later one.
+- **Words being typed** for a fix are kept per card as they are typed, and dropped when the fix is saved.
+- **Voices stay on the server** until the card's round has ended: no reply before then names a voice or says which card was a test. The end of a round gives the count per voice, with test cards apart.
+
+The window uses `GET` and `POST /api/voice/round`, `POST /api/voice/answer`, `/fix`, `/undo` and `/change`, `PUT /api/voice/typing` and `GET /api/voice/earlier`, behind the same key and lock check as every other route. A store written by a newer Sosia answers `newer_format`.
+
 ## The door
 
 `find`, `open`, `prove` and `status`. All four only read. `suggest` only suggests: it waits for the owner's yes or no. Over MCP it is `twin_suggest`, on the owner's server only (not `--for-others` or `--as`); once names are on it needs the owner's token. No MCP tool says yes, no or takes back. `sosia mcp --reads-only` leaves `twin_suggest` out: the owner's claude chat starts it that way, because `claude-here.ts` stops at any tool beyond the four reads.
@@ -293,6 +307,10 @@ A small open model with an add-on (LoRA) trained on the owner's own words, on th
 A waiting suggestion changes nothing: every read answers as before. On the owner's yes (`accept`) it writes the fact, the passage as evidence, "the owner said it" with the date, the yes and the index, in one transaction and under the lock. The graph's own writes never clear a withdrawal, so `record.ts` sets `invalidated_at` and the confirmation itself. When the owner picks one side of a dispute, the evidence on the other side goes in `evidence_set_aside`: it no longer counts, and `prove` lists it with `setAside` and `open` still opens it. Each yes keeps what was there before in its `undo`, so `takeBack` puts every row back as it was, unless a later yes changed the same skill. A no (`refuse`) keeps the suggestion with its fingerprint.
 
 Every write is refused on a mirror, and while a restore is not finished; a write while the folder is locked is refused with `BusyError` and the suggestion stays waiting, so a yes is never lost. Every connection to `twin.db` (`openTwin` and `write()`) waits up to `BUSY_WAIT_MS` (5 s) for another's lock, and an `SQLITE_BUSY` that outlasts it becomes `BusyError` too. `accept(home, [id], { refuse })` gives one suggestion its yes and the other side of its dispute a no in the same transaction.
+
+`sosia named <text>` answers which of the owner's skills a text names (a job listing), each as `prove` gives it without its mentions. It is a question about the text it is given, not a list: a skill shows only when the text already has its whole name (3 characters or more, whole words). GigRadar asks it once Sosia owns the records (so-25).
+
+`sosia bears <skill>` answers what in the twin bears on one skill or domain: the transferable experience (`cross_knowledge` and `transfers_to` edges) that leads into it, each with the owner's reason, the edge's id, whether the owner said yes to it, and a link to the fact it comes from. It is a question about one name, matched by its whole key as `prove` matches, not a list: at most five, those with the owner's yes first, then those from a proven fact. A transfer is never direct experience; the caller frames it as related work. A withdrawn fact bears nothing, and an edge whose every piece of evidence is held is left out and only counted (`held`). Nothing bears is `unknown`, never "no". GigRadar asks it for every draft requirement Sosia does not prove, so drafts keep transferable experience after the switch (PANT-4259). Like `named`, it is not offered to a model.
 
 `open` gives a recording at a turn with the turns around it, each with its own link. `prove` gives the values and leaves the wording to the caller: the chat and `sosia mcp` say what is not on file through `forModel()`, and never "no".
 
@@ -375,6 +393,8 @@ A backup is written beside its target as a part file, read back whole and checke
 
 While the swap runs, that folder holds `RESTORE-NOT-FINISHED.txt`, which says in plain words what it is; it is taken away when the swap is done, or when a failed swap is undone. If Sosia is killed in between, the file is still there, and the next start finds it (`backup.unfinishedRestores`): the command line says on stderr (never to `sosia mcp`'s caller), `/api/status` gives the folder's name in `restoreStopped`, and the window says the old twin is safe and where it is. Nothing is deleted; the owner restores again or moves the old files back.
 
+`voice.db` goes in like any other database. A restore checks it too: a voice store written by a newer Sosia is refused ("update Sosia first"), and any other fault in it is a damaged backup; either way nothing is changed.
+
 The window downloads a backup from `POST /api/backup` and restores one with `POST /api/restore` (the file as `application/octet-stream`, `?replace=1` to replace). Errors say what happened and never carry a path.
 
 ## Forgetting a source *(built, so-16)*
@@ -411,6 +431,10 @@ Going back is one setting until the end of step 4.
 `sosia switch go --db <gigs.db> --solid` runs the same check under the folder lock and refuses unless it passes and the owner gave the word (`--solid`). It keeps the mirror as `twin.db.before-switch-<time>` (copied while it holds the file, readable by the owner only), then sets `mode` to `own` with `switched_at`, `way_back_until` (two weeks on) and the snapshot's name in `twin_meta`. From then on the twin takes the owner's yes and an import refuses.
 
 `sosia switch back` names everything written since the switch: every row added, changed or removed, compared with the snapshot, by its twin link where it has one (`sosia:document/…`, `sosia:fact/…`, `sosia:evidence/…`, `sosia:suggestion/…`). It changes nothing. With `--yes` it keeps the twin as it is as `twin.db.after-switch-<time>`, puts the mirror back, and GigRadar owns the records again; the next import replaces the mirror. After two weeks there is no way back. The window shows none of this yet.
+
+### GigRadar's half (so-25)
+
+GigRadar learns of the switch by asking Sosia, through the same command its so-07 setting names (`sosia switch state`); there is no second setting to forget. Once Sosia says `own`, GigRadar's career tables refuse every write, by name, for the two weeks of the way back, and its drafts ask Sosia for the facts (`named`, then `prove`) with no fallback to its own tables: if Sosia does not answer, no draft is made and GigRadar says why. If the owner goes back within the two weeks, Sosia says `mirror` again and GigRadar's tables take writes again, exactly as they were at the switch: nothing could change them in between. The tables go only after the tailored resume reads Sosia too.
 
 ## Checking the twin
 
