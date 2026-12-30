@@ -6,14 +6,20 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { addNeighbour, changeNeighbour, getNeighbour, openNeighbours, removeNeighbour } from "../neighbours.ts";
 
-export function installId(home: string): string {
-  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
-  const file = path.join(home, "app-id");
+// Opening an install must leave even an existing twin byte-for-byte unchanged.
+// The shell owns a config folder. CLI installs are distinguished by their
+// initial data location, and keep their ID alongside it, outside backups.
+export function installId(home: string, config?: string): string {
+  const base = path.resolve(home);
+  const file = config ? path.join(config, "app-id") : path.join(path.dirname(base), "." + path.basename(base) + ".sosia-app-id");
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   try {
     fs.writeFileSync(file, randomUUID(), { flag: "wx", mode: 0o600 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.size !== 36) throw new Error("Invalid app id file");
   const id = fs.readFileSync(file, "utf8");
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error("Invalid app id");
   return id;
@@ -59,7 +65,7 @@ export function revoke(db: DatabaseSync, pair: Pair) {
 }
 
 export function grant(db: DatabaseSync, peer: Peer, remote: boolean, reads: string[]) {
-  const pair = pairs(db).find(p => p.id === peer.id) ?? { ...peer, seen: Date.now() } as Pair;
+  const pair: Pair = pairs(db).find(p => p.id === peer.id) ?? { ...peer, seen: Date.now() };
   pair.remote = remote;
   // Never adopt a manual neighbour by name, even when the app has the same name.
   if (!pair.neighbour) {

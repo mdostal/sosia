@@ -511,7 +511,8 @@ A change that lowers a score is not released.
 Settings → Neighbours opens Connections. The window refreshes
 `/api/neighbours/connections` every two seconds while open. The map keeps
 `/api/connections`. Discovery uses the running-app list and the app ID kept
-in the initial install folder. An unavailable list leaves manual tokens alone.
+in desktop settings or alongside the initial CLI data folder. An unavailable
+list leaves manual tokens alone.
 
 Sosia implements the Vulcan v1 protocol at `/connect`. An adapter posts
 `{from: {id, name, version}, asks: [{scope, why}]}` to `/connect/asks`.

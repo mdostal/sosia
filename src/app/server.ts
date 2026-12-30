@@ -1800,6 +1800,7 @@ export interface ServerOptions {
   localName?: string | false;
   /** Override the per-user local-names folder (tests and packaging). */
   localNamesDir?: string;
+  installConfig?: string;
   links?: ReturnType<typeof appConnections>;
   /** Override the tailscale CLI runner (tests). */
   tailscale?: TailscaleRunner;
@@ -1883,7 +1884,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       activeName = chosen;
       entry = await register(
         chosen,
-        { id: installId(initial), url: directOrigin, version: packageVersion(), health: "/healthz", connect: "/connect" },
+        { id: installId(initial, opts.installConfig), url: directOrigin, version: packageVersion(), health: "/healthz", connect: "/connect" },
         { dir: localNamesDir },
       );
       opts.links = appConnections(localNamesDir, { id: entry.id, name: chosen, version: entry.version });
