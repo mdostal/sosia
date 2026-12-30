@@ -209,29 +209,30 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
     };
   }, [ended]);
   const agree = () => {
-    send<UpdateAnswer>("POST", "/api/update", { agree: true })
+    send<UpdateAnswer>("POST", "/api/update", { agree: true, version: view?.offer?.version })
       .then(setView)
       .catch((err: unknown) => setError(ended(err)));
   };
   const toggle = () => {
     if (!view) return;
-    send<{ on: boolean }>("PUT", "/api/update", { on: !view.on })
-      .then((next) => setView({ ...view, on: next.on, say: next.on ? view.say : "Updates are off." }))
+    send<UpdateAnswer>("PUT", "/api/update", { on: !view.on })
+      .then(setView)
       .catch((err: unknown) => setError(ended(err)));
   };
   return (
     <section aria-labelledby="updates">
       <h2 id="updates">Updates</h2>
       {error && <p role="alert">{error}</p>}
-      {!view && !error && <p role="status">Looking for a release…</p>}
+      {!view && !error && <p aria-live="polite">Looking for a release…</p>}
       {view && (
         <>
-          <p role="status">{view.why === "unreachable" ? "Can't reach releases." : view.say}</p>
+          <p aria-live="polite">{view.why === "unreachable" ? "Can't reach releases." : view.say}</p>
           {view.offer && (
             <p>
               {view.offer.version}, {view.offer.kind}. {view.offer.summary}
             </p>
           )}
+          {view.offer?.breaks.map((change, i) => <p key={i}>{change.plain}</p>)}
           {view.how && <p>{view.how}</p>}
           {view.waiting && (
             <p>
