@@ -8,6 +8,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { getMeta, openTwin } from "../home.ts";
+import { BusyError } from "../lock.ts";
 import { ModelError, type ModelClient, type ModelErrorCode } from "../model/client.ts";
 import { DecisionError, MirrorError } from "../record.ts";
 import { LINKEDIN_PARTS } from "./linkedin.ts";
@@ -105,10 +106,11 @@ export async function readAll(home: string, reader: ModelClient | null, opts: { 
         if (signal.aborted) return;
         // Forgotten while it waited in the queue.
         if (error instanceof DecisionError) { report.left -= 1; report.questionsLeft -= one.questions; continue; }
-        if (!(error instanceof ModelError)) { halt.abort(); throw error; }
+        // Something else writes to the twin, such as a backup: this one is asked again next time.
+        if (!(error instanceof ModelError || error instanceof BusyError)) { halt.abort(); throw error; }
         report.failed += 1;
         failsInARow += 1;
-        if (STOPS.has(error.code) || failsInARow >= FAILS_IN_A_ROW) {
+        if ((error instanceof ModelError && STOPS.has(error.code)) || failsInARow >= FAILS_IN_A_ROW) {
           report.stopped ??= error.message;
           halt.abort();
         }

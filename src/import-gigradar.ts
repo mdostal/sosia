@@ -219,6 +219,7 @@ export interface TableMatch {
 /** What the switch (so-15) needs from GigRadar's database: the tables compared with the twin, and GigRadar's own log of asking Sosia (so-07). */
 export interface GigradarForSwitch {
   tables: Record<string, TableMatch>;
+  everAsked: boolean;
   /** Null when GigRadar has no log of asking Sosia. */
   asks: Array<{ asked: number; answered: number; askedAt: string }> | null;
   /** Null when GigRadar has no log of differences. */
@@ -246,6 +247,25 @@ function readForSwitchLocked(sourceFile: string, twin: DatabaseSync): GigradarFo
     if (source.isTransaction) source.exec("ROLLBACK");
     source.close();
   }
+}
+
+/** Whether GigRadar ever asked Sosia anything: a fact, a difference, or who owns the records (which it then acts on). */
+function everAsked(source: DatabaseSync): boolean {
+  // The table that keeps the answer about the switch is made on the first ask, so its being there is enough.
+  if (createSql(source, "sosia_switch")) return true;
+  return ["sosia_asks", "sosia_differences"].some((table) => !!createSql(source, table) && source.prepare(`SELECT 1 FROM ${quote(table)} LIMIT 1`).get() !== undefined);
+}
+
+/** The same question before anything is written, read-only. */
+export function gigradarEverAsked(sourceFile: string): boolean {
+  return busyAsBusyError(path.dirname(sourceFile), () => {
+    if (!fs.existsSync(sourceFile)) throw new Error(`${sourceFile} does not exist`);
+    const source = new DatabaseSync(sourceFile, { readOnly: true, timeout: BUSY_WAIT_MS });
+    try {
+      if (!createSql(source, "career_nodes")) throw new Error("GigRadar has no career_nodes table; is it a GigRadar database?");
+      return everAsked(source);
+    } finally { source.close(); }
+  });
 }
 
 /** Reads the same source transaction that supplied the last import. */
@@ -279,5 +299,5 @@ function readSwitchSnapshot(source: DatabaseSync, twin: DatabaseSync): GigradarF
       }))
     : null;
   const rows = (table: string): number => (createSql(source, table) ? (source.prepare(`SELECT count(*) AS n FROM ${quote(table)}`).get() as { n: number }).n : 0);
-  return { tables, asks, differences, interviews: { sessions: rows("interview_sessions"), proposals: rows("interview_proposals"), openProposals: createSql(source, "interview_proposals") ? Number((source.prepare("SELECT count(*) AS n FROM interview_proposals WHERE status IS NULL OR status NOT IN ('accepted', 'rejected', 'approved', 'dismissed')").get() as {n:number}).n) : 0 } };
+  return { tables, everAsked: everAsked(source), asks, differences, interviews: { sessions: rows("interview_sessions"), proposals: rows("interview_proposals"), openProposals: createSql(source, "interview_proposals") ? Number((source.prepare("SELECT count(*) AS n FROM interview_proposals WHERE status IS NULL OR status NOT IN ('accepted', 'rejected', 'approved', 'dismissed')").get() as {n:number}).n) : 0 } };
 }

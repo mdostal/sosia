@@ -10,8 +10,7 @@ import { certificateKey } from "../certificates.ts";
 import { readWrittenDate } from "../graph/dates.ts";
 import { comparePartialDates } from "../graph/store.ts";
 import { careerNodeKey } from "../graph/index.ts";
-import { openTwin } from "../home.ts";
-import { addDocument, fileName, listSuggestions, suggest, type Change } from "../record.ts";
+import { addDocumentIn, fileName, listSuggestions, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
 import { MAX_FILE_BYTES, ReadError, tidy, unzip, zipNames } from "./read.ts";
 
 /** The parts Sosia reads, in the order they are kept. Nothing else in the zip is unpacked. */
@@ -269,33 +268,31 @@ const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 /** The same thing from the same words: what it is, its key, and the row. The document it came from is left out, so a newer export does not suggest it again. */
 const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name), squeeze(passage)]);
 
+/** The document and all it suggests in one step: a stop leaves both or neither. */
 function storeLinkedInRead(home: string, name: string, read: LinkedInRead, opts: { now?: string } = {}): AddedLinkedIn {
-  const doc = addDocument(home, { name, text: read.text }, opts);
-  const db = openTwin(home);
-  let before: Set<string>;
-  try {
-    before = new Set(listSuggestions(db).flatMap((s) => (s.sources ?? [{ passage: s.passage, change: s.change }]).map((source) => sameAs(source.change ?? s.change, source.passage))));
-  } finally {
-    db.close();
-  }
-  let suggested = 0;
-  let seen = 0;
-  for (const item of read.items) {
-    const print = sameAs(item.change, item.passage);
-    if (before.has(print)) {
-      seen += 1;
-      continue;
+  return write(home, (db) => {
+    const doc = addDocumentIn(db, home, { name, text: read.text }, opts);
+    const before = new Set(listSuggestions(db).flatMap((s) => (s.sources ?? [{ passage: s.passage, change: s.change }]).map((source) => sameAs(source.change ?? s.change, source.passage))));
+    const batch = suggestionBatch(db);
+    let suggested = 0;
+    let seen = 0;
+    for (const item of read.items) {
+      const print = sameAs(item.change, item.passage);
+      if (before.has(print)) {
+        seen += 1;
+        continue;
+      }
+      before.add(print);
+      const said = suggestIn(
+        db,
+        { source: `${doc.link}#line=${item.line}`, change: item.change, passage: item.passage, place: item.to > item.line ? `lines ${item.line}-${item.to}` : `line ${item.line}` },
+        { ...opts, batch },
+      );
+      if (said === "added") suggested += 1;
+      else if (said === "seen") seen += 1;
     }
-    before.add(print);
-    const said = suggest(
-      home,
-      { source: `${doc.link}#line=${item.line}`, change: item.change, passage: item.passage, place: item.to > item.line ? `lines ${item.line}-${item.to}` : `line ${item.line}` },
-      opts,
-    );
-    if (said === "added") suggested += 1;
-    else if (said === "seen") seen += 1;
-  }
-  return { as: "linkedin", link: doc.link, id: doc.id, name, added: doc.added, lines: read.text.split("\n").length, suggested, seen };
+    return { as: "linkedin", link: doc.link, id: doc.id, name, added: doc.added, lines: read.text.split("\n").length, suggested, seen };
+  });
 }
 
 /**
