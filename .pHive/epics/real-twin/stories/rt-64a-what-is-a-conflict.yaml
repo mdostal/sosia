@@ -1,7 +1,7 @@
 id: rt-64a-what-is-a-conflict
 epic: real-twin
 title: What is a conflict
-status: pending
+status: in_progress
 complexity: medium
 methodology: tdd
 repo: sosia
