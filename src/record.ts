@@ -88,8 +88,8 @@ export interface NewSuggestion {
   passage: string;
   /** Where in the source, when it is known. */
   place?: string;
-  /** The program that offered it. GigRadar supplies the origin; the shared refusal policy decides its scope. */
-  program?: "gigradar";
+  /** The program that offered it. Supplies the origin; the shared refusal policy decides its scope. */
+  program?: string;
 }
 
 export type SuggestionState = "waiting" | "yes" | "no";
@@ -338,8 +338,12 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
     .prepare("INSERT INTO suggestions (from_source, what, passage, place, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint) DO NOTHING")
     .run(s.source.trim(), JSON.stringify(change), passage, s.place ?? null, print, opts.now ?? new Date().toISOString());
   if (Number(added.changes)) {
-    opts.touched?.add(Number(added.lastInsertRowid));
-    if (s.program) db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify([{ source: s.source.trim(), passage, place: s.place ?? null, change, program: s.program }]), Number(added.lastInsertRowid));
+    const id = Number(added.lastInsertRowid);
+    opts.touched?.add(id);
+    if (s.program) {
+      noteProgram(db, `sosia:suggestion/${id}`, s.program);
+      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify([{ source: s.source.trim(), passage, place: s.place ?? null, change, program: s.program }]), id);
+    }
   }
   return Number(added.changes) ? "added" : "seen";
 }
@@ -353,7 +357,7 @@ export function withdraw(db: DatabaseSync, source: string): { withdrawn: number;
 }
 
 type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string };
-interface SuggestionSource { program?: "gigradar"; source: string; passage: string; place: string | null; change?: Change }
+interface SuggestionSource { program?: string; source: string; passage: string; place: string | null; change?: Change }
 function sourcesOf(row: SuggestionRow): SuggestionSource[] {
   const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[];
   return stored.length ? stored : [{ source: row.from_source, passage: row.passage, place: row.place, change: KeptChangeSchema.parse(JSON.parse(row.what)) }];
