@@ -3,9 +3,11 @@ import { getCareerNode } from "./graph/index.ts";
 
 /** Numbers remain owner-only, including pending, rejected and withdrawn certificates.
  * Undo records retain old numbers when a certificate is corrected. */
+interface LinkedInRow { redacted: string; start: number; end: number; dates: Array<{ start: number; end: number }> }
+
 export interface CertificateNumbers extends ReadonlyArray<string> {
   /** Exact imported LinkedIn rows and their credential field, never guessed from prose. */
-  linkedinRows?: ReadonlyMap<string, { redacted: string; start: number; end: number }>;
+  linkedinRows?: ReadonlyMap<string, LinkedInRow>;
 }
 
 export function certificateNumbers(db: DatabaseSync): CertificateNumbers {
@@ -24,7 +26,7 @@ export function certificateNumbers(db: DatabaseSync): CertificateNumbers {
     read(row.what);
     if (row.undo) read(row.undo);
   }
-  const linkedinRows = new Map<string, { redacted: string; start: number; end: number }>();
+  const linkedinRows = new Map<string, LinkedInRow>();
   for (const { text } of db.prepare("SELECT text FROM documents WHERE text LIKE '%LinkedIn export: Certifications.csv%'").all() as { text: string }[]) {
     const section = text.split("LinkedIn export: Certifications.csv\n")[1]?.split(/\nLinkedIn export:/)[0];
     if (!section) continue;
@@ -32,12 +34,13 @@ export function certificateNumbers(db: DatabaseSync): CertificateNumbers {
     const header = rows.findIndex(row => row.some(field => /^(license number|credential id)$/i.test(field.value.trim())));
     if (header < 0) continue;
     const index = rows[header]!.findIndex(field => /^(license number|credential id)$/i.test(field.value.trim()));
+    const dateColumns = rows[header]!.flatMap((field, i) => /^(started on|finished on)$/i.test(field.value.trim()) ? [i] : []);
     for (const row of rows.slice(header + 1)) {
       const field = row[index];
       if (!field?.value.trim()) continue;
       numbers.add(field.value.trim());
       const start = row[0]!.start, end = row.at(-1)!.end;
-      linkedinRows.set(section.slice(start, end), { redacted: section.slice(start, field.start) + "[certificate number]" + section.slice(field.end, end), start: field.start - start, end: field.end - start });
+      linkedinRows.set(section.slice(start, end), { redacted: section.slice(start, field.start) + "[certificate number]" + section.slice(field.end, end), start: field.start - start, end: field.end - start, dates: dateColumns.flatMap(i => row[i] ? [{ start: row[i]!.start - start, end: row[i]!.end - start }] : []) });
     }
   }
   return Object.assign([...numbers].sort((a, b) => b.length - a.length), { linkedinRows });
@@ -68,9 +71,9 @@ const LABEL = "(?:number|no\\.|id|licen[cs]e|credential)(?:\\s+(?:number|id))?\\
 const STRUCTURE = /(?:[a-z][a-z0-9+.-]*:\/\/[^\s;,]+|sosia:[^\s;,]+|\b\d{4}-\d{2}(?:-\d{2})?(?:T[^\s;,]+)?|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{4}\b|\b(?:since|earned|issued|expires?|expired|ran out in|in|from|until|to)\s+\d{4}\b)/gi;
 
 export function scrubCertificateText(text: string, numbers: CertificateNumbers): string {
-  // Registered CSV rows take precedence over prose matching, so a year used
-  // as a number cannot also erase its neighbouring date field. Include the
-  // redacted row itself to make repeated boundary passes idempotent.
+  // Registered CSV credential and date fields take precedence over prose
+  // matching. Other columns remain prose. Recognize the redacted prefix too
+  // so repeated boundary passes preserve the neighbouring dates.
   const spans: Array<{ start: number; end: number; text: string }> = [];
   for (const [row, field] of numbers.linkedinRows ?? []) {
     for (const raw of [row, field.redacted]) {
@@ -88,8 +91,15 @@ export function scrubCertificateText(text: string, numbers: CertificateNumbers):
         // row as remains, never treating an unrelated CSV column as an ID.
         let length = prefix.length;
         while (length < raw.length && text[start + length] === raw[length]) length++;
-        const redacted = raw.slice(0, field.start) + "[certificate number]" + raw.slice(fieldEnd, length);
-        spans.push({ start, end: start + length, text: redacted });
+        spans.push({ start: start + field.start, end: start + fieldEnd, text: "[certificate number]" });
+        const shift = fieldEnd - field.end;
+        for (const date of field.dates) {
+          const dateStart = date.start + (date.start >= field.end ? shift : 0);
+          const dateEnd = date.end + (date.end >= field.end ? shift : 0);
+          if (dateStart >= length) continue;
+          const end = Math.min(dateEnd, length);
+          spans.push({ start: start + dateStart, end: start + end, text: raw.slice(dateStart, end) });
+        }
         start = text.indexOf(prefix, start + length);
       }
     }

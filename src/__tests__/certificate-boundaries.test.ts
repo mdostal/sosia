@@ -75,3 +75,8 @@ it('does not mistake a registered CSV credential prefix for a longer field',()=>
  const text='"Kiln, Safety Certificate","Ember, Guild",1234,Mar 2019,Mar 2022';
  expect(scrubCertificateText(text,certificateNumbers(db))).toBe(text);
 });
+it('still scrubs credential words in other columns of a registered LinkedIn row',()=>{
+ const row='Kiln Certificate,Guild,123,2019,2022,Credential ID: 123; other number SECRET-OTHER-9981';
+ addLinkedIn(home,{name:'note.zip',bytes:makeZip({'Certifications.csv':`Name,Authority,License Number,Started On,Finished On,Notes\n${row}\nForge Certificate,Guild,SECRET-OTHER-9981,2019,2022,`})});
+ expect(scrubCertificateText(row,certificateNumbers(db))).toBe('Kiln Certificate,Guild,[certificate number],2019,2022,Credential ID: [certificate number]; other number [certificate number]');
+});
