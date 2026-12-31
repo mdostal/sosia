@@ -287,46 +287,29 @@ describe("the record", () => {
     const heads = within(table)
       .getAllByRole("columnheader")
       .map((h) => h.textContent);
-    expect(heads).toEqual(["Skill", "Certificates", "Level", "Proof", "Last used", "Your yes"]);
+    expect(heads).toEqual(["Skill", "Level", "Proof", "Last used", "Your yes"]);
     const row = (name: string) =>
       within(table).getByRole("button", { name }).closest("tr")!;
     const cells = (name: string) =>
       within(row(name))
         .getAllByRole("cell")
         .map((c) => c.textContent);
-    // The skill's name is the row's header; the five answers are its cells.
+    // The skill's name is the row's header; the four answers are its cells.
     expect(cells("Wheel truing")).toEqual([
-      "None on file",
       "Advanced",
       "Something to show",
       "2026-10-01",
       "Yes",
     ]);
     expect(cells("Saddle stitching")).toEqual([
-      "None on file",
       "Not set",
       "Only mentioned",
       "Not on file",
       "Not yet",
     ]);
-    expect(cells("Enamel badges")[3]).toMatch(/2019.*rusty/i);
-    expect(cells("Enamel badges")[4]).toBe("Withdrawn");
+    expect(cells("Enamel badges")[2]).toMatch(/2019.*rusty/i);
+    expect(cells("Enamel badges")[3]).toBe("Withdrawn");
     expect(screen.getByText(/“Not on file” does not mean no/)).toBeTruthy();
-  });
-
-  it("says None on file for an empty or absent list of skill certificates", async () => {
-    fakeServer(opens({
-      "/api/facts": (url) => page(url.searchParams.get("kind") === "skill" ? [
-        { ...SKILLS[0], certificates: [] },
-        SKILLS[1],
-      ] : []),
-    }));
-    render(<Record open={null} onSessionEnded={() => {}} />);
-    const table = await screen.findByRole("table", { name: "Skills" });
-    for (const name of ["Wheel truing", "Saddle stitching"]) {
-      const row = within(table).getByRole("button", { name }).closest("tr")!;
-      expect(row.querySelector('[data-label="Certificates"]')?.textContent).toBe("None on file");
-    }
   });
 
   it("opens a skill's source, and gives focus back to the row on close", async () => {
@@ -380,9 +363,9 @@ describe("the record", () => {
       within(within(table).getByRole("button", { name }).closest("tr")!)
         .getAllByRole("cell")
         .map((c) => c.textContent);
-    expect(cells("Frame brazing")[2]).toBe("Something to show Disputed");
+    expect(cells("Frame brazing")[1]).toBe("Something to show Disputed");
     // Only the disputed row carries the word.
-    expect(cells("Wheel truing")[2]).toBe("Something to show");
+    expect(cells("Wheel truing")[1]).toBe("Something to show");
     await userEvent.click(within(table).getByRole("button", { name: "Frame brazing" }));
     const panel = await screen.findByRole("complementary", { name: "Source" });
     expect(await within(panel).findByText("Disputed")).toBeTruthy();

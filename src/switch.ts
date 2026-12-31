@@ -143,14 +143,16 @@ export function switchState(home: string, now = new Date()): SwitchState {
  * The switch. Refuses without the owner's word, and unless the check passes.
  * A copy of the mirror is kept first; the way back starts from it.
  */
-export function switchOver(input: { home: string; source: string; solid: boolean; now?: Date }): { snapshot: string; wayBackUntil: string } {
+export async function switchOver(input: { home: string; source: string; solid: boolean; now?: Date }): Promise<{ snapshot: string; wayBackUntil: string }> {
   if (!input.solid) throw new Error("The switch happens only when the owner calls Sosia solid (sosia switch go --solid)");
   const now = input.now ?? new Date();
-  return withLock(input.home, "switch", () => {
+  return withLockAsync(input.home, "switch", async () => {
     const state = switchState(input.home, now);
     if (state.mode === "own") throw new Error(`This twin already owns its records${state.switchedAt ? ` (since ${state.switchedAt})` : ""}`);
     const found = check(input.home, input.source, now);
     if (!found.ready) throw new Error(`The switch did not happen:\n- ${found.stops.join("\n- ")}`);
+    // Keep a complete, restore-tested mirror before changing its ownership.
+    await makeVerifiedBackupLocked({ home: input.home, now });
     const file = twinDbPath(input.home);
     const snapshot = `${path.basename(file)}.before-switch-${stamp(now)}`;
     const wayBackUntil = new Date(now.getTime() + QUIET).toISOString();
@@ -481,18 +483,23 @@ function checkWhole(file: string): void {
 }
 
 function removeDatabaseStage(file: string): void {
-  for (const suffix of ["", "-journal", "-wal", "-shm"]) fs.rmSync(`${file}${suffix}`, {force:true});
+  for (const suffix of ["", "-journal", "-wal", "-shm"]) removeFile(`${file}${suffix}`);
+}
+
+/** Removes a plain file, never a link or a folder of the same name. */
+function removeFile(file: string): void {
+  if (fs.lstatSync(file, {throwIfNoEntry: false})?.isFile()) fs.rmSync(file, {force:true});
 }
 
 /** Only this operation's incomplete files; finished after-switch copies are never discarded. */
 function cleanupSwitchBack(home: string): void {
   removeDatabaseStage(path.join(home, "twin.db.new")); // old switch-back staging name, including hot journals
   for (const name of fs.readdirSync(home)) {
-    const match = /^(?:twin\.db\.back-|twin\.db\.after-switch-.*\.part-)([1-9][0-9]*)-[0-9a-f]{16}(?:-journal|-wal|-shm)?$/.exec(name);
+    const match = /^(?:twin\.db\.back-|twin\.db\.after-switch-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z-[0-9a-f]{16}\.part-)([1-9][0-9]*)-[0-9a-f]{16}(?:-journal|-wal|-shm)?$/.exec(name);
     if (!match) continue;
     try { process.kill(Number(match[1]), 0); continue; }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue; }
-    fs.rmSync(path.join(home, name), {force:true});
+    removeFile(path.join(home, name));
   }
   syncFolder(home);
 }

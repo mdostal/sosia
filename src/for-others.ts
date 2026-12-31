@@ -250,7 +250,7 @@ function sortHits(db: DatabaseSync, hits: readonly Hit[], limit: SeenLimit): Pic
     if (seen === "public") {
       const passage = hitPassage(hit);
       const details = hit.kind === "fact" ? certificateDetails(db, Number(pieceOf(hit.link)?.split("/")[1])) : null;
-      if (details) { passage.text += `; ${details.words}`; passage.date = details.date; }
+      if (details) { if (details.words) passage.text += `; ${details.words}`; passage.date = details.date; }
       passages.push(passage);
     }
     else if (seen === "described" && !described.some((item) => item.link === pieceOf(hit.link))) described.push(describe(db, hit.link));
@@ -281,7 +281,7 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
     }
     passages.push({ link: result.link, text: `${node.kind}: ${node.name} (${state})${node.summary && !skill ? `: ${node.summary}` : ""}`, date: node.validFrom, who: "document" });
     const details = certificateDetails(db, node.id);
-    if (details) passages[0]!.text += `; ${details.words}`;
+    if (details?.words) passages[0]!.text += `; ${details.words}`;
     for (const certificate of result.fact.certificates) {
       const seen = limit(certificate.link);
       if (seen === "public") passages.push({ link: certificate.link, text: certificateWords(certificate), date: certificate.validFrom, who: "document" });

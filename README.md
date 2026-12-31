@@ -239,7 +239,9 @@ The switch happens only when every count and link matches, GigRadar asked Sosia 
 
 ### Backing up and moving
 
-Your twin is the only copy, so keep a backup somewhere else.
+Your twin is the only copy, so keep a backup somewhere else. While the app is open, an own twin gets an automatic backup once a day. Settings → Automatic backups shows the last checked copy and its folder, and lets you choose an existing folder on another disk. Sosia writes inside a private `Sosia backups` child folder without changing the chosen folder’s permissions. Keep that disk connected; a missing folder or full disk is reported there. A disk that cannot enforce private file permissions is allowed, with a plain warning in Settings. A mirror is only backed up when you ask.
+
+Automatic copies are restored into a throwaway folder and every twin table is counted against the live twin counts captured when the copy began before success is reported. In each backup folder, copies from the last seven distinct local calendar days and the first remaining copy of each local calendar month stay; the schedule never removes backups you made yourself. The newest checked copy always stays, and copies dated in the future take no retention slot. The app opens before its first backup starts, and closing cancels an unfinished copy without waiting for a stalled destination. The last good copy stays safe. After a crash, Sosia clears its abandoned temporary copies on restart; forgetting a source asks you to try again while another backup is still using a temporary copy. The switch to an own twin also requires a fresh, checked backup.
 
 ```sh
 node src/cli.ts backup                 # writes backups/sosia-<time>.sosia in the twin's folder

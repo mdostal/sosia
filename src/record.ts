@@ -307,7 +307,7 @@ function regroupCertificates(db: DatabaseSync, waiting: SuggestionRow[], incomin
     return c.do === "fact" && c.kind === "certification" && sameCertificate({ name: c.name }, { name: incoming.change.name });
   });
   const parts: Part[] = rows.flatMap((row) => sourcesOf(row).map((source) => ({ ...source, change: (source.change ?? KeptChangeSchema.parse(JSON.parse(row.what))) as Part["change"], row })));
-  if (parts.some((part) => part.source === incoming.source && part.passage === incoming.passage && certificateCovers(part.change, incoming.change))) return "seen";
+  if (parts.some((part) => part.source === incoming.source && part.passage === incoming.passage && certificateCovers(normalizedDates(part.change) as CertificateIdentity, incoming.change))) return "seen";
   parts.push(incoming);
   const precision = (part: Part) => [part.change.issuer, part.change.credentialId, part.change.from, part.change.to].reduce<number>((n, field) => n + (field ? 100 + field.length : 0), 0);
   parts.sort((a, b) => precision(b) - precision(a) || certificateKey(a.change).localeCompare(certificateKey(b.change)) || a.source.localeCompare(b.source));
@@ -316,7 +316,7 @@ function regroupCertificates(db: DatabaseSync, waiting: SuggestionRow[], incomin
     const change = normalizedDates(part.change) as Part["change"];
     const matches = groups.filter((group) => sameCertificate(normalizedDates(group.change) as CertificateIdentity, change));
     const known = activeCertificates(db).filter((node) => sameCertificate(node, change));
-    if (matches.length === 1 && known.length <= 1 && (!known[0] || sameCertificate(matches[0]!.change, known[0]))) {
+    if (matches.length === 1 && known.length <= 1 && (!known[0] || sameCertificate(normalizedDates(matches[0]!.change) as CertificateIdentity, known[0]))) {
       const group = matches[0]!;
       group.change = exactCertificate(normalizedDates(group.change) as Part["change"], change);
       if (group.change.skills || change.skills) group.change.skills = [...new Set([...(group.change.skills ?? []), ...(change.skills ?? [])])];

@@ -209,7 +209,7 @@ function publicCopy(home: string, rest: string[], to: string | undefined): unkno
   throw new Error(USAGE);
 }
 
-function switchCommand(home: string, action = "state", db: string | undefined, solid: boolean, yes: boolean, backup?: string, gigradar?: string): unknown {
+async function switchCommand(home: string, action = "state", db: string | undefined, solid: boolean, yes: boolean, backup?: string, gigradar?: string): Promise<unknown> {
   if (action === "state") return switchState(home);
   if (action === "back") return switchBack({ home, yes });
   if (!db) throw new Error(USAGE);

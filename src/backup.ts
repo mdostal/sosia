@@ -42,6 +42,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "the model key", why: "a key, or its name in Portunus, belongs to this computer's owner and company account; model.json goes in without it, and the key is given again after a restore" },
   { what: "keys from other apps", why: "they belong to this install and stay on this computer" },
   { what: "the owner token", why: "it lets the owner's own chat read everything through sosia mcp; neighbours.db goes in without it, rebuilt so not even its bytes are left, and a restore makes a new one" },
+  { what: "automatic-backup.json", why: "the backup folder, schedule and retention history belong to this computer; a restore keeps them here" },
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
   { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
@@ -64,7 +65,7 @@ const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 /** Left in the folder a restore puts the old twin in, while the swap runs. Found beside the twin's folder, it says the swap was stopped. */
 export const RESTORE_NOT_FINISHED = "RESTORE-NOT-FINISHED.txt";
 
-const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR]);
+const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
@@ -119,7 +120,7 @@ function integrityOk(file: string): boolean {
   }
 }
 
-function fsyncFile(file: string): void {
+export function fsyncFile(file: string): void {
   const fd = fs.openSync(file, "r+");
   try {
     fs.fsyncSync(fd);
@@ -128,10 +129,18 @@ function fsyncFile(file: string): void {
   }
 }
 
-function fsyncDir(dir: string): void {
-  if (process.platform === "win32") return;
-  const fd = fs.openSync(dir, "r");
-  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+export function fsyncDir(dir: string): void {
+  try {
+    const fd = fs.openSync(dir, "r");
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!["EINVAL", "ENOTSUP", "EOPNOTSUPP", "EISDIR"].includes(code ?? "") && !(process.platform === "win32" && ["EPERM", "EACCES"].includes(code ?? ""))) throw error;
+  }
 }
 
 function destinationExists(file: string): boolean {
@@ -182,9 +191,15 @@ type BackupInput = {
   to?: string;
   now?: Date;
   midway?: () => void;
+  /** Internal: the caller holds the folder lock through a larger operation. */
+  alreadyLocked?: boolean;
 };
 
 export async function makeBackup(input: BackupInput): Promise<BackupReport> {
+  if (input.alreadyLocked) {
+    if (lockHolder(path.resolve(input.home))?.pid !== process.pid) throw new Error("The backup needs the folder lock");
+    return makeBackupLocked(input);
+  }
   const release = takeLock(path.resolve(input.home), "backup", input.now);
   try { return await busyAsBusyErrorAsync(input.home, () => makeBackupLocked(input)); } finally { release(); }
 }
@@ -199,9 +214,15 @@ async function makeBackupLocked(input: BackupInput, verify?: (report: BackupRepo
     ? path.join(path.dirname(target), `sosia-${now.toISOString().replaceAll(":", "-")}-${randomUUID()}.sosia.part-${process.pid}-${randomUUID()}`)
     : `${target}.part-${rand()}`;
   const work = verify ? path.join(home, `.backup-check.part-${process.pid}-${randomUUID()}`) : `${part}.d`;
+  let checkFolder = (): void => {};
   let db: DatabaseSync | null = null;
   try {
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+    const folder = fs.statSync(path.dirname(target));
+    checkFolder = () => {
+      const now = fs.statSync(path.dirname(target));
+      if (now.dev !== folder.dev || now.ino !== folder.ino) throw new Error("The backup folder changed while the backup was made; nothing was kept");
+    };
     privateFolder(work, true);
     fs.closeSync(fs.openSync(part, "wx", 0o600));
     db = new DatabaseSync(part, {timeout: BUSY_WAIT_MS});
@@ -320,6 +341,7 @@ async function makeBackupLocked(input: BackupInput, verify?: (report: BackupRepo
       if (destinationExists(target)) throw new Error("The backup destination already exists; choose a new destination");
     }
     fsyncFile(part);
+    checkFolder();
     renameLocked(part, target);
     fsyncDir(path.dirname(target));
     return { file: target, files, skipped, kept: KEPT };
@@ -495,7 +517,7 @@ export async function restoreBackup(input: {
     }
 
     // The swap: what was there goes aside, what was unpacked comes in. Undone as far as it got if a step fails.
-    const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR && name !== OPENING_SEEN);
+    const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR && name !== OPENING_SEEN && name !== "automatic-backup.json");
     let aside: string | null = null;
     const movedAside: string[] = [];
     const movedIn: string[] = [];
@@ -617,6 +639,7 @@ export async function makeVerifiedBackupLocked(input: BackupInput): Promise<Back
     const parent = path.dirname(target);
     if (fs.existsSync(parent)) {
       const original = fs.lstatSync(parent);
+      if (!original.isDirectory()) throw new Error("The backup folder is a link; choose the real folder. Nothing was changed");
       cleanupBackupLeftovers(home, {destination: parent, checkDestination: () => {
         const current = fs.lstatSync(parent);
         if (!current.isDirectory() || current.dev !== original.dev || current.ino !== original.ino) throw new Error("The backup folder changed during cleanup");

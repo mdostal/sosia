@@ -124,6 +124,16 @@ describe('second review rollback recovery',()=>{
     expect(child.signal,child.stderr).toBe('SIGKILL');
     expect(()=>switchBack({home:f.home,yes:true,now})).not.toThrow();expect(mode(f.home)).toBe('mirror');expect(integrity(join(f.home,'twin.db'))).toBe('ok');
   });
+  it('removes only plain files of its own shape: a note, a link and a folder stay',async()=>{
+    const f=fixture();await switchNow({home:f.home,source:f.source,solid:true,gigradar:f.gigradar,now});
+    const dead='4194303-0123456789abcdef', outside=join(f.root,'outside.txt');fs.writeFileSync(outside,'owner');
+    const note=join(f.home,`twin.db.after-switch-owner-note.part-${dead}`), folder=join(f.home,`twin.db.back-${dead}`), link=join(f.home,`twin.db.after-switch-2026-12-30T12-00-00Z-0123456789abcdef.part-${dead}`);
+    const own=link.replace('T12','T11');
+    fs.writeFileSync(note,'owner');fs.mkdirSync(folder);fs.symlinkSync(outside,link);fs.writeFileSync(own,'half');
+    expect(switchBack({home:f.home,yes:true,now}).done).toBe(true);
+    expect(fs.readFileSync(note,'utf8')).toBe('owner');expect(fs.lstatSync(folder).isDirectory()).toBe(true);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);expect(fs.readFileSync(outside,'utf8')).toBe('owner');expect(fs.existsSync(own)).toBe(false);
+  },30000);
   it.each(['kept-created','kept','restored','meta:1','meta:2','meta:3','committed','checked','renamed','published'])('SIGKILL at rollback %s keeps a whole twin and permits same-time retry',async stage=>{
     const f=fixture();await switchNow({...f,solid:true,now});
     const db=new DatabaseSync(join(f.home,'twin.db'));upsertCareerNode({kind:'skill',name:'Post-switch glazing'},{db});db.close();
