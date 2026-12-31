@@ -76,7 +76,7 @@ export interface SyncReport {
 const MAIL_SOURCE = "intake-mail";
 const TEXT_TYPES = new Set([".txt", ".md", ".text"]);
 const CAPTIONS = new Set([".vtt", ".srt"]);
-const DOCUMENT_TYPES = new Set([".pdf", ".docx", ".doc", ".odt", ".rtf", ".html", ".htm"]);
+const DOCUMENT_TYPES = new Set([".pdf", ".docx", ".doc", ".odt", ".pptx", ".odp", ".rtf", ".html", ".htm"]);
 
 /** A folder as the lists keep it: whole, without a trailing separator. */
 function wholePath(folder: string): string {

@@ -139,7 +139,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         <p className="soft">
           {found.evidence.source_kind}: {found.evidence.source}
         </p>
-        {/^sosia:document\/\d+#line=\d+$/.test(found.evidence.source) && (
+        {/^sosia:document\/\d+#(?:line|slide)=\d+$/.test(found.evidence.source) && (
           <p>
             <a className="mo-link" href={openHref(found.evidence.source)}>
               Open the document at this line

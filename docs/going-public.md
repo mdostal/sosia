@@ -65,6 +65,8 @@ On 2026-12-30, on a copy with every branch and every pull request:
 | 8070ef8 | web/src/__tests__/neighbours.test.tsx | private-host |
 | 8070ef8 | web/src/screens/Neighbours.tsx | private-host |
 | 799d0f2 | src/__tests__/heimdall.test.ts | api-key |
+| a691a9f08a1c | src/material/read.ts | private-host |
+| a691a9f08a1c | src/__tests__/slides-and-pages.test.ts | private-host |
 
 The row above is a made-up address in a test of the refusal of addresses that are not on this computer (so-04); the next commit replaced it with an address made for documentation.
 

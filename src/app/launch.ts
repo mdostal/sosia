@@ -7,6 +7,7 @@
 // line. A packaged browser may not be able to read that page, so the terminal
 // also shows a short code to type in, which works once too.
 import { stopSound } from "../material/sound-worker.ts";
+import { stopSpeechSetup } from "../material/speech-setup.ts";
 import { privateFolder } from "../private-folder.ts";
 import { randomBytes, randomInt } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -177,7 +178,7 @@ export async function launch(input: { home: string; background?: boolean; env?: 
       // before the desktop's short last-resort process exit can orphan them.
       const finished = () => { process.off("SIGINT", stop); process.off("SIGTERM", stop); resolve(); };
       const closed = server.close().then(finished, finished);
-      void stopSound().then(() => {
+      void Promise.allSettled([stopSound(), stopSpeechSetup()]).then(() => {
         if (desktop) setTimeout(() => process.exit(0), HARD_STOP_MS).unref();
         return closed;
       });

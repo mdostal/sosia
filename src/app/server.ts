@@ -41,7 +41,9 @@ import { countWaiting, openSource, listEvidence, listFacts, listRecordings, list
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
+import { addPage, type PageFetch, type PageLookup } from "../material/page.ts";
 import { stopSound } from "../material/sound-worker.ts";
+import { speechSetupStatus, startSpeechSetup, stopSpeechSetup } from "../material/speech-setup.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
@@ -1070,6 +1072,7 @@ async function forgetRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
 
 const AddQuery = z.object({ name: z.string().trim().min(1).max(400), as: z.enum(["document", "transcript"]).optional() });
 const TextInput = z.object({ name: z.string().max(400).optional(), text: z.string().min(1).max(2_000_000), as: z.enum(["document", "transcript"]).optional() }).strict();
+const PageInput = z.object({ url: z.string().trim().min(1).max(2048) }).strict();
 const LinesInput = z.object({ from: z.number().int().positive(), to: z.number().int().positive().optional(), change: ChangeSchema }).strict();
 const SpeakerInput = z.object({ speaker: z.string().trim().min(1).max(400) }).strict();
 const RECORDING_CHOICE = /^\/api\/recordings\/(\d+)\/(speaker|unname|release|hold)$/;
@@ -1127,6 +1130,11 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
       if (!input.success) return fail(res, 400, "bad_request", "That is not text to add.");
       const name = input.data.name?.trim() || (input.data.as === "transcript" ? "Pasted transcript" : "Pasted text");
       return json(res, 200, input.data.as === "transcript" ? addTranscript(opts.home, { name, text: input.data.text }) : addText(opts.home, { name, text: input.data.text }));
+    }
+    if (pathname === "/api/documents/page") {
+      const input = PageInput.safeParse(await readJson(req, 16 * 1024, "a web address"));
+      if (!input.success) return fail(res, 400, "bad_request", "Type a web address starting with https://.");
+      return json(res, 200, await addPage(opts.home, input.data.url, { ...(opts.pageFetch ? { fetch: opts.pageFetch } : {}), ...(opts.pageLookup ? { lookup: opts.pageLookup } : {}) }));
     }
     const lines = DOCUMENT_LINES.exec(pathname);
     if (lines) {
@@ -1289,6 +1297,23 @@ async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     } catch (error) {
       throw error instanceof AppError ? error : decisionError(error);
     }
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
+/**
+ * Story rt-24, one-click setup for local speech transcription tools:
+ * - GET /api/speech/setup: what is installed, what will be downloaded, from where, size, licences.
+ * - POST /api/speech/setup: starts downloading and verifying pinned tools into tools/.
+ */
+async function speechSetupRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  if (req.method === "GET") return json(res, 200, speechSetupStatus(opts.home));
+  if (req.method === "POST") {
+    const db = openTwin(opts.home);
+    try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
+    const status = startSpeechSetup(opts.home, { signal: opts.soundSignal });
+    return json(res, status.running ? 202 : 200, status);
   }
   return fail(res, 404, "not_found", "Nothing is here.");
 }
@@ -2125,6 +2150,7 @@ async function handle(
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);
+  if (pathname === "/api/speech/setup") return speechSetupRoute(req, res, opts);
   if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
@@ -2179,6 +2205,9 @@ export interface ServerOptions {
   heimdallAddress?: string;
   /** In place of the global fetch for the owner's website (ap-31), for tests. */
   siteFetch?: typeof globalThis.fetch;
+  /** In place of global fetch/lookup for the owner's own web pages (rt-19), for tests. */
+  pageFetch?: PageFetch;
+  pageLookup?: PageLookup;
   /** In place of the global fetch for models, for tests. */
   fetch?: typeof globalThis.fetch;
   /** Makes the client for a saved setting; for tests, a scripted model. */
@@ -2412,6 +2441,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
       await stopSound(opts.home, stopReading.signal);
+      await stopSpeechSetup(opts.home);
       await finishIntakeRead(opts.home);
       await mutations;
       await opts.tailnetNode?.stop();
