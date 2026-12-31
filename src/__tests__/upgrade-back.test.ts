@@ -67,7 +67,7 @@ function upgraded(mode: "own" | "mirror" = "own"): void {
   older(mode);
   expect(upgradeTwin(home, { now: UPGRADED })).toMatchObject({ from: 7, snapshot: SNAPSHOT });
 }
-/** After the upgrade: a document, a yes on a line of it, and a paper that is held (its table comes with a later story). */
+/** After the upgrade: a document, a yes on a line of it, and a paper that is held (as the story rt-54a will write it). */
 function lived(): void {
   const added = addText(home, { name: "Raku notes", text: "Raku firing.\nI fire raku in the pit every spring." });
   suggestFromLines(home, { document: added.id, from: 2, change: { do: "fact", kind: "skill", name: "Raku firing" } });
@@ -75,7 +75,7 @@ function lived(): void {
   const waiting = listSuggestions(db, "waiting").find((s) => s.change.name === "Raku firing")!;
   db.close();
   accept(home, [waiting.id]);
-  run(file(), (d) => d.exec("CREATE TABLE paper_holds (hash TEXT PRIMARY KEY, state TEXT NOT NULL); INSERT INTO paper_holds VALUES ('a', 'held'), ('b', 'released');"));
+  run(file(), (d) => d.exec(`INSERT INTO paper_holds (document_id, state, "by", looked_at) SELECT id, CASE id WHEN ${added.id} THEN 'held' ELSE 'free' END, 'owner', '2026-07-01' FROM documents`));
 }
 function wentBack(): void {
   upgraded();
@@ -125,7 +125,7 @@ describe("what going back would lose", () => {
   });
 
   it("names a version for every format there is", () => {
-    expect(LAST_VERSION).toEqual({ 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0", 9: "0.14.0" });
+    expect(LAST_VERSION).toEqual({ 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0", 9: "0.14.0", 10: "0.14.0" });
     expect(LAST_VERSION[TWIN_FORMAT]).toBeDefined();
   });
 });

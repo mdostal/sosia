@@ -4,6 +4,7 @@ import { careerNodeKey } from './graph/index.ts';
 import { datesOf, readWrittenDate } from './graph/dates.ts';
 import { certificateKey, sameCertificate, type CertificateIdentity } from './certificates.ts';
 import type { Change } from './record.ts';
+import { sameTie, type Tie } from './ties.ts';
 export const SCOPED = new Set(['role', 'project', 'outcome']);
 export interface Identity {
     kind: Change['kind'];
@@ -32,6 +33,15 @@ export function suggestionIdentity(change: Change, facts?: FactIdentities): Iden
 }
 export const identityKey = (id: Identity): string => JSON.stringify([id.kind, id.key, id.employer, id.start]);
 export const suggestionKey = (change: Change, facts?: FactIdentities): string => identityKey(suggestionIdentity(change, facts));
+/**
+ * Whether two suggestions say the same, for what the owner undid: forgetting asks it (forget-twin.ts), and so must the
+ * rules of a pass. A tie is compared whole, with sameTie. Compare pairs; never group by it.
+ */
+export function saysTheSame(a: Change | Tie, b: Change | Tie, facts: FactIdentities): boolean {
+    if (a.do === 'tie' || b.do === 'tie')
+        return a.do === 'tie' && b.do === 'tie' && sameTie(a, b, facts);
+    return suggestionKey(a, facts) === suggestionKey(b, facts);
+}
 export const graphKey = (change: Change): string => { const id = suggestionIdentity(change); return id.employer || id.start ? `scope:${identityKey(id)}` : id.key; };
 export type FactRow = {
     id: number;

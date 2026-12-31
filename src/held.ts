@@ -64,11 +64,13 @@ type Piece = { id: number; source: string };
 /** Why a piece of evidence is held, or null when it may be shown. For one read or one transaction, as `sourceHolds`. */
 export type EvidenceHolds = (item: Piece) => string | null;
 export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)): EvidenceHolds {
-  const stored = hasTable(db, "held_evidence") ? db.prepare("SELECT recording_id, reason FROM held_evidence WHERE evidence_id = ?") : null;
+  const stored = hasTable(db, "held_evidence") ? db.prepare("SELECT * FROM held_evidence WHERE evidence_id = ?") : null;
   return ({ id, source }) => {
     const own = holds(source);
     if (own !== null) return own === GONE ? GONE : ITS_RECORDING;
-    const row = stored?.get(id) as { recording_id: number | null; reason: string } | undefined;
+    const row = stored?.get(id) as { recording_id: number | null; reason: string; source?: string | null } | undefined;
+    // A twin on its way up from format 1 has no source yet.
+    if (row?.source) return holds(row.source) === null ? null : row.reason;
     // What was stored about its own source is answered above, as it is now. A quote waits as long as what it quotes.
     if (!row || (row.recording_id === null ? row.reason === GONE : holds(`sosia:recording/${row.recording_id}`) === null)) return null;
     return row.reason;
