@@ -238,3 +238,52 @@ describe("the employer and the dates of what was read", () => {
     expect(outcome.suggestions.map((s) => s.change)).toMatchObject([{ employer: "Kiln Works", from: "2015" }, { employer: "Clay House", from: "2019" }]);
   });
 });
+
+describe("asWritten, case by case", () => {
+  const role = (more: object) => ({ do: "fact", kind: "role", name: "Potter", ...more }) as Parameters<typeof asWritten>[0];
+  const kept = (text: string, more: object) => { const { do: _do, kind: _kind, name: _name, ...rest } = asWritten(role(more), text) as Record<string, unknown>; return rest; };
+
+  it.each([
+    ["Built metadata pipelines and modular APIs for farming.", "Meta"],
+    ["Built metadata pipelines and modular APIs for farming.", "ARM"],
+    ["Built metadata pipelines and modular APIs for farming.", "API"],
+    ["Built complex systems.", "X"],
+    ["Anything.", "***"],
+  ])("a name inside another word is no employer: %s %s", (text, employer) => expect(kept(text, { employer })).toEqual({}));
+
+  it.each([
+    ["O\u2019Kiln Media", "O'Kiln Media"],
+    ["O'Kiln Media", "O\u2019Kiln Media"],
+    ["Bramble\u2013Lark, potters", "Bramble-Lark"],
+    ["At Pott\u00e9 in 2019", "Potte"],
+    ["At Potte in 2019", "Pott\u00e9"],
+    ["North\u00adwind Labs", "Northwind Labs"],
+    ["North-\nwind Labs", "Northwind Labs"],
+    ["KILN  &\nCLAY WORKS", "Kiln & Clay Works"],
+  ])("the same name written another way stays: %s", (text, employer) => expect(kept(text, { employer })).toEqual({ employer }));
+
+  it.each([
+    ["Potter, 2019 to 2021.", { from: "2019-07-04", to: "2021-12-25" }, { from: "2019", to: "2021" }],
+    ["Potter, '19 to \u201921.", { from: "1919", to: "1921" }, {}],
+    ["Potter, '19 to \u201921.", { from: "2019", to: "2021" }, { from: "2019", to: "2021" }],
+    ["Potter since '98.", { from: "1998" }, { from: "1998" }],
+    ["Loved '90s ceramics.", { from: "1990" }, {}],
+    ["Potter, 2019\u201321", { from: "2019", to: "2021" }, { from: "2019", to: "2021" }],
+    ["Potter, 2019-21", { from: "2019", to: "2021" }, { from: "2019", to: "2021" }],
+    ["Potter, 2009\u201311", { from: "2009", to: "2011" }, { from: "2009", to: "2011" }],
+    ["Potter since 2009-11", { from: "2009-11", to: "2011" }, { from: "2009-11" }],
+    ["Potter, 03/19 - 08/21", { from: "2019-03", to: "2021-08" }, { from: "2019-03", to: "2021-08" }],
+    ["Potter, 03/2019 to 8.2021", { from: "2019-03", to: "2021-08" }, { from: "2019-03", to: "2021-08" }],
+    ["Potter, \uff12\uff10\uff11\uff19", { from: "2019" }, { from: "2019" }],
+    ["March \u2013 August 2019", { from: "2019-03", to: "2019-08" }, { from: "2019-03", to: "2019-08" }],
+    ["Sept. 4th, 2019", { from: "2019-09-04" }, { from: "2019-09-04" }],
+    ["4 September 2019", { from: "2019-09-05" }, { from: "2019-09" }],
+    ["Marketing and junior work, 2019", { from: "2019-03", to: "2019-06" }, { from: "2019", to: "2019" }],
+    ["One: 2015 to 2018. Two: 2019 to 2021.", { from: "2021", to: "2015" }, {}],
+    ["Order 120195", { from: "2019" }, {}],
+  ])("dates in %s", (text, said, want) => expect(kept(text, said)).toEqual(want));
+
+  it("a skill gets no dates", () => {
+    expect(asWritten({ do: "fact", kind: "skill", name: "Firing", from: "2019", to: "2022" }, "Certificate, earned 2019, expires 2022")).toEqual({ do: "fact", kind: "skill", name: "Firing" });
+  });
+});

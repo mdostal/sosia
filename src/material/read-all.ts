@@ -13,7 +13,7 @@ import { ModelError, type ModelClient, type ModelErrorCode } from "../model/clie
 import { DecisionError, MirrorError } from "../record.ts";
 import { LINKEDIN_PARTS } from "./linkedin.ts";
 import { partsOf, readDocument, wasRead } from "./suggest.ts";
-import { documentCopyOf, documentSourceIdentity } from "./text-identity.ts";
+import { documentCopyOf, documentTextIdentity } from "./text-identity.ts";
 
 /** Documents asked about at the same time. */
 export const AT_ONCE = 3;
@@ -52,7 +52,7 @@ function toRead(db: DatabaseSync): { waiting: Waiting[]; passedOver: ReadAllRepo
   const known = new Set<string>();
   const open: Array<{ row: (typeof rows)[number]; identity: string }> = [];
   for (const row of rows) {
-    const identity = documentSourceIdentity(db, row.hash, row.text);
+    const identity = documentTextIdentity(row.text);
     if (!identity) continue; // no words in it
     if (LINKEDIN_PARTS.some((part) => row.text.startsWith(`LinkedIn export: ${part}\n`))) passedOver.byCode += 1;
     else if (wasRead(db, row.hash)) { passedOver.readBefore += 1; known.add(identity); }

@@ -163,6 +163,43 @@ describe("reading everything that was loaded", () => {
     expect(report).toMatchObject({ read: AT_ONCE, left: 0, failed: 0, questionsLeft: 0 });
   });
 
+  it("writes nothing of a document that was forgotten while it was read, also when the next one got its number", async () => {
+    const id = add(1, "Alex threw pot number 1 on the wheel.\nSecret Kiln, 2019");
+    const answer = JSON.stringify({ suggestions: [{ do: "fact", kind: "role", name: "Potter", employer: "Secret Kiln", from: "2019", summary: "From the forgotten one", passage: "Alex threw pot number 1 on the wheel." }] });
+    let done = false;
+    const swap = (): void => {
+      if (done) return;
+      done = true;
+      forget(home, `sosia:document/${id}`);
+      expect(add(1)).toBe(id);
+    };
+    const report = await readAll(home, reader({ before: swap, answer: () => answer }));
+    expect(report).toMatchObject({ read: 0, suggested: 0, dropped: 0, left: 0, questionsLeft: 0 });
+    expect(waiting()).toBe(0);
+    expect(await readAll(home, null)).toMatchObject({ left: 1, passedOver: { readBefore: 0 } });
+  });
+
+  it("sends no further part of a document that was forgotten", async () => {
+    const id = add(1, "A long page about clay.\n".repeat(3000));
+    const model = reader({ before: () => { if (model.asked.length === 1) forget(home, `sosia:document/${id}`); }, answer: () => "Nothing I can say." });
+    expect(await readAll(home, model)).toMatchObject({ read: 0, unclear: 0, left: 0, questionsLeft: 0 });
+    expect(model.asked).toHaveLength(1);
+  });
+
+  it("goes by the words of a web page, not by its address", async () => {
+    const page = (n: number, url: string): void => write(home, (twin) => {
+      const { hash } = twin.prepare("SELECT hash FROM documents WHERE name = ?").get(`paper-${n}.txt`) as { hash: string };
+      setMeta(twin, `page-url:${hash}`, url);
+    });
+    add(1);
+    page(1, "https://example.com/bio");
+    addDocument(home, { name: "copy.txt", text: "Alex threw  pot number 1 on the wheel.\n" });
+    expect(await readAll(home, reader())).toMatchObject({ read: 1, passedOver: { same: 1 } });
+    add(2);
+    page(2, "https://example.com/bio");
+    expect(await readAll(home, reader())).toMatchObject({ read: 1, suggested: 1 });
+  });
+
   it("refuses a mirror before anything is sent", async () => {
     const mirror = path.join(root, "mirror");
     makeDemo({ home: mirror, mode: "mirror" });

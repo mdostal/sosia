@@ -18,7 +18,7 @@ import { comparePartialDates } from "../graph/store.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin, setMeta } from "../home.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
-import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggest, type Change, write } from "../record.ts";
+import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggestIn, type Change, write } from "../record.ts";
 import { placeOf } from "./slides.ts";
 
 /** How much text one question carries; a longer document is asked about in parts. */
@@ -215,19 +215,70 @@ export function findPassage(text: string, passage: string): { from: number; to: 
 
 /** What belongs to an employer. */
 const AT_AN_EMPLOYER: ReadonlySet<Change["kind"]> = new Set(["role", "project", "outcome"]);
+/** What was true from and to a date. A certificate's dates are read from its own passage (readAnswer); a skill has none. */
+const HAS_DATES: ReadonlySet<Change["kind"]> = new Set(["role", "employer", "client", "project", "education"]);
 
-/** The suggestion without an employer or a year that the document does not have: a model may fill in what it thinks it knows. */
+/** The words of a text, whatever its accents, quotes, dashes and capitals. */
+const wordsOf = (text: string): string => ` ${(text.replace(/\u00ad/g, "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
+
+/** Whether a name stands in a text as whole words, also when a line breaks inside one. */
+function names(text: string, name: string): boolean {
+  const want = wordsOf(name);
+  return want.trim() !== "" && (wordsOf(text).includes(want) || wordsOf(text.replace(/\p{Pd}\s*\n\s*/gu, "")).includes(want));
+}
+
+const MONTHS = ["jan(?:uary)?", "feb(?:ruary)?", "mar(?:ch)?", "apr(?:il)?", "may", "june?", "july?", "aug(?:ust)?", "sept?(?:ember)?", "oct(?:ober)?", "nov(?:ember)?", "dec(?:ember)?"];
+/** How far a month may stand before its year: "March to August 2019". */
+const NEAR = 40;
+
+/** A date as exactly as the text has it: the day and month only when they stand beside the year, and nothing when the year is not there. */
+function dateIn(text: string, date: string): string | null {
+  const plain = text.normalize("NFKC").replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u2010\u2011\u2212]/g, "-").replace(/\s+/g, " ");
+  const [year, month, day] = date.split("-") as [string, string?, string?];
+  const short = year.slice(2);
+  // Two digits mean the last such year that has come.
+  const thisCentury = Number(`20${short}`) <= new Date().getFullYear() ? `20${short}` : `19${short}`;
+  const at: Array<{ from: number; to: number; month?: string }> = [];
+  for (const found of plain.matchAll(new RegExp(`(?<!\\d)${year}(?!\\d)`, "g"))) at.push({ from: found.index, to: found.index + 4 });
+  // 2019-21 and, with a long dash, 2009–11; 2009-11 is a month.
+  for (const found of plain.matchAll(new RegExp(`(?<!\\d)(\\d{4}) ?([-/–—]) ?'?${short}(?![\\d-])`, "g"))) {
+    if (found[1]!.slice(0, 2) === year.slice(0, 2) && Number(year) > Number(found[1]) && (Number(short) > 12 || /[–—]/.test(found[2]!))) at.push({ from: found.index, to: found.index + found[0].length });
+  }
+  if (year === thisCentury) {
+    for (const found of plain.matchAll(new RegExp(`(?<![\\p{L}\\d])'${short}(?![\\p{L}\\d])`, "gu"))) at.push({ from: found.index, to: found.index + 3 });
+    for (const found of plain.matchAll(new RegExp(`(?<![\\d/])(\\d{1,2})/${short}(?![\\d/])`, "g"))) {
+      if (Number(found[1]) >= 1 && Number(found[1]) <= 12) at.push({ from: found.index, to: found.index + found[0].length, month: found[1]!.padStart(2, "0") });
+    }
+  }
+  if (!at.length) return null;
+  if (!month) return year;
+  const name = MONTHS[Number(month) - 1]!;
+  const number = `0?${Number(month)}`;
+  let best = year;
+  for (const one of at) {
+    const before = plain.slice(Math.max(0, one.from - NEAR), one.from);
+    const after = plain.slice(one.to, one.to + 12);
+    const named = new RegExp(`(?<!\\p{L})${name}(?!\\p{L})`, "iu");
+    const beside = one.month === month || named.test(before) || new RegExp(`^,? ?${name}(?!\\p{L})`, "iu").test(after) || new RegExp(`(?<!\\d)${number}[/.-]$`).test(before) || new RegExp(`(?<!\\d)${number}[/.-]\\d{1,2}[/.-]$`).test(before) || new RegExp(`(?<!\\d)\\d{1,2}[/.-]${number}[/.-]$`).test(before) || new RegExp(`^[/.-]${number}(?!\\d)`).test(after);
+    if (!beside) continue;
+    best = `${year}-${month}`;
+    if (day && new RegExp(`(?<!\\d)0?${Number(day)}(?:st|nd|rd|th)?(?!\\d)`).test(`${before.slice(-20)}|${after}`)) return date;
+  }
+  return best;
+}
+
+/** The suggestion without an employer or a date that the document does not have: a model may fill in what it thinks it knows. */
 export function asWritten(change: Change, text: string): Change {
-  if (change.do !== "fact") return change;
+  if (change.do !== "fact" || change.kind === "certification") return change;
   const { employer, from, to, ...rest } = change;
-  const plain = (t: string): string => t.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
-  const words = plain(text);
-  const year = (date: string): boolean => new RegExp(`(?<!\\d)(?:${date.slice(0, 4)}|['\u2018\u2019]${date.slice(2, 4)})(?!\\d)`, "u").test(text);
+  let start = from && HAS_DATES.has(change.kind) ? dateIn(text, from) : null;
+  let end = to && HAS_DATES.has(change.kind) ? dateIn(text, to) : null;
+  if (start && end && comparePartialDates(start, end) > 0) start = end = null;
   return {
     ...rest,
-    ...(employer && AT_AN_EMPLOYER.has(change.kind) && words.includes(plain(employer)) ? { employer } : {}),
-    ...(from && year(from) ? { from } : {}),
-    ...(to && year(to) ? { to } : {}),
+    ...(employer && AT_AN_EMPLOYER.has(change.kind) && names(text, employer) ? { employer } : {}),
+    ...(start ? { from: start } : {}),
+    ...(end ? { to: end } : {}),
   };
 }
 
@@ -235,16 +286,20 @@ export function asWritten(change: Change, text: string): Change {
 export function suggestedBefore(home: string, base: string): Set<string> {
   const db = openTwin(home);
   try {
-    const rows = db.prepare("SELECT what FROM suggestions WHERE from_source = ? OR from_source LIKE ?").all(base, `${base}#%`) as Array<{ what: string }>;
-    const prints = new Set<string>();
-    for (const row of rows) {
-      const change = KeptChangeSchema.safeParse(JSON.parse(row.what));
-      if (change.success) prints.add(fingerprint({ source: base, change: change.data }));
-    }
-    return prints;
+    return suggestedBeforeIn(db, base);
   } finally {
     db.close();
   }
+}
+
+function suggestedBeforeIn(db: DatabaseSync, base: string): Set<string> {
+  const rows = db.prepare("SELECT what FROM suggestions WHERE from_source = ? OR from_source LIKE ?").all(base, `${base}#%`) as Array<{ what: string }>;
+  const prints = new Set<string>();
+  for (const row of rows) {
+    const change = KeptChangeSchema.safeParse(JSON.parse(row.what));
+    if (change.success) prints.add(fingerprint({ source: base, change: change.data }));
+  }
+  return prints;
 }
 
 const READ_MARK = "read-by-model:";
@@ -266,13 +321,19 @@ export async function readDocument(home: string, document: number, reader: Model
   } finally {
     db.close();
   }
-  if (!row) throw new DecisionError("not_found", `There is no document ${document}`);
+  const gone = (): DecisionError => new DecisionError("not_found", `There is no document ${document}`);
+  if (!row) throw gone();
+  const { hash } = row;
+  // By its content: a forgotten document's number can be given to the next one.
+  const isThere = (twin: DatabaseSync): boolean => twin.prepare("SELECT 1 FROM documents WHERE id = ? AND hash = ?").get(document, hash) !== undefined;
+  const stillThere = (): boolean => { const twin = openTwin(home); try { return isThere(twin); } finally { twin.close(); } };
   const outcome: ReadOutcome = { document, suggestions: [], dropped: 0, repeats: 0, unreadable: 0, asked: 0 };
   const parts = partsOf(row.text);
   const lines = row.text.split("\n");
   const found: Array<{ change: Change; passage: string; from: number; to: number }> = [];
   for (const [i, part] of parts.entries()) {
     if (opts.signal?.aborted) throw new ModelError("failed", "The reading was stopped.");
+    if (i > 0 && !stillThere()) throw gone();
     outcome.asked++;
     const answer = await reader.ask(readingPrompt(row.name, part, { at: i + 1, of: parts.length }), opts.signal ? { signal: opts.signal } : {});
     const read = readAnswer(answer);
@@ -290,27 +351,28 @@ export async function readDocument(home: string, document: number, reader: Model
   // Best proof first: the longer passage of two that change the same thing, then the order the model gave.
   const order = found.map((item, i) => ({ item, i })).sort((a, b) => b.item.passage.length - a.item.passage.length || a.i - b.i);
   const base = `sosia:document/${document}`;
-  const before = suggestedBefore(home, base);
   const kept: Array<{ i: number; s: Suggested }> = [];
-  for (const { item, i } of order) {
-    const print = fingerprint({ source: base, change: item.change });
-    if (before.has(print)) {
-      outcome.repeats++;
-      continue;
+  // All in one step with the look whether the document is still there: nothing of a forgotten one is written, and a stop leaves all or nothing.
+  write(home, (twin) => {
+    if (!isThere(twin)) throw gone();
+    const before = suggestedBeforeIn(twin, base);
+    for (const { item, i } of order) {
+      const print = fingerprint({ source: base, change: item.change });
+      if (before.has(print)) {
+        outcome.repeats++;
+        continue;
+      }
+      before.add(print);
+      const { at, place } = placeOf(row.name, lines, item.from, item.to);
+      const s: Suggested = { source: `${base}${at}`, change: item.change, passage: item.passage, place };
+      const said = suggestIn(twin, s, opts.now ? { now: opts.now } : {});
+      if (said === "added") kept.push({ i, s });
+      else if (said === "seen") outcome.repeats++;
+      else outcome.dropped++;
     }
-    before.add(print);
-    const { at, place } = placeOf(row.name, lines, item.from, item.to);
-    const s: Suggested = { source: `${base}${at}`, change: item.change, passage: item.passage, place };
-    const said = suggest(home, s, opts.now ? { now: opts.now } : {});
-    if (said === "added") kept.push({ i, s });
-    else if (said === "seen") outcome.repeats++;
-    else outcome.dropped++;
-  }
-  outcome.suggestions = kept.map(({ s }) => s);
-  // Remembered only when every part was understood, and only while the document is still there.
-  const { hash } = row;
-  if (!outcome.unreadable) write(home, (twin) => {
-    if (twin.prepare("SELECT 1 FROM documents WHERE hash = ?").get(hash)) setMeta(twin, `${READ_MARK}${hash}`, opts.now ?? new Date().toISOString());
+    // Remembered only when every part was understood.
+    if (!outcome.unreadable) setMeta(twin, `${READ_MARK}${hash}`, opts.now ?? new Date().toISOString());
   });
+  outcome.suggestions = kept.map(({ s }) => s);
   return outcome;
 }
