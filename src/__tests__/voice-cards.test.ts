@@ -81,6 +81,37 @@ describe("the voice store", () => {
 });
 
 describe("a deck", () => {
+  it("keeps the intended audience across reopen, without changing queued cards or making owner marks", () => {
+    const cards = madeUpDeck(2).map((card, i) => ({ ...card, audience: i === 0 ? "work" : "friends" }));
+    addDeck(db, Buffer.from(JSON.stringify(cards)));
+    db.close();
+    db = openVoice(home);
+    const round = startRound(db)!;
+    expect(round.hand.map((card) => card.audience).sort()).toEqual(["friends", "work"]);
+    expect(round.hand.every((card) => card.fits.first.length === 0 && card.fits.second.length === 0)).toBe(true);
+    addDeck(db, Buffer.from(JSON.stringify(cards.map((card) => ({ ...card, audience: "friends", plain: "changed" })))));
+    expect(roundNow(db)!.hand).toEqual(round.hand);
+    answerCard(db, round.hand[0]!.card, "first");
+    expect(earlierAnswers(db)[0]!.audience).toBe(round.hand[0]!.audience);
+  });
+
+  it("upgrades a legacy store without altering queued words, answers or order", () => {
+    db.close();
+    fs.rmSync(voicePath(home));
+    db = openVoice(home, VOICE_STEPS.slice(0, -1));
+    db.exec("INSERT INTO decks VALUES (1, 'legacy', '2001-01-01'); INSERT INTO cards VALUES (1, 'old', 1, 'a boss', 'thanks', 'thanks :)', 0, 1, '2001-01-01'); INSERT INTO versions VALUES (1, 0, 'made-up-a', 'thanks :)'), (1, 1, 'made-up-b', 'cheers 😊'); INSERT INTO rounds VALUES (1, '[1]', '2001-01-01', 'hand')");
+    db.close();
+    db = openVoice(home);
+    expect(roundNow(db)!.hand[0]).toMatchObject({ audience: null, plain: "thanks :)", first: "cheers 😊", second: "thanks :)" });
+    expect(cardCounts(db)).toEqual({ cards: 1, answered: 0, waiting: 1 });
+  });
+
+  it("loads legacy decks with unknown audience and refuses an invalid audience", () => {
+    addDeck(db, deck(madeUpDeck(1)));
+    expect(startRound(db)!.hand[0]!.audience).toBeNull();
+    expect(() => parseDeck(JSON.stringify([{ ...madeUpDeck(1)[0], audience: "made-up-invalid" }]))).toThrow(CardError);
+  });
+
   it("added twice is in the store once, and the file is gone each time", () => {
     const file = path.join(home, "deck.json");
     fs.writeFileSync(file, JSON.stringify(madeUpDeck(7, { test: [3] })));
