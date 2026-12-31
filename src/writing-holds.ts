@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { twinDbPath } from "./home.ts";
 import { BusyError, takeLock } from "./lock.ts";
 import { interviewHeld } from "./recording-hold.ts";
-import { holdInterview, letGoInterview, openWriting, SOSIA_INTERVIEW } from "./writing.ts";
+import { holdInterview, letGoInterview, openWriting, SOSIA_INTERVIEW, WRITING_FORMAT } from "./writing.ts";
 
 const writingIn = (home: string): boolean => fs.existsSync(path.join(home, "writing.db"));
 
@@ -50,6 +50,9 @@ export function followHolds(home: string): void {
         for (const { id } of interviews) {
           if (interviewHeld(twin, id)) holdInterview(writing, id);
           else if (free) letGoInterview(writing, id);
+        }
+        if (Number((writing.prepare("PRAGMA user_version").get() as { user_version: number }).user_version) < WRITING_FORMAT) {
+          writing.exec(`PRAGMA user_version = ${WRITING_FORMAT}`);
         }
       } finally {
         writing.close();

@@ -18,7 +18,9 @@ export interface Mail {
   text: string;
 }
 
-type Headers = Map<string, string>;
+type Headers = Map<string, string[]>;
+
+const header = (headers: Headers, name: string): string | undefined => headers.get(name)?.[0];
 
 function splitMessage(raw: string): { headers: Headers; body: string } {
   const text = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
@@ -26,16 +28,19 @@ function splitMessage(raw: string): { headers: Headers; body: string } {
   const head = end < 0 ? text : text.slice(0, end);
   const body = end < 0 ? "" : text.slice(end + 2);
   const headers: Headers = new Map();
-  let last: string | null = null;
+  let last: string[] | null = null;
   for (const line of head.split("\n")) {
     if (/^[ \t]/.test(line) && last) {
-      headers.set(last, `${headers.get(last)!} ${line.trim()}`);
+      last[last.length - 1] = `${last[last.length - 1]!} ${line.trim()}`;
       continue;
     }
     const colon = line.indexOf(":");
     if (colon <= 0) continue;
-    last = line.slice(0, colon).trim().toLowerCase();
-    if (!headers.has(last)) headers.set(last, line.slice(colon + 1).trim());
+    const name = line.slice(0, colon).trim().toLowerCase();
+    const list = headers.get(name) ?? [];
+    list.push(line.slice(colon + 1).trim());
+    headers.set(name, list);
+    last = list;
   }
   return { headers, body };
 }
@@ -76,8 +81,8 @@ function param(value: string, name: string): string | null {
 }
 
 function decodeBody(body: string, headers: Headers): string {
-  const encoding = (headers.get("content-transfer-encoding") ?? "").toLowerCase();
-  const charset = param(headers.get("content-type") ?? "", "charset") ?? "utf-8";
+  const encoding = (header(headers, "content-transfer-encoding") ?? "").toLowerCase();
+  const charset = param(header(headers, "content-type") ?? "", "charset") ?? "utf-8";
   if (encoding === "base64") return decodeBytes(Buffer.from(body.replace(/\s+/g, ""), "base64"), charset);
   if (encoding === "quoted-printable") return decodeBytes(quotedPrintable(body), charset);
   return body;
@@ -85,10 +90,10 @@ function decodeBody(body: string, headers: Headers): string {
 
 /** The first text/plain part, however deep in multipart/* it sits. Null when there is none. */
 function plainText(headers: Headers, body: string, depth = 0): string | null {
-  const type = (headers.get("content-type") ?? "text/plain").toLowerCase();
-  if (/attachment/i.test(headers.get("content-disposition") ?? "")) return null;
+  const type = (header(headers, "content-type") ?? "text/plain").toLowerCase();
+  if (/attachment/i.test(header(headers, "content-disposition") ?? "")) return null;
   if (type.startsWith("multipart/") && depth < 5) {
-    const boundary = param(headers.get("content-type") ?? "", "boundary");
+    const boundary = param(header(headers, "content-type") ?? "", "boundary");
     if (!boundary) return null;
     const parts = body.split(new RegExp(`^--${boundary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:--)?\\s*$`, "m")).slice(1);
     for (const part of parts) {
@@ -135,7 +140,7 @@ function addresses(value: string): string[] {
     if (c === '"') quoted = !quoted;
     else if (!quoted) {
       if (c === "<" || c === "(" || c === "[") depth += 1;
-      else if (c === ">" || c === ")" || c === "]") depth -= 1;
+      else if (c === ">" || c === ")" || c === "]") depth = Math.max(0, depth - 1);
       else if (depth <= 0 && (c === "," || c === ";")) {
         out.push(entry);
         entry = "";
@@ -153,10 +158,13 @@ function addresses(value: string): string[] {
 
 /** Who a mail was written to, each as "Name <address>", or as the one of the two it gives. */
 function readersOf(headers: Headers): string[] | null {
-  const readers = [...addresses(headers.get("to") ?? ""), ...addresses(headers.get("cc") ?? "")].map((entry) => {
-    const { name, address } = sender(entry);
-    return address && name !== address ? `${name} <${address}>` : name;
-  });
+  const readers = [...(headers.get("to") ?? []), ...(headers.get("cc") ?? [])]
+    .flatMap(addresses)
+    .map((entry) => {
+      const { name, address } = sender(entry);
+      return address && name !== address ? `${name} <${address}>` : name;
+    })
+    .filter(Boolean);
   return readers.length ? [...new Set(readers)] : null;
 }
 
@@ -177,19 +185,19 @@ function messageId(value: string): string | null {
 export function readMail(bytes: Uint8Array): Mail {
   const raw = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8");
   const { headers, body } = splitMessage(raw);
-  const from = headers.get("from");
+  const from = header(headers, "from");
   if (!from) throw new ReadError("This is not a mail message: it has no sender.");
   const text = plainText(headers, body);
   if (text === null) throw new ReadError("This mail has no plain text to read.");
   const { name, address } = sender(from);
-  const when = headers.get("date") ? new Date(headers.get("date")!) : null;
-  const id = messageId(headers.get("message-id") ?? "");
-  const first = messageId(headers.get("references") ?? "") ?? messageId(headers.get("in-reply-to") ?? "") ?? id;
+  const when = header(headers, "date") ? new Date(header(headers, "date")!) : null;
+  const id = messageId(header(headers, "message-id") ?? "");
+  const first = messageId(header(headers, "references") ?? "") ?? messageId(header(headers, "in-reply-to") ?? "") ?? id;
   return {
     fromName: name,
     fromAddress: address,
     date: when && !Number.isNaN(when.getTime()) ? when.toISOString() : null,
-    subject: decodeHeader(headers.get("subject") ?? "").trim(),
+    subject: decodeHeader(header(headers, "subject") ?? "").trim(),
     messageId: id,
     thread: first,
     readers: readersOf(headers),

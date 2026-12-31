@@ -62,6 +62,9 @@ describe("who a sent mail was written to", () => {
     ["encoded and folded names", ["To: =?utf-8?Q?Ren=C3=A9e_Marsh?= <renee@example.com>,", " =?utf-8?B?TG91LCBQZWxs?= <lou@example.com>"], ["Renée Marsh <renee@example.com>", "Lou, Pell <lou@example.com>"]],
     ["a group", ["To: Kiln crew: ada@example.com, \"Bo; the potter\" <bo@example.com>;"], ["ada@example.com", "Bo; the potter <bo@example.com>"]],
     ["an empty group", ["To: undisclosed-recipients:;"], null],
+    ["whitespace-only encoded words", ["To: =?utf-8?B?ICAg?="], null],
+    ["unmatched closing delimiters before a parenthesised comment", ["To: odd>, ada@example.com (Orr, Ada)"], ["odd>", "Orr, Ada <ada@example.com>"]],
+    ["multiple To and Cc headers", ["To: Robin Vale <robin@example.com>", "To: Sam", " Orr <sam@example.com>", "Cc: ada@example.com", "Cc: bo@example.com", "Bcc: hidden@example.com"], ["Robin Vale <robin@example.com>", "Sam Orr <sam@example.com>", "ada@example.com", "bo@example.com"]],
   ])("reads %s", (_name, headers, readers) => {
     expect(readMail(Buffer.from(eml(headers))).readers).toEqual(readers);
   });

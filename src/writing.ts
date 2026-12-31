@@ -14,6 +14,7 @@ import { looksPrivate } from "./recordings.ts";
 /** ChatGPT's public release. Text dated before this day was not written by a chat assistant. */
 export const ASSISTANTS_SINCE = "2022-11-30";
 export const WRITING_APPLICATION_ID = 0x534f5357; // "SOSW"
+export const WRITING_FORMAT = 2;
 
 /** Words the owner typed into Sosia's own chat (ap-18). They are the owner's, whatever the date. */
 export const SOSIA_CHAT = "sosia-chat";
@@ -165,34 +166,44 @@ function opened(home: string): DatabaseSync {
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     fs.closeSync(fs.openSync(file, "wx", 0o600));
     const created = new DatabaseSync(file, { timeout: BUSY_MS });
-    created.exec(`
-      PRAGMA application_id = ${WRITING_APPLICATION_ID}; PRAGMA user_version = 1;
-      CREATE TABLE pieces (
-        id INTEGER PRIMARY KEY, source TEXT NOT NULL, external_id TEXT NOT NULL, kind TEXT NOT NULL,
-        written_at TEXT, title TEXT, text TEXT NOT NULL, words INTEGER NOT NULL,
-        state TEXT NOT NULL CHECK (state IN ('own', 'ask', 'held', 'left out')), reason TEXT,
-        owner_said INTEGER NOT NULL DEFAULT 0, held_back INTEGER NOT NULL, fingerprint TEXT NOT NULL,
-        held_from_state TEXT, held_from_reason TEXT, readers TEXT,
-        UNIQUE (source, external_id)
-      );
-      CREATE INDEX pieces_fingerprint ON pieces (fingerprint);
-      ${FORGOTTEN_SCHEMA}
-    `);
-    return created;
+    try {
+      created.exec(`
+        PRAGMA application_id = ${WRITING_APPLICATION_ID}; PRAGMA user_version = ${WRITING_FORMAT};
+        CREATE TABLE pieces (
+          id INTEGER PRIMARY KEY, source TEXT NOT NULL, external_id TEXT NOT NULL, kind TEXT NOT NULL,
+          written_at TEXT, title TEXT, text TEXT NOT NULL, words INTEGER NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('own', 'ask', 'held', 'left out')), reason TEXT,
+          owner_said INTEGER NOT NULL DEFAULT 0, held_back INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+          held_from_state TEXT, held_from_reason TEXT, readers TEXT,
+          UNIQUE (source, external_id)
+        );
+        CREATE INDEX pieces_fingerprint ON pieces (fingerprint);
+        ${FORGOTTEN_SCHEMA}
+      `);
+      return created;
+    } catch (error) {
+      created.close();
+      throw error;
+    }
   }
   const db = new DatabaseSync(file, { timeout: BUSY_MS });
-  if (Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id) !== WRITING_APPLICATION_ID) {
+  try {
+    if (Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id) !== WRITING_APPLICATION_ID) {
+      throw new Error(`${file} is not a writing store; nothing was changed`);
+    }
+    db.exec(FORGOTTEN_SCHEMA);
+    if (missingColumns(db).length) {
+      // Asked again under the write lock: another process may have added them meanwhile.
+      db.exec("BEGIN IMMEDIATE");
+      for (const column of missingColumns(db)) db.exec(`ALTER TABLE pieces ADD COLUMN ${column} TEXT`);
+      db.exec("COMMIT");
+    }
+    return db;
+  } catch (error) {
+    if (db.isTransaction) try { db.exec("ROLLBACK"); } catch { /* closing anyway */ }
     db.close();
-    throw new Error(`${file} is not a writing store; nothing was changed`);
+    throw error;
   }
-  db.exec(FORGOTTEN_SCHEMA);
-  if (missingColumns(db).length) {
-    // Asked again under the write lock: another process may have added them meanwhile.
-    db.exec("BEGIN IMMEDIATE");
-    for (const column of missingColumns(db)) db.exec(`ALTER TABLE pieces ADD COLUMN ${column} TEXT`);
-    db.exec("COMMIT");
-  }
-  return db;
 }
 
 /** Adds or refreshes one piece. What the owner decided about it stays. Text that is left out is not stored. */
@@ -205,13 +216,13 @@ export function addWriting(db: DatabaseSync, input: WritingInput): WritingState 
   if (twin && state !== "left out") [state, reason] = ["left out", "same text twice"];
   // A forgotten piece is never taken back, and nothing of it is stored.
   if (db.prepare("SELECT 1 FROM forgotten WHERE fingerprint = ?").get(fingerprint)) return "left out";
-  const keep = state !== "left out";
   const old = db.prepare("SELECT state, reason, owner_said, held_from_state, held_from_reason, readers FROM pieces WHERE source = ? AND external_id = ?").get(input.source, input.id) as
     | { state: WritingState; reason: string | null; owner_said: number; held_from_state: WritingState | null; held_from_reason: string | null; readers: string | null }
     | undefined;
   // What it is apart from any hold. What the owner decided about it stays.
   let real = state, why = reason;
   if (old?.owner_said) [real, why] = old.held_from_state ? [old.held_from_state, old.held_from_reason] : [old.state, old.reason];
+  const keep = real !== "left out";
   // Adding a piece again never lets it go: only the hold does that.
   const waits = real !== "left out" && (input.held === true || Boolean(old?.held_from_state));
   // A source that names nobody leaves what is known. A piece that is left out keeps no name.
@@ -226,7 +237,7 @@ export function addWriting(db: DatabaseSync, input: WritingInput): WritingState 
        readers = excluded.readers`,
   ).run(input.source, input.id, input.kind, input.writtenAt, keep && input.kind !== "email" ? (input.title ?? null) : null, keep ? text : "", keep ? countWords(text) : 0,
     waits ? "held" : real, waits ? ITS_INTERVIEW_HELD : why, waits ? real : null, waits ? why : null, isHeldBack(input.thread ?? `${input.source}/${input.id}`) ? 1 : 0, fingerprint, readers);
-  return waits ? "held" : state;
+  return waits ? "held" : real;
 }
 
 /**
@@ -274,8 +285,8 @@ export function dropBoilerplate(db: DatabaseSync, atLeast = 5): number {
   const key = (part: string) => part.toLowerCase().replace(/\s+/g, " ");
   const seen = new Map<string, number>();
   for (const row of rows) for (const part of new Set(paragraphs(row.text).map(key))) seen.set(part, (seen.get(part) ?? 0) + 1);
-  const save = db.prepare("UPDATE pieces SET text = ?, words = ?, state = ?, reason = ? WHERE id = ?");
-  const forgetReaders = db.prepare("UPDATE pieces SET readers = NULL WHERE id = ?");
+  const save = db.prepare("UPDATE pieces SET text = ?, words = ?, state = 'own', reason = NULL WHERE id = ?");
+  const drop = db.prepare("UPDATE pieces SET text = '', words = 0, state = 'left out', reason = 'only boilerplate', readers = NULL WHERE id = ?");
   let cut = 0;
   for (const row of rows) {
     const parts = paragraphs(row.text);
@@ -284,11 +295,8 @@ export function dropBoilerplate(db: DatabaseSync, atLeast = 5): number {
     cut += parts.length - kept.length;
     const text = kept.join("\n\n");
     const words = countWords(text);
-    if (words < MIN_WORDS[row.kind]) {
-      save.run("", 0, "left out", "only boilerplate", row.id);
-      forgetReaders.run(row.id);
-    }
-    else save.run(text, words, "own", null, row.id);
+    if (words < MIN_WORDS[row.kind]) drop.run(row.id);
+    else save.run(text, words, row.id);
   }
   return cut;
 }

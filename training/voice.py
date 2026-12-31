@@ -51,11 +51,21 @@ def parts(text: str, most=300):
     return found + (["\n\n".join(now)] if now else [])
 
 
+WRITING_APPLICATION_ID = 0x534F5357  # "SOSW"
+WRITING_FORMAT = 2
+
+
 def pieces(db: str, kinds: str):
     """Only pieces that are the owner's own. Waiting, held and left-out writing is never read."""
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    rows = con.execute(f"SELECT id, text, held_back, written_at, kind FROM pieces WHERE state = 'own' AND kind IN ({','.join('?' * len(kinds.split(',')))}) ORDER BY id", kinds.split(",")).fetchall()
-    con.close()
+    try:
+        app_id = con.execute("PRAGMA application_id").fetchone()[0]
+        version = con.execute("PRAGMA user_version").fetchone()[0]
+        if app_id == WRITING_APPLICATION_ID and version < WRITING_FORMAT:
+            raise SystemExit("This writing store is from an earlier version of Sosia. Open Sosia or run `sosia writing status` first so held interviews are checked.")
+        rows = con.execute(f"SELECT id, text, held_back, written_at, kind FROM pieces WHERE state = 'own' AND kind IN ({','.join('?' * len(kinds.split(',')))}) ORDER BY id", kinds.split(",")).fetchall()
+    finally:
+        con.close()
     return [{"id": f"{i}#{n}" if n else i, "own": part, "kept_back": bool(h), "year": int(at[:4]) if at else None, "kind": k}
             for i, t, h, at, k in rows for n, part in enumerate(parts(t)) if 12 <= len(part.split()) <= 350]
 
