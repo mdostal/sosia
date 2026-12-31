@@ -23,8 +23,6 @@ export const hasColumn = (db: DatabaseSync, table: string, column: string): bool
   (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).some((c) => c.name === column);
 export const pragma = (db: DatabaseSync, name: string): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0]);
 
-/** Words only, padded, so a quote matches whole words whatever the punctuation (as held.ts does). */
-const squeeze = (text: string): string => ` ${keyTokens(foldText(text)).join(" ")} `;
 /** A quote shorter than this says too little to tell where it came from. */
 const QUOTE_MIN = 24;
 
@@ -255,9 +253,8 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     const edgeRows = byTarget.get(target) ?? [];
     const remaining = edgeRows.filter((row) => !result.evidence.has(Number(row.id)));
     if (!remaining.length || remaining.some(isOwnerEvidence)) continue;
-    const removedOwner = edgeRows.some((row) => result.evidence.has(Number(row.id)) && isOwnerEvidence(row));
     const edgeRow = edgeStateStmt?.get(id) as { confirmation_state: string } | undefined;
-    if (removedOwner || edgeRow?.confirmation_state === "owner_confirmed") weakerEdges.add(id);
+    if (edgeRow?.confirmation_state === "owner_confirmed") weakerEdges.add(id);
   }
   result.weakerEdges = [...weakerEdges];
   result.versionsGone = [...versions];
@@ -477,9 +474,9 @@ export function apply(db: DatabaseSync, p: Plan): void {
     if (rowids.length) {
       const drop = db.prepare("DELETE FROM find_index WHERE rowid = ?");
       for (const rowid of rowids) drop.run(rowid);
-      // Merges the index into one piece, so no word of what was taken out is left in an older one.
-      run("INSERT INTO find_index (find_index) VALUES ('optimize')");
     }
+    // Merges the index into one piece even when rowids is empty, so earlier FTS5 tombstones (sayNoToTie, takeBack, holds) leave no forgotten words behind.
+    run("INSERT INTO find_index (find_index) VALUES ('optimize')");
   }
 }
 

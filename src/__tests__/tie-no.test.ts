@@ -8,10 +8,13 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { makeBackup } from "../backup.ts";
+import { openChoices } from "../choices.ts";
+import { chooseSeen } from "../for-others.ts";
 import { forget, type ForgetProgress } from "../forget.ts";
 import { plan as planForget } from "../forget-twin.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
+import { makeCopy, planCopy, publicPath } from "../public-copy.ts";
 import {
   accept,
   acceptTie,
@@ -411,6 +414,115 @@ describe("tie refusals (refusalIndex.ties, refusedTie, refuse, sayNoToTie)", () 
     expect(() => sayNoToTie(home, edgeId, { now: T3 })).toThrow(DecisionError);
     expect(() => sayNoToTie(home, 999999, { now: T3 })).toThrow(DecisionError);
   });
+
+  it("sayNoToTie rejects non-tie edges (role_at, project->employer part_of, in_domain, achieved) with DecisionError('decided')", () => {
+    const { employerId, roleId } = makeCareer();
+    const { roleAtId, partOfEmpId, inDomainId, achievedId } = write(home, (db) => {
+      const on = { db, now: T0 };
+      const roleAt = db
+        .prepare("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = 'role_at'")
+        .get(roleId, employerId) as { id: number };
+      const project = upsertCareerNode({ kind: "project", name: "Harbor Timetable", confirmationState: "owner_confirmed" }, on);
+      const domain = upsertCareerNode({ kind: "domain", name: "Maritime Logistics", confirmationState: "owner_confirmed" }, on);
+      const outcome = upsertCareerNode({ kind: "outcome", name: "Cut boarding time in half", confirmationState: "owner_confirmed" }, on);
+      const partOfEmp = linkCareerNodes({ fromId: project.id, toId: employerId, relation: "part_of", confirmationState: "owner_confirmed" }, on);
+      const inDomain = linkCareerNodes({ fromId: roleId, toId: domain.id, relation: "in_domain", confirmationState: "owner_confirmed" }, on);
+      const achieved = linkCareerNodes({ fromId: roleId, toId: outcome.id, relation: "achieved", confirmationState: "owner_confirmed" }, on);
+      return { roleAtId: Number(roleAt.id), partOfEmpId: partOfEmp.id, inDomainId: inDomain.id, achievedId: achieved.id };
+    });
+
+    for (const nonTieId of [roleAtId, partOfEmpId, inDomainId, achievedId]) {
+      let caught: unknown;
+      try {
+        sayNoToTie(home, nonTieId, { now: T1 });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(DecisionError);
+      expect((caught as DecisionError).code).toBe("decided");
+    }
+
+    read((db) => {
+      const rows = db
+        .prepare("SELECT id, invalidated_at FROM career_edges WHERE id IN (?, ?, ?, ?)")
+        .all(roleAtId, partOfEmpId, inDomainId, achievedId) as Array<{ id: number; invalidated_at: string | null }>;
+      expect(rows).toHaveLength(4);
+      expect(rows.every((row) => row.invalidated_at === null)).toBe(true);
+    });
+  });
+
+  it("refusing a merged waiting tie with complementary partial sources does not widen across other stays or employers", () => {
+    makeCareer({ from: "2009", secondStay: "2014" });
+    const mergedPaper = addDocument(
+      home,
+      {
+        name: "merged-partial.txt",
+        text: [
+          "Systems developer, Gullwing Ferries (2009 - 2011)",
+          "- Built fare schedules in Ledgerline.",
+          "- Tuned harbor queues with Ledgerline.",
+        ].join("\n"),
+      },
+      { now: T0 },
+    );
+    const otherPaper = addDocument(
+      home,
+      {
+        name: "other-stays.txt",
+        text: [
+          "Systems developer, Gullwing Ferries (2009 - 2011)",
+          "- Maintained boarding alerts in Ledgerline.",
+          "",
+          "Systems developer, Gullwing Ferries (2014 - 2016)",
+          "- Rebuilt berth dispatch in Ledgerline.",
+          "",
+          "Systems developer, Moorhen Press (2009 - 2011)",
+          "- Shipped press schedules in Ledgerline.",
+        ].join("\n"),
+      },
+      { now: T0 },
+    );
+
+    const partialEmployer = TieSchema.parse({
+      do: "tie",
+      kind: "skill",
+      name: "Ledgerline",
+      to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries" },
+    });
+    const partialStart = TieSchema.parse({
+      do: "tie",
+      kind: "skill",
+      name: "Ledgerline",
+      to: { kind: "role", name: "Systems developer", from: "2009" },
+    });
+    expect(suggest(home, { source: `${mergedPaper.link}#line=2`, change: partialEmployer, passage: "- Built fare schedules in Ledgerline." }, { now: T0 })).toBe("added");
+    expect(suggest(home, { source: `${mergedPaper.link}#line=3`, change: partialStart, passage: "- Tuned harbor queues with Ledgerline." }, { now: T0 })).toBe("seen");
+
+    const waiting = read((db) => listSuggestions(db, "waiting"));
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]!.change).toEqual(TIE_2009);
+    expect(waiting[0]!.sources).toHaveLength(2);
+
+    refuse(home, [waiting[0]!.id], { now: T1 });
+
+    const tieOtherEmployer = TieSchema.parse({
+      do: "tie",
+      kind: "skill",
+      name: "Ledgerline",
+      to: { kind: "role", name: "Systems developer", employer: "Moorhen Press", from: "2009" },
+    });
+
+    read((db) => {
+      const idx = refusalIndex(db);
+      expect(refusedTie(TIE_2009, idx)).toBe(true);
+      expect(refusedTie(TIE_2014, idx)).toBe(false);
+      expect(refusedTie(tieOtherEmployer, idx)).toBe(false);
+    });
+
+    expect(suggest(home, { source: `${otherPaper.link}#line=2`, change: TIE_2009, passage: "- Maintained boarding alerts in Ledgerline." }, { now: T2 })).toBe("seen");
+    expect(suggest(home, { source: `${otherPaper.link}#line=5`, change: TIE_2014, passage: "- Rebuilt berth dispatch in Ledgerline." }, { now: T2 })).toBe("added");
+    expect(suggest(home, { source: `${otherPaper.link}#line=8`, change: tieOtherEmployer, passage: "- Shipped press schedules in Ledgerline." }, { now: T2 })).toBe("added");
+  });
 });
 
 describe("forgetting a tie's paper (edgesGone and weakerEdges)", () => {
@@ -508,6 +620,109 @@ describe("forgetting a tie's paper (edgesGone and weakerEdges)", () => {
       }>;
       expect(ev).toEqual([{ source: `${doc4.link}#line=2`, owner_confirmed: 0 }]);
     });
+  });
+
+  it("purges FTS5 tombstones from twin.db and backups even when sayNoToTie already removed find_index rows", async () => {
+    makeCareer();
+    const marker = "zqxj8811secret";
+    const text = `Systems developer, Gullwing Ferries (2009 - 2012)\n- Built ${marker} dispatch tables with Ledgerline.`;
+    const doc = addDocument(home, { name: "tombstone-paper.txt", text }, { now: T0 });
+    const passage = `- Built ${marker} dispatch tables with Ledgerline.`;
+
+    expect(suggest(home, { source: `${doc.link}#line=2`, change: TIE_2009, passage }, { now: T0 })).toBe("added");
+    const tieId = read((db) => listSuggestions(db, "waiting")[0]!.id);
+    const link = accept(home, [tieId], { now: T1 })[0]!.link;
+    const edgeId = Number(link.slice("sosia:edge/".length));
+
+    // sayNoToTie deletes the find_index row without running FTS5 'optimize', leaving marker bytes in find_index_data segments.
+    sayNoToTie(home, edgeId, { now: T2 });
+    await makeBackup({ home, to: path.join(home, "backups", "after-say-no.sosia") });
+
+    forget(home, doc.link, { now: T3 });
+
+    expect(fs.readFileSync(twinDbPath(home)).includes(marker)).toBe(false);
+    expect(holding(home, marker)).toEqual([]);
+  });
+
+  it("omits already-proposed and dangling edge targets from Plan.weakerEdges", () => {
+    const { roleId, skillId } = makeCareer();
+    const doc1 = addDocument(home, { name: "prop-1.txt", text: "Built route tables with Ledgerline." }, { now: T0 });
+    const doc2 = addDocument(home, { name: "prop-2.txt", text: "Maintained dock logs with Ledgerline." }, { now: T0 });
+    const proposedEdgeId = write(home, (db) => {
+      const edge = linkCareerNodes({ fromId: roleId, toId: skillId, relation: "uses_skill", confirmationState: "proposed" }, { db, now: T0 });
+      addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${doc1.link}#line=1`, passage: "Built route tables with Ledgerline.", ownerConfirmed: true }, { db, now: T0 });
+      addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${doc2.link}#line=1`, passage: "Maintained dock logs with Ledgerline.", ownerConfirmed: false }, { db, now: T0 });
+      // Also add evidence pointing at a dangling edge id (no row in career_edges).
+      db.prepare("INSERT INTO career_evidence (target, source_kind, source, passage, owner_confirmed, created_at) VALUES (?, 'document', ?, ?, 1, ?)").run(
+        "edge:999999",
+        `${doc1.link}#line=1`,
+        "Built route tables with Ledgerline.",
+        T0,
+      );
+      db.prepare("INSERT INTO career_evidence (target, source_kind, source, passage, owner_confirmed, created_at) VALUES (?, 'document', ?, ?, 0, ?)").run(
+        "edge:999999",
+        `${doc2.link}#line=1`,
+        "Maintained dock logs with Ledgerline.",
+        T0,
+      );
+      return edge.id;
+    });
+
+    read((db) => {
+      const hash1 = (db.prepare("SELECT hash FROM documents WHERE id = ?").get(doc1.id) as { hash: string }).hash;
+      const p = planForget(db, new Set([hash1]));
+      expect(p.weakerEdges).not.toContain(proposedEdgeId);
+      expect(p.weakerEdges).not.toContain(999999);
+    });
+  });
+
+  it("still scrubs every backup and shrinks public.db when onProgress throws", async () => {
+    const marker = "zqxj8822prog";
+    const doc = addDocument(home, { name: "progress-throw.txt", text: `Built ${marker} schedules in Ledgerline.` }, { now: T0 });
+    expect(
+      suggest(
+        home,
+        { source: `${doc.link}#line=1`, change: { do: "fact", kind: "skill", name: "Ledgerline" }, passage: `Built ${marker} schedules in Ledgerline.` },
+        { now: T0 },
+      ),
+    ).toBe("added");
+    const sugId = read((db) => listSuggestions(db, "waiting")[0]!.id);
+    accept(home, [sugId], { now: T1 });
+
+    // Create two backups while twin.db holds the marker.
+    await makeBackup({ home, to: path.join(home, "backups", "one.sosia") });
+    await makeBackup({ home, to: path.join(home, "backups", "two.sosia") });
+
+    // Mark the document's evidence public and write public.db so shrinkCopy() must also run after the backup loop.
+    const evLink = read((db) => {
+      const row = db.prepare("SELECT id FROM career_evidence WHERE source = ?").get(`${doc.link}#line=1`) as { id: number };
+      return `sosia:evidence/${row.id}`;
+    });
+    const db = openTwin(home);
+    const choices = openChoices(home);
+    try {
+      chooseSeen(db, choices, evLink, "public");
+    } finally {
+      choices.close();
+      db.close();
+    }
+    const copyPlan = planCopy(home);
+    makeCopy(home, { yes: copyPlan.print, now: T1 });
+    expect(fs.readFileSync(publicPath(home)).includes(marker)).toBe(true);
+    expect(holding(home, marker).length).toBeGreaterThanOrEqual(4);
+
+    let calls = 0;
+    const goes = forget(home, doc.link, {
+      now: T2,
+      onProgress: () => {
+        calls += 1;
+        throw new Error("progress listener disconnected");
+      },
+    });
+    expect(goes.backups).toBe(2);
+    expect(calls).toBe(2);
+    expect(fs.readFileSync(publicPath(home)).includes(marker)).toBe(false);
+    expect(holding(home, marker)).toEqual([]);
   });
 });
 

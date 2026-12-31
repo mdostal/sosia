@@ -1565,10 +1565,33 @@ export function sayNoToTie(home: string, edgeId: number, opts: { now?: string } 
   write(home, (db) => sayNoToTieIn(db, edgeId, now));
 }
 
+/** Whether a graph edge is a tie edge (matching relationOf in either direction, treating uses_skill and practiced_in as equivalent). */
+function isTieEdge(fromKind: CareerNodeKind, toKind: CareerNodeKind, relation: string): boolean {
+  const matches = (rel: ReturnType<typeof relationOf>): boolean =>
+    rel !== null &&
+    (rel.relation === relation ||
+      ((rel.relation === "uses_skill" || rel.relation === "practiced_in") &&
+        (relation === "uses_skill" || relation === "practiced_in")));
+  return matches(relationOf(fromKind, toKind)) || matches(relationOf(toKind, fromKind));
+}
+
 /** sayNoToTie(), inside a write that is running. */
 function sayNoToTieIn(db: DatabaseSync, edgeId: number, now: string): void {
-  const edge = db.prepare("SELECT id, invalidated_at FROM career_edges WHERE id = ?").get(edgeId) as { id: number; invalidated_at: string | null } | undefined;
+  const edge = db
+    .prepare(
+      `SELECT e.id, e.relation, e.invalidated_at, f.kind AS from_kind, t.kind AS to_kind
+       FROM career_edges e
+       LEFT JOIN career_nodes f ON f.id = e.from_id
+       LEFT JOIN career_nodes t ON t.id = e.to_id
+       WHERE e.id = ?`,
+    )
+    .get(edgeId) as
+    | { id: number; relation: string; invalidated_at: string | null; from_kind: CareerNodeKind | null; to_kind: CareerNodeKind | null }
+    | undefined;
   if (!edge) throw new DecisionError("not_found", `No tie ${edgeId}`);
+  if (!edge.from_kind || !edge.to_kind || !isTieEdge(edge.from_kind, edge.to_kind, edge.relation)) {
+    throw new DecisionError("decided", `Edge ${edgeId} is not a tie`);
+  }
   if (edge.invalidated_at) throw new DecisionError("decided", `Tie ${edgeId} was said no to already`);
   invalidateCareerEdge(edge.id, { db, now });
   const evIds = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`edge:${edge.id}`) as Array<{ id: number }>).map((item) => Number(item.id));

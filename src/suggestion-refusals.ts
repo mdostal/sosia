@@ -52,7 +52,7 @@ export function refusalIndex(db: DatabaseSync) {
         const sources = said?.sources ?? JSON.parse(row.sources ?? '[]') as SaidThen['sources'];
         if (change.do === 'tie') {
             for (const source of sources.length ? sources : [{ source: row.from_source, change }])
-                ties.push({ tie: (source.change?.do === 'tie' ? source.change : change) as Tie, at: row.decided_at, source: source.source });
+                ties.push({ tie: change, at: row.decided_at, source: source.source });
             continue;
         }
         const now = reach(change, facts);

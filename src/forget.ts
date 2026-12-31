@@ -529,7 +529,11 @@ export function forget(home: string, link: string, opts: { now?: string; onProgr
       for (let i = 0; i < backups.length; i += 1) {
         const file = backups[i]!;
         scrubBackup(home, file, work, at);
-        opts.onProgress?.({ step: "backup", done: i + 1, total: backups.length, file: path.basename(file) });
+        try {
+          opts.onProgress?.({ step: "backup", done: i + 1, total: backups.length, file: path.basename(file) });
+        } catch {
+          // Never abort scrubbing remaining backups or public copies if a progress listener throws.
+        }
       }
       const copies = shrinkCopy(home, { now: at });
       if (copies.length) goes.publicCopies = copies;
