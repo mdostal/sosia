@@ -2,6 +2,7 @@ id: rt-59-reading-again
 epic: real-twin
 title: Reading again
 status: pending
+tracker_id: PANT-4852
 complexity: medium
 methodology: tdd
 repo: sosia

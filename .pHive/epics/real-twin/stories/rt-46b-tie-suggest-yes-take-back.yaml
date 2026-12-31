@@ -2,6 +2,7 @@ id: rt-46b-tie-suggest-yes-take-back
 epic: real-twin
 title: 'A tie: suggest, yes, take back'
 status: pending
+tracker_id: PANT-4838
 complexity: high
 methodology: tdd
 repo: sosia

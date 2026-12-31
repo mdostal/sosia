@@ -2,6 +2,7 @@ id: rt-49-marks-words-explanation
 epic: real-twin
 title: Marks, words and the explanation box
 status: pending
+tracker_id: PANT-4841
 complexity: medium
 methodology: tdd
 repo: sosia

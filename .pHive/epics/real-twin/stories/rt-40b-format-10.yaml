@@ -2,6 +2,7 @@ id: rt-40b-format-10
 epic: real-twin
 title: 'Format 10: tables and claim shapes'
 status: pending
+tracker_id: PANT-4831
 complexity: high
 methodology: tdd
 repo: sosia

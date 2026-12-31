@@ -2,6 +2,7 @@ id: rt-72b-spoken-words-give-ties
 epic: real-twin
 title: Interview answers and own turns give ties
 status: pending
+tracker_id: PANT-4867
 complexity: medium
 methodology: tdd
 repo: sosia

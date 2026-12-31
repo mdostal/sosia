@@ -2,6 +2,7 @@ id: rt-56-group-once-one-page
 epic: real-twin
 title: Group once, read one page
 status: pending
+tracker_id: PANT-4849
 complexity: medium
 methodology: tdd
 repo: sosia

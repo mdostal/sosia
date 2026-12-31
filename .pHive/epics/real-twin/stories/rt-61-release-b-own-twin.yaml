@@ -2,6 +2,7 @@ id: rt-61-release-b-own-twin
 epic: real-twin
 title: Release (b) on the owner's own twin
 status: pending
+tracker_id: PANT-4854
 complexity: medium
 methodology: tdd
 repo: sosia

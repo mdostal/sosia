@@ -2,6 +2,7 @@ id: rt-98-replies-in-own-voice
 epic: real-twin
 title: Replies worded by the owner's model
 status: pending
+tracker_id: PANT-4894
 complexity: high
 methodology: tdd
 repo: sosia

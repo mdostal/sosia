@@ -2,6 +2,7 @@ id: rt-85-say-where-and-join-forms
 epic: real-twin
 title: Say where, and These two are one
 status: pending
+tracker_id: PANT-4881
 complexity: medium
 methodology: tdd
 repo: sosia

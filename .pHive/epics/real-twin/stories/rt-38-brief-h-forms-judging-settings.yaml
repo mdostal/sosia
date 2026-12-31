@@ -2,6 +2,7 @@ id: rt-38-brief-h-forms-judging-settings
 epic: real-twin
 title: 'Brief H: forms, judging, Settings'
 status: pending
+tracker_id: PANT-4827
 complexity: medium
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-63-ties-on-job-card
 epic: real-twin
 title: Ties and ends on the job card
 status: pending
+tracker_id: PANT-4856
 complexity: high
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-41-employer-edges
 epic: real-twin
 title: Every job has its employer edge
 status: pending
+tracker_id: PANT-4832
 complexity: high
 methodology: tdd
 repo: sosia

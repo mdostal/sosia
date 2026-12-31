@@ -2,6 +2,7 @@ id: rt-97-voice-file
 epic: real-twin
 title: The voice file, checked and added
 status: pending
+tracker_id: PANT-4893
 complexity: high
 methodology: tdd
 repo: sosia

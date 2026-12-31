@@ -2,6 +2,7 @@ id: rt-75-release-d-check
 epic: real-twin
 title: 'Release (d): the D44 check'
 status: pending
+tracker_id: PANT-4870
 complexity: medium
 methodology: tdd
 repo: sosia

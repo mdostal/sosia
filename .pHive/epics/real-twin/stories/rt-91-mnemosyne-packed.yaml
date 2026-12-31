@@ -2,6 +2,7 @@ id: rt-91-mnemosyne-packed
 epic: real-twin
 title: Mnemosyne pinned and packed
 status: pending
+tracker_id: PANT-4887
 complexity: medium
 methodology: tdd
 repo: sosia

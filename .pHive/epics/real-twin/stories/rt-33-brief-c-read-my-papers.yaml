@@ -2,6 +2,7 @@ id: rt-33-brief-c-read-my-papers
 epic: real-twin
 title: 'Brief C: Read my papers'
 status: pending
+tracker_id: PANT-4822
 complexity: medium
 methodology: tdd
 repo: sosia

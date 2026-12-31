@@ -2,6 +2,7 @@ id: rt-64b-question-and-answer
 epic: real-twin
 title: The question, and its answer
 status: pending
+tracker_id: PANT-4858
 complexity: medium
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-40a-upgrade-checked-by-content
 epic: real-twin
 title: An upgrade checked by content
 status: in_progress
+tracker_id: PANT-4830
 complexity: medium
 methodology: tdd
 repo: sosia

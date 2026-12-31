@@ -2,6 +2,7 @@ id: rt-32-brief-i-hold-and-way-back
 epic: real-twin
 title: 'Brief I: holding a paper, the way back'
 status: pending
+tracker_id: PANT-4821
 complexity: low
 methodology: tdd
 repo: sosia

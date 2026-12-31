@@ -2,6 +2,7 @@ id: rt-77-owners-test
 epic: real-twin
 title: The owner's test
 status: pending
+tracker_id: PANT-4872
 complexity: low
 methodology: tdd
 repo: sosia

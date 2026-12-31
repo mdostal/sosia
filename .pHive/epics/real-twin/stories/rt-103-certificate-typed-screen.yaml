@@ -2,6 +2,7 @@ id: rt-103-certificate-typed-screen
 epic: real-twin
 title: A certificate typed by the owner, on the screen
 status: pending
+tracker_id: PANT-4899
 complexity: low
 methodology: tdd
 repo: sosia

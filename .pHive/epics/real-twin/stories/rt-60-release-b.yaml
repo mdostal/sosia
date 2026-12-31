@@ -2,6 +2,7 @@ id: rt-60-release-b
 epic: real-twin
 title: 'Release (b): check, fixed answers, note, `feat!`'
 status: pending
+tracker_id: PANT-4853
 complexity: medium
 methodology: tdd
 repo: sosia

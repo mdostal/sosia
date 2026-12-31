@@ -2,6 +2,7 @@ id: rt-102-brief-j-voice-reply
 epic: real-twin
 title: 'Brief J: a reply in the owner''s own words'
 status: pending
+tracker_id: PANT-4898
 complexity: medium
 methodology: tdd
 repo: sosia

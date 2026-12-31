@@ -2,6 +2,7 @@ id: rt-28b-auto-switch-opens-passes
 epic: real-twin
 title: The switch, the notice, and passes open (PANT-4793)
 status: pending
+tracker_id: PANT-4793
 complexity: medium
 methodology: tdd
 repo: sosia

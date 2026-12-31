@@ -2,6 +2,7 @@ id: rt-27b-auto-accept-engine
 epic: real-twin
 title: 'Automatic acceptance: the engine, shut (PANT-4792)'
 status: pending
+tracker_id: PANT-4792
 complexity: high
 methodology: tdd
 repo: sosia

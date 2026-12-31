@@ -2,6 +2,7 @@ id: rt-82-record-jobs-projects-technologies
 epic: real-twin
 title: 'Record: Jobs, Projects, Technologies'
 status: pending
+tracker_id: PANT-4877
 complexity: high
 methodology: tdd
 repo: sosia

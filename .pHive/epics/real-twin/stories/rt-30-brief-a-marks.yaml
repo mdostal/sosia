@@ -2,6 +2,7 @@ id: rt-30-brief-a-marks
 epic: real-twin
 title: 'Brief A: marks and explanation'
 status: pending
+tracker_id: PANT-4819
 complexity: medium
 methodology: tdd
 repo: sosia

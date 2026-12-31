@@ -2,6 +2,7 @@ id: rt-64a-what-is-a-conflict
 epic: real-twin
 title: What is a conflict
 status: in_progress
+tracker_id: PANT-4857
 complexity: medium
 methodology: tdd
 repo: sosia

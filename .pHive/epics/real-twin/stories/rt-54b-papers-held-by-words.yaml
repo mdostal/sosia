@@ -2,6 +2,7 @@ id: rt-54b-papers-held-by-words
 epic: real-twin
 title: Papers held by their words
 status: pending
+tracker_id: PANT-4847
 complexity: medium
 methodology: tdd
 repo: sosia

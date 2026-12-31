@@ -2,6 +2,7 @@ id: rt-80-drawn-timeline-opened-job
 epic: real-twin
 title: The drawn timeline with the opened job
 status: pending
+tracker_id: PANT-4875
 complexity: high
 methodology: tdd
 repo: sosia

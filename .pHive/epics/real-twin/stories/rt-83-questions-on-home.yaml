@@ -2,6 +2,7 @@ id: rt-83-questions-on-home
 epic: real-twin
 title: Questions on Home and on the opened page
 status: pending
+tracker_id: PANT-4879
 complexity: medium
 methodology: tdd
 repo: sosia

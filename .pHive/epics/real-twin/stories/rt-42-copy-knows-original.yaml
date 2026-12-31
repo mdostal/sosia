@@ -2,6 +2,7 @@ id: rt-42-copy-knows-original
 epic: real-twin
 title: A copy knows its original
 status: pending
+tracker_id: PANT-4833
 complexity: medium
 methodology: tdd
 repo: sosia

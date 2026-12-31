@@ -2,6 +2,7 @@ id: rt-93-meaning-by-itself
 epic: real-twin
 title: Search by meaning by itself
 status: pending
+tracker_id: PANT-4889
 complexity: high
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-36-brief-f-job-card-and-questions
 epic: real-twin
 title: 'Brief F: job card and questions'
 status: pending
+tracker_id: PANT-4825
 complexity: high
 methodology: tdd
 repo: sosia

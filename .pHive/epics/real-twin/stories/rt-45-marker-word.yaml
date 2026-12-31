@@ -2,6 +2,7 @@ id: rt-45-marker-word
 epic: real-twin
 title: One marker word through every held state
 status: pending
+tracker_id: PANT-4836
 complexity: medium
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-72a-notes-give-ties
 epic: real-twin
 title: Notes give ties
 status: pending
+tracker_id: PANT-4866
 complexity: low
 methodology: tdd
 repo: sosia

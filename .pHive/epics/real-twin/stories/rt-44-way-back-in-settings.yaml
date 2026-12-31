@@ -2,6 +2,7 @@ id: rt-44-way-back-in-settings
 epic: real-twin
 title: The way back, in Settings
 status: pending
+tracker_id: PANT-4835
 complexity: low
 methodology: tdd
 repo: sosia

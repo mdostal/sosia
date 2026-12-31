@@ -2,6 +2,7 @@ id: rt-27a-auto-accept-tables
 epic: real-twin
 title: 'Automatic acceptance: the tables (PANT-4792)'
 status: pending
+tracker_id: PANT-4792
 complexity: low
 methodology: tdd
 repo: sosia

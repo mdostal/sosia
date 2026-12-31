@@ -2,6 +2,7 @@ id: rt-71a-certificate-paper-and-version
 epic: real-twin
 title: 'Certificates: the paper itself, one or two, the version'
 status: pending
+tracker_id: PANT-4864
 complexity: medium
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-104-certificates-in-record
 epic: real-twin
 title: 'Certificates in Record: version, paper, giver'
 status: pending
+tracker_id: PANT-4878
 complexity: medium
 methodology: tdd
 repo: sosia

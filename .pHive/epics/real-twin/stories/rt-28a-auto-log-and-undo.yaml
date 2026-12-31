@@ -2,6 +2,7 @@ id: rt-28a-auto-log-and-undo
 epic: real-twin
 title: The log and undo in Waiting (PANT-4793)
 status: pending
+tracker_id: PANT-4793
 complexity: high
 methodology: tdd
 repo: sosia

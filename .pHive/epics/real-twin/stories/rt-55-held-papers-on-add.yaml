@@ -2,6 +2,7 @@ id: rt-55-held-papers-on-add
 epic: real-twin
 title: Held papers, on Add and on the opened paper
 status: pending
+tracker_id: PANT-4848
 complexity: low
 methodology: tdd
 repo: sosia

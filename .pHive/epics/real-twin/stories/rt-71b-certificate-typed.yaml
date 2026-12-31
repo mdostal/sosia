@@ -2,6 +2,7 @@ id: rt-71b-certificate-typed
 epic: real-twin
 title: A certificate typed by the owner
 status: pending
+tracker_id: PANT-4865
 complexity: low
 methodology: tdd
 repo: sosia

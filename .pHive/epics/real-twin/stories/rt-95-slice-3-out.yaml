@@ -2,6 +2,7 @@ id: rt-95-slice-3-out
 epic: real-twin
 title: Slice 3 out, and on the owner's twin
 status: pending
+tracker_id: PANT-4891
 complexity: medium
 methodology: tdd
 repo: sosia

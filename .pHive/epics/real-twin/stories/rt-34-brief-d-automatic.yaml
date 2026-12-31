@@ -2,6 +2,7 @@ id: rt-34-brief-d-automatic
 epic: real-twin
 title: 'Brief D: automatic acceptance'
 status: pending
+tracker_id: PANT-4823
 complexity: medium
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-46a-tie-without-write
 epic: real-twin
 title: The tie, without a write
 status: in_progress
+tracker_id: PANT-4837
 complexity: medium
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-100-voice-trained-and-judged
 epic: real-twin
 title: The owner's voice, trained and judged
 status: pending
+tracker_id: PANT-4896
 complexity: medium
 methodology: tdd
 repo: sosia

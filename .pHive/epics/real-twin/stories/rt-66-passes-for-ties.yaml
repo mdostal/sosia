@@ -2,6 +2,7 @@ id: rt-66-passes-for-ties
 epic: real-twin
 title: Passes for ties and every kind
 status: pending
+tracker_id: PANT-4859
 complexity: high
 methodology: tdd
 repo: sosia

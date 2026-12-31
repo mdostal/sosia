@@ -2,6 +2,7 @@ id: rt-86-judging
 epic: real-twin
 title: Judging what was taken in
 status: pending
+tracker_id: PANT-4882
 complexity: high
 methodology: tdd
 repo: sosia

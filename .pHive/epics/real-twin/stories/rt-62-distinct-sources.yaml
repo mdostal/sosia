@@ -2,6 +2,7 @@ id: rt-62-distinct-sources
 epic: real-twin
 title: Distinct sources, one function
 status: pending
+tracker_id: PANT-4855
 complexity: high
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-58-reading-asks-for-ties
 epic: real-twin
 title: The reading asks where a thing was used
 status: pending
+tracker_id: PANT-4851
 complexity: high
 methodology: tdd
 repo: sosia

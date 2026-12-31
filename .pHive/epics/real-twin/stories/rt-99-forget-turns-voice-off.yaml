@@ -2,6 +2,7 @@ id: rt-99-forget-turns-voice-off
 epic: real-twin
 title: Forgetting turns a voice off
 status: pending
+tracker_id: PANT-4895
 complexity: medium
 methodology: tdd
 repo: sosia

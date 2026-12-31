@@ -2,6 +2,7 @@ id: rt-78-opened-tree
 epic: real-twin
 title: '`opened`: the tree under a job'
 status: pending
+tracker_id: PANT-4873
 complexity: high
 methodology: tdd
 repo: sosia

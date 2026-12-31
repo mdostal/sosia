@@ -2,6 +2,7 @@ id: rt-68-linkedin-positions
 epic: real-twin
 title: LinkedIn positions, volunteering, projects
 status: pending
+tracker_id: PANT-4861
 complexity: medium
 methodology: tdd
 repo: sosia

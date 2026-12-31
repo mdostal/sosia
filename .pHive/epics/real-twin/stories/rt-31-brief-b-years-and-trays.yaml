@@ -2,6 +2,7 @@ id: rt-31-brief-b-years-and-trays
 epic: real-twin
 title: 'Brief B: years of use and trays'
 status: pending
+tracker_id: PANT-4820
 complexity: medium
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-35-brief-e-page-with-margin
 epic: real-twin
 title: 'Brief E: the page with its margin'
 status: pending
+tracker_id: PANT-4824
 complexity: high
 methodology: tdd
 repo: sosia

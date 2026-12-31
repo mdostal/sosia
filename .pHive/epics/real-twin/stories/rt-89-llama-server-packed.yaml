@@ -2,6 +2,7 @@ id: rt-89-llama-server-packed
 epic: real-twin
 title: '`llama-server` and the model in the package'
 status: pending
+tracker_id: PANT-4885
 complexity: high
 methodology: tdd
 repo: sosia

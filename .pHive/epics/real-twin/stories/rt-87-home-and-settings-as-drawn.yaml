@@ -2,6 +2,7 @@ id: rt-87-home-and-settings-as-drawn
 epic: real-twin
 title: Home and Settings as drawn, with the own button
 status: pending
+tracker_id: PANT-4883
 complexity: high
 methodology: tdd
 repo: sosia

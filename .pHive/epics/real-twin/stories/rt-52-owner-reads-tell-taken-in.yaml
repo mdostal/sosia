@@ -2,6 +2,7 @@ id: rt-52-owner-reads-tell-taken-in
 epic: real-twin
 title: The owner's reads tell taken in from yes
 status: pending
+tracker_id: PANT-4844
 complexity: medium
 methodology: tdd
 repo: sosia

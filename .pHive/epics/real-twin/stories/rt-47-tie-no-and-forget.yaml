@@ -2,6 +2,7 @@ id: rt-47-tie-no-and-forget
 epic: real-twin
 title: A tie's no and forget; a fact with its ties
 status: pending
+tracker_id: PANT-4839
 complexity: high
 methodology: tdd
 repo: sosia

@@ -2,6 +2,7 @@ id: rt-76-release-d-own-twin
 epic: real-twin
 title: Release (d) on the owner's own twin
 status: pending
+tracker_id: PANT-4871
 complexity: medium
 methodology: tdd
 repo: sosia

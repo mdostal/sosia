@@ -2,6 +2,7 @@ id: rt-81-opened-other-pieces
 epic: real-twin
 title: Opened project, client, technology, certificate
 status: pending
+tracker_id: PANT-4876
 complexity: medium
 methodology: tdd
 repo: sosia
