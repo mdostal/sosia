@@ -1349,8 +1349,13 @@ function updateSay(found: Look | { looked: false; why: "unreachable" }, version:
   return { looked: true, upToDate: false, version, say: offer.kind === "breaking" ? `Sosia ${offer.version} changes how things work.` : `Sosia ${offer.version} is out.`, offer: { version: offer.version, kind: offer.kind, summary: offer.summary, changes: offer.changes, breaks: offer.breaks.map((b) => ({ plain: b.plain })) } };
 }
 
+const HOUR = 60 * 60 * 1000;
+
+/** What the window tells on every screen: a release being fetched, ready, or waiting for the owner. */
+type UpdateNotice = { state: "getting" | "ready" | "reopen" | "asks" | "shown"; version: string };
+
 /** The result and the work in flight are separate: a failed look can be tried
- * tomorrow, while an installed release stays visible until this process ends. */
+ * later, while an installed release stays visible until this process ends. */
 function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean, beginRestart: (value: boolean) => void) {
   const current = opts.updates?.current ?? process.env.SOSIA_PACKAGE;
   const kind = packageKindOf(current, process.env.SOSIA_PACKAGE_KIND);
@@ -1359,38 +1364,80 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
   let pending: Offer | undefined;
   let approved: Offer | undefined;
   let installed = false;
+  let notice: UpdateNotice | undefined;
+  /** What was said of the release set aside, said again while it is. */
+  let failed: { version: string; view: Record<string, unknown> } | undefined;
   let latest: Record<string, unknown> | undefined;
   let closed = false;
   let presentUntil = 0;
-  const schedule = updateSchedule({
+  const schedule: ReturnType<typeof updateSchedule<Record<string, unknown>>> = updateSchedule({
     home: opts.home,
     automatic: kind !== "none" && !process.env.SOSIA_UPDATE_PROBE,
     enabled: () => !installed && updatesOn(opts.home),
-    check: async () => {
+    check: async (manual): Promise<Record<string, unknown>> => {
       const version = installedVersion();
       const base = { on: updatesOn(opts.home), package: kind };
       const approval = approved;
       approved = undefined;
+      let offered: string | undefined;
       try {
         const found: Look = approval && base.on ? { looked: true, upToDate: false, offer: approval }
           : await lookForRelease({ installed: version, on: base.on, key: opts.updates?.key ?? readUpdateKey(), get, address });
         const view = { ...base, ...updateSay(found, version) };
-        if (!found.looked || found.upToDate || closed || !updatesOn(opts.home)) return latest = view;
+        if (!found.looked || found.upToDate || closed || !updatesOn(opts.home)) {
+          notice = pending = undefined;
+          return latest = view;
+        }
+        const release = offered = found.offer.version;
+        // It did not go in a while ago, and was told then. The same file would do the same.
+        if (!manual && schedule.isAside(release)) {
+          notice = pending = undefined;
+          return latest = failed?.version === release ? failed.view : { ...view, say: `Sosia ${release} is out, but could not be installed. It will try again later.` };
+        }
+        // Its copy of the data needs the folder: nothing large is fetched before that is free.
+        if ((kind === "appimage" || kind === "app") && lockHolder(opts.home)) {
+          const asks = found.offer.kind === "breaking";
+          pending = asks ? found.offer : undefined;
+          notice = asks ? { state: "asks", version: release } : undefined;
+          return latest = { ...view, waiting: asks, say: `Sosia ${release} is out. It can be installed when what runs in your twin's folder is done.` };
+        }
+        if ((kind === "appimage" || kind === "app") && (approval || found.offer.kind === "easy")) notice = { state: "getting", version: release };
         const outcome = await installRelease({
           offer: found.offer, agreed: !!approval, kind, current, dataDir: opts.home, get, address, stillWanted: () => !closed,
         });
-        pending = outcome.waiting ? found.offer : undefined;
         installed = outcome.installed;
+        // Turned off while it was being looked at.
+        if (!installed && !updatesOn(opts.home)) {
+          notice = pending = undefined;
+          return latest = view;
+        }
+        pending = outcome.waiting ? found.offer : undefined;
+        notice = installed ? { state: opts.onUpdateRestart ? "ready" : "reopen", version: release }
+          : outcome.waiting ? { state: "asks", version: release }
+          : outcome.shown ? { state: "shown", version: release } : undefined;
+        if (outcome.returned) {
+          schedule.setAside(release, 24 * HOUR);
+          failed = { version: release, view: { ...view, ...outcome } };
+        }
         return latest = { ...view, ...outcome, ...(installed ? {
           say: `Restart to use ${found.offer.version}`,
           restartAvailable: !!opts.onUpdateRestart,
           ...(!opts.onUpdateRestart ? { how: "Quit Sosia and open the installed copy to use this version. This process cannot restart itself." } : {}),
         } : {}) };
       } catch (error) {
-        if (error instanceof UpdateError && error.code === "unreachable") {
-          return latest = { ...base, ...updateSay({ looked: false, why: "unreachable" }, version) };
+        notice = pending = undefined;
+        // A folder in use, a closing app or a switch turned off says nothing about the release.
+        if (offered && !(error instanceof BusyError) && !(error instanceof UpdateError && error.code === "not_accepted")) {
+          schedule.setAside(offered, error instanceof UpdateError && error.code === "unreachable" ? HOUR : 24 * HOUR);
         }
-        return latest = { ...base, version, say: "Sosia could not install this release. It will try again later." };
+        if (error instanceof UpdateError && error.code === "unreachable") {
+          latest = { ...base, ...updateSay({ looked: false, why: "unreachable" }, version) };
+          if (offered) failed = { version: offered, view: latest };
+          return latest;
+        }
+        latest = { ...base, version, say: "Sosia could not install this release. It will try again later." };
+        if (offered) failed = { version: offered, view: latest };
+        return latest;
       }
     },
   });
@@ -1411,18 +1458,20 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
     }
   }, 30_000);
   quiet.unref();
-  const route = async (req: IncomingMessage, res: ServerResponse) => {
+  const route = async (req: IncomingMessage, res: ServerResponse, remote: boolean) => {
     if (req.method === "PUT") {
       const body = await readJson(req, 200, "the update switch") as { on?: unknown } | null;
       if (typeof body?.on !== "boolean") return fail(res, 400, "bad_request", "Say on, true or false.");
       setUpdates(opts.home, body.on);
-      pending = undefined;
+      pending = approved = undefined;
+      if (!installed) notice = undefined;
       if (body.on) await schedule.run();
     } else if (req.method === "POST") {
       const body = await readJson(req, 200, "the update action") as { agree?: unknown; version?: unknown; look?: unknown; restart?: unknown; present?: unknown } | null;
       if (body?.present === true) {
         presentUntil = Date.now() + 90_000;
-        return json(res, 200, { present: true });
+        // Another device of the owner's does not restart this computer's app from a notice.
+        return json(res, 200, { present: true, ...(notice && !remote && (installed || updatesOn(opts.home)) ? { update: notice } : {}) });
       }
       if (body?.restart === true) {
         if (!installed || !opts.onUpdateRestart) return fail(res, 409, "bad_request", "This copy cannot restart itself.");
@@ -1441,18 +1490,20 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
         return json(res, 200, { ...latest, say: "Restarting Sosia…", how: undefined });
       }
       if (pending && body?.agree === true && body.version === pending.version) {
-        const accepted = pending;
         await schedule.run();
-        approved = accepted;
-        pending = undefined;
-        await schedule.run(true);
+        // Still the release that was agreed to, and updates still on. The yes is for this one try and is never kept.
+        if (pending?.version === body.version && updatesOn(opts.home)) {
+          approved = pending;
+          pending = undefined;
+          try { await schedule.run(true); } finally { approved = undefined; }
+        }
       } else if (body?.look === true) await schedule.run(true);
     }
     if (req.method === "GET" && kind !== "none") await schedule.run();
     const on = updatesOn(opts.home);
     return json(res, 200, { ...(latest ?? {
       looked: false, version: installedVersion(),
-      say: kind === "none" ? "This copy runs from the command line or a checkout. Look now to see releases; install and restart it yourself." : "The next automatic release check is due within a day.",
+      say: kind === "none" ? "This copy runs from the command line or a checkout. Look now to see releases; install and restart it yourself." : "Sosia looks for a new release every five minutes while it is open.",
     }), ...(!on && !installed ? { say: "Updates are off.", offer: undefined, waiting: false } : {}), on, package: kind });
   };
   route.close = () => { closed = true; schedule.stop(); clearInterval(quiet); };
@@ -1991,7 +2042,7 @@ async function handle(
     return json(res, 200, { twin: read.value, busy, ...extra }, read.importedAt ? { "Sosia-Imported-At": read.importedAt } : {});
   }
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
-  if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res);
+  if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res, Boolean(remote));
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
   if (pathname === "/api/model" || pathname === "/api/model/keys" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, url, Boolean(remote));

@@ -2,13 +2,14 @@
 // A window without a key says so and takes the code the terminal shows.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, getKey, send, start, takeCodeFromAddress, type Page } from "./api.ts";
+import { ApiError, get, getKey, start, takeCodeFromAddress, type Page } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
 import { applyTheme, type Theme } from "./theme.ts";
 import { Busy } from "./parts/Busy.tsx";
 import { CodeForm } from "./parts/CodeForm.tsx";
 import { Frame, type NavId } from "./parts/Frame.tsx";
 import { State } from "./parts/State.tsx";
+import { Update } from "./parts/Update.tsx";
 import { useRoute, type Route } from "./route.ts";
 import { Add } from "./screens/Add.tsx";
 import { Chat } from "./screens/Chat.tsx";
@@ -35,17 +36,6 @@ export function App() {
   const [round, setRound] = useState(0);
   const begun = useRef(false);
   const route = useRoute();
-
-  useEffect(() => {
-    if (phase !== "ready") return;
-    const present = () => {
-      if (document.visibilityState === "visible") void send("POST", "/api/update", { present: true }).catch(() => {});
-    };
-    present();
-    const timer = window.setInterval(present, 30_000);
-    document.addEventListener("visibilitychange", present);
-    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", present); };
-  }, [phase]);
 
   useEffect(() => {
     applyMotionChoice();
@@ -118,6 +108,7 @@ export function App() {
         </>
       )}
       {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} />}
+      {phase === "ready" && <Update />}
       {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} onChanged={changed} />}
       {(phase === "ended" || phase === "code_needed" || phase === "code_used") && (
         <>
