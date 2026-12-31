@@ -32,3 +32,19 @@ Skills have no date and are tied to no job, so the timeline puts them where they
 - Layers: offline, Linux and Mac, no terminal, no fixed port, no NVIDIA packages, nothing to install or type.
 - Never in: family health, legal, tax. A held piece stays held. Unknown is never "no". Picked logos are never redrawn.
 - Existing stories: rt-05, rt-07, rt-12, rt-16, rt-18, rt-19, rt-25 (merged), rt-26 (pull request 208), rt-27, rt-28. Extend or reuse them; do not double them. New stories start at rt-29.
+
+## Settled by the planner after the research
+- **D1** Slice 1 is not done while an accepted role, project, client or skill has no edge to what it belongs to: display and matching read the same relation. Facts accepted before get their edges when the twin is upgraded, from the employer they already name.
+- **D2** The time of a technology comes from the work it was *used* in, by a passage that says so. That does not break the rule that a job *title* never counts: the title still proves nothing. It is shown as "from your time at …", and it never becomes the owner's own "since when".
+- **D3** Auto accept covers everything that reading brings: roles, employers, clients, projects, results, certificates, education, skills, and the relation of a skill to its work. PANT-4792 builds the mechanism on career-card lines; a story after it widens it. On by default in both tickets; PANT-4793's "off at first" is outdated.
+- **D4** Agreement needs sources that are really different. Near-identical versions of one resume count as one source.
+- **D5** A LinkedIn position is a title and an employer, like in a resume, and makes the same card line.
+- **D6** One mark tells which reading a paper had, so a better reading can be done later without doubling anything and without losing an earlier yes or no.
+- **D7** The owner starts the reading, sees how far it is and can stop it, in the window. It must not need a terminal.
+- **D8** The drawing is approved; what it lacks (career-findings-screens.md, part 3) is drawn by /plugin-hive:design inside the approved look before it is built, and does not wait for another yes.
+- **D9** A made-up career rich enough to judge the screens is a story of its own, early in slice 1, behind a flag so the plain demo stays as tests expect it.
+- **D10** The layers ship inside the app: a pinned Mnemosyne (Node, run by the Node in the package), a `llama-server` built for the processor (Vulkan and Metal where they are there), and one small embedding model with a licence that fits MIT. About 55 MB more to download is accepted; nothing is fetched on first start, so it works offline. Weight is measured before it is merged. If the package cannot carry it on one of the two systems, the parts are fetched once by themselves with a checksum and visible progress, never with a click.
+- **D11** Sosia starts and stops its own instance (free port, loopback, tokens in files), and nothing of it stays behind after a crash. The instance's folder is a cache: outside backups, deleted and rebuilt when something is forgotten. The facts, the graph and the links stay in `twin.db`; the index only finds.
+- **D12** Documents become searchable, by word and by meaning, in passages that open at their line. This comes before the instance, because word search gains from it at once.
+- **D13** The voice: the epic `voice-training` holds the design (`llama-server` with a GGUF add-on, links taken out and put back by code, checks per paragraph, plain text one press away). Here it gets the shortest road to "replies in the app are worded by the owner's own model": the add-on trained outside the app by its script, put in by a file, no training screen. `llama-server` is the same program as in D10. The training screen stays in `voice-training`.
+- **D14** The first slice also fixes what makes an install unusable for meaning today only where slice 1 touches it; everything else of the layers waits for slice 3.
