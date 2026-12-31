@@ -32,11 +32,14 @@ test("a file and a pasted transcript are added; Speaker 1 waits until the owner 
   await page.getByLabel(/A transcript/).check();
   await page.getByLabel("The text").fill("[00:01] Speaker 1: The glaze kiln needs a new element.\n[00:09] Speaker 2: I can order one.");
   await page.getByRole("button", { name: "Add it" }).click();
-  await expect(added).toContainText("studio call");
+  // While it is held its title stays back too: it can be the private part.
+  await expect(added).toContainText("A held recording");
   await expect(added).toContainText("Held");
+  await expect(added).not.toContainText("studio call");
   await added.getByRole("button", { name: "Speaker 1: that is me" }).click();
   await expect(added.getByRole("button", { name: "Speaker 1 is not me" })).toBeVisible();
   await expect(added).toContainText("Searchable");
+  await expect(added).toContainText("studio call");
 });
 
 for (const scheme of ["light", "dark"] as const) {
