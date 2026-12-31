@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { careerCards } from "../career-cards.ts";
 import { addCareerEvidence, invalidateCareerEdge, invalidateCareerNode, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
-import { createTwin, openTwin, twinDbPath } from "../home.ts";
+import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { countWaiting, listEvidence, listWaiting } from "../owner.ts";
 import {
   accept,
@@ -154,7 +154,12 @@ const TIE_2014: Tie = TieSchema.parse({
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-tie-yes-"));
   home = path.join(root, "twin");
-  createTwin(twinDbPath(home), "own").close();
+  const db = createTwin(twinDbPath(home), "own");
+  try {
+    setMeta(db, "owner_names", JSON.stringify(["Marlo Finch"]));
+  } finally {
+    db.close();
+  }
 });
 
 afterEach(() => {
@@ -324,7 +329,7 @@ describe("suggesting a tie", () => {
       { now: T0 },
     );
     write(home, (db) => {
-      db.prepare('INSERT INTO paper_holds (document_id, state, "by", reason, looked_at) VALUES (?, \'held\', \'owner\', \'private\', ?)').run(doc.id, T0);
+      db.prepare('INSERT OR REPLACE INTO paper_holds (document_id, state, "by", reason, looked_at) VALUES (?, \'held\', \'owner\', \'private\', ?)').run(doc.id, T0);
     });
     expect(
       suggest(home, { source: `${doc.link}#line=2`, change: TIE_2009, passage: `- Built ${secret} schedules with Ledgerline.` }, { now: T0 }),

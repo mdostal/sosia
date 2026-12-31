@@ -278,7 +278,8 @@ describe("the same answers as before", () => {
 
   it("keeps what a reading of 90 suggestions kept", async () => {
     const { home, outcome } = await readNinety();
-    expect([outcome.suggestions.length, outcome.repeats, outcome.dropped, digest(outcome), record(home)]).toMatchInlineSnapshot(`
+    expect(outcome.ties).toBe(0);
+    expect([outcome.suggestions.length, outcome.repeats, outcome.dropped, digest({ ...outcome, ties: undefined }), record(home)]).toMatchInlineSnapshot(`
       [
         74,
         16,

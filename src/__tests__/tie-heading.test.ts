@@ -171,6 +171,8 @@ describe("what ends a heading's reach", () => {
     // Told that Moorhen Press is an employer too, the line that names it ends the reach.
     expect(on(paper, "Ledgerline", GULLWING, undefined, ["Moorhen Press"])).toBe(false);
     expect(headingAbove(paper.split("\n"), 3, NAMES)).toBeNull();
+    expect(headingAbove(paper.split("\n"), 3, ["Gullwing Ferries"])).toBe("Gullwing Ferries");
+    expect(headingAbove(paper.split("\n"), 3, ["Gullwing Ferries"], ["Moorhen Press"])).toBeNull();
     const own = "Systems developer, Gullwing Ferries\n- Joined Gullwing Ferries to mend the tickets.\n- Kept the timetables in Ledgerline.";
     expect(headingAbove(own.split("\n"), 3, NAMES)).toBe("Systems developer, Gullwing Ferries");
   });
@@ -214,6 +216,8 @@ describe("what looks like the same job and is not", () => {
     // The third known wrong yes: nothing in the paper says that the job above ends here.
     expect(on(paper, "timetables", MOORHEN)).toBe(true);
     expect(on(paper, "timetables", MOORHEN, undefined, ["Gullwing Ferries"])).toBe(false);
+    expect(headingAbove(paper.split("\n"), 5, ["Moorhen Press"])).toBe("Moorhen Press");
+    expect(headingAbove(paper.split("\n"), 5, ["Moorhen Press"], ["Gullwing Ferries"])).toBeNull();
   });
 
   it("does not take the headline of a paper for a job", () => {
@@ -484,6 +488,8 @@ const LAYOUTS: Array<{ name: string; paper: string; employer: boolean; role: boo
   { name: "town and contract below the dates", employer: true, role: true, paper: "Systems developer\nGullwing Ferries\n2009 - 2012\nFull-time\nNew Leeds\n- Moved the timetables to Ledgerline\nSenior developer\nMoorhen Press\n2012 - 2016\nContract, remote\n- Mended the print queue\nSkills\nLedgerline" },
   { name: "LinkedIn with only a town", employer: true, role: true, paper: "Systems developer\nGullwing Ferries · Full-time\nApr 2009 - Aug 2012 · 3 yrs 5 mos\nLeeds\nMoved the timetables to Ledgerline.\n\nSenior developer\nMoorhen Press · Full-time\nSep 2012 - Feb 2016 · 3 yrs 6 mos\nMilton Keynes\nMended the print queue.\n\nSkills\nLedgerline · SQL" },
   { name: "LinkedIn with two titles at one employer", employer: true, role: true, paper: "Gullwing Ferries\n3 yrs 5 mos\nLead developer\nJan 2011 - Aug 2012 · 1 yr 8 mos\nLeeds, England\nKept the harbour log.\nSystems developer\nApr 2009 - Dec 2010 · 1 yr 9 mos\nLeeds, England\nMoved the timetables to Ledgerline.\n\nMoorhen Press\nSenior developer\nSep 2012 - Feb 2016 · 3 yrs 6 mos\nMended the print queue." },
+  { name: "LinkedIn, Employer · Full-time", employer: true, role: true, paper: "Gullwing Ferries · Full-time\n3 yrs 5 mos\nLead developer\nJan 2011 - Aug 2012 · 1 yr 8 mos\nLeeds, England\nKept the harbour log.\nSystems developer\nApr 2009 - Dec 2010 · 1 yr 9 mos\nLeeds, England\nMoved the timetables to Ledgerline.\n\nMoorhen Press · Full-time\nSenior developer\nSep 2012 - Feb 2016 · 3 yrs 6 mos\nMended the print queue.\n\nSkills\nLedgerline · SQL" },
+  { name: "LinkedIn, Employer · Part-time", employer: true, role: true, paper: "Gullwing Ferries · Part-time\nSystems developer\nApr 2009 - Aug 2012 · 3 yrs 5 mos\nLeeds, England\nMoved the timetables to Ledgerline.\n\nMoorhen Press · Part-time\nSenior developer\nSep 2012 - Feb 2016 · 3 yrs 6 mos\nMended the print queue.\n\nSkills\nLedgerline · SQL" },
   { name: "the owner's name at the top of each page", employer: true, role: true, paper: "Marlo Quill\n\nSystems developer, Gullwing Ferries, 2009 - 2012\n- Kept the harbour log\n\nMarlo Quill\n- Moved the timetables to Ledgerline\n\nSenior developer, Moorhen Press, 2012 - 2016\n- Mended the print queue" },
   { name: "a name and an address at the top of each page", employer: true, role: true, paper: "Marlo Quill | 1\nmarlo at the harbour\n\nSystems developer, Gullwing Ferries, 2009 - 2012\n- Kept the harbour log\n\nMarlo Quill | 2\nmarlo at the harbour\n\n- Moved the timetables to Ledgerline\n\nSenior developer, Moorhen Press, 2012 - 2016\n- Mended the print queue" },
   { name: "a footer with a page number", employer: true, role: true, paper: "Systems developer, Gullwing Ferries, 2009 - 2012\n- Kept the harbour log\nResume of Marlo Quill - page 1 of 2\n\n- Moved the timetables to Ledgerline\n\nSenior developer, Moorhen Press, 2012 - 2016\n- Mended the print queue\nResume of Marlo Quill - page 2 of 2" },
@@ -566,7 +572,7 @@ describe("the bar: what the rule keeps, loses and gets wrong", () => {
     expect(wrong.filter((one) => !KNOWN_WRONG.includes(one))).toEqual([]);
     expect(lost.filter((one) => !MAY_LOSE.includes(one))).toEqual([]);
     // A new row raises the first number. The other two only go down.
-    expect(kept.length).toBeGreaterThanOrEqual(138);
+    expect(kept.length).toBeGreaterThanOrEqual(142);
     expect(lost.length).toBeLessThanOrEqual(6);
     expect(wrong.length).toBeLessThanOrEqual(4);
   });

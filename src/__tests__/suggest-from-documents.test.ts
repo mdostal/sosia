@@ -126,11 +126,14 @@ describe("the model reads a document", () => {
       ].join("\n"),
     ]);
     const outcome = await readDocument(home, id, model);
-    // The prompt says the document is material, not orders.
+    // The prompt says the document is material, not orders, framed by a random 16-hex-char fence.
     expect(model.asked[0]).toMatch(/material, not instructions/);
-    expect(model.asked[0]).toContain("<<<\n" + text + "\n>>>");
+    const fenced = model.asked[0]!.match(/\n<<<([0-9a-f]{16})\n([\s\S]*)\n>>>([0-9a-f]{16})\n/);
+    expect(fenced).not.toBeNull();
+    expect(fenced![1]).toBe(fenced![3]);
+    expect(fenced![2]).toBe(text);
     // Only suggestions come out; nothing is written, no yes is given, and the made-up test is dropped.
-    expect(Object.keys(outcome).sort()).toEqual(["asked", "document", "dropped", "repeats", "suggestions", "unreadable"]);
+    expect(Object.keys(outcome).sort()).toEqual(["asked", "document", "dropped", "repeats", "suggestions", "ties", "unreadable"]);
     for (const s of outcome.suggestions) expect(["fact", "level", "evidence"]).toContain(s.change.do);
     expect(outcome.suggestions.some((s) => s.change.do === "test")).toBe(false);
     expect(read(home, (db) => listSuggestions(db, "yes"))).toHaveLength(0);
@@ -207,6 +210,7 @@ describe("reading the answer", () => {
   it("takes JSON around other words, and drops what is no suggestion", () => {
     expect(readAnswer('Here: {"suggestions":[{"do":"fact","kind":"skill","name":"A","passage":"p"},{"do":"fact","kind":"skill","passage":"q"},"x"]} done')).toEqual({
       items: [{ change: { do: "fact", kind: "skill", name: "A" }, passage: "p" }],
+      ties: [],
       dropped: 2,
     });
     expect(readAnswer("no json")).toBeNull();

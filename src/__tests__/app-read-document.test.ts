@@ -70,11 +70,38 @@ describe("POST /api/documents/<id>/read", () => {
     expect(read.status).toBe(200);
     expect(read.json.ok).toBe(true);
     expect(read.json.dropped).toBe(1);
+    expect(read.json.ties).toBe(0);
     expect(read.json.suggestions).toHaveLength(1);
     expect(read.json.suggestions[0]).toMatchObject({ place: "line 3", source: `sosia:document/${added.id}#line=3` });
     const waiting = (await call(port, "GET", "/api/waiting", key)).json;
     expect(JSON.stringify(waiting)).toContain("Glaze mixing");
     expect(JSON.stringify(waiting)).not.toContain("Welding");
+  });
+
+  it("passes kept tie counts through on POST /api/documents/<id>/read", async () => {
+    const resume = "Systems developer, Gullwing Ferries, April 2009 - August 2012\nBuilt the timetable service on Ledgerline.";
+    const { post } = await start({
+      model: [
+        JSON.stringify({
+          suggestions: [{ do: "fact", kind: "skill", name: "Ledgerline", passage: "Built the timetable service on Ledgerline." }],
+          ties: [
+            {
+              do: "tie",
+              kind: "skill",
+              name: "Ledgerline",
+              to: { kind: "employer", name: "Gullwing Ferries" },
+              passage: "Built the timetable service on Ledgerline.",
+            },
+          ],
+        }),
+      ],
+    });
+    const added = (await post("/api/documents/text", { name: "resume.txt", text: resume })).json;
+    const read = await post(`/api/documents/${added.id}/read`);
+    expect(read.status).toBe(200);
+    expect(read.json.ok).toBe(true);
+    expect(read.json.suggestions).toHaveLength(1);
+    expect(read.json.ties).toBe(1);
   });
 
   it("says no model is chosen, and marking by hand still works", async () => {
