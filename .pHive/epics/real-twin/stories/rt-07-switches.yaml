@@ -1,0 +1,68 @@
+id: rt-07-switches
+epic: real-twin
+title: For work and For friends under each version
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-04-one-drawing
+- rt-06-marks
+description: |-
+  The switches, as drawn in rt-04. Both may be on. The owner still picks one winner; marks are extra and never finish a card. When versions come one at a time, the switches stand under the one shown. Earlier answers can be marked too. A tap is saved at once.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given each of the three ways, when a switch is tapped, then it is saved at once and is still there after closing the app.
+- Given both switches on, when the card is left, then it still waits for its pick.
+- Given keyboard, touch, a screen reader and reduced motion, when used, then every switch works and says its state.
+- Given the built screen, when /plugin-hive:visual-qa compares it with rt-04, then it matches.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/parts/Deck.tsx
+    purpose: The three ways of answering.
+files_to_modify:
+- file: web/src/parts/Deck.tsx
+  change: the switches
+- file: web/src/screens/
+  change: Earlier answers
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: 'Under each version: "For work" and "For friends". Marks are extra and never finish a card.'
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.

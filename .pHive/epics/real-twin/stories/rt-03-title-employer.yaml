@@ -1,0 +1,69 @@
+id: rt-03-title-employer
+epic: real-twin
+title: '"Title, Employer" on the timeline'
+status: done
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-02-dates-as-written
+description: |-
+  The accepted drawing has "Title, Employer" on the bars; the code shows the title only. The server adds the employers to each fact (FactRow.employers), from role_at and part_of links that are not withdrawn. The chart, the table for screen readers and the phone's list say the same words.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given a role with one employer, when drawn, then its bar, its row in the table and its line on the phone say "Title, Employer".
+- Given no link or only a withdrawn one, when drawn, then the title stands alone.
+- Given a title that already names the employer, when drawn, then the employer is not said twice.
+- Given a page of 200 facts, when listed, then employers come from one query, not one per fact.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/app-look/3-timeline.html
+    purpose: The accepted drawing with the label.
+files_to_modify:
+- file: src/owner.ts
+  change: FactRow.employers
+- file: web/src/api.ts
+  change: the type
+- file: web/src/screens/Timeline.tsx
+  change: the label, in all three places
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: A3, "Title, Employer". This is in the accepted drawing already.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.

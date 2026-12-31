@@ -1,5 +1,12 @@
 # What changed
 
+## 0.7.3: your work, with its dates
+
+- The timeline reads dates the way your sources write them, such as "Mar 2019" or "03/2019". Roles that had such a date were called undated before. The words on file stay as they are.
+- A role says "Title, Employer", in the chart, in the table for screen readers and in the phone's list.
+- "Still going" appears only when a source says so. When no end is on file, Sosia says that, and Record no longer says "now".
+- A role that is linked to two employers stays undated: its dates may come from two different jobs.
+
 ## 0.7.2: updates as soon as they are out
 
 - Sosia looks for a new release every five minutes while it is open, not once a day. Every screen says "Update available" while it is fetched and when it is ready, with "Restart now" beside it. Nothing restarts while you are looking at it. With the window hidden and nothing running, a Linux AppImage restarts by itself.

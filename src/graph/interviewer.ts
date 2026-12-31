@@ -42,6 +42,8 @@ export interface SnapshotNode {
   attributes: Record<string, unknown>;
   validFrom: string | null;
   validTo: string | null;
+  /** The start was read from a source's own words, which say nothing about an end: how long it lasted is not known. */
+  lengthUnknown?: boolean;
   confirmationState: ConfirmationState;
   fluencyTier: FluencyTier | null;
   lastPracticedAt: string | null;
@@ -131,7 +133,8 @@ export interface CareerDepth {
 /**
  * Places the owner by career depth. Professional years are the merged span
  * of dated employer, role and client nodes whose title is not an
- * internship or student job (an open end runs to `now`). Under 3 years, or
+ * internship or student job (an open end runs to `now`, unless the
+ * node says its length is not known). Under 3 years, or
  * no professional role but some education or coursework, is
  * `early_career`; 12 years or more, or 8 or more with a staff/principal/
  * director-level title, is `staff_exec`; otherwise `mid_career`. With
@@ -148,6 +151,7 @@ export function detectCareerDepth(snapshot: GraphSnapshot, now: Date | string = 
     const start = dateField(node, "start");
     if (!start || Number.isNaN(startOf(start))) continue;
     const end = dateField(node, "end");
+    if (!end && node.lengthUnknown) continue;
     const endMs = end && !Number.isNaN(startOf(end)) ? Math.max(startOf(end), startOf(start)) : nowMs;
     spans.push([startOf(start), endMs]);
   }
