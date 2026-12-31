@@ -349,7 +349,10 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code === "ENOENT") { missingFolders += 1; return; }
-      if (code === "EACCES" || code === "EPERM") return refuse(dir);
+      if (code === "EACCES" || code === "EPERM") {
+        if (roots.some((one) => one.dir === dir && one.role !== "copies")) closedRoots.push(dir);
+        return refuse(dir);
+      }
       throw error;
     }
     const root = rootOf(dir);
@@ -435,8 +438,10 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       const textId = documentTextIdentity(text);
       const same = !!textId && existingTextIds.has(textId);
       // Also when this very document is there already: a load that was cut off may still owe its suggestions.
-      if (!look && (!same || existingHashes.has(hash))) waiting += store().suggested;
-      existingHashes.add(hash);
+      if (!same || existingHashes.has(hash)) {
+        if (!look) waiting += store().suggested;
+        existingHashes.add(hash);
+      }
       if (textId) existingTextIds.add(textId);
       remember(items);
       if (same) all(sameAs, "same text as a document already in the twin");
