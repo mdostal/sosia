@@ -145,7 +145,7 @@ describe("what the window hears when the twin does not open", () => {
 
   it("a failed check is not_upgraded, and any other fault is unreadable: neither says there is no twin", async () => {
     const file = formatSeven();
-    run(file, "UPDATE career_nodes SET kind = 'skill'; DROP TABLE held_evidence");
+    run(file, "UPDATE career_nodes SET kind = 'skill'; DROP TABLE find_index");
     expect(await status()).toMatchObject({ status: 409, error: { code: "not_upgraded" } });
     const fault = (code: string) => vi.spyOn(fs, "copyFileSync").mockImplementation(() => { throw Object.assign(new Error(`${code}: ${root}`), { code }); });
     fault("EACCES");

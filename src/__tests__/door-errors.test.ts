@@ -124,7 +124,7 @@ describe("a twin that does not open", () => {
     expect(said(await ask(client, "twin_status"))).toMatch(/^Something else has the twin open; close it and try again/);
     other.close();
     const db = new DatabaseSync(twinDbPath(home));
-    db.exec("DROP TABLE held_evidence");
+    db.exec("DROP TABLE find_index");
     db.close();
     expect(said(await ask(client, "twin_status"))).toMatch(/^This twin is from an older Sosia and could not be upgraded\./);
   });
