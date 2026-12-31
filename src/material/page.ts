@@ -197,7 +197,7 @@ async function readBody(answer: PageAnswer, maxBytes: number): Promise<Buffer> {
   const tooLarge = () => new ReadError(`This page is too large to fetch (limit is ${Math.round(maxBytes / 1024 / 1024)} MB).`);
   if (Number(answer.headers["content-length"] ?? 0) > maxBytes) throw tooLarge();
   const encoding = (answer.headers["content-encoding"] ?? "").trim().toLowerCase();
-  const unpack = encoding && encoding !== "identity" ? UNPACK[encoding]?.() : null;
+  const unpack = encoding && encoding !== "identity" ? (Object.hasOwn(UNPACK, encoding) ? UNPACK[encoding]!() : undefined) : null;
   if (unpack === undefined) throw new ReadError("This page could not be read as text.");
   async function* counted(): AsyncGenerator<Uint8Array> {
     let total = 0;

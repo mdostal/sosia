@@ -234,6 +234,7 @@ const MAX_DECK_XML = 64 * 1024 * 1024;
 const MAX_SLIDES = 5000;
 const DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const CHART_NS = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+const DIAGRAM_NS = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
 const COMPAT_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 const REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -257,8 +258,8 @@ interface DeckTag {
   attr: (name: string, uri?: string) => string | undefined;
 }
 
-/** Walks one XML part, bounded in depth, with document types refused. `open` returns "skip" to leave out an element and everything in it. */
-function walkXml(xml: Buffer, on: { open: (tag: DeckTag, depth: number) => "skip" | void; close?: (tag: { uri: string; name: string }, depth: number) => void; text?: (value: string) => void }): void {
+/** Walks one XML part, bounded in depth, with document types refused. `open` returns "skip" to leave out an element and everything in it; `every` still sees those. */
+function walkXml(xml: Buffer, on: { every?: (tag: DeckTag) => void; open: (tag: DeckTag, depth: number) => "skip" | void; close?: (tag: { uri: string; name: string }, depth: number) => void; text?: (value: string) => void }): void {
   const parser = new SaxesParser({ xmlns: true });
   let depth = 0;
   let skipped = 0;
@@ -267,9 +268,11 @@ function walkXml(xml: Buffer, on: { open: (tag: DeckTag, depth: number) => "skip
   parser.on("opentag", (tag) => {
     depth += 1;
     if (depth > MAX_XML_DEPTH) unsafeDeck();
-    if (skipped) return;
+    if (skipped && !on.every) return;
     const attr = (name: string, uri?: string) => Object.values(tag.attributes).find((a) => a["local"] === name && (uri === undefined || a.uri === uri))?.value;
-    if (on.open({ uri: tag.uri, name: tag["local"], attr }, depth) === "skip") skipped = depth;
+    const seen: DeckTag = { uri: tag.uri, name: tag["local"], attr };
+    on.every?.(seen);
+    if (!skipped && on.open(seen, depth) === "skip") skipped = depth;
   });
   parser.on("closetag", (tag) => {
     if (!skipped) on.close?.({ uri: tag.uri, name: tag["local"] }, depth);
@@ -349,15 +352,19 @@ function parseRels(xml: Buffer): Map<string, { type: string; target: string }> {
 }
 
 const SHAPES = new Set(["sp", "grpSp", "graphicFrame", "pic", "cxnSp"]);
+/** Where a chart keeps its labels: copied from its sheet, or written straight into it. */
+const LABELS = new Set(["strCache", "strLit"]);
 const isFalse = (value: string | undefined): boolean => value === "0" || value === "false";
 const isTrue = (value: string | undefined): boolean => value === "1" || value === "true";
 
 /**
  * The words of one slide, notes page, chart or diagram: DrawingML paragraphs, and a chart's kept labels.
  * Slide numbers, hidden shapes and the second telling of the same thing (mc:Fallback) are left out.
+ * `shown` has the ids of the charts and diagrams that stand in a place that is told.
  */
-function drawingWords(xml: Buffer, count: (text: string) => string): { words: string; hidden: boolean } {
+function drawingWords(xml: Buffer, count: (text: string) => string): { words: string; hidden: boolean; shown: Set<string> } {
   const lines: string[] = [];
+  const shown = new Set<string>();
   let hidden = false;
   let current: string[] | null = null;
   let label: string[] | null = null;
@@ -386,8 +393,10 @@ function drawingWords(xml: Buffer, count: (text: string) => string): { words: st
         else if (shape && ((tag.name === "cNvPr" && isTrue(tag.attr("hidden"))) || (tag.name === "ph" && tag.attr("type") === "sldNum"))) shape.dropped = true;
         return;
       }
+      const part = tag.uri === CHART_NS && tag.name === "chart" ? tag.attr("id", REL_NS) : tag.uri === DIAGRAM_NS && tag.name === "relIds" ? tag.attr("dm", REL_NS) : undefined;
+      if (part) shown.add(part);
       if (tag.uri === CHART_NS) {
-        if (tag.name === "strCache") inLabels += 1;
+        if (LABELS.has(tag.name)) inLabels += 1;
         else if (tag.name === "v" && inLabels) label = [];
         return;
       }
@@ -402,7 +411,7 @@ function drawingWords(xml: Buffer, count: (text: string) => string): { words: st
       if (tag.uri === COMPAT_NS && tag.name === "AlternateContent") told.pop();
       else if (tag.uri === PRES_NS && shapes.at(-1)?.depth === depth) shapes.pop();
       else if (tag.uri === CHART_NS) {
-        if (tag.name === "strCache") inLabels -= 1;
+        if (LABELS.has(tag.name)) inLabels -= 1;
         else if (tag.name === "v" && label) {
           const line = label.join("").trim();
           if (line) lines.push(line);
@@ -420,7 +429,7 @@ function drawingWords(xml: Buffer, count: (text: string) => string): { words: st
       else if (label) label.push(count(value));
     },
   });
-  return { words: tidy(lines.join("\n")), hidden };
+  return { words: tidy(lines.join("\n")), hidden, shown };
 }
 
 /** Reads a .pptx presentation locally. Refuses macros and zip bombs; never fetches external links. */
@@ -469,8 +478,10 @@ function readPptx(bytes: Uint8Array): Read {
     const slash = slidePath.lastIndexOf("/");
     const dir = slidePath.slice(0, slash + 1);
     const relsXml = take(`${dir}_rels/${slidePath.slice(slash + 1)}.rels`);
-    for (const rel of relsXml ? parseRels(relsXml).values() : []) {
+    for (const [id, rel] of relsXml ? parseRels(relsXml) : []) {
       const what = /\/(notesSlide|chart|diagramData)$/i.exec(rel.type)?.[1]?.toLowerCase();
+      // A chart or diagram that only a hidden shape uses, or that was left behind, is not on the slide.
+      if (what !== "notesslide" && !read.shown.has(id)) continue;
       const target = what ? resolveZipPath(dir, rel.target) : null;
       const xml = target ? take(target) : null;
       if (!xml) continue;
@@ -492,35 +503,50 @@ function refuseOdfScripts(tag: DeckTag): void {
 /** Reads an OpenDocument .odp presentation locally. Refuses macros and zip bombs; never fetches external links. */
 function readOdp(bytes: Uint8Array): Read {
   const { names, take } = deckParts(bytes, ".odp");
-  if (names.some((name) => /^(?:Basic|Scripts)\//i.test(name))) throw new ReadError(HAS_MACROS);
+  if (names.some((name) => /(?:^|\/)(?:Basic|Scripts)\//i.test(name))) throw new ReadError(HAS_MACROS);
   const xml = take("content.xml");
   if (!xml) throw new ReadError("This presentation could not be opened. It may be damaged, or not an .odp inside.");
 
-  // A page is hidden by its own mark or by its style, and a style can take that from its parent.
-  const styles = new Map<string, { hidden: boolean | null; parent: string | undefined }>();
-  let style: { hidden: boolean | null; parent: string | undefined } | null = null;
+  // A page is hidden by its own mark or by its style, and a style can take that from its parent, and last from the usual page style.
+  interface PageStyle { hidden: boolean | null; parent: string | undefined }
+  const styles = new Map<string, PageStyle>();
+  const usual: PageStyle = { hidden: null, parent: undefined };
+  /** The page style being read. Null inside any other. */
+  let style: PageStyle | null = null;
+  /** Layers that are not on the screen. */
+  const hiddenLayers = new Set<string>();
+  const offScreen = (display: string | undefined): boolean => display === "none" || display === "printer";
   const readStyle = (tag: DeckTag): void => {
+    if (tag.uri === ODF_DRAW_NS && tag.name === "layer") {
+      const name = tag.attr("name", ODF_DRAW_NS);
+      if (name && offScreen(tag.attr("display", ODF_DRAW_NS))) hiddenLayers.add(name);
+    }
     if (tag.uri !== ODF_STYLE_NS) return;
-    if (tag.name === "style") {
-      style = { hidden: null, parent: tag.attr("parent-style-name", ODF_STYLE_NS) };
+    if (tag.name === "style" || tag.name === "default-style") {
+      style = null;
+      if (tag.attr("family", ODF_STYLE_NS) !== "drawing-page") return;
       const name = tag.attr("name", ODF_STYLE_NS);
-      if (name && tag.attr("family", ODF_STYLE_NS) === "drawing-page") styles.set(name, style);
+      style = tag.name === "default-style" ? usual : { hidden: null, parent: tag.attr("parent-style-name", ODF_STYLE_NS) };
+      if (name && style !== usual) styles.set(name, style);
     } else if (tag.name === "drawing-page-properties" && style) {
       const visibility = tag.attr("visibility", ODF_PRES_NS);
       if (visibility) style.hidden = visibility === "hidden";
     }
   };
+  const closeStyle = (tag: { uri: string; name: string }): void => {
+    if (tag.uri === ODF_STYLE_NS && (tag.name === "style" || tag.name === "default-style")) style = null;
+  };
   const hiddenByStyle = (name: string | undefined): boolean => {
     for (let at = name, steps = 0; at && steps < 32; steps += 1) {
       const found = styles.get(at);
-      if (!found) return false;
+      if (!found) break;
       if (found.hidden !== null) return found.hidden;
       at = found.parent;
     }
-    return false;
+    return usual.hidden ?? false;
   };
   const stylesXml = take("styles.xml");
-  if (stylesXml) walkXml(stylesXml, { open: (tag) => { refuseOdfScripts(tag); readStyle(tag); } });
+  if (stylesXml) walkXml(stylesXml, { every: refuseOdfScripts, open: readStyle, close: closeStyle });
 
   const count = wordsLimit();
   const slides: Array<{ body: string[]; notes: string[]; hidden: boolean }> = [];
@@ -531,8 +557,8 @@ function readOdp(bytes: Uint8Array): Read {
   let paragraph: string[] = [];
 
   walkXml(xml, {
+    every: refuseOdfScripts,
     open: (tag) => {
-      refuseOdfScripts(tag);
       readStyle(tag);
       if (tag.uri === ODF_OFFICE_NS && tag.name === "presentation") inPresentation += 1;
       if (!inPresentation) return;
@@ -543,8 +569,10 @@ function readOdp(bytes: Uint8Array): Read {
         if (slides.length > MAX_SLIDES) throw new ReadError(TOO_BIG);
         return;
       }
-      // Macros inside a hidden slide are still looked for, so its words are left out below, not skipped here.
       if (!slide) return;
+      if (slide.hidden) return "skip";
+      // A shape on a layer that is off the screen, or off it by itself (LibreOffice writes that in a name space of its own).
+      if (hiddenLayers.has(tag.attr("layer", ODF_DRAW_NS) ?? "") || (tag.uri === ODF_DRAW_NS && offScreen(tag.attr("display")))) return "skip";
       if (tag.uri === ODF_OFFICE_NS && tag.name === "annotation") return "skip";
       if (tag.uri === ODF_PRES_NS && tag.name === "notes") inNotes += 1;
       if (tag.uri !== ODF_TEXT_NS) return;
@@ -564,10 +592,11 @@ function readOdp(bytes: Uint8Array): Read {
       }
     },
     close: (tag) => {
+      closeStyle(tag);
       if (tag.uri === ODF_TEXT_NS && (tag.name === "p" || tag.name === "h") && inParagraph > 0) {
         inParagraph -= 1;
         const line = inParagraph === 0 ? paragraph.join("").trim() : "";
-        if (line && slide && !slide.hidden) (inNotes > 0 ? slide.notes : slide.body).push(line);
+        if (line && slide) (inNotes > 0 ? slide.notes : slide.body).push(line);
       } else if (tag.uri === ODF_PRES_NS && tag.name === "notes" && inNotes > 0) inNotes -= 1;
       else if (tag.uri === ODF_DRAW_NS && tag.name === "page") slide = null;
       else if (tag.uri === ODF_OFFICE_NS && tag.name === "presentation" && inPresentation > 0) inPresentation -= 1;

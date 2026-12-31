@@ -84,6 +84,10 @@ describe("one request", () => {
     await expect(fetchPage("https://example.org/", { request: bomb, lookup })).rejects.toThrow(/too large/);
     const packed = answers(async () => new Response(zlib.gzipSync("Salt kiln"), { headers: { "content-type": "text/plain", "content-encoding": "gzip" } }));
     expect((await fetchPage("https://example.org/", { request: packed, lookup })).text).toBe("Salt kiln");
+    for (const encoding of ["constructor", "tostring", "zstd"]) {
+      const odd = answers(async () => new Response("Salt kiln", { headers: { "content-type": "text/plain", "content-encoding": encoding } }));
+      await expect(fetchPage("https://example.org/", { request: odd, lookup })).rejects.toThrow(/could not be read as text/);
+    }
   });
 });
 
@@ -212,6 +216,21 @@ describe("a kept page", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("stays public when the version that was marked is forgotten, and leaves no mark behind when all are", async () => {
+    const home = makeHome();
+    const first = await add(home, "Wood kilns", "2026-01-01T00:00:00.000Z");
+    let db = openTwin(home);
+    markPublic(home, db, first.link, "site");
+    db.close();
+    const second = await add(home, "Salt kilns", "2026-02-01T00:00:00.000Z");
+    forget(home, first.link);
+    db = openTwin(home);
+    expect(markableDocuments(db, readHardlyShown(home))).toEqual([{ link: second.link, name: url, as: "site" }]);
+    db.close();
+    forget(home, second.link);
+    expect(readHardlyShown(home).public).toEqual({});
   });
 
   it("that goes back to earlier words has that version as its newest", async () => {

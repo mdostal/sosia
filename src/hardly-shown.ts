@@ -95,6 +95,26 @@ export function markPublic(home: string, db: DatabaseSync, link: string, as: "si
   return save(home, choices);
 }
 
+/**
+ * Before documents are forgotten: what the owner said of them goes with them. Said of a web page, it holds
+ * for the page, so the versions that stay keep it.
+ */
+export function letGoOfMarks(home: string, db: DatabaseSync, links: readonly string[]): void {
+  const choices = readHardlyShown(home);
+  const gone = new Set(links.map((link) => DOCUMENT_LINK.exec(link)?.[1]).filter((id) => id !== undefined).map(Number));
+  const marked = [...gone].filter((id) => choices.public[`sosia:document/${id}`]);
+  if (!marked.length) return;
+  const pages = pageVersions(db);
+  for (const id of marked) {
+    const versions = pages.get(id) ?? [id];
+    const mark = markOf(choices, id, versions);
+    const stays = versions.filter((version) => !gone.has(version)).at(-1);
+    if (stays !== undefined && mark) choices.public[`sosia:document/${stays}`] = mark;
+  }
+  for (const id of marked) delete choices.public[`sosia:document/${id}`];
+  save(home, choices);
+}
+
 /** The owner says a public source names this skill in other words: it leaves the list and stays away. */
 export function sayNamedOtherwise(home: string, db: DatabaseSync, link: string): HardlyShownChoices {
   const match = FACT_LINK.exec(link.trim());
@@ -346,10 +366,10 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
       if (!key) continue;
       const lines = row.text.split("\n");
       // "Slide 2" and "Speaker notes:" are Sosia's words, not the owner's.
-      const deck = slideNumbers(row.name, lines) !== null;
+      const slides = slideNumbers(row.name, lines);
       for (let i = 0; i < lines.length; i += 1) {
-        const link = `sosia:document/${row.id}#line=${i + 1}`;
-        if (lines[i]!.trim() && !(deck && isSlideMark(lines[i]!)) && ok(link)) yield { key, link, text: lines[i]! };
+        const link = `sosia:document/${row.id}#${slides ? `slide=${slides[i]}` : `line=${i + 1}`}`;
+        if (lines[i]!.trim() && !(slides && isSlideMark(lines[i]!)) && ok(link)) yield { key, link, text: lines[i]! };
       }
     }
   }
@@ -434,8 +454,8 @@ export function suggestWord(home: string, db: DatabaseSync, word: string): "adde
   const found = frequentWords(db, choices, { limit: Number.MAX_SAFE_INTEGER }).find((w) => wordKey(w.word) === key);
   if (!found) throw new HardlyShownError("That word is not on the list.");
   const recording = /^(sosia:recording\/\d+)#turn=(\d+)$/.exec(found.from.link);
-  const document = /^(sosia:document\/\d+)#line=(\d+)$/.exec(found.from.link);
-  const place = recording ? `turn ${recording[2]}` : document ? `line ${document[2]}` : undefined;
+  const document = /^(sosia:document\/\d+)#(line|slide)=(\d+)$/.exec(found.from.link);
+  const place = recording ? `turn ${recording[2]}` : document ? `${document[2]} ${document[3]}` : undefined;
   return suggest(home, { source: found.from.link, change: { do: "fact", kind: "skill", name: found.word }, passage: found.from.passage, ...(place && { place }) });
 }
 
