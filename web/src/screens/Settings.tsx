@@ -957,6 +957,8 @@ function TryPart({ model, stopped = false, ended }: { model: ModelView; stopped?
 
 type AutomaticBackup = { destination: string; lastSuccess: string | null; lastFile: string | null; error: string | null; warning: string | null };
 
+const backedUpAt = (iso: string) => new Date(iso).toLocaleString("en", { dateStyle: "long", timeStyle: "short" });
+
 /** Copies belong to this computer, so another disk is chosen by its local folder path. */
 export function AutomaticBackups({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [view, setView] = useState<AutomaticBackup | null>(null);
@@ -994,14 +996,12 @@ export function AutomaticBackups({ onSessionEnded }: { onSessionEnded: () => voi
   };
   return <section aria-labelledby="automatic-backups">
     <h2 id="automatic-backups">Automatic backups</h2>
-    <p>While Sosia is open, an own twin is backed up once a day. A mirror needs no automatic copy. Each copy is restored in a throwaway folder and its twin's counts checked before it is kept.</p>
-    <p>Copies from the last seven local calendar days and the first copy of each month stay. Backups you make yourself are never removed by this schedule.</p>
+    <p>Sosia makes a copy of a twin of its own once a day, when you pause, and checks that it can be put back. The last seven days and the first copy of each month stay. Backups you make yourself are never removed.</p>
     {view && <>
-      <p>Last checked backup: {view.lastSuccess ?? "None yet"}</p>
-      <p>Backup folder: {view.destination}</p>
+      <p>Last checked backup: {view.lastSuccess ? <time dateTime={view.lastSuccess}>{backedUpAt(view.lastSuccess)}</time> : "none yet"}</p>
       <label htmlFor={id}>Backup folder</label>
       <input id={id} value={folder} onChange={event => setFolder(event.target.value)} disabled={saving} />
-      <p className="soft">Use the full path of an existing folder, including a folder on another disk. Sosia keeps its copies in a private “Sosia backups” folder inside it. Keep that disk connected.</p>
+      <p className="soft">The full path of a folder, best on another disk. Sosia makes its own private folder “Sosia backups” in it.</p>
       <button type="button" className="btn mo-press" disabled={saving} onClick={() => void save()}>Use backup folder</button>
       {view.warning && <p>{view.warning}</p>}
       {view.error && <p role="alert">{view.error}</p>}
