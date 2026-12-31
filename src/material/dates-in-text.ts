@@ -3,7 +3,8 @@
 // in the rest; what is not in this list was not written.
 
 const MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
-const M = "(?<!\\p{L})(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?!\\p{L})\\.?";
+/** Only a shortened month has a full stop of its own. */
+const M = "(?<!\\p{L})(jan(?:uary|\\.)?|feb(?:ruary|\\.)?|mar(?:ch|\\.)?|apr(?:il|\\.)?|may|june?|july?|jun\\.|jul\\.|aug(?:ust|\\.)?|sept?(?:ember|\\.)?|oct(?:ober|\\.)?|nov(?:ember|\\.)?|dec(?:ember|\\.)?)(?!\\p{L})";
 /** A day stands by itself: not the 11 of 3.11, the 19 of 03/19 or the 1 of Q1. */
 const D = "(?<![\\p{L}\\d./:,-])(\\d{1,2})(?!\\d)(?:st|nd|rd|th)?";
 /** 2019, or '19. */
@@ -22,7 +23,7 @@ const monthOf = (word: string): number | null => (word === "may" ? null : MONTH_
 /** The dates in a text, as 2019, 2019-03 or 2019-03-12. */
 export function datesInText(text: string, now = new Date().getFullYear()): Set<string> {
   const found = new Set<string>();
-  let left = text.normalize("NFKC").replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u2010\u2011\u2212]/g, "-").replace(/[^\S\n]+/g, " ").replace(/ ?\n[ \n]*/g, "\n");
+  let left = text.normalize("NFKC").replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u2010\u2011\u2212]/g, "-").replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n");
   const add = (year: string, month?: number | null, day?: number): boolean => {
     // 9001 and 1080 are no years.
     if (month === null || Number(year) < 1900 || Number(year) > now + 10) return false;
@@ -40,7 +41,7 @@ export function datesInText(text: string, now = new Date().getFullYear()): Set<s
   const year = (said: string): string => yearOf(said, now);
 
   // 2019-21, and with a long dash or spaces 2009–11 and 1999–01; 2009-11 is a month. Only the end is taken out here.
-  read(`(?<=(?<!\\d)(\\d{4}))( ?[-/–—] ?)'?(\\d{2})(?![\\d/.-]|\\p{L})`, (first, dash, end) => {
+  read(`(?<=(?<!\\d)(\\d{4}))( ?[-/–—] ?)'?(\\d{2})(?![\\d/-]|\\.\\d|\\p{L})`, (first, dash, end) => {
     const wide = /[–—]|^ .* $/.test(dash!);
     const century = Number(first!.slice(0, 2));
     const last = Number(`${century}${end}`) > Number(first) ? `${century}${end}` : wide ? `${century + 1}${end}` : "";
