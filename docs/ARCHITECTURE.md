@@ -45,6 +45,7 @@ The owner asks for a draft in the chat (`POST /api/chat` with `draft: true`) and
 - **I mean it** switches the tone check off for that one draft. Nothing changes the draft: the check speaks up; it never rewrites.
 - **`POST /api/drafts/check`** takes `{ text, side?, meanIt? }` and answers `{ draft, claims, tone }`, with the draft as it came. It only reads the twin and `choices.db`. The Talk screen has "A draft" beside Ask, then "Check it", "I mean it" and "Copy the message" under the draft, and "Check a draft you wrote" for a pasted one, which works with no model.
 
+
 ## The app
 
 Sosia is to be a program anybody can download: install it, make your twin, talk to it. It needs no GigRadar, no Pantheon and no account.
@@ -314,7 +315,9 @@ A **voice** is a small open model with an add-on (LoRA) trained on the owner's o
 
 `src/voice/store.ts`, `src/voice/cards.ts`. The owner judges voices by answering cards; the answers are lessons for the next training. They live in `voice.db` beside the twin: mode 0600, application id `SOSV`, its format in `user_version` (the number of steps in `VOICE_STEPS`; an older file is taken forward in one transaction, a newer one is refused with nothing changed), `secure_delete` on. It is made on first use, never for a read. The twin is never opened by the cards, so a mirror's `twin.db` is not touched.
 
-- **A deck comes in once.** `sosia voice cards add <file>` reads a deck as `training/voice.py cards` writes it (a list of `{id, to, about, plain, versions: [{voice, text}, {voice, text}], teaches}`), prints counts only, and deletes the file once the store has it. A card already there by its id is not added again. A deck that is not one Sosia reads is refused whole, the file kept, and the error names the card's number, never its words. A folder without a twin gets nothing.
+- **A deck comes in once.** `sosia voice cards add <file>` reads a deck as `training/voice.py cards` writes it (a list of `{id, to, audience?, about, plain, versions: [{voice, text}, {voice, text}], teaches}`), prints counts only, and deletes the file once the store has it. A card already there by its id is not added again. A deck that is not one Sosia reads is refused whole, the file kept, and the error names the card's number, never its words. A folder without a twin gets nothing.
+**New decks (rt-08).** Format 4 adds nullable `cards.audience`, exposed on open and answered cards. New voice decks name the reader in both voice prompts and carry an intended `audience` (`work`, `friends`, or unknown). Explicit work recipients get both versions without smileys; friends keep theirs. This is an application rule, not learned style or an owner mark. Old decks and upgraded stores keep an unknown audience, and adding cards never changes cards already waiting. The owner runs `training/voice.py cards` on their own computer: generation prints aggregate counts only, without voice names, paths or writing. The audience-aware generator uses a new card-ID prefix so its cards do not collide with legacy decks of the same seed.
+
 - **The order of the two versions** is drawn at random per card when it is added, and kept.
 - **A round** deals five cards, at most one of them a test card (one that does not teach). Where it stands is read again from its answer rows, so a window or a server that goes away opens the round at the next card.
 - **An answer is a new row**, written before the reply: `first`, `second`, `neither`, `later`, or a fix (`fixed`, with the owner's words). Undo adds a row that names the row it takes back (only in the latest round, at most 40 steps). Changing an earlier answer adds a row too. What counts for a card is its latest answer or change that was not taken back. Nothing is overwritten.

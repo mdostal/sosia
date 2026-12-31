@@ -132,7 +132,8 @@ it("upgrades a release-format store without changing any answer and restores its
   fs.rmSync(path.join(home, "voice.db"));
   makeDemo({ home, mode: "own" });
   db = openVoice(home, VOICE_STEPS.slice(0, 2));
-  fill();
+  // Seed the historical schema directly: today's importer requires today's format.
+  db.exec("INSERT INTO decks VALUES (1, 'legacy', '2026-01-01'); INSERT INTO cards VALUES (1, 'old-card', 1, 'a friend', 'thanks', 'thanks', 0, 0, '2026-01-01'); INSERT INTO versions VALUES (1, 0, 'made-up-a', 'thanks'), (1, 1, 'made-up-b', 'cheers')");
   db.prepare("INSERT INTO rounds (cards, started_at, way) VALUES ('[1]', '2026-01-01', 'hand')").run();
   db.prepare("INSERT INTO answers (round, card, what, answer, at) VALUES (1, 1, 'answer', 'first', '2026-01-01')").run();
   const answers = db.prepare("SELECT * FROM answers ORDER BY id").all();

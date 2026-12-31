@@ -373,6 +373,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     return (
       <div className="vc">
         <h1 className="vc-h1">How you sound</h1>
+          <p>New cards for work have no smileys. That is a rule here, not something the voice has learned. Cards already waiting stay as they are.</p>
         <p role="alert">{loadError}</p>
       </div>
     );
@@ -380,6 +381,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     return (
       <div className="vc">
         <h1 className="vc-h1">How you sound</h1>
+          <p>New cards for work have no smileys. That is a rule here, not something the voice has learned. Cards already waiting stay as they are.</p>
         <p role="status">Dealing the cards…</p>
       </div>
     );
@@ -498,6 +500,7 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
       <div className="vc-main">
         <header className="vc-head">
           <h1 className="vc-h1">How you sound</h1>
+          <p>New cards for work have no smileys. That is a rule here, not something the voice has learned. Cards already waiting stay as they are.</p>
           {card && !ended && (
             <p className="vc-pos">
               <span id="vc-pos">{revisit ? "Earlier answer" : `Card ${place} of 5`}</span>

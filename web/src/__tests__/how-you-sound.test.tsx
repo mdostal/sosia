@@ -51,6 +51,7 @@ describe("How you sound", () => {
     render(<HowYouSound onSessionEnded={() => {}} />);
     expect(await screen.findByText("Version one of note 1.")).toBeTruthy();
     expect(screen.getByText("Card 1 of 5")).toBeTruthy();
+    expect(screen.getByText("New cards for work have no smileys. That is a rule here, not something the voice has learned. Cards already waiting stay as they are.")).toBeTruthy();
     await userEvent.keyboard("{ArrowRight}");
     expect(screen.getByText("Version 2, in front")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Version 2 is me" })).toBeTruthy();

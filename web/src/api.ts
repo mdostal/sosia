@@ -806,6 +806,8 @@ export interface PublicPlan {
 
 /** A card in the hand of How you sound (src/voice/cards.ts OpenCard). */
 export interface VoiceCard {
+  /** Missing or null on old decks means unknown. */
+  audience?: "work" | "friends" | null;
   card: number;
   to: string;
   about: string;

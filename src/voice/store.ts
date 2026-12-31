@@ -76,6 +76,10 @@ export const VOICE_STEPS: readonly string[] = [
   );
   CREATE INDEX fits_by_card ON fits (card, half, audience, id);
   `,
+  `
+  -- Intended audience is generation metadata, never an owner mark. Old cards stay unknown.
+  ALTER TABLE cards ADD COLUMN audience TEXT CHECK (audience IN ('work', 'friends'));
+  `,
 ];
 
 export class VoiceStoreError extends Error {

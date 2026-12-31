@@ -7,7 +7,7 @@ Everything stays on this computer. No command prints the owner's words: only cou
   voice.py drafts  --out <folder>                          20 kept-back drafts: trained model against the same model shown samples
   voice.py cards   --out <folder> --voices a,b             a deck of invented messages, each written by two voices
 """
-import argparse, json, math, os, random, re, sqlite3, time
+import argparse, contextlib, ctypes, json, math, os, random, re, sqlite3, sys, time
 from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -195,10 +195,73 @@ WHAT = ["you are running late", "you cannot come after all", "thank them for a g
         "turn down an offer", "cheer them up", "ask a question about something you do not understand", "tell a short funny thing that happened today", "ask to be paid", "say goodbye before moving away"]
 
 
+# Only explicit relationships supply an audience; a neighbour or stranger is unknown.
+WORK_READERS = {"a colleague you like", "a boss", "a client", "a customer service desk"}
+FRIEND_READERS = {"a close friend", "your brother or sister", "a parent", "a group of friends"}
+# Face emoji only, not unrelated symbols, currencies, punctuation or clock times.
+FACES = re.compile("[\U0001f600-\U0001f644\U0001f910-\U0001f917\U0001f920-\U0001f925\U0001f927-\U0001f92f\U0001f970-\U0001f976\U0001f978-\U0001f97a\U0001f9d0\U0001fae0-\U0001fae8\u2639-\u263b][\ufe0f\ufe0e]?")
+# Numeric/letter eyes and reversed faces are ambiguous with list markers,
+# variables and drive letters. Never delete those from a message.
+EMOTICONS = re.compile(r"(?<![\w/])[:;=][-^']?[)DdpP(\]/\\|](?!\w)")
+
+
+def audience_of(reader):
+    return "work" if reader in WORK_READERS else "friends" if reader in FRIEND_READERS else None
+
+
+def for_audience(text, audience):
+    """An application rule for new work cards, never a claim about learned style."""
+    return EMOTICONS.sub("", FACES.sub("", text)).strip() if audience == "work" else text
+
+
+def card_prompt(reader, draft):
+    audience = audience_of(reader)
+    rule = " No smileys or face emoji: this is an application rule for work messages." if audience == "work" else ""
+    return f"The reader is {reader}. Audience: {audience or 'unknown'}.{rule}\n" + VOICE + draft
+
+
+@contextlib.contextmanager
+def quiet_generation():
+    """Silence Python and native model-library output, restoring both even on failure."""
+    # Native libraries may keep stdio buffered even after dup2. Flush while the
+    # descriptors still point at the sink, on failure too, before restoring them.
+    libc = ctypes.CDLL("msvcrt" if os.name == "nt" else None)
+    libc.fflush.argtypes = [ctypes.c_void_p]
+    libc.fflush.restype = ctypes.c_int
+    originals = (sys.stdout, sys.stderr)
+    for stream in originals: stream.flush()
+    libc.fflush(None)
+    saved = [os.dup(1), os.dup(2)]
+    try:
+        with open(os.devnull, "w") as quiet:
+            os.dup2(quiet.fileno(), 1); os.dup2(quiet.fileno(), 2)
+            with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+                try:
+                    yield
+                finally:
+                    # A library may have cached Python streams before redirection.
+                    for stream in originals: stream.flush()
+                    libc.fflush(None)
+                    quiet.flush()
+    finally:
+        for fd, original in zip((1, 2), saved):
+            os.dup2(original, fd); os.close(original)
+
+
 def cards(a):
+    """Model libraries can log prompts or paths; only aggregate counts leave this command."""
+    try:
+        with quiet_generation():
+            count, lengths = make_cards(a)
+    except Exception:
+        raise SystemExit("Deck generation failed; 0 decks written.") from None
+    print(dict(count), flush=True)
+    print("words a message:", *lengths, flush=True)
+
+
+def make_cards(a):
     """Invented messages, each written by two voices, as a deck. --voices names two trained voices."""
-    from peft import PeftModel
-    out = Path(a.out); names = a.voices.split(","); pick = random.Random(a.seed)
+    out = Path(a.out); out.mkdir(parents=True, exist_ok=True); names = a.voices.split(","); pick = random.Random(a.seed)
     moments = pick.sample([(w, t) for w in WHO for t in WHAT], a.limit if a.limit < 240 else 60)
     asks = [f"Write one plain, neutral message to {w}: {t}. Two to five sentences with one or two concrete made-up details. No subject line, no placeholders, no signature. Give only the message." for w, t in moments]
     tok, model = load(out / f"voice-{names[0]}"); model.load_adapter(out / f"voice-{names[1]}", adapter_name="other")
@@ -213,15 +276,17 @@ def cards(a):
             for k in part.scaling: part.scaling[k] *= a.strength
     for n, adapter in enumerate(["default", "other"]):
         model.set_adapter(adapter)
-        for i in range(0, len(plain), 20): sides[n].extend(write(tok, model, [VOICE + t for t in plain[i: i + 20]], sample=a.loose))
+        for i in range(0, len(plain), 20): sides[n].extend(write(tok, model, [card_prompt(w, t) for (w, _), t in zip(moments[i: i + 20], plain[i: i + 20])], sample=a.loose))
     taught = {run for k in ("email", "document") for r in lines(out / f"pairs-{k}.jsonl") if not r["kept_back"] for run in runs_of(r["own"])}
     count, deck = Counter(), []
     for (w, t), base, x, y in zip(moments, plain, *sides):
-        why = "too alike" if SequenceMatcher(None, x.split(), y.split()).ratio() > a.alike else "adds a fact" if added(base, x) or added(base, y) else "repeats taught words" if ((runs_of(x) | runs_of(y)) & taught) - runs_of(base) else ""
+        audience = audience_of(w)
+        x, y = for_audience(x, audience), for_audience(y, audience)
+        why = "empty" if not x or not y else "too alike" if SequenceMatcher(None, x.split(), y.split()).ratio() > a.alike else "adds a fact" if added(base, x) or added(base, y) else "repeats taught words" if ((runs_of(x) | runs_of(y)) & taught) - runs_of(base) else ""
         count[why or "good"] += 1
-        if not why: deck.append({"id": f"moment-{a.seed}-{len(deck)}", "to": w, "about": t, "plain": base, "versions": [{"voice": names[0], "text": x}, {"voice": names[1], "text": y}], "teaches": True})
-    (out / f"deck-{'-'.join(names)}.json").write_text(json.dumps(deck)); print(dict(count), flush=True)
-    print("words a message:", *(f"{n} {sum(len(c['versions'][i]['text'].split()) for c in deck) / max(1, len(deck)):.0f}" for i, n in enumerate(names)), flush=True)
+        if not why: deck.append({"id": f"audience-moment-{a.seed}-{len(deck)}", "audience": audience, "to": w, "about": t, "plain": base, "versions": [{"voice": names[0], "text": x}, {"voice": names[1], "text": y}], "teaches": True})
+    (out / f"deck-{'-'.join(names)}.json").write_text(json.dumps(deck))
+    return count, [round(sum(len(c["versions"][i]["text"].split()) for c in deck) / max(1, len(deck))) for i in range(2)]
 
 
 def runs_of(text: str, n=8):
@@ -234,4 +299,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(); p.add_argument("do", choices=["prepare", "train", "drafts", "cards"]); p.add_argument("--writing"); p.add_argument("--out", required=True)
     p.add_argument("--strength", type=float, default=1.0); p.add_argument("--alike", type=float, default=0.75); p.add_argument("--loose", action="store_true"); p.add_argument("--voices", default="early,email"); p.add_argument("--seed", type=int, default=1); p.add_argument("--kind", default="email"); p.add_argument("--name", default=""); p.add_argument("--since", type=int, default=0); p.add_argument("--until", type=int, default=9999); p.add_argument("--undated", action="store_true"); p.add_argument("--batch", type=int, default=8); p.add_argument("--limit", type=int, default=10**9)
     p.add_argument("--epochs", type=int, default=3); p.add_argument("--rate", type=float, default=2e-4)
-    a = p.parse_args(); a.name = a.name or a.kind; Path(a.out).mkdir(parents=True, exist_ok=True); globals()[a.do](a)
+    a = p.parse_args(); a.name = a.name or a.kind
+    if a.do != "cards": Path(a.out).mkdir(parents=True, exist_ok=True)
+    globals()[a.do](a)
