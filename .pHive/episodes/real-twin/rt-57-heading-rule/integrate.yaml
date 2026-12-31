@@ -1,0 +1,9 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31T18:45:16Z"
+artifacts:
+  - https://github.com/mdostal/sosia/pull/223
+notes:
+  - "Stands on pull request 216. Neither 216 nor 215 was on dev, so dev was not merged in."
+limitations:
+  - "Draft. The gate block and the independent review are still to come."
