@@ -6,9 +6,11 @@ Everything stays on this computer. No command prints the owner's words: only cou
   voice.py train   --out <folder>                          trains the add-on on plain -> the owner's own words
   voice.py drafts  --out <folder>                          20 kept-back drafts: trained model against the same model shown samples
   voice.py cards   --out <folder> --voices a,b             a deck of invented messages, each written by two voices
+  voice.py gguf    --out <folder> --name <voice> --converter <llama.cpp checkout>   the add-on as one file for llama-server
 """
-import argparse, contextlib, ctypes, json, math, os, random, re, sqlite3, sys, time
+import argparse, contextlib, ctypes, hashlib, importlib.util, json, math, os, random, re, sqlite3, subprocess, sys, tempfile, time
 from collections import Counter
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -16,6 +18,14 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 MODEL = "Qwen/Qwen3-4B"
 REVISION = "1cfa9a7208912126459214e8b04321603b3df60c"
+# llama.cpp's own converter, at the version of the llama-server Sosia packs. The two scripts are pinned one by one. They import two folders of
+# the same checkout, so those are pinned as well: `packages` is the sum of what this prints there, 160 files at this tag:
+#   find conversion gguf-py/gguf -name '*.py' | LC_ALL=C sort | xargs sha256sum
+CONVERTER = {"tag": "b13869", "files": {
+    "convert_lora_to_gguf.py": "135423d451e0adcd1c87ec0ce7f02dcb8d1a2d089b06907f68696a6381773f80",
+    "convert_hf_to_gguf.py": "c687330c495475a0ba169ed94169fe232adef20f44997a483b70ab9f0cc8d9bb",
+}, "packages": "395f010d40149d4153dc6168ecd40896e75e475985b88edbbde262c9a1a180f0"}
+NEEDS = ("torch", "transformers", "safetensors", "huggingface_hub", "numpy", "yaml", "tqdm")  # what the converter imports besides its own files
 PLAIN = ("Rewrite the message in plain, formal, neutral English, as if a stranger had written it for the sender. Change the wording and the sentence "
          "order wherever you can. Remove slang, jokes, habits and exclamation marks. Keep every name, number, date, link, request, question and opinion. "
          "Keep the greeting name and the signature name. Add nothing. Do not answer the message.\n\nMessage:\n")
@@ -314,11 +324,81 @@ def runs_of(text: str, n=8):
     w = re.findall(r"[\w']+", text.lower()); return {tuple(w[i: i + n]) for i in range(len(w) - n + 1)}
 
 
+class Stopped(Exception):
+    """A reason in our own words. It never holds a path or any writing."""
+
+
+def sha256(data: bytes): return hashlib.sha256(data).hexdigest()
+
+
+def check_converter(folder):
+    """The converter's files by name, as they were read for the check, or a stop."""
+    if not folder: raise Stopped(f"Say where the converter is: --converter <folder of a llama.cpp {CONVERTER['tag']} checkout>.")
+    root = Path(folder); wrong = Stopped(f"The converter is not llama.cpp {CONVERTER['tag']} as published, so nothing was run.")
+    try:
+        files = {name: (root / name).read_bytes() for name in CONVERTER["files"]}
+        package = {p.relative_to(root).as_posix(): p.read_bytes() for part in ("conversion", "gguf-py/gguf") for p in (root / part).rglob("*.py")}
+    except OSError:
+        raise wrong from None
+    if any(sha256(files[name]) != own for name, own in CONVERTER["files"].items()): raise wrong
+    if sha256("".join(f"{sha256(package[name])}  {name}\n" for name in sorted(package)).encode()) != CONVERTER["packages"]: raise wrong
+    return {**files, **package}
+
+
+def gguf(a):
+    """The converter and the model libraries can log paths; only the file's name, size and sum leave this command."""
+    try:
+        with quiet_generation():
+            made = make_gguf(a)
+    except Stopped as why:
+        raise SystemExit(str(why)) from None
+    except (Exception, SystemExit):
+        raise SystemExit("The voice file could not be written.") from None
+    print(*made, flush=True)
+
+
+def make_gguf(a):
+    """Turns <out>/voice-<name> into <out>/voice-<name>.gguf, with a .json beside it that says what it is."""
+    files = check_converter(a.converter)
+    if Path(a.name).name != a.name: raise Stopped("--name is the name of a voice, not a folder.")
+    out = Path(a.out).absolute(); adapter = out / f"voice-{a.name}"; config = adapter / "adapter_config.json"
+    if not config.is_file(): raise Stopped(f"There is no trained voice named {a.name} in this folder.")
+    if json.loads(config.read_text()).get("base_model_name_or_path", MODEL) != MODEL: raise Stopped(f"The voice {a.name} was trained on another model than {MODEL}.")
+    missing = [n for n in NEEDS if importlib.util.find_spec(n) is None]
+    if missing: raise Stopped(f"The converter needs Python packages that are not installed here: {', '.join(missing)}.")
+    from huggingface_hub import hf_hub_download
+    # The snapshot's folder, by the one file the converter needs. Asking for the whole snapshot fails where only the files training uses are here.
+    try: base = Path(hf_hub_download(MODEL, "config.json", revision=REVISION, local_files_only=True)).parent
+    except Exception: raise Stopped(f"The model {MODEL} is not on this computer at the version the voice was trained on. Nothing was downloaded.") from None
+    scores = out / f"scores-{a.name}.json"; scores = json.loads(scores.read_text()) if scores.exists() else {}
+    # Everything unfinished lives in one folder that goes away, so a half file never has the final name.
+    with tempfile.TemporaryDirectory(prefix=".gguf-", dir=out) as work:
+        work = Path(work); half, paper = work / "voice.gguf", work / "voice.json"
+        # Only the bytes that were checked are run: a json.py lying in the checkout would otherwise be imported as Python's own.
+        for name, data in files.items():
+            file = work / "converter" / name; file.parent.mkdir(parents=True, exist_ok=True); file.write_bytes(data)
+        # Both variables would make the script import another gguf or conversion than the checked one.
+        env = {k: v for k, v in os.environ.items() if k not in ("NO_LOCAL_GGUF", "PYTHONSAFEPATH")} | {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+        done = subprocess.run([sys.executable, "-B", str(work / "converter" / "convert_lora_to_gguf.py"), "--base", str(base), "--outtype", "f16", "--outfile", str(half), str(adapter)],
+                              env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if done.returncode: raise Stopped(f"The converter failed (code {done.returncode}). No voice file was written.")
+        if not half.is_file() or not half.stat().st_size: raise Stopped("The converter wrote no voice file.")
+        with half.open("rb") as f: total = hashlib.file_digest(f, "sha256").hexdigest()
+        size = half.stat().st_size; final = out / f"voice-{a.name}.gguf"; beside = out / f"{final.name}.json"
+        paper.write_text(json.dumps({"model": MODEL, "revision": REVISION, "converter": CONVERTER["tag"], "sha256": total, "size": size,
+                                     "teach": scores.get("teach"), "kept_back": scores.get("kept_back"), "made_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}))
+        # The old paper goes first and the new one comes last: a paper never lies beside a file it does not describe.
+        beside.unlink(missing_ok=True); os.replace(half, final)
+        try: os.replace(paper, beside)
+        except OSError: final.unlink(); raise
+    return final.name, size, "bytes sha256", total
+
+
 if __name__ == "__main__":
     os.umask(0o077)
-    p = argparse.ArgumentParser(); p.add_argument("do", choices=["prepare", "train", "drafts", "cards"]); p.add_argument("--writing"); p.add_argument("--out", required=True)
+    p = argparse.ArgumentParser(); p.add_argument("do", choices=["prepare", "train", "drafts", "cards", "gguf"]); p.add_argument("--writing"); p.add_argument("--converter"); p.add_argument("--out", required=True)
     p.add_argument("--strength", type=float, default=1.0); p.add_argument("--alike", type=float, default=0.75); p.add_argument("--loose", action="store_true"); p.add_argument("--voices", default="early,email"); p.add_argument("--seed", type=int, default=1); p.add_argument("--kind", default="email"); p.add_argument("--name", default=""); p.add_argument("--since", type=int, default=0); p.add_argument("--until", type=int, default=9999); p.add_argument("--undated", action="store_true"); p.add_argument("--batch", type=int, default=8); p.add_argument("--limit", type=int, default=10**9)
     p.add_argument("--epochs", type=int, default=3); p.add_argument("--rate", type=float, default=2e-4)
     a = p.parse_args(); a.name = a.name or a.kind
-    if a.do != "cards": Path(a.out).mkdir(parents=True, exist_ok=True)
+    if a.do not in ("cards", "gguf"): Path(a.out).mkdir(parents=True, exist_ok=True)
     globals()[a.do](a)
