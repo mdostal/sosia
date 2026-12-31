@@ -4,8 +4,9 @@ import { updateSchedule } from "./update-schedule.ts";
 // port the system picks. Every request passes the guard (guard.ts) first. The
 // twin is opened read-only per request and closed again, so an import that
 // renames a new file over the old one is seen at the next request. Only the
-// owner's yes, no and taking a yes back (/api/suggestions/*, ap-23) write to
-// the twin, and only through src/record.ts. The owner's sides (so-17) are written to
+// owner's yes, no and taking a yes back (/api/suggestions/*, ap-23, and a line
+// of a career card at /api/career-cards, rt-25) write to the twin, and only
+// through src/record.ts. The owner's sides (so-17) are written to
 // choices.db beside it, which an import never touches. Chats are kept in
 // chats.db (chats.ts, ap-18), each with the links it sent to the model and the
 // side it is in; the owner's typed words go to writing.db. The cards about how
@@ -28,7 +29,7 @@ import { neighbourForToken, noteAsked } from "../neighbours.ts";
 import { findKeys, letKeyGo, portunusCommand, PortunusError } from "../portunus.ts";
 
 import { connections, themes } from "../connections.ts";
-import { LIFE_MARKS } from "../graph/life.ts";
+import { checkedDate, LIFE_MARKS } from "../graph/life.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
@@ -38,7 +39,8 @@ import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
-import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
+import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
+import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
@@ -916,11 +918,19 @@ function chatsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptio
 
 const SuggestionId = z.number().int().positive();
 const DECISIONS = {
+  // `label`: the words the owner said yes to, as /api/waiting gave them; left out, they are not checked.
   // One yes at a time, and at most one other side refused with it: there is no yes to everything.
-  accept: z.object({ id: SuggestionId, target: z.union([SuggestionId, z.literal("new")]).optional(), change: EditedChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional() }).strict(),
+  accept: z.object({ id: SuggestionId, target: z.union([SuggestionId, z.literal("new")]).optional(), change: EditedChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional(), label: z.string().max(2000).nullable().optional() }).strict(),
   refuse: z.object({ id: SuggestionId }).strict(),
   "take-back": z.object({ id: SuggestionId }).strict(),
 } as const;
+
+/** Stops a yes to words that no longer say what it does. One that does not wait any more is said by the yes itself. */
+function sameWords(db: DatabaseSync, id: number, shown: string | null): void {
+  const now = waitingLabel(db, id);
+  if (now === undefined || now === shown) return;
+  throw new AppError(409, "changed", `This changed since it was shown. Nothing was stored. ${now === null ? "Its recording is held now" : `It now says: ${now}`}.`);
+}
 
 /**
  * POST /api/suggestions/{accept,refuse,take-back} (story ap-23): the owner's
@@ -936,8 +946,8 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
   const { id } = parsed.data;
   try {
     if (which === "accept") {
-      const { change, target, refuse: others } = parsed.data as z.infer<typeof DECISIONS.accept>;
-      const [done] = accept(opts.home, [id], { ...(target===undefined?{}:{target}), ...(change ? { change } : {}), ...(others?.length ? { refuse: others } : {}) });
+      const { change, target, refuse: others, label } = parsed.data as z.infer<typeof DECISIONS.accept>;
+      const [done] = accept(opts.home, [id], { ...(target===undefined?{}:{target}), ...(change ? { change } : {}), ...(others?.length ? { refuse: others } : {}), ...(label === undefined ? {} : { check: (db: DatabaseSync) => sameWords(db, id, label) }) });
       return json(res, 200, { id, state: "yes", fact: done!.link, refused: others ?? [] });
     }
     if (which === "refuse") {
@@ -947,7 +957,55 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
     takeBack(opts.home, id);
     return json(res, 200, { id, state: "waiting" });
   } catch (error) {
-    throw decisionError(error);
+    throw error instanceof AppError ? error : decisionError(error);
+  }
+}
+
+const CareerDate = z.string().max(10).refine((text) => careerDate(text) === text).nullable().optional();
+const CareerNext = z.object({ seen: z.array(z.string().min(1).max(200)).max(MAX_SEEN).optional() }).strict();
+const CareerAnswer = z.object({
+  lines: z.array(z.object({ key: z.string().regex(/^[0-9a-f]{32}$/), yes: z.boolean(), from: CareerDate, to: CareerDate }).strict()).min(1).max(100)
+    .refine((lines) => new Set(lines.map((line) => line.key)).size === lines.length),
+}).strict();
+
+/**
+ * /api/career-cards (rt-25). GET: the first few cards, one per employer. POST /api/career-cards/next:
+ * the next few cards whose spellings are not in `seen`. POST /api/career-cards: the owner's answers
+ * to the lines they answered, each saved on its own. 409 when a line was not saved, with what became
+ * of every line; a line that is not named stays waiting. A mirror is refused both ways.
+ */
+async function careerCardsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams, next = false): Promise<void> {
+  if (next ? req.method !== "POST" : req.method !== "GET" && req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  try {
+    if (req.method === "GET") {
+      if ([...searchParams.keys()].length > 0) return fail(res, 400, "bad_request", "Send seen cards to POST /api/career-cards/next.");
+      const db = openForRequest(opts.home);
+      try {
+        if (getMeta(db, "mode") !== "own") throw new MirrorError();
+        return json(res, 200, careerCards(db));
+      } finally {
+        db.close();
+      }
+    }
+    if (next) {
+      const parsed = CareerNext.safeParse(await readJson(req, 16 * 1024, "seen career cards"));
+      if (!parsed.success) return fail(res, 400, "bad_request", "seen must be a list of at most 300 employer keys.");
+      const db = openForRequest(opts.home);
+      try {
+        if (getMeta(db, "mode") !== "own") throw new MirrorError();
+        return json(res, 200, careerCards(db, { seen: parsed.data.seen ?? [] }));
+      } finally {
+        db.close();
+      }
+    }
+    const parsed = CareerAnswer.safeParse(await readJson(req, 16 * 1024, "an answer to a career card"));
+    if (!parsed.success) return fail(res, 400, "bad_request", "That is not an answer to the lines of a career card.");
+    const { lines } = answerCareerCard(opts.home, parsed.data);
+    if (lines.every((line) => line.state === "saved")) return json(res, 200, { lines });
+    return json(res, 409, { error: { code: "changed", message: "Not every line was saved. Look at the ones that were not again." }, lines });
+  } catch (error) {
+    throw error instanceof AppError ? error : decisionError(error);
   }
 }
 
@@ -2198,6 +2256,8 @@ async function handle(
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
   if (pathname === "/api/questions" || pathname.startsWith("/api/questions/")) return questionsRoute(req, res, opts, pathname);
   if (pathname === "/api/facts/yes" || pathname === "/api/facts/no" || pathname === "/api/facts/life") return factsRoute(req, res, opts, pathname);
+  if (pathname === "/api/career-cards") return careerCardsRoute(req, res, opts, searchParams);
+  if (pathname === "/api/career-cards/next") return careerCardsRoute(req, res, opts, searchParams, true);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);

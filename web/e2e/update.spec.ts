@@ -21,6 +21,6 @@ for (const [name, scheme, width] of [["light", "light", 1280], ["dark", "dark", 
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/update-${name}.png` });
     await notice.getByRole("button", { name: "Restart now" }).click();
     await expect(notice).toContainText("Restarting Sosia…");
-    expect(sent).toContainEqual({ restart: true });
+    await expect.poll(() => sent).toContainEqual({ restart: true });
   });
 }

@@ -290,6 +290,12 @@ describe("the Add screen", () => {
     expect(screen.getByRole("button", { name: "Let it be searched" })).toBeTruthy();
   });
 
+  it("does not name a held recording, and still opens it", async () => {
+    fakeServer({ "/api/intake": NO_FOLDERS, "/api/added": { body: { items: [{ ...rec(6, ""), name: null, held: "may be private" }] } } });
+    render(<Add onSessionEnded={() => {}} />);
+    expect((await screen.findByRole("link", { name: "A held recording" })).getAttribute("href")).toBe("#/recording/6");
+  });
+
   it("says a mirror refuses, and a closed window ends the session", async () => {
     fakeServer({
       "/api/intake": NO_FOLDERS,

@@ -20,8 +20,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { choicesPath, crossing, crossings, getSide, listSides, openChoices, pieceSide, pieceSides, setCrossing, setPieceSide, sourceSides, ChoiceError, type Side } from "./choices.ts";
 import { lifeOf, shownOn, type LifeMark } from "./graph/life.ts";
 import { getMeta } from "./home.ts";
-import { originOf } from "./held.ts";
+import { evidenceHolds, originOf } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
+import { saidFreely, type SuggestionRow } from "./record.ts";
+import { sourceHolds } from "./recording-hold.ts";
 import type { SideOf } from "./model/for-model.ts";
 
 /** Where pieces come from, from the widest to the narrowest. The narrowest source with a side wins. */
@@ -82,8 +84,9 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
     return row ? { ownerOnly: true, skill: false, sources: [...wide, "document"], print: printOf(row.name, row.text), title: row.name, text: clip(row.text) } : null;
   }
   if (kind === "suggestion") {
-    const row = db.prepare("SELECT what, passage, from_source FROM suggestions WHERE id = ?").get(id) as { what: string; passage: string; from_source: string } | undefined;
-    return row ? { ownerOnly: true, skill: false, sources: wide.length ? wide : ["document"], print: printOf(row.what, row.passage), title: "Suggestion", text: clip(row.passage) } : null;
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+    // Its words are those of a source that is free, as on Waiting; its print is of the whole row, so a choice about it stands.
+    return row ? { ownerOnly: true, skill: false, sources: wide.length ? wide : ["document"], print: printOf(row.what, row.passage), title: "Suggestion", text: clip(saidFreely(row, sourceHolds(db))?.from.passage ?? "") } : null;
   }
   if (kind === "fact") {
     const row = db.prepare("SELECT kind, name, summary, attributes FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null; attributes: string } | undefined;
@@ -100,6 +103,30 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
   const row = db.prepare(`SELECT title, occurred_at, body FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as { title: string; occurred_at: string; body: string } | undefined;
   if (!row) return null;
   return { skill: false, sources: [...wide, "recordings"], print: printOf(row.title, row.body), title: recordingName(row), text: "" };
+}
+
+/**
+ * What a piece says, for a list the owner reads: a held one keeps its title and its words back. Its
+ * print stays, so a choice about it still counts once it is let go. For one read, as `sourceHolds`.
+ */
+export function heldBack(db: DatabaseSync): (piece: string, info: PieceInfo) => PieceInfo {
+  const held = pieceHeld(db);
+  return (piece, info) => (held(piece) ? { ...info, title: "Held until you let it in", text: "" } : info);
+}
+/** Whether evidence, a recording or a suggestion waits. */
+function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
+  const holds = sourceHolds(db), evidence = evidenceHolds(db, holds);
+  return (piece) => {
+    const [, kind, raw] = PIECE.exec(piece) ?? [], id = Number(raw);
+    if (kind === "recording") return holds(`sosia:recording/${id}`) !== null;
+    if (kind === "evidence") {
+      const row = db.prepare("SELECT source FROM career_evidence WHERE id = ?").get(id) as { source: string } | undefined;
+      return row !== undefined && evidence({ id, source: row.source }) !== null;
+    }
+    if (kind !== "suggestion") return false;
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+    return row !== undefined && saidFreely(row, holds) === null;
+  };
 }
 
 /** What a yes to let a marked skill or project in is kept with: its words and the mark, so a yes from before the mark lets nothing in. */
@@ -205,11 +232,12 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
 
 /** Every piece a side could hold: evidence and recordings that are not held, and facts that are not skills or withdrawn. */
 export function* pieces(db: DatabaseSync): Generator<string> {
+  const held = pieceHeld(db);
   for (const row of db.prepare("SELECT d.id FROM documents d JOIN piece_origin o ON o.piece = 'sosia:document/' || d.id WHERE o.program = 'gigradar' ORDER BY d.id").iterate() as Iterable<{ id: number }>) yield `sosia:document/${row.id}`;
-  for (const row of db.prepare("SELECT s.id FROM suggestions s JOIN piece_origin o ON o.piece = 'sosia:suggestion/' || s.id WHERE o.program = 'gigradar' AND s.state = 'waiting' ORDER BY s.id").iterate() as Iterable<{ id: number }>) yield `sosia:suggestion/${row.id}`;
+  for (const row of db.prepare("SELECT s.id FROM suggestions s JOIN piece_origin o ON o.piece = 'sosia:suggestion/' || s.id WHERE o.program = 'gigradar' AND s.state = 'waiting' ORDER BY s.id").iterate() as Iterable<{ id: number }>) if (!held(`sosia:suggestion/${row.id}`)) yield `sosia:suggestion/${row.id}`;
 
-  for (const row of db.prepare("SELECT id FROM career_evidence WHERE id NOT IN (SELECT evidence_id FROM held_evidence) ORDER BY id").iterate() as Iterable<{ id: number }>) yield `sosia:evidence/${row.id}`;
-  for (const row of db.prepare(`SELECT id FROM episodes WHERE ${CHECKED_SQL} AND id NOT IN (SELECT recording_id FROM held_recordings) ORDER BY id`).iterate() as Iterable<{ id: number }>) yield `sosia:recording/${row.id}`;
+  for (const row of db.prepare("SELECT id FROM career_evidence ORDER BY id").iterate() as Iterable<{ id: number }>) if (!held(`sosia:evidence/${row.id}`)) yield `sosia:evidence/${row.id}`;
+  for (const row of db.prepare(`SELECT id FROM episodes WHERE ${CHECKED_SQL} ORDER BY id`).iterate() as Iterable<{ id: number }>) if (!held(`sosia:recording/${row.id}`)) yield `sosia:recording/${row.id}`;
   for (const row of db.prepare(`SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind NOT IN (${[...SKILL_KINDS].map((kind) => `'${kind}'`).join(", ")}) ORDER BY id`).iterate() as Iterable<{ id: number }>) yield `sosia:fact/${row.id}`;
 }
 
@@ -251,9 +279,12 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
   const waitingPieces: SidesView["waitingPieces"] = [];
   let waiting = 0;
   let gigradarCount = 0;
-  const info = new Map<string, PieceInfo | null>();
+  const info = new Map<string, PieceInfo | null>(), back = heldBack(db);
   const infoFor = (piece: string) => {
-    if (!info.has(piece)) info.set(piece, infoOf(db, piece, mirror));
+    if (!info.has(piece)) {
+      const found = infoOf(db, piece, mirror);
+      info.set(piece, found && back(piece, found));
+    }
     return info.get(piece)!;
   };
   for (const piece of pieces(db)) {
@@ -340,7 +371,7 @@ export function pieceSideView(db: DatabaseSync, choices: DatabaseSync, link: str
   const piece = pieceOf(link);
   const info = piece ? infoOf(db, piece, fromGigradar(db)) : null;
   if (!piece || !info) throw new ChoiceError("Nothing is stored under that link.");
-  return pieceSideOf(choices, piece, info, sourceSides(choices));
+  return pieceSideOf(choices, piece, heldBack(db)(piece, info), sourceSides(choices));
 }
 
 export interface SourcePieces {

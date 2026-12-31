@@ -80,6 +80,22 @@ describe("grouping what waits", () => {
     expect(now.question.match(/Brazing/g)).toHaveLength(1);
   });
 
+  it("takes every spelling of one fact in an answer", () => {
+    const home = twin();
+    say(home, "https://notes.example/a", level("Node-JS"));
+    say(home, "https://notes.example/b", level("Node JS"));
+    say(home, "https://notes.example/c", level("Rust"));
+    expect(read(home, (db) => waitingGroups(db)).find((group) => group.name === "Node-JS")).toMatchObject({ names: ["Node-JS", "Node JS"] });
+    for (const name of ["Node-JS", "Node JS"]) expect(back(home, `${name} intermediate, Rust entry`)).toMatchObject({ unclear: [], store: [{ name: "Node-JS", level: "intermediate" }, { name: "Rust", level: "entry" }] });
+  });
+
+  it("does not take a name that two questions share for one of them", () => {
+    const home = twin();
+    for (const employer of ["Northwind", "Eastwind"]) say(home, `https://notes.example/${employer}`, { do: "fact", kind: "project", name: "Kiln rebuild", employer });
+    expect(back(home, "Kiln rebuild yes").store).toEqual([]);
+    expect(back(home, "Kiln rebuild (Eastwind) yes").store).toMatchObject([{ name: "Kiln rebuild (Eastwind)" }]);
+  });
+
   it("asks about eight at a time, skill levels first", () => {
     const home = twin();
     say(home, "https://notes.example/p", fact("Bridge survey", "project"));

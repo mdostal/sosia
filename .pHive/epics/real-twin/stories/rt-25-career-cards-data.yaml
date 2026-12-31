@@ -1,0 +1,86 @@
+id: rt-25-career-cards-data
+epic: real-twin
+title: Career cards, the part without a screen
+status: in_review
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-13-feed-from-gigradar
+- rt-15-old-documents
+- rt-16-certificates
+- rt-23-the-first-load
+description: |-
+  The first half of rt-18: the data of one card per employer and the owner's answers to it, without a screen. Waiting suggestions and unconfirmed facts are grouped by employer, never merged by guessing. A line says how many distinct contents name it, which dates they give, and where each says so; it starts ticked from two distinct sources on. Answers are saved line by line, each in one transaction, and every yes can be taken back.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given one title at two employers, when suggested, then there are two jobs.
+- Given sources that disagree on a date, when shown, then each date has its count of distinct sources.
+- Given a card half done, when the app closes, then every answer so far is kept.
+- Given a refused line, when another file says it again, then the owner is not asked again.
+- Given one yes to a card, when saved, then it counts only for the lines that were ticked on it.
+- Given the same resume as .docx and .txt, or a tailored copy, when counted, then it is one source.
+- Given two stays with one title at one employer, when shown, then there are two lines.
+- Given 2019 and 2019-03, when shown, then they are one date.
+- Given a line that was not answered, when the card is saved, then it is still waiting.
+- Given a yes, when it is taken back, then every table is as before.
+- Given two answers at once, when saved, then only one wins.
+- Given 6,000 waiting suggestions, when the first cards are read, then they come in under a second.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/record.ts
+    purpose: The only writer of truths; accept, refuse and take back.
+  - path: src/suggestion-identity.ts
+    purpose: When two suggestions are the same thing, and which employer is meant.
+  - path: src/material/text-identity.ts
+    purpose: When two files are one source.
+files_to_modify:
+- file: src/career-cards.ts
+  change: the cards and the owner's answers to them (new)
+- file: src/record.ts
+  change: accepting, saying yes and saying no inside a running write
+- file: src/suggestion-refusals.ts
+  change: a no to a line holds when another file gives it another date
+- file: src/app/server.ts
+  change: GET and POST /api/career-cards
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: A section in docs/ARCHITECTURE.md and the word career card in .pHive/CONTEXT.md.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: One card per employer. Votes count distinct contents. The winner is offered, never written.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.

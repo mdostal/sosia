@@ -10,6 +10,7 @@ depends_on:
 - rt-15-old-documents
 - rt-16-certificates
 - rt-04-one-drawing
+- rt-25-career-cards-data
 description: |-
   After the intake there are many suggestions for few jobs. One card per employer: the titles used, the dates with how many distinct sources say so, the projects and certificates as lines. Every line can be opened and unticked; a line found in only one source starts unticked. The best date is offered, never written. The same card takes the owner's yes to what GigRadar marked. Employers most sources name come first, a few at a time; answers are saved one by one and can be taken back. The rest stays findable and unasked.
 

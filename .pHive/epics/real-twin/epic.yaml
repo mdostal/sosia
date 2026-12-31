@@ -100,6 +100,7 @@ stories:
   - rt-15-old-documents
   - rt-16-certificates
   - rt-04-one-drawing
+  - rt-25-career-cards-data
 - id: rt-19-slides-and-own-pages
   title: Talks and the owner's own web pages can be added
   complexity: medium
@@ -132,3 +133,16 @@ stories:
   - rt-17-sound-and-video
   - rt-19-slides-and-own-pages
   - rt-20-notes-about-me
+- id: rt-25-career-cards-data
+  title: Career cards, the part without a screen
+  complexity: high
+  depends_on:
+  - rt-13-feed-from-gigradar
+  - rt-15-old-documents
+  - rt-16-certificates
+  - rt-23-the-first-load
+- id: rt-26-linkedin-rest
+  title: The rest of a LinkedIn export
+  complexity: medium
+  depends_on:
+  - rt-23-the-first-load

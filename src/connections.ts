@@ -11,7 +11,8 @@ import { documentCopyOf, documentSourceIdentity } from "./material/text-identity
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { originOf } from "./held.ts";
+import { evidenceHolds, originOf } from "./held.ts";
+import { sourceHolds } from "./recording-hold.ts";
 import { standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** What a theme is, in the owner's words. Concepts and methodologies are skills; domains, study and courses are subjects. */
@@ -174,15 +175,17 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
     for (const row of db.prepare("SELECT id, occurred_at FROM episodes").iterate() as Iterable<{ id: number; occurred_at: string | null }>) dates.set(row.id, dateOf(row.occurred_at));
   }
 
+  const holds = sourceHolds(db), evidenceHeld = evidenceHolds(db, holds);
   // The owner's own turns, in recordings that are not held. Other people's words are not the owner's.
   if (hasTable(db, "passages")) {
     const turns = db.prepare(
       `SELECT p.recording_id, p.seq, p.text FROM passages p
-       WHERE p.own = 1 AND p.recording_id NOT IN (SELECT recording_id FROM held_recordings)
+       WHERE p.own = 1
        ORDER BY p.recording_id, p.seq`,
     );
     for (const row of turns.iterate() as Iterable<{ recording_id: number; seq: number; text: string }>) {
       const source = `sosia:recording/${row.recording_id}`;
+      if (holds(source) !== null) continue;
       for (const [theme, times] of matcher.find(row.text)) {
         add({ theme, source, link: `${source}#turn=${row.seq}`, date: dates.get(row.recording_id) ?? null, onFact: false, place: { turn: row.seq } }, times);
       }
@@ -192,11 +195,11 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
   // Evidence that is not held: on a theme itself (or a version of it), and any theme its words name.
   const evidence = db.prepare(
     `SELECT e.id, e.target, e.source, e.source_kind, e.passage, e.stance, v.skill_id
-     FROM career_evidence e LEFT JOIN career_skill_versions v ON e.target = 'version:' || v.id
-     WHERE e.id NOT IN (SELECT evidence_id FROM held_evidence) ORDER BY e.id`,
+     FROM career_evidence e LEFT JOIN career_skill_versions v ON e.target = 'version:' || v.id ORDER BY e.id`,
   );
   const origins = new Map<string, ReturnType<typeof originOf>>();
   for (const row of evidence.iterate() as Iterable<{ id: number; target: string; source: string; source_kind: Parameters<typeof originOf>[1]["sourceKind"]; passage: string; stance: string | null; skill_id: number | null }>) {
+    if (evidenceHeld(row) !== null) continue;
     // Accepting a suggestion also writes the owner's yes. It adds proof, but the passage already counts.
     if (row.source_kind === "owner" && /^sosia:suggestion\/\d+$/.test(row.source)) continue;
     const originKey = `${row.source_kind}\u0000${row.source}`;

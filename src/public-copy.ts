@@ -28,10 +28,10 @@ import {
   sourceSeen,
 } from "./choices.ts";
 import { scrubText, seenLimit, unnamedClients } from "./for-others.ts";
-import { originOf } from "./held.ts";
+import { heldEvidence, originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
-import { fromGigradar, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
+import { fromGigradar, heldBack, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
 import { getCareerNode } from "./graph/index.ts";
 import { PROOF_MEANS, PROOF_OF, type Proof, deniedFacts, proveNode } from "./twin.ts";
 
@@ -234,7 +234,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const out: Plan["out"] = { private: 0, described: 0, unmarked: 0, changed: 0, held: 0, unnamedClient: 0, unconfirmed: 0, outsideWork: 0 };
   const waiting: PlanItem[] = [];
   out.held =
-    Number((db.prepare("SELECT count(*) AS n FROM held_evidence").get() as { n: number }).n) +
+    heldEvidence(db).size +
     Number((db.prepare("SELECT count(*) AS n FROM held_recordings").get() as { n: number }).n);
   const clientNames = (db.prepare("SELECT name FROM career_nodes WHERE kind = 'client'").all() as Array<{ name: string }>).map((row) => row.name);
 
@@ -351,12 +351,12 @@ const itemOf = (piece: PublicPiece): PlanItem => ({ link: piece.link, title: pie
 
 /** A piece that goes no more, as the owner's own twin has it now. */
 function itemNow(db: DatabaseSync, link: string): PlanItem {
-  const info = infoOf(db, link, fromGigradar(db));
+  const found = infoOf(db, link, fromGigradar(db)), info = found && heldBack(db)(link, found);
   if (!info) return { link, title: null, words: null, from: null };
   const [, kind, id] = /^sosia:(\w+)\/(\d+)$/.exec(link) ?? [];
   if (kind === "evidence") {
     const row = db.prepare("SELECT passage FROM career_evidence WHERE id = ?").get(Number(id)) as { passage: string } | undefined;
-    return { link, title: info.title, words: start(row?.passage ?? ""), from: FROM[info.sources.at(-1) ?? ""] ?? FROM.document! };
+    return { link, title: info.title, words: info === found ? start(row?.passage ?? "") : null, from: FROM[info.sources.at(-1) ?? ""] ?? FROM.document! };
   }
   return { link, title: info.title, words: null, from: kind === "recording" ? FROM.recordings! : FROM.facts! };
 }
