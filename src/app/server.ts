@@ -2328,16 +2328,20 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     }
   }
 
-  // Follow the selected owner folder, never the demo. No overlapping jobs; shutdown waits for the copy.
+  // Follow the selected owner folder, never the demo. Shutdown cancels publication
+  // without waiting for an unavailable destination to finish its pending I/O.
+  const stopBackingUp = new AbortController();
   let backupFlight: Promise<unknown> = Promise.resolve();
   let backingUp = false;
   const backUpAutomatically = () => {
     if (closing || backingUp || process.env.SOSIA_UPDATE_PROBE === "1") return backupFlight;
     backingUp = true;
-    backupFlight = runAutomaticBackup({ home: opts.home }).finally(() => { backingUp = false; });
+    backupFlight = runAutomaticBackup({ home: opts.home, signal: stopBackingUp.signal }).finally(() => { backingUp = false; });
     return backupFlight;
   };
-  await backUpAutomatically();
+  // Let the caller announce readiness before a backup starts doing any work.
+  const firstBackup = setImmediate(() => { void backUpAutomatically().catch(() => {}); });
+  firstBackup.unref();
   const backupTimer = setInterval(() => { void backUpAutomatically().catch(() => {}); }, 60_000);
   backupTimer.unref();
   return {
@@ -2355,8 +2359,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     },
     close: async () => {
       closing = true;
+      clearImmediate(firstBackup);
       clearInterval(backupTimer);
-      await backupFlight;
+      stopBackingUp.abort();
       stopReconnecting.abort();
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();

@@ -38,6 +38,9 @@ async function begin(mode: "own" | "mirror") {
   const port = server.port;
   const traded = await call(port, "POST", "/api/start", undefined, { code: session.pageCode });
   const key = traded.json().key as string;
+  if (mode === "own") {
+    await expect.poll(async () => (await call(port, "GET", "/api/backup/automatic", key)).json().lastSuccess, { timeout: 5_000 }).not.toBeNull();
+  }
   return { home, port, key, send: (method: string, body?: unknown) => call(port, method, "/api/backup/automatic", key, body) };
 }
 

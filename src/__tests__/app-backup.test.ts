@@ -59,6 +59,11 @@ async function begin(home: string) {
   const key = traded.json().key as string;
   const send = (method: string, where: string, body?: Buffer, type = "application/octet-stream") =>
     call(port, { method, path: where, headers: { origin, authorization: `Bearer ${key}`, ...(body === undefined ? {} : { "content-type": type }) }, ...(body === undefined ? {} : { body }) });
+  // Startup is ready before the scheduled copy completes. These tests exercise
+  // separate backup and lock operations once that initial copy has finished.
+  if (fs.existsSync(path.join(home, "twin.db"))) {
+    await expect.poll(async () => (await send("GET", "/api/backup/automatic")).json().lastSuccess, { timeout: 5_000 }).not.toBeNull();
+  }
   return { send };
 }
 

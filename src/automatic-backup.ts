@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { makeBackup, restoreBackup, BACKUPS_DIR, type BackupReport } from "./backup.ts";
+import { makeBackup, restoreBackup, BACKUPS_DIR, isLeftOut, type BackupReport } from "./backup.ts";
 import { getMeta, isBusy, twinDbPath } from "./home.ts";
 import { withLock, withLockAsync } from "./lock.ts";
 import { privateFolder, renameLocked } from "./private-folder.ts";
@@ -52,16 +52,42 @@ export function readAutomaticBackup(home: string): AutomaticBackupState {
   return { destination, lastSuccess, lastFile, error };
 }
 
+/** Refuse redirects, including an ancestor changed after the owner chose a folder. */
+function unlinked(folder: string, allowMissing = false): void {
+  let current = path.parse(folder).root;
+  for (const part of folder.slice(current.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(current); }
+    catch (error) {
+      if (allowMissing && (error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    // macOS exposes its system temporary directories through these fixed aliases.
+    const systemAlias = process.platform === "darwin" && current !== folder && ["/var", "/tmp", "/etc"].includes(current) && fs.realpathSync(current) === `/private${current}`;
+    if ((stat.isSymbolicLink() && !systemAlias) || (!stat.isDirectory() && !systemAlias)) throw new Error("Choose a backup folder without symbolic links.");
+  }
+}
 /** The chosen disk must exist. Never recreate an unplugged destination. */
 function destination(home: string, chosen: string): string {
   const wanted = path.resolve(chosen);
+  unlinked(wanted, wanted === defaultDestination(home));
   if (wanted === defaultDestination(home)) fs.mkdirSync(wanted, { recursive: true, mode: 0o700 });
-  if (!fs.statSync(wanted).isDirectory()) throw new Error("Choose an existing backup folder.");
+  unlinked(wanted);
   fs.accessSync(wanted, fs.constants.W_OK);
   const real = fs.realpathSync(wanted);
   const own = fs.realpathSync(home);
   if ((real === own || real.startsWith(own + path.sep)) && real !== path.join(own, BACKUPS_DIR, "automatic")) throw new Error("Choose a backup folder outside the twin's folder.");
   return wanted;
+}
+function identity(folder: string): string {
+  unlinked(folder);
+  const stat = fs.lstatSync(folder, { bigint: true });
+  return `${fs.realpathSync(folder)}:${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+}
+function guardFolder(folder: string): () => void {
+  const original = identity(folder);
+  return () => { if (identity(folder) !== original) throw new Error("The backup folder changed."); };
 }
 export function setAutomaticBackupDestination(home: string, chosen: string): AutomaticBackupState {
   home = path.resolve(home);
@@ -90,17 +116,12 @@ export async function makeVerifiedBackupLocked(input: { home: string; now?: Date
   const candidate = `${target}.part-${randomUUID()}`;
   const scratch = path.join(input.home, `.backup-check.part-${randomUUID()}`);
   try {
+    const expected = counts(twinDbPath(input.home));
     const report = await makeBackup({ ...input, to: candidate, alreadyLocked: true });
     privateFolder(scratch, true);
-    const archived = new DatabaseSync(candidate, { readOnly: true });
-    try {
-      const row = archived.prepare("SELECT data FROM files WHERE path = 'twin.db' AND kind = 'file'").get() as { data: Uint8Array } | undefined;
-      if (!row) throw new Error("The backup holds no twin.");
-      fs.writeFileSync(path.join(scratch, "expected.db"), row.data, { mode: 0o600 });
-    } finally { archived.close(); }
     const restored = path.join(scratch, "restored");
     await restoreBackup({ file: candidate, home: restored, now });
-    if (counts(path.join(scratch, "expected.db")) !== counts(twinDbPath(restored))) throw new Error("The restored backup's counts did not match.");
+    if (expected !== counts(twinDbPath(restored))) throw new Error("The restored backup's counts did not match.");
     renameLocked(candidate, target);
     return { ...report, file: target };
   } finally {
@@ -109,55 +130,140 @@ export async function makeVerifiedBackupLocked(input: { home: string; now?: Date
   }
 }
 
-function prune(state: Saved): void {
-  const copies = [...state.copies].sort((a, b) => a.made.localeCompare(b.made));
-  const keep = new Set(copies.slice(-7).map(c => c.file));
-  const months = new Set<string>();
+function localDate(made: string): string {
+  const date = new Date(made);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+/** Only existing regular files in this folder can claim a day or month. */
+function prune(copies: Saved["copies"], folder: string, check: () => void): Set<string> {
+  const eligible: Saved["copies"] = [];
+  const removed = new Set<string>();
+  check();
   for (const copy of copies) {
-    const month = copy.made.slice(0, 7);
+    if (path.dirname(copy.file) !== folder || !/^automatic-[0-9a-f-]+\.sosia$/.test(path.basename(copy.file))) continue;
+    try { if (fs.lstatSync(copy.file).isFile()) eligible.push(copy); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") removed.add(copy.file); }
+  }
+  eligible.sort((a, b) => Date.parse(a.made) - Date.parse(b.made));
+  const days = [...new Set(eligible.map(copy => localDate(copy.made)))].sort().slice(-7);
+  const keep = new Set(eligible.filter(copy => days.includes(localDate(copy.made))).map(copy => copy.file));
+  const months = new Set<string>();
+  for (const copy of eligible) {
+    const month = localDate(copy.made).slice(0, 7);
     if (!months.has(month)) { months.add(month); keep.add(copy.file); }
   }
-  state.copies = copies.filter(copy => {
-    if (keep.has(copy.file)) return true;
-    // Only files recorded by this schedule, in its current destination, with its private naming convention.
-    if (path.dirname(copy.file) !== state.destination || !/^automatic-[0-9a-f-]+\.sosia$/.test(path.basename(copy.file))) return true;
+  for (const copy of eligible) {
+    if (keep.has(copy.file)) continue;
     try {
-      if (fs.lstatSync(copy.file).isFile()) fs.unlinkSync(copy.file);
-      else return true;
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true; }
-    return false;
-  });
+      check();
+      if (!fs.lstatSync(copy.file).isFile()) continue;
+      fs.unlinkSync(copy.file);
+      removed.add(copy.file);
+    } catch { /* When in doubt, keep it. */ }
+  }
+  return removed;
 }
-export function runAutomaticBackup(input: { home: string; now?: Date }): Promise<AutomaticBackupState> {
+/** Reject a snapshot when forget, restore, or another write changed its source while checking. */
+function sourceVersion(home: string): string {
+  const entries: string[] = [];
+  const walk = (folder: string, prefix: string) => {
+    const stat = fs.lstatSync(folder, { bigint: true });
+    if (!stat.isDirectory()) throw new Error("The source folder changed.");
+    entries.push(`${prefix}:${stat.dev}:${stat.ino}`);
+    for (const name of fs.readdirSync(folder).sort()) {
+      const rel = prefix ? `${prefix}/${name}` : name;
+      // WAL bytes are part of a live database even though the archive carries a SQLite snapshot.
+      if (isLeftOut(rel) && !(rel.endsWith("-wal") && !isLeftOut(rel.slice(0, -4)))) continue;
+      const file = path.join(folder, name);
+      const item = fs.lstatSync(file, { bigint: true });
+      if (item.isDirectory()) walk(file, rel);
+      else if (item.isFile()) entries.push(`${rel}:${item.dev}:${item.ino}:${item.size}:${item.mtimeNs}:${item.ctimeNs}`);
+    }
+  };
+  walk(home, "");
+  return entries.join("|");
+}
+function recently(at: string | null, now: Date, interval: number): boolean {
+  const elapsed = at ? now.getTime() - Date.parse(at) : NaN;
+  return elapsed >= 0 && elapsed < interval;
+}
+export function runAutomaticBackup(input: { home: string; now?: Date; signal?: AbortSignal }): Promise<AutomaticBackupState> {
   const home = path.resolve(input.home);
   const existing = flights.get(home);
   if (existing) return existing;
   const run = async () => {
     const now = input.now ?? new Date();
-    let state = read(home);
-    if (!fs.existsSync(twinDbPath(home)) || (state.lastSuccess && now.getTime() - Date.parse(state.lastSuccess) < DAY) || (state.attempted && now.getTime() - Date.parse(state.attempted) < 60 * 60 * 1000)) return readAutomaticBackup(home);
+    const state = read(home);
+    if (input.signal?.aborted || !fs.existsSync(twinDbPath(home)) || recently(state.lastSuccess, now, DAY) || recently(state.attempted, now, 60 * 60 * 1000)) return readAutomaticBackup(home);
+    let scratch: string | undefined;
+    let checkScratch: (() => void) | undefined;
+    let part: string | undefined;
+    let checkDestination: (() => void) | undefined;
     try {
-      await withLockAsync(home, "backup", async () => {
+      const captured = await withLockAsync(home, "backup", async () => {
+        input.signal?.throwIfAborted();
         const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
-        try { if (getMeta(db, "mode") !== "own") return; } finally { db.close(); }
-        state = read(home);
-        state.attempted = now.toISOString();
-        save(home, state);
-        const folder = destination(home, state.destination);
-        const report = await makeVerifiedBackupLocked({ home, now, to: path.join(folder, `automatic-${randomUUID()}.sosia`) });
-        state.lastSuccess = now.toISOString();
-        state.lastFile = report.file;
-        state.error = null;
-        state.copies.push({ file: report.file, made: now.toISOString() });
-        save(home, state);
-        prune(state);
-        save(home, state);
+        try { if (getMeta(db, "mode") !== "own") return null; } finally { db.close(); }
+        const latest = read(home);
+        if (recently(latest.lastSuccess, now, DAY) || recently(latest.attempted, now, 60 * 60 * 1000)) return null;
+        latest.attempted = now.toISOString();
+        save(home, latest);
+        const folder = destination(home, latest.destination);
+        checkDestination = guardFolder(folder);
+        scratch = path.join(home, `.backup-check.part-${randomUUID()}`);
+        privateFolder(scratch, true);
+        checkScratch = guardFolder(scratch);
+        const candidate = path.join(scratch, "candidate.sosia");
+        const expected = counts(twinDbPath(home));
+        await makeBackup({ home, now, to: candidate, alreadyLocked: true });
+        input.signal?.throwIfAborted();
+        return { folder, candidate, expected, version: sourceVersion(home), target: path.join(folder, `automatic-${randomUUID()}.sosia`) };
+      });
+      if (!captured) return readAutomaticBackup(home);
+      input.signal?.throwIfAborted();
+      checkScratch!();
+      const restored = path.join(scratch!, "restored");
+      await restoreBackup({ file: captured.candidate, home: restored, now });
+      input.signal?.throwIfAborted();
+      checkScratch!();
+      if (captured.expected !== counts(twinDbPath(restored))) throw new Error("The restored backup's counts did not match.");
+      checkDestination!();
+      part = `${captured.target}.part-${randomUUID()}`;
+      // The slow disk transfer and restore do not monopolize the live twin's lock.
+      await fs.promises.copyFile(captured.candidate, part, fs.constants.COPYFILE_EXCL);
+      input.signal?.throwIfAborted();
+      checkDestination!();
+      withLock(home, "backup", () => {
+        input.signal?.throwIfAborted();
+        if (sourceVersion(home) !== captured.version) throw new Error("The source changed while its backup was checked.");
+        checkDestination!();
+        renameLocked(part!, captured.target);
+        const latest = read(home);
+        latest.lastSuccess = now.toISOString();
+        latest.lastFile = captured.target;
+        latest.error = null;
+        latest.copies.push({ file: captured.target, made: now.toISOString() });
+        save(home, latest);
+      });
+      input.signal?.throwIfAborted();
+      const removed = prune(read(home).copies, captured.folder, checkDestination!);
+      if (removed.size) withLock(home, "backup", () => {
+        input.signal?.throwIfAborted();
+        const latest = read(home);
+        latest.copies = latest.copies.filter(copy => !removed.has(copy.file));
+        save(home, latest);
       });
     } catch (error) {
-      if (!isBusy(error)) {
-        state.error = "The automatic backup could not be made and checked. Check that its folder is connected, writable and has free space. The last good copy was kept.";
-        save(home, state);
+      if (!input.signal?.aborted && !isBusy(error)) {
+        try { withLock(home, "backup", () => {
+          const latest = read(home);
+          latest.error = "The automatic backup could not be made and checked. Check that its folder is connected, writable and has free space. The last good copy was kept.";
+          save(home, latest);
+        }); } catch { /* A live writer owns the folder; do not overwrite its state. */ }
       }
+    } finally {
+      if (part) { try { checkDestination!(); fs.rmSync(part, { force: true }); } catch { /* Never remove through a changed folder. */ } }
+      if (scratch) { try { checkScratch!(); fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* Never remove through a changed folder. */ } }
     }
     return readAutomaticBackup(home);
   };
