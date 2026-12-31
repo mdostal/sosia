@@ -181,8 +181,8 @@ export function suggestionBatch(db: DatabaseSync) {
   return { certificates, waves, refusals };
 }
 
-/** A document, or one line of it (1 is the first). */
-export const DOCUMENT = /^sosia:document\/(\d+)(?:#line=(\d+))?$/;
+/** A document, or one line or slide of it (1 is the first). */
+export const DOCUMENT = /^sosia:document\/(\d+)(?:#(?:line|slide)=(\d+))?$/;
 /** One turn of a recording. */
 const RECORDING_TURN = /^sosia:recording\/(\d+)#turn=(\d+)$/;
 /** Whether a link is a turn of an interview Sosia led: the owner's own typed words. */

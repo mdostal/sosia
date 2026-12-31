@@ -7,7 +7,7 @@
 // held, naming a fact by its whole name. A mention found by name is a
 // mention, never proof: proof stays what the evidence says (src/twin.ts).
 import type { DatabaseSync } from "node:sqlite";
-import { documentCopyOf, documentTextIdentity } from "./material/text-identity.ts";
+import { documentCopyOf, documentSourceIdentity } from "./material/text-identity.ts";
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
@@ -156,7 +156,7 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
   if (hasTable(db, "documents")) {
     for (const row of db.prepare("SELECT id, hash, text FROM documents").iterate() as Iterable<{ id: number; hash: string; text: string }>) {
       if (documentCopyOf(db, row.hash)) copies.add(`sosia:document/${row.id}`);
-      const identity = documentTextIdentity(row.text);
+      const identity = documentSourceIdentity(db, row.hash, row.text);
       if (identity) documents.set(`sosia:document/${row.id}`, identity);
     }
   }
@@ -203,7 +203,7 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
     let origin = origins.get(originKey);
     if (!origin) origins.set(originKey, (origin = originOf(db, { source: row.source, sourceKind: row.source_kind })));
     const recording = origin.from === "recording" ? Number(origin.link.split("/")[1]) : null;
-    const source = origin.from === "recording" ? origin.link : row.source.replace(/^(sosia:document\/\d+)#line=\d+$/, "$1");
+    const source = origin.from === "recording" ? origin.link : row.source.replace(/^(sosia:document\/\d+)#(?:line|slide)=\d+$/, "$1");
     const date = recording === null ? null : (dates.get(recording) ?? null);
     const link = `sosia:evidence/${row.id}`;
     const owner = row.target.startsWith("node:") ? Number(row.target.slice(5)) : row.skill_id;
