@@ -80,11 +80,6 @@ describe("speech-setup (PANT-4741)", () => {
         expect(entry.url.toLowerCase()).not.toContain("nvidia");
         expect(entry.licence.length).toBeGreaterThan(0);
         expect(entry.sizeBytes).toBeGreaterThan(0);
-        for (const part of entry.extra ?? []) {
-          expect(part.sha256, `${key}/${entry.id}/extra`).toMatch(/^[a-f0-9]{64}$/);
-          expect(part.sizeBytes).toBeGreaterThan(0);
-          expect(part.url.toLowerCase()).not.toContain("cuda");
-        }
       }
     }
   });
@@ -96,12 +91,11 @@ describe("speech-setup (PANT-4741)", () => {
     expect(mac.notTried).toBeNull();
     expect(mac.items.map((item) => item.id)).toEqual(["whisper", "model", "ffmpeg"]);
     expect(mac.items.every((item) => item.licence.length > 0 && item.sha256.length === 64)).toBe(true);
-    expect(mac.items.find((item) => item.id === "ffmpeg")?.licence).toBe("GPL-2.0-or-later");
+    expect(mac.items.find((item) => item.id === "ffmpeg")?.licence).toBe("LGPL-2.1+");
     expect(mac.totalBytes).toBe(mac.items.reduce((sum, item) => sum + item.sizeBytes, 0));
 
     const intel = speechSetupStatus(home, { platform: "darwin", arch: "x64" });
-    expect(intel.manualSteps.join(" ")).toMatch(/Intel Mac/);
-    expect(intel.manualSteps.join(" ")).not.toMatch(/Homebrew|brew install/);
+    expect(intel.manualSteps.join(" ")).toMatch(/brew install ffmpeg whisper-cpp/);
 
     const windows = speechSetupStatus(home, { platform: "win32", arch: "x64" });
     expect(windows.notTried).toBe("This Windows path has not been tried on a real Windows computer.");

@@ -23,7 +23,7 @@ try {
   // Keep only a minimal PATH with tar/xz so system ffmpeg/whisper-cli are not used.
   const minimalBin = path.join(home, ".minimal-bin");
   fs.mkdirSync(minimalBin, { recursive: true });
-  for (const tool of ["tar", "xz", "gzip", "python3", "unzip"]) {
+  for (const tool of ["tar", "xz", "gzip", "python3"]) {
     const found = spawnSync("which", [tool], { encoding: "utf8" }).stdout.trim();
     if (found) fs.symlinkSync(found, path.join(minimalBin, tool));
   }
@@ -42,11 +42,13 @@ try {
     const tools = speechTools(home);
     console.log("Installed tools:", tools);
 
-    // A spoken file from the command line, or one that espeak-ng says. A tone would prove nothing.
+    // A spoken file from the command line, or one that espeak-ng or a Mac says. A tone would prove nothing.
     const wav = path.join(home, "made-up-speech.wav");
     process.env.PATH = oldPath;
     if (process.argv[2]) fs.copyFileSync(process.argv[2], wav);
-    else if (spawnSync("espeak-ng", ["-w", wav, SPOKEN], { stdio: "ignore" }).status !== 0) {
+    else if (process.platform === "darwin") {
+      if (spawnSync("say", ["-o", wav, "--file-format=WAVE", "--data-format=LEI16@22050", SPOKEN], { stdio: "ignore" }).status !== 0) throw new Error("This Mac could not say the made-up sentence.");
+    } else if (spawnSync("espeak-ng", ["-w", wav, SPOKEN], { stdio: "ignore" }).status !== 0) {
       throw new Error(`No espeak-ng here. Give a WAV file in which somebody says: "${SPOKEN}"`);
     }
     process.env.PATH = "";

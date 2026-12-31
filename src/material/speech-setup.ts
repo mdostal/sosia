@@ -2,10 +2,9 @@
 // Downloads pinned, CPU-only whisper.cpp (with its shared libraries), a small
 // multilingual GGML speech model (ggml-small.bin), and LGPL FFmpeg (where
 // available) into the twin's tools/ folder (which backups leave out).
-// On Apple silicon the same button also downloads static whisper.cpp and
-// static FFmpeg and ffprobe. No Homebrew and no terminal. Intel Macs have no
-// pinned tools. Windows downloads are pinned and were not tried on a real
-// Windows computer; Add says so.
+// Apple silicon gets the same from Sosia's own release, built from official
+// source by scripts/build-mac-tools. Intel Macs still need Homebrew. The
+// Windows downloads were not tried on a real Windows computer; Add says so.
 // Nothing is ever downloaded without the owner's click. Every download is
 // bounded by its pinned size and a 60s stall limit, verified against its pinned
 // SHA-256, and smoke-tested in staging before anything is moved into tools/;
@@ -61,16 +60,6 @@ export interface SpeechManifestEntry {
   bundle?: SpeechBundleRule;
   /** Programs to run once in staging before moving anything into tools/. */
   smoke?: SpeechSmokeCheck[];
-  /** Further pinned files for this same item (one licence, one row). */
-  extra?: SpeechExtraDownload[];
-}
-
-export interface SpeechExtraDownload {
-  url: string;
-  sizeBytes: number;
-  sha256: string;
-  format: SpeechArchiveFormat;
-  extract?: SpeechExtractRule[];
 }
 
 export interface SpeechManifest {
@@ -134,53 +123,12 @@ const GGML_SMALL_MODEL: SpeechManifestEntry = {
 };
 
 const WINDOWS_NOT_TRIED = "This Windows path has not been tried on a real Windows computer.";
-
-/** Static whisper-cli for Apple silicon. MIT, links only the system libraries. */
-const MAC_ARM64_WHISPER: SpeechManifestEntry = {
-  id: "whisper",
-  name: "whisper.cpp (static, macOS Apple silicon)",
-  url: "https://github.com/inference-gateway/binaries/releases/download/v0.7.0/whisper-cli-darwin-arm64",
-  source: "github.com/inference-gateway/binaries",
-  sizeBytes: 2569728,
-  licence: "MIT",
-  sha256: "12dd381a380b1fae3041274b419b1d8f12f3bba4da44c019350390efbfb5ce26",
-  format: "file",
-  target: "whisper-cli",
-  executable: true,
-  smoke: [{ bin: "whisper-cli", args: ["--help"] }],
-};
-
-/** evermeet.cx static FFmpeg 9.1 for Apple silicon. Built with --enable-gpl and libx264, so the licence is GPL-2.0-or-later, not the Linux LGPL build. */
-const MAC_ARM64_FFMPEG: SpeechManifestEntry = {
-  id: "ffmpeg",
-  name: "FFmpeg and ffprobe (GPL static build, macOS Apple silicon)",
-  url: "https://evermeet.cx/ffmpeg/ffmpeg-9.1.zip",
-  source: "evermeet.cx/ffmpeg",
-  sizeBytes: 26555632,
-  licence: "GPL-2.0-or-later",
-  sha256: "9962f7b3c01af9ac89673c91df9ef998343a280ac0857c295e2d2a301820598a",
-  format: "zip",
-  extract: [{ match: "ffmpeg", target: "ffmpeg", executable: true }],
-  extra: [
-    {
-      url: "https://evermeet.cx/ffmpeg/ffprobe-9.1.zip",
-      sizeBytes: 26451133,
-      sha256: "fe81b028c213d6387a5c6b315692b3ceddcd31eb6dae55bbcae257a862573918",
-      format: "zip",
-      extract: [{ match: "ffprobe", target: "ffprobe", executable: true }],
-    },
-  ],
-  smoke: [
-    { bin: "ffmpeg", args: ["-version"] },
-    { bin: "ffprobe", args: ["-version"] },
-  ],
-};
+const MAC_TOOLS = "https://github.com/mdostal/sosia/releases/download/mac-tools-1";
 
 /**
  * Default pinned releases (CPU-only, no NVIDIA, no CUDA).
- * Linux and Windows FFmpeg is an end-of-month LGPL-2.1+ static build (BtbN/FFmpeg-Builds).
- * Apple silicon downloads whisper.cpp, FFmpeg and ffprobe. No Homebrew and no terminal.
- * Intel Macs have no pinned tools. Windows downloads are pinned, and were not tried on a real Windows computer.
+ * FFmpeg is pinned to an end-of-month LGPL-2.1+ static build (kept long-term by BtbN/FFmpeg-Builds).
+ * Apple silicon uses builds of the official source (scripts/build-mac-tools); Intel Macs use plain Homebrew steps.
  */
 export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
   platforms: {
@@ -250,7 +198,39 @@ export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
         ],
       },
     ],
-    "darwin-arm64": [MAC_ARM64_WHISPER, GGML_SMALL_MODEL, MAC_ARM64_FFMPEG],
+    "darwin-arm64": [
+      {
+        id: "whisper",
+        name: "whisper.cpp (1.9.6, Apple silicon)",
+        url: `${MAC_TOOLS}/whisper-cli-1.9.6-macos-arm64.tar.gz`,
+        source: "github.com/mdostal/sosia",
+        sizeBytes: 2042205,
+        licence: "MIT",
+        sha256: "73ede8c9ddc86e2d77ea0848270ecf590ac09ba24a4d37af59f0f30f76f7a449",
+        format: "tar.gz",
+        extract: [{ match: "whisper-cli", target: "whisper-cli", executable: true }],
+        smoke: [{ bin: "whisper-cli", args: ["--help"] }],
+      },
+      GGML_SMALL_MODEL,
+      {
+        id: "ffmpeg",
+        name: "FFmpeg (9.1, LGPL build, Apple silicon)",
+        url: `${MAC_TOOLS}/ffmpeg-9.1-lgpl-macos-arm64.tar.gz`,
+        source: "github.com/mdostal/sosia",
+        sizeBytes: 17959291,
+        licence: "LGPL-2.1+",
+        sha256: "9af84b6aa445cb3fe26510bf0d90f1d5b257ba13ce07fa5955a567b0cf35aa0b",
+        format: "tar.gz",
+        extract: [
+          { match: "ffmpeg", target: "ffmpeg", executable: true },
+          { match: "ffprobe", target: "ffprobe", executable: true },
+        ],
+        smoke: [
+          { bin: "ffmpeg", args: ["-version"] },
+          { bin: "ffprobe", args: ["-version"] },
+        ],
+      },
+    ],
     "darwin-x64": [GGML_SMALL_MODEL],
     "win32-x64": [
       {
@@ -320,7 +300,7 @@ export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
     ],
   },
   manualSteps: {
-    "darwin-x64": ["This Intel Mac has no pinned FFmpeg or whisper.cpp download. The one-button setup is for Apple silicon."],
+    "darwin-x64": ["Install FFmpeg and whisper.cpp with Homebrew: brew install ffmpeg whisper-cpp"],
   },
 };
 
@@ -448,17 +428,14 @@ export function speechSetupStatus(home: string, opts: SpeechSetupOptions = {}): 
     }
   }
 
-  const bytes = (entry: SpeechManifestEntry) =>
-    entry.sizeBytes + (entry.extra ?? []).reduce((sum, part) => sum + part.sizeBytes, 0);
-  const itemsWithBytes = items.map((item, index) => ({ ...item, sizeBytes: bytes(entries[index]!) }));
-  const totalBytes = itemsWithBytes.filter((item) => !item.installed).reduce((sum, item) => sum + item.sizeBytes, 0);
+  const totalBytes = items.filter((item) => !item.installed).reduce((sum, item) => sum + item.sizeBytes, 0);
 
   return {
     ready,
     platform,
     arch,
     toolsDir: path.join(home, "tools"),
-    items: itemsWithBytes,
+    items,
     totalBytes,
     manualSteps: missingManual,
     notTried: platform === "win32" ? WINDOWS_NOT_TRIED : null,
@@ -745,25 +722,6 @@ export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): S
           (part) => { state.stage = `Downloading ${entry.name}: ${Math.floor(part * 100)}%`; });
         state.stage = `Unpacking ${entry.name}…`;
         await unpackEntry(entry, downloaded, unpackDir, outDir);
-        for (const [index, part] of (entry.extra ?? []).entries()) {
-          if (controller.signal.aborted) throw new SpeechSetupError("network", "Setup was stopped. Nothing was kept.");
-          state.stage = `Downloading ${entry.name}…`;
-          const extraFile = path.join(staging, `${entry.id}.extra-${index}`);
-          await downloadAndVerify(
-            { ...entry, url: part.url, sizeBytes: part.sizeBytes, sha256: part.sha256, format: part.format, extract: part.extract, bundle: undefined, target: undefined },
-            extraFile,
-            controller.signal,
-            opts.stallTimeoutMs,
-            (done) => { state.stage = `Downloading ${entry.name}: ${Math.floor(done * 100)}%`; },
-          );
-          state.stage = `Unpacking ${entry.name}…`;
-          await unpackEntry(
-            { ...entry, format: part.format, extract: part.extract, bundle: undefined, target: undefined },
-            extraFile,
-            unpackDir,
-            outDir,
-          );
-        }
         state.stage = `Checking ${entry.name}…`;
         await smokeTestEntry(entry, outDir);
       }
