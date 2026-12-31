@@ -1,0 +1,15 @@
+{
+  "summary": "Your twin can become Sosia's own, backups make themselves, and old documents and certificates can be added.",
+  "changes": [
+    "The twin can become its own in one checked step, and go back within 14 days. It is a command for now; a button comes later.",
+    "An own twin is backed up once a day, and every copy is opened and counted before it is kept. Settings lets you choose another disk.",
+    "Old Word, OpenDocument, RTF and web pages can be added.",
+    "Certificates show who gave them and when. Several papers about one certificate become one question.",
+    "Voice cards know who they are for, work or friends.",
+    "The first tap after swiping a voice card is no longer lost.",
+    "After you forget something, Sosia's own public copy is always written again without it."
+  ],
+  "breaks": [
+    "The first time this version opens your twin, it brings it to a new format. The file from before is kept beside it, but an older Sosia can no longer open the new one."
+  ]
+}
