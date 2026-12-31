@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { BACKUPS_DIR, BACKUP_SUFFIX, restoreBackup } from "../backup.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { getMeta, openTwin, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
@@ -95,28 +96,28 @@ describe("the switch is compared first", () => {
     expect(mode()).toBe("mirror");
   });
 
-  it("does not happen when a count differs", () => {
+  it("does not happen when a count differs", async () => {
     gig("INSERT INTO episodes VALUES (2, 'circleback', 'Later call', '2026-11-01T10:00:00Z', 'x', '{}')");
     const before = twinFiles();
-    expect(() => switchOver({ home, source, solid: true, now: NOW })).toThrow(/episodes.*import again/s);
+    await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow(/episodes.*import again/s);
     expect(mode()).toBe("mirror");
     expect(twinFiles()).toEqual(before);
   });
 
-  it("does not happen when a row differs and the count is the same", () => {
+  it("does not happen when a row differs and the count is the same", async () => {
     gig("UPDATE career_evidence SET passage = 'Soldered a different board' WHERE source = 'drone-board'");
     const check = switchCheck({ home, source, now: NOW });
     expect(check.ready).toBe(false);
     expect(check.tables.career_evidence).toEqual({ gigradar: 2, twin: 2, same: false });
-    expect(() => switchOver({ home, source, solid: true, now: NOW })).toThrow(/career_evidence/);
+    await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow(/career_evidence/);
     expect(mode()).toBe("mirror");
   });
 
-  it("does not happen when a link GigRadar holds to the twin does not open", () => {
+  it("does not happen when a link GigRadar holds to the twin does not open", async () => {
     gig("INSERT INTO sosia_differences (gig_key, requirement, gigradar, sosia, sosia_link, matters, asked_at) VALUES ('job-2', 'Perl', 'direct', 'proven', 'sosia:fact/999', 0, ?)", daysAgo(3));
     const check = switchCheck({ home, source, now: NOW });
     expect(check.links.broken).toContain("sosia:fact/999");
-    expect(() => switchOver({ home, source, solid: true, now: NOW })).toThrow(/sosia:fact\/999/);
+    await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow(/sosia:fact\/999/);
     expect(mode()).toBe("mirror");
   });
 
@@ -131,26 +132,26 @@ describe("the switch is compared first", () => {
 });
 
 describe("only when the owner calls Sosia solid and two weeks were quiet", () => {
-  it("refuses without the owner's word, before anything is opened", () => {
-    expect(() => switchOver({ home, source: path.join(dir, "missing.db"), solid: false, now: NOW })).toThrow(/solid/);
+  it("refuses without the owner's word, before anything is opened", async () => {
+    await expect(switchOver({ home, source: path.join(dir, "missing.db"), solid: false, now: NOW })).rejects.toThrow(/solid/);
     expect(mode()).toBe("mirror");
   });
 
-  it("refuses after a difference that matters in the last two weeks", () => {
+  it("refuses after a difference that matters in the last two weeks", async () => {
     gig("INSERT INTO sosia_differences (gig_key, requirement, gigradar, sosia, sosia_link, matters, asked_at) VALUES ('job-3', 'Kilns', 'direct', 'disputed', NULL, 1, ?)", daysAgo(5));
     expect(switchCheck({ home, source, now: NOW }).stops.join(" ")).toMatch(/difference that matters/);
-    expect(() => switchOver({ home, source, solid: true, now: NOW })).toThrow(/difference that matters/);
+    await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow(/difference that matters/);
     expect(mode()).toBe("mirror");
   });
 
-  it("refuses with fewer than two weeks of answered asks", () => {
+  it("refuses with fewer than two weeks of answered asks", async () => {
     gig("DELETE FROM sosia_asks WHERE asked_at < ?", daysAgo(14));
-    expect(() => switchOver({ home, source, solid: true, now: NOW })).toThrow(/two weeks/);
+    await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow(/two weeks/);
   });
 
-  it("refuses when GigRadar has not asked in the last two weeks", () => {
+  it("refuses when GigRadar has not asked in the last two weeks", async () => {
     gig("DELETE FROM sosia_asks WHERE asked_at > ?", daysAgo(14));
-    expect(() => switchOver({ home, source, solid: true, now: NOW })).toThrow(/last two weeks/);
+    await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow(/last two weeks/);
   });
 
   it("counts an ask Sosia did not answer as not asked", () => {
@@ -158,14 +159,14 @@ describe("only when the owner calls Sosia solid and two weeks were quiet", () =>
     expect(switchCheck({ home, source, now: NOW }).ready).toBe(false);
   });
 
-  it("refuses while GigRadar holds interview proposals, until the interview runs in Sosia (so-24)", () => {
+  it("refuses while GigRadar holds interview proposals, until the interview runs in Sosia (so-24)", async () => {
     gig("CREATE TABLE interview_proposals (id INTEGER PRIMARY KEY, session_id INTEGER, status TEXT NOT NULL)");
     gig("INSERT INTO interview_proposals VALUES (1, 1, 'waiting')");
     const before = twinFiles();
     const check = switchCheck({ home, source, now: NOW });
     expect(check.ready).toBe(false);
     expect(check.stops.join("\n")).toMatch(/0 interview session\(s\) and 1 interview proposal\(s\).*so-24/);
-    expect(() => switchOver({ home, source, solid: true, now: NOW })).toThrow(/so-24/);
+    await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow(/so-24/);
     expect(mode()).toBe("mirror");
     expect(twinFiles()).toEqual(before);
   });
@@ -188,19 +189,52 @@ describe("only when the owner calls Sosia solid and two weeks were quiet", () =>
 });
 
 describe("after the switch", () => {
-  it("the twin owns its records, the mirror is kept, and import refuses", () => {
-    const done = switchOver({ home, source, solid: true, now: NOW });
+  it("keeps a full backup that restores the mirror and its companion files", async () => {
+    fs.writeFileSync(path.join(home, "theme"), "dark", { mode: 0o600 });
+    await switchOver({ home, source, solid: true, now: NOW });
+    const archives = fs.readdirSync(path.join(home, BACKUPS_DIR)).filter((name) => name.endsWith(BACKUP_SUFFIX));
+    expect(archives).toHaveLength(1);
+    const restored = path.join(dir, "restored");
+    await restoreBackup({ file: path.join(home, BACKUPS_DIR, archives[0]!), home: restored });
+    expect(switchState(restored, NOW).mode).toBe("mirror");
+    expect(fs.readFileSync(path.join(restored, "theme"), "utf8")).toBe("dark");
+    expect(switchCheck({ home: restored, source, now: NOW }).ready).toBe(true);
+  });
+
+  it("aborts before changing ownership when the full backup cannot be written", async () => {
+    fs.writeFileSync(path.join(home, BACKUPS_DIR), "blocked destination", { mode: 0o600 });
+    const before = fs.readFileSync(twinDbPath(home));
+    await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow();
+    expect(fs.readFileSync(twinDbPath(home))).toEqual(before);
+    expect(mode()).toBe("mirror");
+    expect(twinFiles().some((name) => name.includes("before-switch"))).toBe(false);
+    const release = takeLock(home, "backup");
+    release();
+  });
+
+  it("aborts when the backup cannot pass a full restore check", async () => {
+    // The archive can carry these bytes, but restoring must reject a damaged voice store.
+    fs.writeFileSync(path.join(home, "voice.db"), "damaged synthetic voice store", { mode: 0o600 });
+    const before = fs.readFileSync(twinDbPath(home));
+    await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow();
+    expect(fs.readFileSync(twinDbPath(home))).toEqual(before);
+    expect(mode()).toBe("mirror");
+    expect(twinFiles().some((name) => name.includes("before-switch"))).toBe(false);
+  });
+
+  it("the twin owns its records, the mirror is kept, and import refuses", async () => {
+    const done = await switchOver({ home, source, solid: true, now: NOW });
     expect(done.wayBackUntil).toBe(new Date(NOW.getTime() + 14 * DAY).toISOString());
     expect(fs.existsSync(path.join(home, done.snapshot))).toBe(true);
     expect(mode()).toBe("own");
     expect(switchState(home, NOW)).toMatchObject({ mode: "own", switchedAt: NOW.toISOString(), wayBackUntil: done.wayBackUntil, wayBack: true });
     expect(() => importGigradar({ source, home, ownerNames: [OWNER] })).toThrow(/owns its records/);
-    expect(() => switchOver({ home, source, solid: true, now: NOW })).toThrow(/already owns/);
+    await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow(/already owns/);
   });
 
-  it("a yes is written, where a mirror refused it", () => {
+  it("a yes is written, where a mirror refused it", async () => {
     expect(() => addDocument(home, { name: "notes.txt", text: "I weld aluminium frames." })).toThrow(/mirror/);
-    switchOver({ home, source, solid: true, now: NOW });
+    await switchOver({ home, source, solid: true, now: NOW });
     const { link } = addDocument(home, { name: "notes.txt", text: "I weld aluminium frames." }, { now: daysAgo(1) });
     const s = { source: link, change: { do: "fact" as const, kind: "skill" as const, name: "Welding" }, passage: "I weld aluminium frames." };
     expect(suggest(home, s)).toBe("added");
@@ -208,10 +242,10 @@ describe("after the switch", () => {
     expect(accept(home, [waiting!.id], { now: NOW.toISOString() })).toHaveLength(1);
   });
 
-  it("refuses while the folder is locked, and changes nothing", () => {
+  it("refuses while the folder is locked, and changes nothing", async () => {
     const release = takeLock(home, "backup");
     try {
-      expect(() => switchOver({ home, source, solid: true, now: NOW })).toThrow(BusyError);
+      await expect(switchOver({ home, source, solid: true, now: NOW })).rejects.toThrow(BusyError);
     } finally {
       release();
     }
@@ -220,8 +254,8 @@ describe("after the switch", () => {
 });
 
 describe("the way back within two weeks", () => {
-  it("names everything written since, and changes nothing without yes", () => {
-    switchOver({ home, source, solid: true, now: NOW });
+  it("names everything written since, and changes nothing without yes", async () => {
+    await switchOver({ home, source, solid: true, now: NOW });
     const { link } = addDocument(home, { name: "notes.txt", text: "I weld aluminium frames." });
     suggest(home, { source: link, change: { do: "fact", kind: "skill", name: "Welding" }, passage: "I weld aluminium frames." });
     const waiting = firstWaiting();
@@ -243,13 +277,13 @@ describe("the way back within two weeks", () => {
     expect(() => importGigradar({ source, home, ownerNames: [OWNER] })).not.toThrow();
   });
 
-  it("says nothing was written when nothing was", () => {
-    switchOver({ home, source, solid: true, now: NOW });
+  it("says nothing was written when nothing was", async () => {
+    await switchOver({ home, source, solid: true, now: NOW });
     expect(switchBack({ home, now: NOW }).writtenSince).toEqual([]);
   });
 
-  it("refuses after two weeks", () => {
-    switchOver({ home, source, solid: true, now: NOW });
+  it("refuses after two weeks", async () => {
+    await switchOver({ home, source, solid: true, now: NOW });
     expect(() => switchBack({ home, yes: true, now: new Date(NOW.getTime() + 15 * DAY) })).toThrow(/two weeks/);
     expect(mode()).toBe("own");
   });

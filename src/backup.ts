@@ -40,6 +40,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "the model key", why: "a key, or its name in Portunus, belongs to this computer's owner and company account; model.json goes in without it, and the key is given again after a restore" },
   { what: "keys from other apps", why: "they belong to this install and stay on this computer" },
   { what: "the owner token", why: "it lets the owner's own chat read everything through sosia mcp; neighbours.db goes in without it, rebuilt so not even its bytes are left, and a restore makes a new one" },
+  { what: "automatic-backup.json", why: "the backup folder, schedule and retention history belong to this computer; a restore keeps them here" },
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
   { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
@@ -62,7 +63,7 @@ const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 /** Left in the folder a restore puts the old twin in, while the swap runs. Found beside the twin's folder, it says the swap was stopped. */
 export const RESTORE_NOT_FINISHED = "RESTORE-NOT-FINISHED.txt";
 
-const TOP_LEFT_OUT = new Set([LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR]);
+const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
@@ -100,7 +101,7 @@ function integrityOk(file: string): boolean {
   }
 }
 
-function fsyncFile(file: string): void {
+export function fsyncFile(file: string): void {
   const fd = fs.openSync(file, "r+");
   try {
     fs.fsyncSync(fd);
@@ -109,7 +110,7 @@ function fsyncFile(file: string): void {
   }
 }
 
-function fsyncDir(dir: string): void {
+export function fsyncDir(dir: string): void {
   try {
     const fd = fs.openSync(dir, "r");
     try {
@@ -117,8 +118,9 @@ function fsyncDir(dir: string): void {
     } finally {
       fs.closeSync(fd);
     }
-  } catch {
-    /* not every system lets a folder be synced */
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!["EINVAL", "ENOTSUP", "EOPNOTSUPP", "EISDIR"].includes(code ?? "") && !(process.platform === "win32" && ["EPERM", "EACCES"].includes(code ?? ""))) throw error;
   }
 }
 
@@ -155,11 +157,14 @@ export async function makeBackup(input: {
   now?: Date;
   /** Called once files are written and before the backup is checked and named. For tests: a full disk. */
   midway?: () => void;
+  /** Internal: the caller holds the folder lock through a larger operation. */
+  alreadyLocked?: boolean;
 }): Promise<BackupReport> {
   const home = path.resolve(input.home);
   const now = input.now ?? new Date();
   if (!fs.existsSync(twinDbPath(home))) throw new Error("There is no twin here to back up");
-  const release = takeLock(home, "backup", now);
+  if (input.alreadyLocked && lockHolder(home)?.pid !== process.pid) throw new Error("The backup needs the folder lock");
+  const release = input.alreadyLocked ? () => {} : takeLock(home, "backup", now);
   const target = path.resolve(input.to ?? path.join(home, BACKUPS_DIR, `sosia-${stamp(now)}${BACKUP_SUFFIX}`));
   const part = `${target}.part-${rand()}`;
   const work = `${part}.d`;
@@ -449,7 +454,7 @@ export async function restoreBackup(input: {
     }
 
     // The swap: what was there goes aside, what was unpacked comes in. Undone as far as it got if a step fails.
-    const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR && name !== OPENING_SEEN);
+    const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR && name !== OPENING_SEEN && name !== "automatic-backup.json");
     let aside: string | null = null;
     const movedAside: string[] = [];
     const movedIn: string[] = [];

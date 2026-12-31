@@ -1,7 +1,7 @@
 id: rt-14-backups-by-themselves
 epic: real-twin
 title: Backups that make themselves, and one restore tried
-status: pending
+status: in_progress
 complexity: medium
 methodology: tdd
 repo: sosia

@@ -9,7 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import { BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, setMeta, twinDbPath, type TwinMode } from "./home.ts";
 import { readForSwitch, type TableMatch } from "./import-gigradar.ts";
-import { withLock } from "./lock.ts";
+import { makeVerifiedBackupLocked } from "./automatic-backup.ts";
+import { withLock, withLockAsync } from "./lock.ts";
 import { open } from "./twin.ts";
 
 export const WAY_BACK_DAYS = 14;
@@ -140,14 +141,16 @@ export function switchState(home: string, now = new Date()): SwitchState {
  * The switch. Refuses without the owner's word, and unless the check passes.
  * A copy of the mirror is kept first; the way back starts from it.
  */
-export function switchOver(input: { home: string; source: string; solid: boolean; now?: Date }): { snapshot: string; wayBackUntil: string } {
+export async function switchOver(input: { home: string; source: string; solid: boolean; now?: Date }): Promise<{ snapshot: string; wayBackUntil: string }> {
   if (!input.solid) throw new Error("The switch happens only when the owner calls Sosia solid (sosia switch go --solid)");
   const now = input.now ?? new Date();
-  return withLock(input.home, "switch", () => {
+  return withLockAsync(input.home, "switch", async () => {
     const state = switchState(input.home, now);
     if (state.mode === "own") throw new Error(`This twin already owns its records${state.switchedAt ? ` (since ${state.switchedAt})` : ""}`);
     const found = check(input.home, input.source, now);
     if (!found.ready) throw new Error(`The switch did not happen:\n- ${found.stops.join("\n- ")}`);
+    // Keep a complete, restore-tested mirror before changing its ownership.
+    await makeVerifiedBackupLocked({ home: input.home, now });
     const file = twinDbPath(input.home);
     const snapshot = `${path.basename(file)}.before-switch-${stamp(now)}`;
     const wayBackUntil = new Date(now.getTime() + QUIET).toISOString();
