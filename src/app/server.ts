@@ -40,7 +40,8 @@ import { countWaiting, listEvidence, listFacts, listRecordings, listWaiting, rea
 import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
-import { FOLDER_KINDS, readIntake, resumeSound, saveIntake, syncIntake } from "../intake.ts";
+import { stopSound } from "../material/sound-worker.ts";
+import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead } from "../intake.ts";
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { readAnswers } from "../interview/read.ts";
@@ -1271,9 +1272,12 @@ async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
       return fail(res, 400, "bad_request", error instanceof Error && /whole path|holds/.test(error.message) ? error.message : "Those folders could not be kept.");
     }
   }
+  if (pathname === "/api/intake/status" && req.method === "GET") return json(res, 200, intakeStatus(opts.home));
   if (pathname === "/api/intake/sync" && req.method === "POST") {
     try {
-      return json(res, 200, await syncIntake(opts.home));
+      const db = openTwin(opts.home);
+      try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
+      return json(res, 202, startIntakeRead(opts.home, { signal: opts.soundSignal }));
     } catch (error) {
       throw error instanceof AppError ? error : decisionError(error);
     }
@@ -2096,7 +2100,7 @@ async function handle(
   if (pathname === "/api/facts/yes" || pathname === "/api/facts/no") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
-  if (pathname === "/api/intake" || pathname === "/api/intake/sync") return intakeRoute(req, res, opts, pathname);
+  if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);
   if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
@@ -2130,6 +2134,7 @@ async function handle(
 }
 
 export interface ServerOptions {
+  soundSignal?: AbortSignal;
   port?: number;
   onUpdateRestart?: (automatic: boolean) => Promise<boolean>;
   updateWindowVisible?: () => boolean;
@@ -2253,7 +2258,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   const pairing = opts.pairing ?? new PairingManager();
   let closing = false;
   const stopReconnecting = new AbortController();
-  let mutations: Promise<void> = process.env.SOSIA_UPDATE_PROBE === "1" ? Promise.resolve() : resumeSound(opts.home).catch(() => {});
+  const stopReading = new AbortController();
+  opts.soundSignal = stopReading.signal;
+  let mutations: Promise<void> = Promise.resolve();
   const server = http.createServer((req, res) => {
     if (closing) { res.writeHead(503); res.end(); return; }
     if (restarting) return fail(res, 503, "busy", "Sosia is restarting.");
@@ -2290,6 +2297,10 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     }
   } else {
     await listenOn(0);
+  }
+  if (process.env.SOSIA_UPDATE_PROBE !== "1" && fs.existsSync(opts.home)
+    && fs.readdirSync(opts.home).some(name => /^\.pending-sound-[a-f0-9]{64}$/.test(name))) {
+    startIntakeRead(opts.home, { resume: true, signal: stopReading.signal });
   }
   const address = server.address() as AddressInfo;
   port = address.port;
@@ -2339,8 +2350,11 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     close: async () => {
       closing = true;
       stopReconnecting.abort();
+      stopReading.abort();
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
+      await stopSound(opts.home, stopReading.signal);
+      await finishIntakeRead(opts.home);
       await mutations;
       await opts.tailnetNode?.stop();
       await reconnecting;

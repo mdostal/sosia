@@ -394,9 +394,9 @@ function RecordingRow({ item, onChanged, ended }: { item: AddedRecording; onChan
       <span className="choices">
         {item.onTheMap.length > 0 && <span>On the map: {item.onTheMap.join(", ")}</span>}
         {item.speakers[0]?.atSeconds !== undefined
-          ? <span className="soft">Check the original. Choose only passages where every word is yours.</span>
+          ? <a className="mo-link" href={recordingHref(item.id)}>Read the passages and choose your voice</a>
           : !named && item.speakers.length > 0 && <span className="soft">Which of these is you?</span>}
-        {item.speakers.map((speaker) =>
+        {item.speakers[0]?.atSeconds === undefined && item.speakers.map((speaker) =>
           speaker.owner ? (
             <button key={speaker.name} type="button" className="btn mo-press" disabled={busy} onClick={() => choose("unname", { speaker: speaker.name })}>
               {speaker.name} is not me

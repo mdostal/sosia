@@ -3,6 +3,7 @@
 // records. Nothing else is asked first: no account, no address, no model.
 // The made-up twin can be looked at first; it lives in its own folder and
 // never in the owner's.
+import { cleanSoundScratch } from "./material/sound-worker.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -45,7 +46,7 @@ const alive = (pid: number): boolean => {
  */
 export function clearHalfMade(home: string): string[] {
   if (!fs.existsSync(home)) return [];
-  const removed: string[] = [];
+  const removed: string[] = cleanSoundScratch(home);
   for (const name of fs.readdirSync(home)) {
     const found = MAKING.exec(name);
     if (!found || alive(Number(found[1]))) continue;

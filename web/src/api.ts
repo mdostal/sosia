@@ -252,7 +252,7 @@ export interface RecordingTurn {
 /** A whole recording. A held one gives no title or words until it is asked for with show. */
 export type Recording =
   | { link: string; source: string; date: string; held: string; turns: null }
-  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string };
+  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean };
 
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** What a yes writes (record.ts ChangeSchema). */
@@ -901,3 +901,11 @@ export type SiteView = { address: string; token: true } | null;
 export type SiteQuestion = { id: string; chat: string | null; question: string; at: string };
 export type SiteMessage = { id: string; chat: string | null; name: string | null; reach: string; text: string; at: string };
 export type SiteWaiting = { questions: SiteQuestion[]; messages: SiteMessage[] };
+
+export interface IntakeStatus {
+  running: boolean;
+  file: string | null;
+  at: number;
+  report: SyncReport | null;
+  error: string | null;
+}

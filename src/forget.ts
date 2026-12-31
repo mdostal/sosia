@@ -15,6 +15,8 @@ import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
+import { cleanSoundScratch, dropProgress } from "./material/sound-worker.ts";
+import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock } from "./lock.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
@@ -87,9 +89,9 @@ function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number):
     if (!row) throw new ForgetError("not_found", `No document ${id}`);
     return { name: row.name, prints: [row.hash, sha256(row.text), fileHash(row.file)].filter((p): p is string => Boolean(p)) };
   }
-  const row = db.prepare("SELECT * FROM episodes WHERE id = ?").get(id) as { title: string; source: string; external_id: string; content_hash?: string | null; file_path?: string | null } | undefined;
+  const row = db.prepare("SELECT * FROM episodes WHERE id = ?").get(id) as { title: string; source: string; external_id: string; content_hash?: string | null; file_path?: string | null; metadata: string } | undefined;
   if (!row) throw new ForgetError("not_found", `No recording ${id}`);
-  return { name: row.title, ...(row.source === INTERVIEW ? { interview: row.external_id } : {}), prints: [recordingPrint(row.source, row.external_id), row.content_hash ?? null, fileHash(row.file_path)].filter((p): p is string => Boolean(p)) };
+  return { name: row.title, ...(row.source === INTERVIEW ? { interview: row.external_id } : {}), prints: [recordingPrint(row.source, row.external_id), row.content_hash ?? null, (metadataOf(row.metadata) as { audioHash?: string }).audioHash ?? null, fileHash(row.file_path)].filter((p): p is string => Boolean(p)) };
 }
 
 /** What a scrub of one twin-shaped file takes out. */
@@ -423,6 +425,21 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
   try {
     return busyAsBusyError(home, () => {
       const { goes, work, kind } = survey(home, link);
+      cleanSoundScratch(home);
+      for (const name of fs.readdirSync(home)) {
+        const match = /^\.speech-([a-f0-9]{64})\.json$/.exec(name);
+        if (match && (work.prints.has(match[1]!) || work.prints.has(recordingPrint("transcript", match[1]!)))) dropProgress(home, match[1]);
+        if (/^\.pending-sound-[a-f0-9]{64}$/.test(name)) {
+          const file = path.join(home, name);
+          let hash: string | undefined;
+          try { hash = (JSON.parse(fs.readFileSync(file, "utf8")) as { hash?: string }).hash; }
+          catch { fs.rmSync(file, { force: true }); continue; }
+          if (hash && (work.prints.has(hash) || work.prints.has(recordingPrint("transcript", hash)))) {
+            dropProgress(home, hash);
+            fs.rmSync(file, { force: true });
+          }
+        }
+      }
       // The prints first: if anything below stops half way, the source still never comes back.
       if (kind !== "writing" && kind !== "draft") {
         const choices = openChoices(home);

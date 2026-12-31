@@ -6,7 +6,7 @@ import os from "node:os";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { makeDemo } from "../demo.ts";
 import { twinDbPath } from "../home.ts";
-import { addFolder, syncIntake } from "../intake.ts";
+import { addFolder, syncIntake, finishIntakeRead } from "../intake.ts";
 import { nameSpeaker } from "../record.ts";
 import { open } from "../twin.ts";
 import { startServer } from "../app/server.ts";
@@ -26,8 +26,8 @@ beforeEach(() => {
   addFolder(home, folder, "recordings");
   vi.stubEnv("PATH", root + path.delimiter + process.env.PATH);
   fs.writeFileSync(path.join(home, "speech.bin"), "local");
-  tool("ffprobe", `echo '{"format":{"duration":"65","tags":{"creation_time":"2026-06-01T11:00:00Z"}}}'`);
-  tool("ffmpeg", 'for out do :; done; echo sound > "$out"');
+  tool("ffprobe", `echo '{"streams":[{"codec_type":"audio"}],"format":{"duration":"65","tags":{"creation_time":"2026-06-01T11:00:00Z"}}}'`);
+  tool("ffmpeg", 'for out do :; done; printf "%064d" 0 > "$out"');
   tool("whisper-cli", `while [ "$1" != "-of" ]; do [ "$#" -gt 0 ] || exit 1; shift; done
 echo '{"transcription":[{"offsets":{"from":7200},"text":"Glass kiln"},{"offsets":{"from":12000},"text":"New clay"}]}' > "$2.json"`);
 });
@@ -49,10 +49,10 @@ it("opens at the second and only counts a passage explicitly chosen, even with a
   expect(fs.existsSync(path.join(folder, "call.mov"))).toBe(true);
 });
 
-it("matches Circleback by time and duration, even without speech installed", async () => {
+it("requires speech content before matching Circleback", async () => {
   fs.unlinkSync(path.join(home, "speech.bin"));
   db.exec(`UPDATE episodes SET occurred_at='2026-06-01T11:00:00Z', metadata='{"durationSeconds":65}' WHERE id=1`);
-  expect((await syncIntake(home)).added).toMatchObject([{ id: 1, added: false }]);
+  expect((await syncIntake(home)).failed[0]?.why).toContain("speech.bin");
 });
 
 it("reports a missing model and retries all formats without changing the originals", async () => {
@@ -67,14 +67,20 @@ it("reports a missing model and retries all formats without changing the origina
 
 it("resumes at the next five minutes on reopening and archives only by choice", async () => {
   addFolder(home, folder, "archive");
-  tool("ffprobe", `echo '{"format":{"duration":"365"}}'`);
+  tool("ffprobe", `echo '{"streams":[{"codec_type":"audio"}],"format":{"duration":"365"}}'`);
   tool("ffmpeg", `echo "$@" >> "${root}/runs"
 for out do :; done
-case " $* " in *" -ss 300 "*) exit 1;; esac
-echo sound > "$out"`);
+
+printf "%064d" 0 > "$out"`);
+  const originalWhisper = fs.readFileSync(path.join(root, "whisper-cli"), "utf8");
+  tool("whisper-cli", `test -e "${root}/once" && exit 1
+touch "${root}/once"
+${originalWhisper}`);
   expect((await syncIntake(home)).failed).toHaveLength(1);
-  tool("ffmpeg", `echo "$@" >> "${root}/runs"; for out do :; done; echo sound > "$out"`);
+  fs.writeFileSync(path.join(root, "whisper-cli"), originalWhisper);
+  tool("ffmpeg", `echo "$@" >> "${root}/runs"; for out do :; done; printf "%064d" 0 > "$out"`);
   const server = await startServer({ home, session: new Session(), demoHome: path.join(root, "demo") });
+  await finishIntakeRead(home);
   await server.close();
   const runs = fs.readFileSync(path.join(root, "runs"), "utf8").trim().split("\n");
   expect(runs).toHaveLength(3);
