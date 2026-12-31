@@ -165,6 +165,11 @@ main a {
   text-underline-offset: 0.2em;
 }
 
+/* A link that opens a source is maroon (brand-system.yaml, links). :where, so a part's own colour still wins. */
+main a:where([href*="?open="], [href^="#/recording/"]) {
+  color: var(--source);
+}
+
 /* "Back to settings" and its kind: a way back, with an arrow before it. */
 .back::before {
   content: "\2190\00a0";

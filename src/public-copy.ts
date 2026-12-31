@@ -31,7 +31,7 @@ import { originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
 import { fromGigradar, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
-import { PROOF_MEANS, PROOF_OF, type Proof, prove } from "./twin.ts";
+import { PROOF_MEANS, PROOF_OF, type Proof, deniedFacts, prove } from "./twin.ts";
 
 export const PUBLIC_APPLICATION_ID = 0x534f5350; // "SOSP"
 export const PUBLIC_FORMAT = 1;
@@ -81,6 +81,10 @@ export interface PublicSkill {
 export interface PlanItem {
   link: string;
   title: string | null;
+  /** The start of its words, for the owner to tell pieces apart. Null when the piece is gone from the twin. */
+  words: string | null;
+  /** Where it came from, in the words the copy uses. */
+  from: string | null;
 }
 
 export interface PlanChanges {
@@ -112,7 +116,9 @@ export interface Plan {
   skills: PublicSkill[];
   pieces: PublicPiece[];
   /** How many pieces stay out, and why. Only numbers. */
-  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number };
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number };
+  /** Skills and facts that would go once the owner says yes to them. */
+  waiting: PlanItem[];
   /** What differs from the last copy made; null before the first. */
   changes: PlanChanges | null;
   copies: CopyState[];
@@ -161,7 +167,11 @@ function ownerNames(db: DatabaseSync): string[] {
 
 const fold = (name: string): string => name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 
-function peopleIn(texts: string[], known: string[], owner: string[]): string[] {
+/** Words that open a title or a sentence and are no part of a name: "From Workshop walkthrough". Not "An", "My" or "To": those are names too, and one flag too many is better than one missing. */
+const OPENS = new Set(["a", "about", "after", "all", "and", "at", "before", "by", "for", "from", "how", "i", "in", "new", "of", "on", "our", "the", "this", "what", "when", "why", "with"]);
+
+/** `things`: names the owner said yes to for companies, projects and skills. A guess that is one of them is no person. */
+function peopleIn(texts: string[], known: string[], owner: string[], things: ReadonlySet<string>): string[] {
   const own = new Set(owner.map(fold));
   const ownParts = new Set(owner.flatMap((name) => fold(name).split(" ")));
   const found = new Map<string, string>();
@@ -175,8 +185,13 @@ function peopleIn(texts: string[], known: string[], owner: string[]): string[] {
     for (const name of known) if (name && folded.includes(fold(name))) add(name);
     for (const match of text.matchAll(NAME_LIKE)) {
       // "Marlo Quill" is the owner; a guess made only of the owner's names is not someone else.
-      if (fold(match[0]).split(" ").every((part) => ownParts.has(part))) continue;
-      add(match[0]);
+      const parts = match[0].split(/\s+/);
+      const opens = /(?:^|[.!?:;\n"“(])\s*$/.test(text.slice(0, match.index));
+      while (opens && parts.length && OPENS.has(fold(parts[0]!))) parts.shift();
+      const guess = parts.join(" ");
+      if (parts.length < 2 || things.has(fold(guess))) continue;
+      if (parts.every((part) => ownParts.has(fold(part)))) continue;
+      add(guess);
     }
   }
   return [...found.values()];
@@ -208,17 +223,22 @@ interface Content {
 const contentPrint = (content: Content): string => sha({ about: content.about, skills: content.skills.map((skill) => ({ ...skillRow(skill), pieces: skill.pieces })), pieces: content.pieces.map(pieceRow) });
 
 /** What would go now, and how many pieces stay out. */
-function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content; out: Plan["out"] } {
+function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content; out: Plan["out"]; waiting: PlanItem[] } {
   const mirror = fromGigradar(db);
   const bySource = sourceSeen(choices) as Map<string, string>;
   const unnamed = unnamedClients(db, choices);
   const scrub = (text: string): string => scrubText(text, unnamed);
   const owner = ownerNames(db);
-  const out: Plan["out"] = { private: 0, described: 0, unmarked: 0, changed: 0, held: 0, unnamedClient: 0 };
+  const out: Plan["out"] = { private: 0, described: 0, unmarked: 0, changed: 0, held: 0, unnamedClient: 0, unconfirmed: 0 };
+  const waiting: PlanItem[] = [];
   out.held =
     Number((db.prepare("SELECT count(*) AS n FROM held_evidence").get() as { n: number }).n) +
     Number((db.prepare("SELECT count(*) AS n FROM held_recordings").get() as { n: number }).n);
   const clientNames = (db.prepare("SELECT name FROM career_nodes WHERE kind = 'client'").all() as Array<{ name: string }>).map((row) => row.name);
+
+  // What the owner said is a company, a project or a skill. Not a client: that may be one person, so those are always
+  // pointed out. Nor a guess of an import, or one taken back: "Ada Fenwick" read as an employer is still a person.
+  const things = new Set((db.prepare("SELECT name FROM career_nodes WHERE kind <> 'client' AND invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'").all() as Array<{ name: string }>).map((row) => fold(row.name)));
 
   // First, which pieces are marked public.
   const marked = new Map<string, PieceInfo>();
@@ -231,6 +251,15 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   }
 
   const found: PublicPiece[] = [];
+  // The owner's no is an answer: such a fact waits for nothing.
+  const denied = deniedFacts(db);
+  const wait = (item: PlanItem): void => {
+    if (denied.has(Number(item.link.split("/")[1]))) return;
+    // A skill can be here twice: marked public as a fact, and backed by a public piece.
+    if (waiting.some((one) => one.link === item.link)) return;
+    waiting.push(item);
+    out.unconfirmed += 1;
+  };
   for (const [link, info] of marked) {
     const [, kind, raw] = /^sosia:(\w+)\/(\d+)$/.exec(link)!;
     const id = Number(raw);
@@ -255,23 +284,28 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
         where = row.source;
         title = row.source;
       } else title = from;
-      found.push({ link, kind: "evidence", title, words, date: null, from, where, skills: [], people: peopleIn([words, title], [...named, ...clientNames], owner) });
+      found.push({ link, kind: "evidence", title, words, date: null, from, where, skills: [], people: peopleIn([words, title], [...named, ...clientNames], owner, things) });
     } else if (kind === "recording") {
       const row = db.prepare("SELECT occurred_at FROM episodes WHERE id = ?").get(id) as { occurred_at: string | null };
       const turns = (db.prepare("SELECT text FROM passages WHERE recording_id = ? AND own = 1 ORDER BY seq").all(id) as Array<{ text: string }>).map((turn) => turn.text.trim()).filter(Boolean);
       const words = scrub(turns.join("\n"));
       const title = scrub(info.title);
       const date = /^\d{4}-\d{2}-\d{2}/.test(row.occurred_at ?? "") ? row.occurred_at!.slice(0, 10) : null;
-      found.push({ link, kind: "recording", title, words, date, from: FROM.recordings!, where: null, skills: [], people: peopleIn([title, words, ...participantsOf(db, id)], [...participantsOf(db, id), ...clientNames], owner) });
+      found.push({ link, kind: "recording", title, words, date, from: FROM.recordings!, where: null, skills: [], people: peopleIn([title, words, ...participantsOf(db, id)], [...participantsOf(db, id), ...clientNames], owner, things) });
     } else {
-      const row = db.prepare("SELECT kind, name, summary FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null };
+      const row = db.prepare("SELECT kind, name, summary, confirmation_state AS state FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null; state: string };
       const title = scrub(`${row.kind}: ${row.name}`);
       if (row.kind === "client" && title !== `${row.kind}: ${row.name}`) {
         out.unnamedClient += 1;
         continue;
       }
+      // Nothing becomes true without the owner's yes, least of all in public (PANT-4349).
+      if (row.state !== "owner_confirmed") {
+        wait({ link, title, words: start(row.summary ?? ""), from: FROM.facts! });
+        continue;
+      }
       const words = scrub(row.summary ?? "");
-      found.push({ link, kind: "fact", title, words, date: null, from: FROM.facts!, where: null, skills: [], people: peopleIn([title, words], clientNames.filter((name) => !unnamed.includes(name)), owner) });
+      found.push({ link, kind: "fact", title, words, date: null, from: FROM.facts!, where: null, skills: [], people: peopleIn([title, words], clientNames.filter((name) => !unnamed.includes(name)), owner, things) });
     }
   }
   const byLink = new Map(found.map((piece) => [piece.link, piece]));
@@ -286,24 +320,42 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
     if (r.link !== link) continue;
     const backing = r.evidence.filter((item) => byLink.has(item.link) && item.counts && !item.setAside && item.stance !== "denies");
     if (!backing.length) continue;
+    if (!r.confirmed) {
+      wait({ link, title: `${node.kind}: ${r.skill}`, words: null, from: FROM.facts! });
+      continue;
+    }
     const proof = Math.max(...backing.map((item) => PROOF_OF[item.from])) as Proof;
     const answer = r.answer === "proven" && proof >= 2 ? "proven" : "not proven yet";
     skills.push({ name: r.skill, link, kind: node.kind, answer, level: r.level, proof, proofMeans: PROOF_MEANS[proof], confirmed: r.confirmed, pieces: backing.map((item) => item.link) });
     for (const item of backing) byLink.get(item.link)!.skills.push(r.skill);
   }
   for (const piece of found) piece.skills = [...new Set(piece.skills)].sort();
-  return { content: { about: publicAbout(choices), skills, pieces: found }, out };
+  return { content: { about: publicAbout(choices), skills, pieces: found }, out, waiting };
 }
 
-function titleNow(db: DatabaseSync, link: string): string | null {
-  return infoOf(db, link, fromGigradar(db))?.title ?? null;
+const start = (words: string): string | null => {
+  const line = words.replace(/\s+/g, " ").trim();
+  return line ? (line.length > 160 ? `${line.slice(0, 159).trimEnd()}…` : line) : null;
+};
+const itemOf = (piece: PublicPiece): PlanItem => ({ link: piece.link, title: piece.title, words: start(piece.words), from: piece.from });
+
+/** A piece that goes no more, as the owner's own twin has it now. */
+function itemNow(db: DatabaseSync, link: string): PlanItem {
+  const info = infoOf(db, link, fromGigradar(db));
+  if (!info) return { link, title: null, words: null, from: null };
+  const [, kind, id] = /^sosia:(\w+)\/(\d+)$/.exec(link) ?? [];
+  if (kind === "evidence") {
+    const row = db.prepare("SELECT passage FROM career_evidence WHERE id = ?").get(Number(id)) as { passage: string } | undefined;
+    return { link, title: info.title, words: start(row?.passage ?? ""), from: FROM[info.sources.at(-1) ?? ""] ?? FROM.document! };
+  }
+  return { link, title: info.title, words: null, from: kind === "recording" ? FROM.recordings! : FROM.facts! };
 }
 
 function changesFrom(db: DatabaseSync, content: Content, last: PublicCopyRecord | undefined): PlanChanges | null {
   if (!last) return null;
   const was = new Map(last.pieces);
   const now = new Map(content.pieces.map((piece) => [piece.link, piecePrint(piece)]));
-  const titles = new Map(content.pieces.map((piece) => [piece.link, piece.title]));
+  const items = new Map(content.pieces.map((piece) => [piece.link, itemOf(piece)]));
   const skillsWas = new Map(last.skills);
   const skillsNow = new Set(content.skills.map((skill) => skill.link));
   const skillName = (link: string): string => {
@@ -311,9 +363,9 @@ function changesFrom(db: DatabaseSync, content: Content, last: PublicCopyRecord 
     return row?.name ?? link;
   };
   return {
-    added: content.pieces.filter((piece) => !was.has(piece.link)).map((piece) => ({ link: piece.link, title: piece.title })),
-    changed: [...now].filter(([link, print]) => was.has(link) && was.get(link) !== print).map(([link]) => ({ link, title: titles.get(link) ?? null })),
-    removed: [...was.keys()].filter((link) => !now.has(link)).map((link) => ({ link, title: titleNow(db, link) })),
+    added: content.pieces.filter((piece) => !was.has(piece.link)).map(itemOf),
+    changed: [...now].filter(([link, print]) => was.has(link) && was.get(link) !== print).map(([link]) => items.get(link)!),
+    removed: [...was.keys()].filter((link) => !now.has(link)).map((link) => itemNow(db, link)),
     skillsAdded: content.skills.filter((skill) => !skillsWas.has(skill.link)).map((skill) => skill.name),
     skillsRemoved: [...skillsWas.keys()].filter((link) => !skillsNow.has(link)).map(skillName),
     about: last.about !== aboutPrint(content.about),
@@ -334,7 +386,7 @@ function stateOf(record: PublicCopyRecord, content: Content): CopyState {
 }
 
 function planFrom(db: DatabaseSync, choices: DatabaseSync): { plan: Plan; content: Content } {
-  const { content, out } = contentOf(db, choices);
+  const { content, out, waiting } = contentOf(db, choices);
   const records = publicCopies(choices);
   const plan: Plan = {
     print: contentPrint(content),
@@ -342,6 +394,7 @@ function planFrom(db: DatabaseSync, choices: DatabaseSync): { plan: Plan; conten
     skills: content.skills,
     pieces: content.pieces,
     out,
+    waiting,
     changes: changesFrom(db, content, records[0]),
     copies: records.map((record) => stateOf(record, content)),
   };
@@ -472,6 +525,27 @@ export function makeCopy(home: string, opts: { yes: string; to?: string; now?: s
     });
   } finally {
     release();
+  }
+}
+
+/**
+ * The copies outside the folder that hold one of these, asked before it is
+ * forgotten: the owner will have to replace them (PANT-4348). The copy in the
+ * folder is not named: Sosia writes that one again itself.
+ */
+export function copiesHolding(home: string, links: readonly string[]): CopyState[] {
+  if (!links.length || !fs.existsSync(path.join(home, "choices.db"))) return [];
+  const gone = new Set(links);
+  const own = path.resolve(publicPath(home));
+  const choices = openChoices(home);
+  try {
+    return publicCopies(choices)
+      .filter((copy) => copy.file !== own)
+      .map((copy) => ({ copy, goes: [...copy.pieces, ...copy.skills].filter(([link]) => gone.has(link)).length }))
+      .filter(({ goes }) => goes > 0)
+      .map(({ copy, goes }) => ({ file: copy.file, madeAt: copy.madeAt, state: "replace" as const, goes, new: 0, missing: !fs.existsSync(copy.file) }));
+  } finally {
+    choices.close();
   }
 }
 

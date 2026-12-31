@@ -79,6 +79,10 @@ export class SiteStore implements Ledger {
     this.db.prepare("INSERT INTO spend (day, cents, answers) VALUES (?, ?, 1) ON CONFLICT(day) DO UPDATE SET cents = cents + excluded.cents, answers = answers + 1").run(day, cents);
   }
 
+  refund(day: string, cents: number): void {
+    this.db.prepare("UPDATE spend SET cents = max(0, cents - ?), answers = max(0, answers - 1) WHERE day = ?").run(cents, day);
+  }
+
   askedToday(visitor: string, day: string): number {
     return Number((this.db.prepare("SELECT n FROM asked WHERE visitor = ? AND day = ?").get(visitor, day) as { n: number } | undefined)?.n ?? 0);
   }
