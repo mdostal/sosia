@@ -775,6 +775,23 @@ export interface SyncReport {
   missing: number;
 }
 
+/** Notes from another program (story rt-20): opaque IDs, titles and dates only until ticked. */
+export interface NoteListing {
+  id: string;
+  title: string;
+  date: string;
+}
+export interface NotesFolderList {
+  notes: NoteListing[];
+}
+export interface ReadNotesOutcome {
+  program: string;
+  read: Array<{ id: string; title: string; link: string; documentId: number; added: boolean; suggested: number; seen: number }>;
+  skipped: Array<{ id: string; title: string; reason: string }>;
+  suggested: number;
+  seen: number;
+}
+
 /** GET /api/public (src/public-copy.ts): what a public copy would hold, what stays out, and the copies already made (ap-30). */
 export interface PublicAbout {
   name: string;

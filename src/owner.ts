@@ -1,5 +1,5 @@
 import { certificateNameKey } from "./certificates.ts";
-import { certificateIdentity, employerOf, factChoices, factIdentities, factMatches, matchingFact } from "./suggestion-identity.ts";
+import { certificateIdentity, employerOf, factChoices, factIdentities, factMatches, matchingFact, sameSuggestionIdentity } from "./suggestion-identity.ts";
 // The owner's own reads: everything in the twin, a page at a time. For the
 // owner's eyes only. Never offered through src/mcp.ts or to a model. All of
 // it only reads. A held piece shows its link, date and reason. Its words come
@@ -509,7 +509,20 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
         passage: held ? null : row.passage,
         place: held ? null : row.place,
         change: held ? null : change,
-        against: held || key === null || opts.against === false ? [] : againstOf(db, row.id, row.from_source, change, nodesOf(db, change, key, facts), (waitingByName.get(nameKey(change)) ?? []).filter(other => scopeless(change) || scopeless(other.change) || other.key === key)),
+        against: held || opts.against === false || (key === null && change.kind !== "certification")
+          ? []
+          : againstOf(
+              db,
+              row.id,
+              row.from_source,
+              change,
+              key === null ? [] : nodesOf(db, change, key, facts),
+              (waitingByName.get(nameKey(change)) ?? []).filter((other) =>
+                change.kind === "certification"
+                  ? sameSuggestionIdentity(change, other.change, facts)
+                  : scopeless(change) || scopeless(other.change) || other.key === key,
+              ),
+            ),
       });
     }
     if (items.length > limit) return { items: items.slice(0, limit), next: `s${items[limit - 1]!.id}` };
