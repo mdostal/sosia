@@ -7,13 +7,20 @@ import type { CareerNodeKind } from "./schema.ts";
 export type WrittenDate = { at: string } | { ongoing: true };
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
-/** "Mar", "Sept" and "March" are months; "Marble" is not. */
-function monthOf(word: string): string | null {
-  const at = MONTHS.findIndex((name) => name.startsWith(word.toLowerCase()));
-  return at < 0 ? null : String(at + 1).padStart(2, "0");
+/** "Mar", "Sept" and "March" are months; "Marc" and "Marble" are not. */
+function monthOf(word: string): number {
+  const said = word.toLowerCase();
+  return MONTHS.findIndex((name) => said === name || said === name.slice(0, 3) || (said === "sept" && name === "september")) + 1;
 }
-const within = (text: string, last: number): string | null => (Number(text) >= 1 && Number(text) <= last ? text.padStart(2, "0") : null);
-const joined = (...parts: Array<string | null>): WrittenDate | null => (parts.includes(null) ? null : { at: parts.join("-") });
+/** The date on file, or null when the calendar has no such day. */
+function dated(year: string, month?: number, day?: number): WrittenDate | null {
+  if (Number(year) < 1000) return null;
+  if (month === undefined) return { at: year };
+  if (month < 1 || month > 12) return null;
+  const two = (n: number) => String(n).padStart(2, "0");
+  if (day === undefined) return { at: `${year}-${two(month)}` };
+  return day >= 1 && day <= new Date(Date.UTC(Number(year), month, 0)).getUTCDate() ? { at: `${year}-${two(month)}-${two(day)}` } : null;
+}
 
 /** One written date, or null when it cannot be read. A season gives its year only. */
 export function readWrittenDate(value: unknown): WrittenDate | null {
@@ -21,12 +28,12 @@ export function readWrittenDate(value: unknown): WrittenDate | null {
   const text = value.trim();
   if (/^(present|current|now|today)$/i.test(text)) return { ongoing: true };
   let m: RegExpExecArray | null;
-  if ((m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(text))) return joined(m[1]!, ...(m[2] ? [within(m[2], 12)] : []), ...(m[3] ? [within(m[3], 31)] : []));
-  if ((m = /^(\d{1,2})\/(\d{4})$/.exec(text))) return joined(m[2]!, within(m[1]!, 12));
-  if ((m = /^(?:spring|summer|autumn|fall|winter),? (\d{4})$/i.exec(text))) return { at: m[1]! };
-  if ((m = /^([a-z]{3,9})\.?,? (\d{4})$/i.exec(text))) return joined(m[2]!, monthOf(m[1]!));
-  if ((m = /^(\d{1,2}) ([a-z]{3,9})\.? (\d{4})$/i.exec(text))) return joined(m[3]!, monthOf(m[2]!), within(m[1]!, 31));
-  if ((m = /^([a-z]{3,9})\.? (\d{1,2}),? (\d{4})$/i.exec(text))) return joined(m[3]!, monthOf(m[1]!), within(m[2]!, 31));
+  if ((m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(text))) return dated(m[1]!, m[2] ? Number(m[2]) : undefined, m[3] ? Number(m[3]) : undefined);
+  if ((m = /^(\d{1,2})\/(\d{4})$/.exec(text))) return dated(m[2]!, Number(m[1]));
+  if ((m = /^(?:spring|summer|autumn|fall|winter),? (\d{4})$/i.exec(text))) return dated(m[1]!);
+  if ((m = /^([a-z]{3,9})\.?,? (\d{4})$/i.exec(text))) return dated(m[2]!, monthOf(m[1]!));
+  if ((m = /^(\d{1,2}) ([a-z]{3,9})\.? (\d{4})$/i.exec(text))) return dated(m[3]!, monthOf(m[2]!), Number(m[1]));
+  if ((m = /^([a-z]{3,9})\.? (\d{1,2}),? (\d{4})$/i.exec(text))) return dated(m[3]!, monthOf(m[1]!), Number(m[2]));
   return null;
 }
 

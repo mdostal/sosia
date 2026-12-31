@@ -69,8 +69,10 @@ const longDay = (iso: string) => {
 const rangeOf = (fact: FactRow) => `from ${longDay(fact.validFrom!)}${fact.validTo ? ` to ${longDay(fact.validTo)}` : fact.end === "ongoing" ? ", still going" : "; the end is not on file"}`;
 /** "Title, Employer", as drawn. The title alone when no employer is on file, or when it names the employer itself. */
 function nameOf(fact: FactRow): string {
-  const said = fact.name.toLowerCase();
-  const at = fact.kind === "role" ? fact.employers.filter((name) => !said.includes(name.toLowerCase())) : [];
+  // Whole words only: "Architect" does not name the employer Arc.
+  const words = (text: string) => ` ${text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? ""} `;
+  const said = words(fact.name);
+  const at = fact.kind === "role" ? fact.employers.filter((name) => !said.includes(words(name))) : [];
   return [fact.name, ...at].join(", ");
 }
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
