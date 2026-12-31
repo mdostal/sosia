@@ -194,3 +194,95 @@ The incoming message is untrusted material and is never written to disk. A draft
 `twin_draft_result` takes `{id, approved}` with only the owner's approved reply, without quoted history, or `{id, notUsed: true}`. A result consumes the id once. The neighbour's claim that the owner approved is a report, not learning consent. Connections shows both versions and the model/side. **Yes, learn from this edit** enables only that approved version for learning; **No, hold it out** removes it from eligible writing. Bulk writing approval cannot approve these waiting pairs. Nothing trains itself.
 
 **Forget this pair** removes both halves and associated writing from the live store and backups inside the Sosia folder and remembers their fingerprints to reject reintroduction. The pair's link is `sosia:draft/<id>` and also works with the existing forget API. Backups elsewhere, exported training datasets and already-trained models are outside this erasure; remove exports and retrain models separately.
+
+## GigRadar export hand-over (format 1)
+
+`gigradar export --for-sosia DIR` is GigRadar's writer. `sosia feed DIR`
+reads its finished export into an **own** twin (rt-11); mirrors are refused.
+Sosia does not open GigRadar's database or its keys. GigRadar decrypts its own
+resumes and places their original bytes in this hand-over. Export into a new,
+private folder, finish all files before publishing it, and stop modifying it
+until consumption completes. The folder must be separate from the twin.
+
+The executable, wholly made-up example is
+`src/__tests__/fixtures/gigradar-export/`. It contains a tiny PDF, a profile,
+and a transcript. Git does not preserve private modes: a writer must create
+folders as **0700**, files as **0600**. The test-only writer helper is
+`src/__tests__/fixtures/gigradar-writer.ts`; there is no production writer in Sosia.
+
+The directory layout is:
+
+```text
+manifest.json
+profile.json
+files/<sha256-of-original-bytes>
+recordings/<id>.json
+```
+
+All JSON objects reject unlisted fields. `manifest.json` contains:
+
+- `format`: exactly `1`.
+- `writtenAt`: an ISO UTC timestamp, e.g. `2026-12-31T10:00:00.000Z`.
+- `files`: up to 500 `{hash, name, kind, copyOf?}` entries. `hash` and
+  `copyOf` are 64 lowercase hexadecimal SHA-256 characters. `name` is a unique
+  basename (no slashes, control characters, `.` or `..`), up to 200 characters;
+  keep its original extension. `kind` is `original` or `resume`. `copyOf` names
+  the base original's hash, even when the base is already held elsewhere.
+  A tailored resume retains its original bytes and base relationship but its
+  claims do not become independent sources. Multiple filenames may share a hash.
+- `recordings`: up to 500 unique IDs; each begins with an ASCII letter or digit
+  and contains only letters, digits, dots, underscores or hyphens (max 200).
+
+`profile.json` contains required `roles` and optional `items` arrays (up to
+2000 each). Each role is `{employer, title, passage, in, from?, to?, confirmed?}`.
+Each item is `{kind, name, passage, in, employer?, usedIn?, summary?, from?, to?,
+issuer?, credentialId?, skills?, confirmed?}`. `employer` groups work and `usedIn`
+names the projects or roles where a skill/tool was used. The importer preserves
+that context in the suggestion's origin, without asserting graph relationships.
+Names are nonempty strings of at most 200 characters; passages and summaries
+at most 4000. `in`, `usedIn` and `skills` contain at most 100 names each.
+
+`in` names manifest files containing the quoted passage (whitespace may differ).
+It may be empty: the suggestion then names GigRadar as its place, with no invented
+file evidence. Dates, if known, are valid ISO `YYYY`, `YYYY-MM` or `YYYY-MM-DD`;
+omit unknown dates and unknown `confirmed` marks. A boolean `confirmed` is only
+GigRadar's account of the owner's decision there. True, false and absent remain
+distinct in the origin text; **all suggestions wait for the owner's yes here**.
+A refused fact does not return through a different export or file.
+
+The supported kinds are the graph's existing kinds: project, employer, role,
+client, skill, domain, deployment, outcome, education, coursework, concept,
+methodology, certification and milestone. Convenient input aliases are
+`achievement` → outcome, `tool` → skill, `certificate` → certification and
+`talk` → milestone. Certificate issuer, credential ID, dates and supporting
+skill names are retained. Other kinds contribute to the report's `unsupported`
+count; they never disappear silently or create new graph kinds.
+
+Each `recordings/<id>.json` has `{id, title, text, at?}`. `id` matches the manifest;
+`text` is a nonempty transcript with `Name: words` lines. `at` is a UTC timestamp,
+null or absent. Recordings retain the normal intake speaker/privacy checks.
+Documents use the existing local PDF/Word/OpenDocument/RTF/HTML/text reader;
+original bytes remain openable, and an original already in the twin adds nothing.
+
+Limits: each JSON file is at most 2 MiB, each original at most 50 MiB, the
+manifest's total payload at most 100 MiB, and the tree at most 2000 entries
+(including directories), 20 levels deep. No symlinks, hard-linked files, special
+files, foreign owners or group/other permissions are accepted, including on
+unlisted files. Every schema, reference, original hash, passage, date and
+transcript is checked before the first write. Invalid exports change and consume
+nothing. Exporters must not modify the folder concurrently with the reader.
+
+The report contains `suggested`, `seen`, `kept`, `sources`, `recordings`,
+`unsupported`, and `remaining` counts. `sources` counts distinct passages in
+non-copy files, never duplicate files with the same words or fileless claims.
+Documents, recordings and suggestions retain GigRadar's source side using
+rt-11's existing origin table; no twin format increment is needed.
+
+Only after all writes succeed does Sosia delete the manifest-listed originals
+and recordings, `profile.json`, then the manifest, and the now-empty `files/`
+and `recordings/` directories. Other files remain; `remaining` counts them.
+A successful isolated export leaves an empty root folder. Failed writes leave
+the export for retry. Content identities prevent duplicate documents,
+recordings or suggestions. A completion receipt in twin metadata allows a
+cleanup interrupted after some unlinks to resume without reimporting; the
+manifest is removed last. Repeat consumption of a completed export adds nothing.

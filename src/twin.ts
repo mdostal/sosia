@@ -4,6 +4,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificates, linkedCertificatesFor, certificateWords, type LinkedCertificate } from "./linked-certificates.ts";
+import { documentCopyOf } from "./material/text-identity.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import {
   backsDirectly,
@@ -176,9 +177,10 @@ export function open(db: DatabaseSync, link: string) {
 
 /** A document the owner added, at one line (1 is the first). A file without text opens with no lines, and says so. A commit's record opens the same way, under its own link. */
 function openDocument(db: DatabaseSync, link: string, id: number, line: number, at = `sosia:document/${id}`) {
-  const row = db.prepare("SELECT id, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
+  const row = db.prepare("SELECT id, hash, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; hash: string; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
   if (!row) return null;
-  const base = { link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
+  const copyOf = documentCopyOf(db, row.hash);
+  const base = { ...(copyOf ? { copyOf } : {}), link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
   if (!row.text.trim()) return line === 1 ? { ...base, note: row.read_note ?? ("no text" as const), lineCount: 0, lines: [] } : null;
   const all = row.text.split("\n");
   if (line < 1 || line > all.length) return null;
@@ -191,11 +193,13 @@ function openDocument(db: DatabaseSync, link: string, id: number, line: number, 
 export const DOCUMENT_LINES_MAX = 20_000;
 /** A whole document, line by line, for the owner to read and mark (ap-09). Null when there is no such document. */
 export function readDocument(db: DatabaseSync, id: number) {
-  const row = db.prepare("SELECT id, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
+  const row = db.prepare("SELECT id, hash, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; hash: string; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
   if (!row) return null;
+  const copyOf = documentCopyOf(db, row.hash);
   const all = row.text.trim() ? row.text.split("\n") : [];
   const shown = all.slice(0, DOCUMENT_LINES_MAX);
   return {
+    ...(copyOf ? { copyOf } : {}),
     link: `sosia:document/${id}`,
     name: row.name,
     date: row.added_at,

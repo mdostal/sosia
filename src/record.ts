@@ -168,12 +168,9 @@ export function programOf(source: string): "gigradar" | null {
   return source.trim().startsWith("gigradar:") ? "gigradar" : null;
 }
 
-const PIECE_PROGRAM = `CREATE TABLE IF NOT EXISTS piece_program (piece TEXT PRIMARY KEY, program TEXT NOT NULL)`;
-
 /** Remembers which program a piece came from, so its side still works after the twin owns its records. */
-export function noteProgram(db: DatabaseSync, piece: string, program: string): void {
-  db.exec(PIECE_PROGRAM);
-  db.prepare("INSERT INTO piece_program (piece, program) VALUES (?, ?) ON CONFLICT (piece) DO UPDATE SET program = excluded.program").run(piece, program);
+export function noteProgram(db: DatabaseSync, piece: string, program: string, saidYes = false): void {
+  db.prepare("INSERT INTO piece_origin (piece, program, said_yes) VALUES (?, ?, ?) ON CONFLICT (piece) DO UPDATE SET program = excluded.program, said_yes = max(piece_origin.said_yes, excluded.said_yes)").run(piece, program, saidYes ? 1 : 0);
 }
 
 /** True when the owner already said no to this fact, from any source. */
@@ -183,6 +180,7 @@ export function refusedAcross(db: DatabaseSync, change: Change): boolean {
   return rows.some((row) => {
     try {
       const kept = JSON.parse(row.what) as Change;
+      if (kept.do === "fact" && kept.kind === "certification" && change.do === "fact" && change.kind === "certification") return certificateCovers(normalizedDates(kept) as CertificateIdentity, change);
       return kept.do === change.do && kept.kind === change.kind && careerNodeKey(kept.kind, kept.name) === key;
     } catch {
       return false;
@@ -311,6 +309,16 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   const added = db
     .prepare("INSERT INTO suggestions (from_source, what, passage, place, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint) DO NOTHING")
     .run(s.source.trim(), JSON.stringify(change), passage, s.place ?? null, print, opts.now ?? new Date().toISOString());
+  if (!Number(added.changes) && s.program === "gigradar") {
+    const row = db.prepare("SELECT * FROM suggestions WHERE fingerprint = ?").get(print) as SuggestionRow;
+    if (row.state === "waiting") {
+      const sources = sourcesOf(row);
+      if (!sources.some(old => old.source === s.source.trim() && old.passage === passage && old.place === (s.place ?? null))) {
+        sources.push({ source: s.source.trim(), passage, place: s.place ?? null, change });
+        db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify(sources), row.id);
+      }
+    }
+  }
   return Number(added.changes) ? "added" : "seen";
 }
 

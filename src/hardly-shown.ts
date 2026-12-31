@@ -15,7 +15,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { themes, type Moment } from "./connections.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { documentTextIdentity } from "./material/text-identity.ts";
+import { documentCopyOf, documentTextIdentity } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
@@ -134,7 +134,7 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices): PublicSou
   let newest: { id: number; source: PublicSource } | undefined;
   if (hasTable(db, "documents")) {
     for (const row of db.prepare("SELECT id, name, hash, text, added_at FROM documents ORDER BY added_at, id").all() as Array<{ id: number; name: string; hash: string; text: string; added_at: string }>) {
-      if (row.hash.startsWith("commit:")) continue;
+      if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash)) continue;
       const link = `sosia:document/${row.id}`;
       const kind: PublicKind | undefined = LINKEDIN_TEXT.test(row.text) ? "linkedin" : choices.public[link];
       if (!kind) continue;
@@ -306,7 +306,7 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
   // A document is never a piece another may see: it counts for the owner only.
   if (!opts.seen && hasTable(db, "documents")) {
     for (const row of db.prepare("SELECT id, hash, text FROM documents ORDER BY id").iterate() as Iterable<{ id: number; hash: string; text: string }>) {
-      if (row.hash.startsWith("commit:")) continue;
+      if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash)) continue;
       const key = documentTextIdentity(row.text);
       if (!key) continue;
       const lines = row.text.split("\n");

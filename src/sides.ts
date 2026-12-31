@@ -35,13 +35,7 @@ export const isSource = (value: string): value is Source => Object.hasOwn(SOURCE
 
 const SKILL_KINDS = new Set(["skill", "methodology", "concept"]);
 
-/** A piece the feed marked as GigRadar's, on a twin that owns its records. */
-function programMarked(db: DatabaseSync, piece: string): string | null {
-  const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'piece_program'").get();
-  if (!table) return null;
-  return (db.prepare("SELECT program FROM piece_program WHERE piece = ?").get(piece) as { program: string } | undefined)?.program ?? null;
-}
-const PIECE = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(?:turn|t)=\d+)?$/;
+const PIECE = /^sosia:(fact|evidence|recording|document|suggestion)\/(\d+)(?:#(?:turn|t|line)=\d+)?$/;
 
 /** The piece a link points into: a recording's turn belongs to its recording. Null for anything that is not a twin link. */
 export function pieceOf(link: string): string | null {
@@ -50,6 +44,8 @@ export function pieceOf(link: string): string | null {
 }
 
 export interface PieceInfo {
+  /** Originals and undecided claims belong only to the owner, regardless of source visibility. */
+  ownerOnly?: boolean;
   /** Skills cross into every side. */
   skill: boolean;
   /** Widest first. */
@@ -72,6 +68,14 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
   const id = Number(raw);
   const imported = mirror || db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar'").get(piece) !== undefined;
   const wide: Source[] = imported ? ["gigradar"] : [];
+  if (kind === "document") {
+    const row = db.prepare("SELECT name, text FROM documents WHERE id = ?").get(id) as { name: string; text: string } | undefined;
+    return row ? { ownerOnly: true, skill: false, sources: [...wide, "document"], print: printOf(row.name, row.text), title: row.name, text: clip(row.text) } : null;
+  }
+  if (kind === "suggestion") {
+    const row = db.prepare("SELECT what, passage, from_source FROM suggestions WHERE id = ?").get(id) as { what: string; passage: string; from_source: string } | undefined;
+    return row ? { ownerOnly: true, skill: false, sources: wide.length ? wide : ["document"], print: printOf(row.what, row.passage), title: "Suggestion", text: clip(row.passage) } : null;
+  }
   if (kind === "fact") {
     const row = db.prepare("SELECT kind, name, summary FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null } | undefined;
     if (!row) return null;
@@ -158,6 +162,9 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
 
 /** Every piece a side could hold: evidence and recordings that are not held, and facts that are not skills or withdrawn. */
 export function* pieces(db: DatabaseSync): Generator<string> {
+  for (const row of db.prepare("SELECT d.id FROM documents d JOIN piece_origin o ON o.piece = 'sosia:document/' || d.id WHERE o.program = 'gigradar' ORDER BY d.id").iterate() as Iterable<{ id: number }>) yield `sosia:document/${row.id}`;
+  for (const row of db.prepare("SELECT s.id FROM suggestions s JOIN piece_origin o ON o.piece = 'sosia:suggestion/' || s.id WHERE o.program = 'gigradar' AND s.state = 'waiting' ORDER BY s.id").iterate() as Iterable<{ id: number }>) yield `sosia:suggestion/${row.id}`;
+
   for (const row of db.prepare("SELECT id FROM career_evidence WHERE id NOT IN (SELECT evidence_id FROM held_evidence) ORDER BY id").iterate() as Iterable<{ id: number }>) yield `sosia:evidence/${row.id}`;
   for (const row of db.prepare(`SELECT id FROM episodes WHERE ${CHECKED_SQL} AND id NOT IN (SELECT recording_id FROM held_recordings) ORDER BY id`).iterate() as Iterable<{ id: number }>) yield `sosia:recording/${row.id}`;
   for (const row of db.prepare(`SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind NOT IN (${[...SKILL_KINDS].map((kind) => `'${kind}'`).join(", ")}) ORDER BY id`).iterate() as Iterable<{ id: number }>) yield `sosia:fact/${row.id}`;
