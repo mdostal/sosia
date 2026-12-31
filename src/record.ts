@@ -520,8 +520,8 @@ function sourceKindOf(db: DatabaseSync, target: string, source: string): CareerE
 /** Puts one fact and its evidence back in the index by the rules of indexFacts (import-gigradar.ts). */
 function reindex(db: DatabaseSync, nodeId: number, evidenceIds: Iterable<number>): void {
   const links = [`sosia:fact/${nodeId}`, ...[...evidenceIds].map((id) => `sosia:evidence/${id}`)];
-  const drop = db.prepare("DELETE FROM find_index WHERE link = ?");
-  for (const link of links) drop.run(link);
+  // In one pass: a link has no index here, so each one on its own would read the whole table.
+  db.prepare("DELETE FROM find_index WHERE link IN (SELECT value FROM json_each(?))").run(JSON.stringify(links));
   db.prepare("INSERT INTO find_index (text, link, kind) SELECT name || ' ' || COALESCE(summary, '') || CASE WHEN kind = 'certification' THEN ' certificate certificates ' || COALESCE(json_extract(attributes, '$.issuer'), '') ELSE '' END, 'sosia:fact/' || id, 'fact' FROM career_nodes WHERE id = ? AND invalidated_at IS NULL").run(nodeId);
   db.prepare(
     `INSERT INTO find_index (text, link, kind)
@@ -625,7 +625,7 @@ function deniedCertificate(change: Change, db: DatabaseSync, facts: ReturnType<t
   return sure[0]?.key ?? freeKey({ do: "fact", kind: change.kind, name: change.name }, db);
 }
 
-function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false, onto?: Target): { id: number; link: string } {
+function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false, onto?: Target, index = true): { id: number; link: string } {
   change = normalizedDates(change);
   const kept = KeptChangeSchema.parse(JSON.parse(row.what));
   if (kept.do === "facet" || change.do === "facet") {
@@ -753,7 +753,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const after = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(nodeTarget) as Array<{ id: number }>).map((item) => item.id);
   const already = new Set(evidenceBefore.map((item) => Number(item.id)));
   holdEvidence(db, after.filter((item) => !already.has(Number(item))));
-  reindex(db, node.id, after);
+  if (index) reindex(db, node.id, after);
 
   const seq = nextSeq(db);
   const had = new Map(evidenceBefore.map((item) => [Number(item.id), item]));
@@ -807,7 +807,7 @@ export function acceptLineIn(db: DatabaseSync, line: CardLine, now: string): { f
   const edit = line.edit || line.fact === null;
   const lead = rows.find((row) => own(row).do === "fact") ?? (line.edit ? undefined : rows[0]) ?? cardRow(db, line.change, now);
   const plain = own(lead).do !== "fact";
-  const first = acceptOne(db, lead, edit && !plain ? line.change : own(lead), now, undefined, edit && !plain, undefined, false, line.fact ?? (line.apart ? "new" : undefined));
+  const first = acceptOne(db, lead, edit && !plain ? line.change : own(lead), now, undefined, edit && !plain, undefined, false, line.fact ?? (line.apart ? "new" : undefined), false);
   const fact = Number(first.link.slice("sosia:fact/".length));
   if (stood) {
     // Both the yes to the fact and this one are taken back at once.
@@ -818,7 +818,9 @@ export function acceptLineIn(db: DatabaseSync, line: CardLine, now: string): { f
     db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(JSON.stringify(undo), lead.id);
   }
   const rest = rows.filter((row) => row.id !== lead.id);
-  for (const row of rest) acceptOne(db, row, own(row), now, undefined, false, undefined, false, fact);
+  for (const row of rest) acceptOne(db, row, own(row), now, undefined, false, undefined, false, fact, false);
+  // Once for the whole line, not again for each of its sources.
+  reindex(db, fact, evidenceOf(fact).map((item) => Number(item.id)));
   return { fact, takeBack: [lead.id, ...rest.map((row) => row.id)].reverse() };
 }
 
