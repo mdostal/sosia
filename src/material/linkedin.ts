@@ -231,7 +231,9 @@ function findHeaderRow(part: Part, rows: readonly CsvRow[]): number {
   const blank = (row: CsvRow): boolean => row.fields.every((field) => !field.trim());
   const filledFrom = (from: number): number => rows.findIndex((row, i) => i >= from && !blank(row));
   let at = filledFrom(0);
-  if (at >= 0 && rows[at]!.fields[0]!.trim().toLowerCase() === "notes:") {
+  // The note stands alone in its row; a table whose first column is called "Notes:" is a table.
+  const [first, ...others] = rows[at]?.fields.map((field) => field.trim().toLowerCase()) ?? [];
+  if (first === "notes:" && !others.some(Boolean)) {
     const end = rows.findIndex((row, i) => i > at && blank(row));
     at = end < 0 ? -1 : filledFrom(end);
   }
@@ -281,7 +283,7 @@ function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
         const replacement = breaks ? `"[kept with the certificate]${"\n".repeat(breaks)}"` : "[kept with the certificate]";
         kept = kept.slice(0, span.from) + replacement + kept.slice(span.to);
       }
-    } else if (part === "Profile.csv") {
+    } else if (part === "Profile.csv" || part === "Profile Summary.csv") {
       // Keep only headline, summary, industry and websites; never private fields.
       const keepIndices = columns.flatMap((column, i) => (PROFILE_ALLOWED.has(column) ? [i] : []));
       kept = rows

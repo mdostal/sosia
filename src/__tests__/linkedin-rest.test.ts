@@ -393,6 +393,25 @@ describe("rt-26 review: only the real header row counts", () => {
   });
 });
 
+describe("rt-26 second review: two more ways private fields came in", () => {
+  it("does not take a table whose first column is called Notes: for LinkedIn's note", () => {
+    const bytes = Buffer.from("Notes:,Geburtsdatum,Adresse\n\nTamsin,Summary,742 Kiln Alley\nOther,1984-07-19,Secret St\n");
+    expect(hasLinkedInHeaders("Profile.csv", bytes)).toBe(false);
+  });
+
+  it("keeps only the summary of Profile Summary.csv", () => {
+    const home = twin();
+    addLinkedIn(home, { name: "export.zip", bytes: makeZip({
+      "Profile Summary.csv": 'Summary,Birth Date,Address,Phone Numbers\nCeramicist,1984-07-19,"742 Kiln Alley",+1-555-0199-8877\n',
+    }) }, { now: NOW });
+    const db = openTwin(home);
+    const text = (db.prepare("SELECT text FROM documents").get() as { text: string }).text;
+    db.close();
+    expect(text).toContain("Ceramicist");
+    expect(text).not.toMatch(/1984|Kiln Alley|555/);
+  });
+});
+
 describe("rt-26 review: an export loaded before is read again when the reader covers more", () => {
   it("brings the new tables of a seen zip in once, doubles nothing and keeps earlier answers", async () => {
     const home = twin();
