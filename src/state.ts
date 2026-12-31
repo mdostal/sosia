@@ -250,7 +250,7 @@ export function edgeStates(db: DatabaseSync, edgeIds?: Iterable<number>): Map<nu
   const evidenceByTarget = new Map<string, Rest[]>();
   const evidenceRows = narrow
     ? (db.prepare("SELECT id, target, source, stance FROM career_evidence WHERE target IN (SELECT value FROM json_each(?))").all(JSON.stringify(filtered.map((row) => `edge:${row.id}`))) as unknown as Array<Rest & { target: string }>)
-    : (db.prepare("SELECT id, target, source, stance FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;'").iterate() as Iterable<Rest & { target: string }>);
+    : (db.prepare("SELECT id, target, source, stance FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;'").all() as unknown as Array<Rest & { target: string }>);
   for (const row of evidenceRows) {
     const list = evidenceByTarget.get(row.target);
     if (list) list.push(row);

@@ -122,7 +122,7 @@ interface ResolvedTie {
   fromFirst: string | null;
 }
 const SKIP_TIE = { kind: "skip" } as const;
-interface EvidencePiece { source: string; linkedin: boolean; link: string }
+interface EvidencePiece { id: number; source: string; linkedin: boolean; link: string }
 interface Held { source: string; change?: unknown }
 
 const SKILLS: ReadonlySet<string> = new Set<CareerNodeKind>(["skill", "concept", "methodology"]);
@@ -571,6 +571,10 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
         parsedCache.set(what, null);
         return null;
       }
+      if (!what.includes('"tie"') && !what.includes("\\u") && !what.includes('"role"') && !what.includes('"project"') && !what.includes('"client"') && !what.includes('"employer"')) {
+        parsedCache.set(what, null);
+        return null;
+      }
       try {
         cached = parseWhatObj(JSON.parse(what));
       } catch {
@@ -643,7 +647,16 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
       }
     };
 
-    for (const r of db.prepare("SELECT id, from_source, what, NULLIF(sources, '[]') AS sources FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as Array<{ id: number; from_source: string; what: string; sources: string | null }>) {
+    for (const r of db.prepare(
+      `SELECT id, from_source, what, NULLIF(sources, '[]') AS sources
+       FROM suggestions
+       WHERE state = 'waiting'
+         AND (
+           what LIKE '%"tie"%' OR what LIKE '%"from"%' OR what LIKE '%"to"%' OR what LIKE '%\\u%'
+           OR (sources <> '[]' AND (sources LIKE '%"tie"%' OR sources LIKE '%"from"%' OR sources LIKE '%"to"%' OR sources LIKE '%\\u%'))
+         )
+       ORDER BY id`,
+    ).all() as Array<{ id: number; from_source: string; what: string; sources: string | null }>) {
       if (r.sources === null) {
         if (!mightMatter(r.what)) continue;
         if (isHeld(r.from_source)) continue;
@@ -799,17 +812,34 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
   return { spans, undrawn, held, waiting, names };
 }
 
+/**
+ * Read-only cache per unchanged connection, matching `src/paper-held.ts`: invalidated by `data_version:total_changes`
+ * and bypassed inside transactions so rollbacks can never serve stale results.
+ */
+const keptSpans = new WeakMap<DatabaseSync, { print: string; value: AllSpans }>();
+function cachedAllSpans(db: DatabaseSync): AllSpans {
+  if (db.isTransaction) return computeSpans(db, "all");
+  const { version } = db.prepare("SELECT data_version AS version FROM pragma_data_version").get() as { version: number };
+  const print = `${version}:${(db.prepare("SELECT total_changes() AS n").get() as { n: number }).n}`;
+  const last = keptSpans.get(db);
+  if (last?.print === print) return last.value;
+  const value = computeSpans(db, "all");
+  keptSpans.set(db, { print, value });
+  return value;
+}
+
 export function allSpans(db: DatabaseSync): AllSpans {
-  return computeSpans(db, "all");
+  const all = cachedAllSpans(db);
+  return { spans: [...all.spans], undrawn: [...all.undrawn], held: all.held, waiting: [...all.waiting], names: new Map(all.names) };
 }
 
 /** The spans of what is on file: every edge between a skill and a work that the owner sees. `held`: edges left out. */
 export function spans(db: DatabaseSync): { spans: Span[]; undrawn: Span[]; held: number } {
-  const { spans, undrawn, held } = computeSpans(db, "spans");
-  return { spans, undrawn, held };
+  const all = cachedAllSpans(db);
+  return { spans: [...all.spans], undrawn: [...all.undrawn], held: all.held };
 }
 /** The spans of ties that still wait and that no edge says yet, one for each stay they name. Never part of `spans`: nobody may take one for a fact. */
-export const waitingSpans = (db: DatabaseSync): Span[] => computeSpans(db, "waiting").waiting;
+export const waitingSpans = (db: DatabaseSync): Span[] => [...cachedAllSpans(db).waiting];
 
 /** A piece of GigRadar's waits for the owner too, unless a pass took it in. */
 const stateIn = ({ state, takenIn }: Stated): State => (state !== "gigradar" ? state : takenIn ? "taken_in" : "waits");
@@ -828,14 +858,12 @@ const linkRank = (source: string | null): number => {
 function told(db: DatabaseSync, said: readonly EvidencePiece[], identityOf: (db: DatabaseSync, source: string) => string): Pick<Span, "sources" | "paper"> {
   if (said.length === 0) return { sources: 0, paper: null };
   if (said.length === 1) return { sources: 1, paper: said[0]!.link };
-  let bestLink: string | null = null, bestRank = 4;
+  let bestLink: string | null = null, bestRank = 4, bestId = Infinity;
   const identities = new Set<string>();
   for (const one of said) {
     identities.add(one.linkedin ? "linkedin" : identityOf(db, one.source));
-    if (bestRank > 0) {
-      const rank = linkRank(one.link);
-      if (rank < bestRank) { bestRank = rank; bestLink = one.link; }
-    }
+    const rank = linkRank(one.link);
+    if (rank < bestRank || (rank === bestRank && one.id < bestId)) { bestRank = rank; bestId = one.id; bestLink = one.link; }
   }
   return { sources: identities.size, paper: bestLink };
 }
@@ -942,11 +970,12 @@ function readEvidence(
   const read = once(() => {
     const waits = evidenceHolds(db, holds), aside = evidenceSetAside(db), all = new Map<number, EvidencePiece[]>();
     for (const piece of db.prepare(
-      "SELECT id, target, source, source_kind AS kind FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;' AND stance IS NOT 'denies' ORDER BY id",
+      "SELECT id, target, source, source_kind AS kind FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;' AND stance IS NOT 'denies'",
     ).all() as Array<{ id: number; target: string; source: string; kind: string }>) {
       const edgeId = Number(piece.target.slice(5));
       if (!wantedEdges.has(edgeId) || aside.has(Number(piece.id)) || INTERNAL_SOURCE.test(piece.source) || waits(piece) !== null) continue;
       push(all, edgeId, {
+        id: Number(piece.id),
         source: piece.source,
         linkedin: piece.kind === "linkedin",
         link: PAPER.test(piece.source) ? piece.source : `sosia:evidence/${piece.id}`,
