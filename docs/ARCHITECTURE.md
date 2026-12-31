@@ -393,6 +393,22 @@ Every write is refused on a mirror, and while a restore is not finished; a write
 
 `open` gives a recording at a turn with the turns around it, each with its own link. `prove` gives the values and leaves the wording to the caller: the chat and `sosia mcp` say what is not on file through `forModel()`, and never "no".
 
+### The tie (rt-46a)
+
+A tie is the claim that one thing was used at, or belongs to, another: `{ do: "tie", kind, name, employer?, to: { kind, name, employer?, from?, issuer?, credentialId? } }`. The near end is the first three fields, the far end is `to`. `src/ties.ts` holds the shape and its keys as pure code; nothing writes a tie yet. There is no field for the relation and an unknown field is refused. The two kinds decide the edge (`relationOf`), and every pair not listed has none. A role, project or outcome needs no tie to its employer: the fact names it.
+
+| Near → far | Edge |
+| --- | --- |
+| skill, concept, methodology → role, project, employer | far `uses_skill` near |
+| skill, concept, methodology → client | near `practiced_in` far |
+| client → employer | near `client_of` far |
+| project → client | near `part_of` far |
+| skill → certification | near `evidenced_by` far |
+
+`tieKey` is for the fingerprint, so it is **frozen**: with another key, ties the owner refused would come back. It is a JSON array of nine strings, always all nine and in this order: near kind, near name, near employer, far kind, far name, far employer, `from`, `issuer`, `credentialId`. What the tie does not say is `""`. Names and employers go in as `careerNodeKey` gives them (an employer or client loses its legal suffix), `from` as it is stored (`2009` and `2009-04` are two keys), `issuer` and `credentialId` in lower case and otherwise as written. It never looks at what is on file, so it stays the same when an employer or another name for it is added.
+
+`sameTie` compares two ties with what is on file: two names of one employer are one, starts agree when one begins with the other, `issuer` and `credentialId` compare as in `sameCertificate`, and a part only one tie says never sets them apart. So a tie without a start is the same as two that differ from each other: compare pairs, never group by it.
+
 ### The owner's reads
 
 The door answers questions; it cannot list, with one explicit exception to D6: `twin_skills` for a named neighbour with the separate default-off `skills` permission (rt-22). `src/owner.ts` lists for the owner's own eyes: `listFacts`, `listEvidence`, `listRecordings`, `readRecording` and `listWaiting`. They only read, and they are never offered through `src/mcp.ts` or to a model.
