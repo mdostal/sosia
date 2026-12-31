@@ -6,15 +6,14 @@ artifacts:
   - src/conflicts.ts
   - docs/ARCHITECTURE.md
 validation:
-  - npx vitest run src/__tests__/conflicts.test.ts, 60 passed.
-  - npm run typecheck and scripts/check-public pass.
-  - Each acceptance criterion was checked against a named row of the test; no test was weakened.
-tuned:
-  - Rule 4 also leaves out small words, numbers, kinds of contract and words such as manager and director.
-  - One title that is the other with less said is one name ("Manager", "Workshop manager").
-  - dev and eng have two readings each (developer or development, engineer or engineering).
-  - A source that gives no title contradicts nobody.
+  - npx vitest run src/__tests__/conflicts.test.ts, npm run typecheck and scripts/check-public pass.
+  - Each acceptance criterion is a row of the test.
+after_review:
+  - The word rule was replaced by D84. One name needs the same words, or all words of one title in the other.
+  - Every pair the review of pull request 218 names is a row of the test.
+  - The years of the two claims are compared across ends too.
+  - Comparing is linear in the number of words.
 limitations:
-  - Abbreviated titles such as CTO and titles in two languages are asked.
-  - Two sources saying "Junior developer" and "Senior developer" for the same years are one name, as rule 4 says.
+  - Of 32 made-up pairs that mean one job, 17 are asked; the pull request report lists them.
+  - Student and other words outside the D84 list of ranks do not make another job ("Nurse", "Student nurse" is one name).
   - The full gate runs on the integration host; no result is claimed here.

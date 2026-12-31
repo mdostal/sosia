@@ -65,20 +65,43 @@ describe("two titles for one stay", () => {
     ["Director of sales", "Sales director"],
     ["Front-end developer", "Frontend developer"],
     ["Café manager", "Cafe Manager"],
+    ["R&D engineer", "R and D engineer"],
+    ["Assistant to the director", "Director's assistant"],
+    ["CTO", "Chief Technology Officer"],
+    ["C.T.O.", "CTO"],
+    ["Dev Ops engineer", "DevOps engineer"],
+    ["CEO", "Chief Executive Officer"],
+    ["CFO", "Chief Financial Officer"],
+    ["VP", "Vice President"],
+    ["VP Sales", "Vice president of sales"],
+    ["SRE", "Site Reliability Engineer"],
+    ["DBA", "Database Administrator"],
   ])("%s and %s are the same words, even in one paper", (a, b) => {
     expect(byWords(a, b)).toBe("one_name");
     expect(inOnePaper(a, b)).toBe("one_name");
   });
 
   it.each([
+    // one says less
     ["Sr. Developer", "Senior software developer"],
     ["Developer", "Senior developer"],
-    ["Software developer", "Software engineer"],
-    ["Eng. manager", "Engineering lead"],
+    ["Developer", "Junior developer"],
     ["Manager", "Workshop manager"],
     ["Lead", "Team lead"],
     ["Intern", "Design intern"],
     ["Teacher", "Evening class teacher"],
+    ["Developer", "Developer II"],
+    ["Engineer", "Software engineer"],
+    ["Co-founder and CTO", "Chief technology officer"],
+    // a rank said by one side only
+    ["Senior developer", "Software developer"],
+    ["Senior front-end developer", "Frontend dev"],
+    ["Staff engineer", "Software engineer"],
+    // the few synonyms
+    ["Software developer", "Software engineer"],
+    ["Programmer", "Software engineer"],
+    ["Programmer", "Senior developer"],
+    ["Embedded software developer", "Embedded software engineer"],
   ])("%s and %s are two wordings of one job", (a, b) => {
     expect(byWords(a, b)).toBe("one_name");
     expect(inOnePaper(a, b)).toBe("promotion");
@@ -86,21 +109,76 @@ describe("two titles for one stay", () => {
 
   it.each([
     ["Workshop manager", "Evening class teacher"],
-    // shared words that name no work
-    ["Senior developer", "Senior bookkeeper"],
-    ["Lead developer", "Lead gardener"],
+    // the review of pull request 218: a shared word is not one job
+    ["VP of Sales", "VP of Engineering"],
+    ["Vice President of Sales", "Vice President of Engineering"],
+    ["SVP of Finance", "SVP of Engineering"],
+    ["Contract Developer", "Contract Cleaner"],
+    ["Team Lead", "Team Assistant"],
+    ["Team Lead", "Team Member"],
+    ["HR Specialist", "SEO Specialist"],
+    ["Tax Consultant", "IT Consultant"],
+    ["Event Coordinator", "Logistics Coordinator"],
+    ["Database Administrator", "Office Administrator"],
+    ["Project Supervisor", "Warehouse Supervisor"],
+    ["Sales Representative", "Customer Service Representative"],
+    ["Managing Director", "Managing Editor"],
+    ["General Manager", "General Counsel"],
+    ["Co-founder", "Co-host"],
+    ["Software Engineer", "Mechanical Engineer"],
+    ["Frontend Developer", "Backend Developer"],
+    ["Business Developer", "Software Developer"],
+    ["Financial Analyst", "Security Analyst"],
+    ["Graphic Designer", "Interior Designer"],
+    ["Software Developer", "Software Sales"],
+    ["Office Manager", "Office Cleaner"],
+    ["Bank Manager", "Bank Teller"],
+    ["Data Engineer", "Data Entry Clerk"],
+    ["Engineer VI", "Teacher VI"],
+    ["Engineer I", "Teacher I"],
+    ["A/B Testing Manager", "B/C Testing Manager"],
+    ["R&D Engineer", "R&D Manager"],
+    ["Chef de cuisine", "Chef de projet"],
+    ["Directeur commercial", "Directeur technique"],
+    // the review: two different ranks
+    ["Junior Developer", "Senior Developer"],
+    ["Marketing Director", "Marketing Intern"],
+    ["Head of Engineering", "Engineering Intern"],
+    ["Sales Director", "Sales Intern"],
+    ["Chief Engineer", "Trainee Engineer"],
+    ["Lead Architect", "Intern Architect"],
+    ["Junior engineer", "Engineer lead"],
+    ["Senior developer", "Lead software developer"],
+    // the review: a rank that makes it another job
+    ["CEO", "Assistant to the CEO"],
+    ["Director", "Executive Assistant to the Director"],
+    ["Manager", "Assistant Manager"],
+    ["Director", "Deputy Director"],
+    ["President", "Vice President"],
+    ["Electrician", "Apprentice electrician"],
+    ["Assistant director", "Assistant to the director"],
+    ["Sales assistant", "Assistant sales manager"],
+    // the review: more than one meaning, or not in the small table
+    ["PM", "Product Manager"],
+    ["PM", "Project Manager"],
+    ["Product Manager", "Project Manager"],
+    ["HR Manager", "Human Resources Manager"],
+    ["Tech Lead", "Technical Lead"],
+    ["Ops Manager", "Operations Manager"],
+    ["Sysadmin", "Systems Administrator"],
+    // a rank that is the job itself is not left out
+    ["Head of sales", "Sales representative"],
     ["Head of sales", "Head of engineering"],
-    ["Director of sales", "Teacher of physics"],
-    ["Workshop manager", "Account manager"],
-    ["Sales director", "Museum director"],
-    ["Part-time teacher", "Part-time cook"],
-    ["Teacher II", "Developer II"],
-    ["Clerk 2", "Welder 2"],
-    ["Children's nurse", "Women's coach"],
-    ["Design intern", "Sales intern"],
-    ["Chef de cuisine", "Agent de voyage"],
+    ["Engineering lead", "Engineering manager"],
+    ["Lead, engineering", "Engineering manager"],
+    ["Tech lead", "Tech writer"],
+    // the synonyms stay narrow
+    ["Mechanical engineer", "Developer"],
+    ["Mechanical engineer", "Mechanical developer"],
+    ["CNC programmer", "Software developer"],
     // only rank words
     ["Senior", "Lead"],
+    ["Senior", "Developer"],
     ["Principal", "Chief of staff"],
     // another language: asked, the safer side
     ["Gärtnerin", "Gardener"],
@@ -108,6 +186,39 @@ describe("two titles for one stay", () => {
   ])("%s and %s: one job or two?", (a, b) => {
     expect(byWords(a, b)).toBe("one_or_two");
     expect(inOnePaper(a, b)).toBe("promotion");
+  });
+
+  it("counts single letters", () => {
+    expect(inOnePaper("A/B Testing Manager", "B Testing Manager")).toBe("promotion");
+    // from two sources the second only says less
+    expect(byWords("A/B Testing Manager", "B Testing Manager")).toBe("one_name");
+  });
+
+  it("never takes years that do not touch for one name", () => {
+    const cv = { source: "paper-1" }, page = { source: "paper-2" };
+    // an end in one source before a start in the other
+    expect(both({ ...cv, title: "Developer", to: "2012" }, { ...page, title: "Senior developer", from: "2015" })).toBe("one_or_two");
+    expect(both({ ...cv, title: "Developer", to: "2012" }, { ...page, title: "Team lead", from: "2015" })).toBe("one_or_two");
+    expect(both({ ...cv, title: "Developer", to: "2012" }, { ...page, title: "Developer", from: "2015" })).toBe("one_or_two");
+    expect(both({ ...cv, title: "Developer", to: "2012" }, { ...cv, title: "Developer", from: "2015" })).toBe("one_or_two");
+    expect(both({ ...cv, title: "Developer", from: "2010", to: "2012" }, { ...page, title: "Developer", from: "2015", to: "2016" })).toBe("one_or_two");
+    // years that touch
+    expect(both({ ...cv, title: "Developer", to: "2015-03" }, { ...page, title: "Senior developer", from: "2015-09" })).toBe("one_name");
+    // dates the wrong way round do not say which years are meant
+    const reversed = { title: "Developer", from: "2016", to: "2012" };
+    expect(both({ ...cv, ...reversed }, { ...page, ...reversed })).toBe("one_name");
+  });
+
+  it("is quick with very long titles", () => {
+    const long = (word: string) => Array.from({ length: 5000 }, (_, i) => `${word}${i}`).join(" ");
+    const a = long("cook"), b = long("clerk");
+    // The best of a few runs: a busy machine must not fail it.
+    const took = Array.from({ length: 5 }, () => {
+      const start = performance.now();
+      expect(titleRelation({ title: a, source: "1" }, { title: b, source: "2" })).toBe("one_or_two");
+      return performance.now() - start;
+    });
+    expect(Math.min(...took)).toBeLessThan(50);
   });
 
   it("takes other years for a promotion, at either end", () => {
@@ -126,7 +237,7 @@ describe("two titles for one stay", () => {
     expect(both({ ...a, from: "2012" }, { ...b, from: "about 2015" })).toBe("one_or_two");
   });
 
-  it("keeps one title one name, whatever its years", () => {
+  it("keeps one title one name while its years can touch", () => {
     expect(both({ title: "Sr. Developer", source: "paper-1", from: "2012" }, { title: "Senior developer", source: "paper-2", from: "2015" })).toBe("one_name");
   });
 

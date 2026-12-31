@@ -27,45 +27,103 @@ export function sharedDate(dates: readonly string[]): string | null {
 /** One source naming the owner's title for a stay. `source` tells sources apart by content, not by file. */
 export interface TitleClaim { title: string; source: string; from?: string; to?: string }
 
-const SHORT = new Map([["sr", "senior"], ["jr", "junior"], ["mgr", "manager"]]);
-/** Short forms with two readings: "Software eng." is an engineer, an "Eng. manager" is not. */
-const EITHER = new Map([["dev", ["developer", "development"]], ["eng", ["engineer", "engineering"]]]);
-/** Words that only hold a title together, and what is left of "children's" or "d'art". */
-const SMALL = new Set("a an and the of for in at on by with s d l de du des la le les et und der die das von y e da do di del van".split(" "));
-/** Words that say a rank, a number or a kind of contract, not what the work is. Sharing one says nothing. */
-const NOT_THE_WORK = new Set(
-  ("senior junior lead principal staff head chief manager director assistant associate deputy vice officer executive " +
-    "intern trainee apprentice freelance interim acting temporary part full time to level grade i ii iii iv v").split(" "),
-);
-const namesWork = (word: string): boolean => !NOT_THE_WORK.has(word) && !/^\p{N}+$/u.test(word);
+/** Short forms with one meaning. "PM" has two, so it is not here. */
+const SHORT = new Map(Object.entries({
+  sr: "senior", jr: "junior", mgr: "manager", vp: "vice president", sre: "site reliability engineer", dba: "database administrator",
+  ceo: "chief executive officer", cfo: "chief financial officer", cto: "chief technology officer",
+}));
+/** Short for a person, or for the field when somebody runs it: "Software eng.", "Eng. manager", "Head of dev". */
+const PERSON_OR_FIELD = new Map([["dev", ["developer", "development"]], ["eng", ["engineer", "engineering"]]] as const);
+const RUNS_A_FIELD = new Set(["manager", "director", "lead", "head", "team"]);
+/** Words that only hold a title together. Single letters are not among them: "R&D", "A/B". */
+const SMALL = new Set(["an", "and", "the", "of", "for", "to", "in", "at", "on", "by", "with"]);
+const RANKS = new Set(["senior", "junior", "lead", "principal", "staff", "head", "chief"]);
+/** Ranks that make it another job: an assistant manager is no manager. */
+const OTHER_JOB = new Set(["intern", "trainee", "apprentice", "assistant", "assistant-", "deputy", "vice"]);
 
-function wordsOf(title: string): string[] {
-  if (!/[\p{L}\p{N}]/u.test(title)) return [];
-  // "Sr.Developer": a dot inside a word is kept for names like node.js, so it is opened here.
-  const spaced = title.replace(/(?<![\p{L}\p{N}])(sr|jr|mgr|dev|eng)\./giu, "$1 ");
-  const words = careerNodeKey("role", spaced).split(" ").map((word) => SHORT.get(word) ?? word);
-  const bearing = words.filter((word) => !SMALL.has(word));
-  return bearing.length ? bearing : words;
+interface Title {
+  /** Every word that counts. */
+  words: string[];
+  /** The same without a rank that only describes the job: "senior", or "lead" in "Lead developer" but not in "Team lead". */
+  job: string[];
+  ranks: Set<string>;
+  otherJob: Set<string>;
 }
 
-const alike = (a: string, b: string): boolean => a === b || !!EITHER.get(a)?.includes(b) || !!EITHER.get(b)?.includes(a);
-/** Whether every word of `a` stands in `b`. */
-const within = (a: string[], b: string[]): boolean => a.every((word) => b.some((other) => alike(word, other)));
-const yearsDiffer = (a: string | undefined, b: string | undefined): boolean => datesDisagree([a ?? "", b ?? ""]);
+function readTitle(title: string): Title {
+  const read: Title = { words: [], job: [], ranks: new Set(), otherJob: new Set() };
+  if (!/[\p{L}\p{N}]/u.test(title)) return read;
+  const opened = title
+    .replace(/['\u2019]s(?![\p{L}\p{N}])/giu, "")
+    // "C.T.O." is CTO, and "Sr.Developer" two words: inside a word a dot is otherwise kept, for node.js.
+    .replace(/(?<![\p{L}\p{N}.])(?:\p{L}\.){2,}(?![\p{L}\p{N}])/gu, (letters) => letters.replaceAll(".", ""))
+    .replace(/(?<![\p{L}\p{N}])(sr|jr|mgr|dev|eng)\./giu, "$1 ")
+    // "Lead, engineering" is the lead of engineering.
+    .replace(/[,;:()|\u2013\u2014]|\s-\s/g, " of ");
+  const all = careerNodeKey("role", opened).split(" ").flatMap((word) => (SHORT.get(word) ?? word).split(" "));
+  let leading = true;
+  all.forEach((said, i) => {
+    if (SMALL.has(said)) return;
+    const next = all[i + 1];
+    const stands = next === undefined || SMALL.has(next);
+    let word = said;
+    const short = PERSON_OR_FIELD.get(said as "dev" | "eng");
+    // "Dev Ops" is DevOps, not a developer.
+    if (short && next !== "ops") word = short[(next && RUNS_A_FIELD.has(next)) || all[i - 1] === "of" ? 1 : 0];
+    // The assistant of a director and an assistant director are two jobs with the same words.
+    if (word === "assistant" && !stands) word = "assistant-";
+    read.words.push(word);
+    if (RANKS.has(word)) read.ranks.add(word);
+    if (OTHER_JOB.has(word)) read.otherJob.add(word);
+    const describes = word === "senior" || word === "junior" || (RANKS.has(word) && leading && !stands);
+    if (!describes) read.job.push(word);
+    leading &&= RANKS.has(word) || OTHER_JOB.has(word);
+  });
+  return read;
+}
+
+/** A few true synonyms: software developer, software engineer, programmer. Any other engineer stays one. */
+function plainJob(job: string[]): string[] {
+  if (job.length === 1 && job[0] === "programmer") return ["software", "developer"];
+  return job.map((word, i) => (job[i - 1] === "software" && (word === "engineer" || word === "programmer") ? "developer" : word));
+}
+
+const within = (a: Iterable<string>, b: Iterable<string>): boolean => {
+  const all = new Set(b);
+  return [...a].every((word) => all.has(word));
+};
+const sameWords = (a: Iterable<string>, b: Iterable<string>): boolean => within(a, b) && within(b, a);
+/** The same words, also "front-end" and "frontend". */
+const same = (a: string[], b: string[]): boolean => sameWords(a, b) || a.join("") === b.join("");
+/** Whether one is the other with less said. */
+const oneInOther = (a: string[], b: string[]): boolean => a.length > 0 && b.length > 0 && (within(a, b) || within(b, a) || same(a, b));
+
+/** Whether two titles of the same years are two wordings of one job (D84). */
+function oneJob(a: Title, b: Title): boolean {
+  if (!sameWords(a.otherJob, b.otherJob)) return false;
+  if (oneInOther(a.words, b.words)) return true;
+  // A rank said by one side only does not matter; two different ones do.
+  if (!within(a.ranks, b.ranks) && !within(b.ranks, a.ranks)) return false;
+  return oneInOther(a.job, b.job) || oneInOther(plainJob(a.job), plainJob(b.job));
+}
+
+const year = (date: string | undefined): string | null => (date === undefined ? null : checkedDate(date)?.slice(0, 4) ?? null);
+const differ = (a: string | null, b: string | null): boolean => a !== null && b !== null && a !== b;
 
 /**
  * What two titles for one stay at one employer are: two wordings of one job, a promotion, or
  * something only the owner can say. The first rule that fits decides.
  */
 export function titleRelation(a: TitleClaim, b: TitleClaim): "one_name" | "promotion" | "one_or_two" {
-  const one = wordsOf(a.title), other = wordsOf(b.title);
+  const one = readTitle(a.title), other = readTitle(b.title);
+  const from = [year(a.from), year(b.from)] as const, to = [year(a.to), year(b.to)] as const;
+  // One ends before the other starts. Dates the wrong way round do not say which years are meant.
+  const reversed = [0, 1].some((i) => from[i] && to[i] && to[i]! < from[i]!);
+  const apart = !reversed && ((!!to[0] && !!from[1] && to[0] < from[1]) || (!!to[1] && !!from[0] && to[1] < from[0]));
+
   // A source that gives no title contradicts nobody.
-  if (!one.length || !other.length) return "one_name";
-  const oneInOther = within(one, other), otherInOne = within(other, one);
-  if ((oneInOther && otherInOne) || one.join("") === other.join("")) return "one_name";
+  if (!one.words.length || !other.words.length || same(one.words, other.words)) return apart ? "one_or_two" : "one_name";
   if (a.source === b.source) return "promotion";
-  if (yearsDiffer(a.from, b.from) || yearsDiffer(a.to, b.to)) return "promotion";
-  // One is the other with less said ("Manager", "Workshop manager"), or both name the same work.
-  if (oneInOther || otherInOne || one.some((word) => namesWork(word) && within([word], other))) return "one_name";
-  return "one_or_two";
+  if (differ(from[0], from[1]) || differ(to[0], to[1])) return "promotion";
+  return !apart && oneJob(one, other) ? "one_name" : "one_or_two";
 }
