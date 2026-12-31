@@ -7,6 +7,8 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side, type WhatGoes } from "../api.ts";
 import { openHref, recordingHref } from "../route.ts";
+import type { Piece } from "./explain-words.ts";
+import { ExplainHead } from "./Explain.tsx";
 import { Mark } from "./Marks.tsx";
 import { PieceSideChoice, pieceWhere, sideName } from "./PieceSides.tsx";
 import { SEEN_LEVELS, seenFrom } from "./seen.ts";
@@ -17,7 +19,8 @@ type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state:
 
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
-export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onForgotten, onChanged }: { link: string; onForgotten?: () => void; onChanged?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
+/** about: the piece that was pressed. Then the title and the lines under it are the words of its explanation box, and not only "Source". */
+export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, onSessionEnded, onForgotten, onChanged }: { link: string; about?: Piece; canAnswer?: boolean; onForgotten?: () => void; onChanged?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -53,7 +56,7 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onF
   };
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && onClose(); // one press closes one thing: the box over it goes first
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
@@ -61,9 +64,13 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onF
   return (
     <aside className="source mo-source" aria-label="Source">
       <div className="source-head">
-        <h2 ref={heading} tabIndex={-1}>
-          Source
-        </h2>
+        {about ? (
+          <ExplainHead piece={about} canAnswer={canAnswer} ref={heading} />
+        ) : (
+          <h2 ref={heading} tabIndex={-1}>
+            Source
+          </h2>
+        )}
         <button type="button" className="btn mo-press" onClick={onClose}>
           Close
         </button>

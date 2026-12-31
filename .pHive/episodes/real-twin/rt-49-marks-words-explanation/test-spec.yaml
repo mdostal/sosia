@@ -1,0 +1,8 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31T20:03:15Z"
+artifacts:
+  - web/src/__tests__/marks.test.tsx
+  - web/e2e/marks.spec.ts
+  - web/e2e/marks/
+red: "marks.test.tsx failed before the parts existed: its imports could not be resolved. The browser test was written after the parts, against the criteria."

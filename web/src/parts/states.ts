@@ -156,3 +156,50 @@ export const STATES: Record<StateKind, StateWords> = {
     action: "Where do I change it?",
   },
 };
+
+// ---- How sure a piece of the record is (rt-49, .pHive/design/career-marks/brief.md, part 1).
+// The only table: pills, shapes, the key, the explanation box and an opened page all read it.
+
+export type SureState = "yes" | "auto" | "waiting" | "conflict" | "disagree" | "saysno" | "youno" | "held" | "one";
+export type MarkShape = "half" | "ask" | "cross" | "held";
+
+export interface SureWords {
+  /** In a pill. */
+  word: string;
+  /** What a screen reader says, when that is more. It begins with the word. */
+  spoken?: string;
+  /** null: a word only, no pill and nothing alone. */
+  shape: MarkShape | null;
+}
+
+export const SURE: Record<SureState, SureWords> = {
+  yes: { word: "Yes", shape: null },
+  auto: { word: "Taken in", spoken: "Taken in automatically", shape: "half" },
+  waiting: { word: "Not yet", shape: "ask" },
+  /** Two values: years, names. */
+  conflict: { word: "Which one?", shape: "ask" },
+  /** Yes or no, where "Which one?" would not fit. */
+  disagree: { word: "Sources disagree", shape: "ask" },
+  /** One source. */
+  saysno: { word: "Says no", shape: "cross" },
+  youno: { word: "You said no", shape: "cross" },
+  held: { word: "Held", shape: "held" },
+  /** On a chart it is drawn as `waiting`, or it would look like the owner's yes: see drawn() in explain-words.ts. */
+  one: { word: "One source so far", shape: null },
+};
+
+export const sureSpoken = (state: SureState): string => SURE[state].spoken ?? SURE[state].word;
+
+/** What a waiting piece says in a sentence. Where nobody can answer (a version without answers, a copy), no word promises that it waits for one. */
+export const waitsWords = (canAnswer: boolean): string => (canAnswer ? "waits for your yes" : "not yet, you have not said yes");
+/** The same for a number of them, after the number. */
+export const waitCount = (n: number, canAnswer: boolean): string => (!canAnswer ? "without your yes so far" : n === 1 ? "waits for you" : "wait for you");
+
+/** The key: one line for each shape, not for each state. */
+export const keyWords = (shape: MarkShape, canAnswer: boolean): string =>
+  ({
+    half: "Taken in automatically: your sources agree. You have not said yes yet.",
+    ask: canAnswer ? "Waits for you: your yes, or a choice between sources." : "Not yet: you have not said yes, or your sources differ.",
+    cross: "Says no: a source, or you.",
+    held: "Held: kept out until you decide.",
+  })[shape];

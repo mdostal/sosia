@@ -206,7 +206,7 @@
   35% { opacity: 1; }
 }
 /* A picked moment lets down its line to the words. */
-.mo-pin { animation: mo-pin var(--mo-open) var(--mo-travel) backwards; }
+.mo-pin { clip-path: inset(0); animation: mo-pin var(--mo-open) var(--mo-travel) backwards; } /* the end it is drawn towards */
 @keyframes mo-pin {
   from { opacity: var(--mo-veil); clip-path: inset(0 0 var(--mo-shut) 0); }
 }
