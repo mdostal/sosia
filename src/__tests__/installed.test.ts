@@ -16,7 +16,7 @@ function fixture() {
   const home = path.join(root, "empty");
   const other = path.join(root, "another folder");
   fs.mkdirSync(other);
-  const env = { HOME: root, SOSIA_CONFIG: path.join(root, "config"), SOSIA_EXEC: "/usr/bin/sosia-desktop", SOSIA_TRAY: "1", APPIMAGE: path.join(root, "My 100% App.AppImage"), APPDIR: root };
+  const env = { HOME: root, SOSIA_CONFIG: path.join(root, "config"), SOSIA_EXEC: path.join(root, "usr/bin/sosia-desktop"), SOSIA_TRAY: "1", APPIMAGE: path.join(root, "My 100% App.AppImage"), APPDIR: root };
   return { home, other, env, root };
 }
 
@@ -97,7 +97,10 @@ it("names the file another program starts, and the twin's folder only when it is
   expect(mcpCommand(home, data, "linux")).toEqual({ command: env.APPIMAGE, env: { SOSIA_HOME: home } });
   // Started with its own SOSIA_HOME: the other program does not have that setting.
   expect(mcpCommand(home, { ...data, SOSIA_HOME: home }, "linux").env).toEqual({ SOSIA_HOME: home });
-  expect(mcpCommand(usual, { ...data, APPIMAGE: undefined, APPDIR: undefined }, "linux").command).toBe("/usr/bin/sosia-desktop");
+  expect(mcpCommand(usual, { ...data, APPIMAGE: undefined, APPDIR: undefined, SOSIA_EXEC: "/usr/bin/sosia-desktop" }, "linux").command).toBe("/usr/bin/sosia-desktop");
+  // Started from a terminal that is itself an AppImage: that one is not Sosia.
+  expect(mcpCommand(usual, { ...data, SOSIA_EXEC: "/usr/bin/sosia-desktop" }, "linux").command).toBe("/usr/bin/sosia-desktop");
+  expect(mcpCommand(usual, { ...data, SOSIA_EXEC: undefined }, "linux").command).toBe("sosia");
   expect(mcpCommand(usual, { ...data, SOSIA_EXEC: "/Applications/Sosia.app/Contents/MacOS/sosia-desktop" }, "darwin").command).toBe("/Applications/Sosia.app/Contents/MacOS/sosia-desktop");
   expect(mcpCommand(usual, { XDG_DATA_HOME: data.XDG_DATA_HOME }, "linux").command).toBe("sosia");
 });

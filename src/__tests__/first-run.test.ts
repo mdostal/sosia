@@ -196,6 +196,8 @@ describe("the made-up twin", () => {
   it("is shown from its own folder, never the owner's, and leaving it brings first run back and deletes it", async () => {
     const ask = await start();
     const looked = await ask("POST", "/api/demo");
+    // Another program is told the folder where the neighbours added now are kept (PANT-4750).
+    expect((await ask("GET", "/api/neighbours/mcp")).json().command.env).toEqual({ SOSIA_HOME: demo });
     expect(looked.status).toBe(200);
     expect(holdsDemo(demo)).toBe(true);
     expect(fs.existsSync(twinDbPath(home))).toBe(false);

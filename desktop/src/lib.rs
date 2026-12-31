@@ -340,6 +340,8 @@ pub fn run_mcp(args: impl Iterator<Item = std::ffi::OsString>) -> Result<i32, St
     let mut command = Command::new(&node);
     integration::outside(&mut command);
     command.arg(server_entry(None)?).args(args);
+    // Read by server_entry above; what `sosia mcp` starts itself is not part of this AppImage.
+    command.env_remove("APPDIR").env_remove("APPIMAGE").env_remove("OWD").env_remove("SOSIA_PARENT_PID");
     let failed = |e: std::io::Error| format!("cannot start Sosia with {} (set SOSIA_NODE to a Node 24): {e}", node.display());
     #[cfg(unix)]
     {
@@ -353,6 +355,8 @@ pub fn run_mcp(args: impl Iterator<Item = std::ffi::OsString>) -> Result<i32, St
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x08000000); // CREATE_NO_WINDOW for bundled Node
         }
+        // There is no exec here: the server watches this process and ends with it.
+        command.env("SOSIA_PARENT_PID", std::process::id().to_string());
         command.status().map(|status| status.code().unwrap_or(1)).map_err(failed)
     }
 }

@@ -152,11 +152,13 @@ async function asksTheTwin(program, env) {
   asked.stdin.on("error", () => {});
   asked.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } } }) + "\n");
   const code = await new Promise((resolve) => {
-    const timer = setTimeout(() => asked.kill("SIGKILL"), 30_000);
-    asked.on("error", (error) => resolve(error.message));
-    asked.on("exit", (exit) => { clearTimeout(timer); resolve(exit); });
+    const timer = setTimeout(() => { asked.stdin.end(); asked.kill("SIGKILL"); }, 30_000);
+    asked.on("error", (error) => { clearTimeout(timer); resolve(error.message); });
+    // "close", not "exit": everything it said has arrived by then.
+    asked.on("close", (exit) => { clearTimeout(timer); resolve(exit); });
   });
-  const lines = said.split("\n").filter(Boolean);
+  // One answer and its line end, and nothing else, not even an empty line.
+  const lines = said.replace(/\n$/, "").split("\n");
   try {
     if (code === 0 && lines.length === 1 && JSON.parse(lines[0]).result.serverInfo) return null;
   } catch {}

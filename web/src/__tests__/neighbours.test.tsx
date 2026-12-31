@@ -54,7 +54,15 @@ describe("neighbours", () => {
       "/api/neighbours/mcp": { body: { local: "http://127.0.0.1:4312/mcp", tailnet: null, command: null } },
     });
     render(<Neighbours onSessionEnded={() => {}} />);
-    expect(await screen.findByText(/Open Sosia there to see its full command/)).toBeTruthy();
+    expect(await screen.findByText(/Open Sosia there to copy it/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy the command" })).toBeNull();
+  });
+
+  it("hands out no guessed command when it could not be read", async () => {
+    fakeServer({ "/api/neighbours": { body: { names: false, neighbours: [] } }, "/api/neighbours/mcp": { status: 500, body: { error: "internal", message: "made up" } } });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    expect(await screen.findByText(/could not read the command for this computer/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy the command" })).toBeNull();
   });
 
   it("lives at #/neighbours", () => {

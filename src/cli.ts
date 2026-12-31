@@ -269,6 +269,8 @@ async function main(): Promise<unknown> {
   if (command === "mcp") {
     // Tokens come from the environment only: a command line is seen by every program on the computer.
     const { SOSIA_TOKEN: token, SOSIA_OWNER_TOKEN: ownerToken } = process.env;
+    // On Windows the packaged program stays between the caller and this one; when it is killed, this ends too.
+    (await import("./app/parent.ts")).exitWithParent(process.env, () => process.exit(0));
     return (await import("./mcp.ts")).serve(home, values.side === undefined ? undefined : Number(values.side), { forOthers: values["for-others"] === true, readsOnly: values["reads-only"] === true, ...(values.as !== undefined && { as: values.as }), ...(token && { token }), ...(ownerToken && { ownerToken }) });
   }
   if (command === "app") return (await import("./app/launch.ts")).launch({ home, background: values.background === true });

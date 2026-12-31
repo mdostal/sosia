@@ -62,10 +62,14 @@ function agent(exe: string) {
 </dict></plist>\n`;
 }
 
-/** The file that starts this installed copy: the AppImage itself, else the shell. Undefined for a checkout or npm. */
-function programOf(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-  return (platform === "linux" && env.APPDIR && env.APPIMAGE) || env.SOSIA_EXEC || undefined;
+/** This copy's own AppImage. A terminal or an editor that is an AppImage hands its APPDIR on too, so the shell must be inside it. */
+function ownImage(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
+  if (platform !== "linux" || !env.APPDIR || !env.APPIMAGE || !env.SOSIA_EXEC) return undefined;
+  const real = (file: string) => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+  return real(env.SOSIA_EXEC).startsWith(real(env.APPDIR) + path.sep) ? env.APPIMAGE : undefined;
 }
+/** The file that starts this installed copy: the AppImage itself, else the shell. Undefined for a checkout or npm. */
+const programOf = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined => ownImage(env, platform) ?? (env.SOSIA_EXEC || undefined);
 
 /**
  * How another program on this computer starts `sosia mcp` (PANT-4750). A download has no `sosia` command, so an installed
@@ -81,7 +85,7 @@ export function installed(env: NodeJS.ProcessEnv, platform = process.platform, p
   const shell = env.SOSIA_EXEC!;
   const mac = platform === "darwin";
   const linux = platform === "linux";
-  const image = linux && env.APPDIR && env.APPIMAGE;
+  const image = ownImage(env, platform);
   const exe = programOf(env, platform)!;
   const remembered = path.join(config, "folder");
   const icon = path.join(config, "menu.png");

@@ -25,9 +25,10 @@ export const READS: Array<{ read: NeighbourRead; label: string; says: string }> 
 ];
 
 type Change = (doing: () => Promise<unknown>, done: string) => Promise<boolean>;
-/** How a program on this computer starts Sosia; null when the window is on another device, or it could not be read. */
-type Start = { command: string; env: Record<string, string> } | null;
-type Addresses = { local: string; tailnet: string | null; command?: Start };
+/** How a program on the computer Sosia runs on starts it. Another device is not told. */
+type Command = { command: string; env: Record<string, string> };
+type Start = Command | "reading" | "failed" | "elsewhere";
+type Addresses = { local: string; tailnet: string | null; command?: Command | null };
 type Shown = { name: string; token: string };
 
 const isView = (answer: unknown): answer is NeighboursView => !!answer && typeof answer === "object" && "neighbours" in answer && "names" in answer;
@@ -120,7 +121,7 @@ function Ready({ view, change, shown, sides }: { view: NeighboursView; change: C
   useEffect(() => {
     get<Addresses>("/api/neighbours/mcp").then(setAddresses).catch(() => setFailed(true));
   }, []);
-  const start = addresses?.command ?? null;
+  const start: Start = failed ? "failed" : addresses ? (addresses.command ?? "elsewhere") : "reading";
   return (
     <>
       <section aria-labelledby="neighbours-names" className="mo-appear">
@@ -139,7 +140,7 @@ function Ready({ view, change, shown, sides }: { view: NeighboursView; change: C
         </button>
       </section>
 
-      {shown && <TokenOnce shown={shown} start={start} />}
+      {shown && <TokenOnce key={shown.token} shown={shown} start={start} />}
       <NetworkSetup addresses={addresses} failed={failed} />
 
       <section aria-labelledby="neighbours-list">
@@ -165,7 +166,6 @@ function Ready({ view, change, shown, sides }: { view: NeighboursView; change: C
           </li>
         </ol>
         <CopyStart start={start} name="its name" token="its token" label="Copy the command" />
-        {addresses && !start && <small className="soft">This is for a program on the computer Sosia runs on. Open Sosia there to see its full command.</small>}
         <small className="soft">A program switched off, or asking for what you have not let it, gets nothing and is told why.</small>
       </section>
     </>
@@ -175,7 +175,11 @@ function Ready({ view, change, shown, sides }: { view: NeighboursView; change: C
 /** The setup for a program on this computer, with the file that starts Sosia here, and a button that copies it. */
 function CopyStart({ start, name, token, label }: { start: Start; name: string; token: string; label: string }) {
   const [said, setSaid] = useState("");
-  const text = JSON.stringify({ command: start?.command ?? "sosia", args: ["mcp", "--as", name], env: { ...start?.env, SOSIA_TOKEN: token } }, null, 2);
+  // Never a guess: a download has no `sosia` command, so a wrong one would only fail in the other program.
+  if (start === "reading") return <p className="soft">Looking up the command…</p>;
+  if (start === "failed") return <p>Sosia could not read the command for this computer. Reopen Neighbours to try again.</p>;
+  if (start === "elsewhere") return <p>The command is for a program on the computer Sosia runs on. Open Sosia there to copy it.</p>;
+  const text = JSON.stringify({ command: start.command, args: ["mcp", "--as", name], env: { ...start.env, SOSIA_TOKEN: token } }, null, 2);
   return (
     <>
       <pre className="outside">
