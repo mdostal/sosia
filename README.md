@@ -150,9 +150,11 @@ sosia intake list
 
 **Sound and video.** **Read now** starts a local job and shows the recording and minute being written out. Missing software is listed together, with this computer's setup steps and the exact twin folder. Sosia checks the twin's `tools/` folder, the app's command search path, `/opt/homebrew/bin` and `/usr/local/bin`.
 
-- On **Add**, click **Set up writing out recordings** to download the pinned CPU-only `whisper.cpp`, the `ggml-small.bin` multilingual speech model (MIT, ~465 MB), and LGPL-2.1+ FFmpeg into the twin's `tools/` folder (checked against pinned SHA-256 and left out of backups). Nothing is downloaded until you click.
-- **macOS**: the button downloads the speech model; FFmpeg and `whisper.cpp` currently require plain steps with Homebrew (`brew install ffmpeg whisper-cpp`).
-- **Linux / Windows**: the button downloads `whisper.cpp` (with its shared libraries in `tools/whisper/`), the speech model, and LGPL FFmpeg automatically. Models and tools stay out of backups.
+- On **Add**, click **Set up writing out recordings**. Nothing is downloaded until you click. Every download is pinned by address, size and SHA-256, and its licence is named on that screen. The files stay in the twin's `tools/` folder and backups leave them out.
+- **Apple silicon**: the button downloads `whisper.cpp` (MIT), the `ggml-small.bin` speech model (MIT, ~465 MB) and FFmpeg (LGPL-2.1+). Sosia builds the two programs from their official source (`scripts/build-mac-tools`) and publishes them, with FFmpeg's source, as [mac-tools-2](https://github.com/mdostal/sosia/releases/tag/mac-tools-2); their licences are kept in `tools/`. No Homebrew and no terminal.
+- **Intel Mac**: the button downloads the speech model. FFmpeg and `whisper.cpp` still take plain steps with Homebrew (`brew install ffmpeg whisper-cpp`).
+- **Linux**: the button downloads `whisper.cpp` (with its shared libraries in `tools/whisper/`), the speech model, and LGPL-2.1+ FFmpeg.
+- **Windows**: the same kinds of pinned downloads are listed. That path has not been tried on a real Windows computer, and Add says so.
 
 Only one recording is decoded at a time, including when the app and command line run together. Closing the app stops its local tools; reopening continues completed five-minute chunks. A changed file starts fresh. A permanently unreadable file is reported without retrying on every start.
 
@@ -312,6 +314,8 @@ Other programs, such as GigRadar, Cardea or Suada, can ask your twin what you le
 ```sh
 SOSIA_TOKEN=<its token> sosia mcp --as "Its name"
 ```
+
+With a download there is no `sosia` command: the app's own file takes its place, and Neighbours shows the full command to copy.
 
 A neighbour switched off, or asking for what it may not, gets nothing and is told why. It only ever sees what others may see (**Who may see it**). Turn on **Every program gives a name** and a program that gives none gets only public pieces.
 

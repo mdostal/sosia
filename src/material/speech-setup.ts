@@ -2,6 +2,9 @@
 // Downloads pinned, CPU-only whisper.cpp (with its shared libraries), a small
 // multilingual GGML speech model (ggml-small.bin), and LGPL FFmpeg (where
 // available) into the twin's tools/ folder (which backups leave out).
+// Apple silicon gets the same from Sosia's own release, built from official
+// source by scripts/build-mac-tools. Intel Macs still need Homebrew. The
+// Windows downloads were not tried on a real Windows computer; Add says so.
 // Nothing is ever downloaded without the owner's click. Every download is
 // bounded by its pinned size and a 60s stall limit, verified against its pinned
 // SHA-256, and smoke-tested in staging before anything is moved into tools/;
@@ -85,6 +88,8 @@ export interface SpeechSetupStatus {
   items: SpeechSetupItem[];
   totalBytes: number;
   manualSteps: string[];
+  /** Plain line when this platform's download path has not been run on a real computer of that kind. */
+  notTried: string | null;
   running: boolean;
   stage: string | null;
   error: string | null;
@@ -117,10 +122,13 @@ const GGML_SMALL_MODEL: SpeechManifestEntry = {
   executable: false,
 };
 
+const WINDOWS_NOT_TRIED = "This Windows path has not been tried on a real Windows computer.";
+const MAC_TOOLS = "https://github.com/mdostal/sosia/releases/download/mac-tools-2";
+
 /**
  * Default pinned releases (CPU-only, no NVIDIA, no CUDA).
  * FFmpeg is pinned to an end-of-month LGPL-2.1+ static build (kept long-term by BtbN/FFmpeg-Builds).
- * macOS uses plain Homebrew steps for FFmpeg and whisper.cpp.
+ * Apple silicon uses builds of the official source (scripts/build-mac-tools); Intel Macs use plain Homebrew steps.
  */
 export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
   platforms: {
@@ -190,7 +198,44 @@ export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
         ],
       },
     ],
-    "darwin-arm64": [GGML_SMALL_MODEL],
+    "darwin-arm64": [
+      {
+        id: "whisper",
+        name: "whisper.cpp (1.9.6, Apple silicon)",
+        url: `${MAC_TOOLS}/whisper-cli-1.9.6-macos-arm64.tar.gz`,
+        source: "github.com/mdostal/sosia (release mac-tools-2, with its source)",
+        sizeBytes: 2042010,
+        licence: "MIT",
+        sha256: "a20ae4a5afbaa185406549b8817095ebf875641e09da2013edb25faf19f7c6b3",
+        format: "tar.gz",
+        extract: [
+          { match: "whisper-cli", target: "whisper-cli", executable: true },
+          { match: "LICENSE-whisper.cpp", target: "LICENSE-whisper.cpp" },
+        ],
+        smoke: [{ bin: "whisper-cli", args: ["--help"] }],
+      },
+      GGML_SMALL_MODEL,
+      {
+        id: "ffmpeg",
+        name: "FFmpeg (9.1, LGPL build, Apple silicon)",
+        url: `${MAC_TOOLS}/ffmpeg-9.1-lgpl-macos-arm64.tar.gz`,
+        source: "github.com/mdostal/sosia (release mac-tools-2, with its source)",
+        sizeBytes: 17959477,
+        licence: "LGPL-2.1+",
+        sha256: "765aa015fb332b406daead7a4e64e3cb25215c911d600cb74b35273d006c4d94",
+        format: "tar.gz",
+        extract: [
+          { match: "ffmpeg", target: "ffmpeg", executable: true },
+          { match: "ffprobe", target: "ffprobe", executable: true },
+          { match: "COPYING.LGPLv2.1", target: "COPYING.LGPLv2.1" },
+          { match: "SOURCE-ffmpeg.txt", target: "SOURCE-ffmpeg.txt" },
+        ],
+        smoke: [
+          { bin: "ffmpeg", args: ["-version"] },
+          { bin: "ffprobe", args: ["-version"] },
+        ],
+      },
+    ],
     "darwin-x64": [GGML_SMALL_MODEL],
     "win32-x64": [
       {
@@ -260,19 +305,19 @@ export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
     ],
   },
   manualSteps: {
-    "darwin-arm64": ["Install FFmpeg and whisper.cpp with Homebrew: brew install ffmpeg whisper-cpp"],
     "darwin-x64": ["Install FFmpeg and whisper.cpp with Homebrew: brew install ffmpeg whisper-cpp"],
   },
 };
 
-function hasExecutable(home: string, name: string, platform: string = process.platform): boolean {
+/** Where a program may already be on this computer, besides the twin's own tools/. */
+const elsewhere = (): string[] => [...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean), "/opt/homebrew/bin", "/usr/local/bin"];
+
+function hasExecutable(home: string, name: string, platform: string = process.platform, others: string[] = elsewhere()): boolean {
   const names = platform === "win32" ? [name + ".exe", name] : [name];
   const dirs = [
     path.join(home, "tools"),
     path.join(home, "tools", "whisper"),
-    ...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean),
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
+    ...others,
   ];
   for (const dir of dirs) {
     for (const base of names) {
@@ -295,9 +340,9 @@ function hasModel(home: string): boolean {
   );
 }
 
-function isItemInstalled(home: string, id: SpeechItemId, platform: string = process.platform): boolean {
-  if (id === "whisper") return hasExecutable(home, "whisper-cli", platform);
-  if (id === "ffmpeg") return hasExecutable(home, "ffmpeg", platform) && hasExecutable(home, "ffprobe", platform);
+function isItemInstalled(home: string, id: SpeechItemId, platform: string = process.platform, others?: string[]): boolean {
+  if (id === "whisper") return hasExecutable(home, "whisper-cli", platform, others);
+  if (id === "ffmpeg") return hasExecutable(home, "ffmpeg", platform, others) && hasExecutable(home, "ffprobe", platform, others);
   return hasModel(home);
 }
 
@@ -348,6 +393,8 @@ export interface SpeechSetupOptions {
   signal?: AbortSignal;
   /** Stall timeout in milliseconds (default 60_000). */
   stallTimeoutMs?: number;
+  /** Where to look for programs besides tools/ (default: PATH and Homebrew's folders). A test says none. */
+  otherDirs?: string[];
 }
 
 /**
@@ -370,11 +417,11 @@ export function speechSetupStatus(home: string, opts: SpeechSetupOptions = {}): 
     sizeBytes: entry.sizeBytes,
     licence: entry.licence,
     sha256: entry.sha256,
-    installed: isItemInstalled(home, entry.id, platform),
+    installed: isItemInstalled(home, entry.id, platform, opts.otherDirs),
   }));
 
-  const hasWhisper = isItemInstalled(home, "whisper", platform);
-  const hasFfmpeg = isItemInstalled(home, "ffmpeg", platform);
+  const hasWhisper = isItemInstalled(home, "whisper", platform, opts.otherDirs);
+  const hasFfmpeg = isItemInstalled(home, "ffmpeg", platform, opts.otherDirs);
   const modelReady = isItemInstalled(home, "model", platform);
   const ready = hasWhisper && hasFfmpeg && modelReady;
 
@@ -399,6 +446,7 @@ export function speechSetupStatus(home: string, opts: SpeechSetupOptions = {}): 
     items,
     totalBytes,
     manualSteps: missingManual,
+    notTried: platform === "win32" ? WINDOWS_NOT_TRIED : null,
     running: state.running,
     stage: state.stage,
     error: state.error,
@@ -648,7 +696,7 @@ export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): S
   const arch = opts.arch ?? process.arch;
   const key = `${platform}-${arch}`;
   const manifest = opts.manifest ?? DEFAULT_SPEECH_MANIFEST;
-  const entries = (manifest.platforms[key] ?? []).filter((entry) => !isItemInstalled(home, entry.id, platform));
+  const entries = (manifest.platforms[key] ?? []).filter((entry) => !isItemInstalled(home, entry.id, platform, opts.otherDirs));
 
   if (!entries.length) {
     state.error = current.manualSteps[0] ?? "No automatic download is available for this system.";

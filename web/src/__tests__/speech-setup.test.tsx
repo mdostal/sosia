@@ -38,6 +38,7 @@ const pendingStatus: api.SpeechSetupStatus = {
   ],
   totalBytes: 88_105_421,
   manualSteps: [],
+  notTried: null,
   running: false,
   stage: null,
   error: null,
@@ -73,5 +74,17 @@ describe("SpeechSetup", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/checksum/i);
     expect(alert.textContent).toMatch(/nothing was kept/i);
+  });
+
+  it("says plainly when the Windows path was not tried on a real Windows computer", async () => {
+    vi.spyOn(api, "get").mockResolvedValue({
+      ...pendingStatus,
+      platform: "win32",
+      notTried: "This Windows path has not been tried on a real Windows computer.",
+    });
+
+    render(<SpeechSetup ended={() => false} />);
+
+    expect(await screen.findByText("This Windows path has not been tried on a real Windows computer.")).toBeTruthy();
   });
 });
