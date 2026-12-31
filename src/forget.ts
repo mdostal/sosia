@@ -216,10 +216,13 @@ function isSqlite(file: string): boolean {
 function backupsIn(home: string): string[] {
   const dir = path.join(home, BACKUPS_DIR);
   if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".sosia"))
-    .map((entry) => path.join(dir, entry.name))
+  const folders = [dir];
+  const automatic = path.join(dir, "automatic");
+  // This is a local backup too. Never follow a link to a disk outside the twin.
+  if (fs.existsSync(automatic) && fs.lstatSync(automatic).isDirectory()) folders.push(automatic);
+  return folders.flatMap(folder => fs.readdirSync(folder, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith(".sosia"))
+    .map(entry => path.join(folder, entry.name)))
     .filter(isSqlite);
 }
 

@@ -116,11 +116,12 @@ describe("backing up and moving in the window", () => {
     const home = demoHome("here");
     const before = fs.readFileSync(path.join(home, "twin.db"));
     const { send } = await begin(home);
+    const backupsBefore = fs.readdirSync(path.join(home, "backups"));
     const answer = await send("POST", "/api/restore?replace=1", Buffer.from("not a backup at all"));
     expect(answer.status).toBe(400);
     expect(answer.json().error.message).toMatch(/not a Sosia backup/);
     expect(fs.readFileSync(path.join(home, "twin.db")).equals(before)).toBe(true);
-    expect(fs.readdirSync(path.join(home, "backups"))).toEqual([]);
+    expect(fs.readdirSync(path.join(home, "backups"))).toEqual(backupsBefore);
   });
 
   it("wants the backup as bytes", async () => {

@@ -1,0 +1,70 @@
+id: rt-14-backups-by-themselves
+epic: real-twin
+title: Backups that make themselves, and one restore tried
+status: in_progress
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+description: |-
+  An own twin is the only copy. The app makes a backup by itself once a day while it is open and right before the twin becomes own, keeps the last seven and one a month, and says in Settings when the last one was made and where. A folder on another disk can be chosen. A backup is checked by restoring it into a throwaway folder.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given an own twin, when a day has passed, then a new backup is there; given a mirror, then none is needed and none is made unless asked.
+- Given eight days, when the eighth is made, then the oldest of the week goes and one a month stays; a backup the owner made is never removed.
+- Given a backup, when checked, then it was restored to a throwaway folder and counted equal.
+- Given a full disk or a folder that is gone, when a backup fails, then Settings says so and the last good one is untouched.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/backup.ts
+    purpose: Makes and restores one file.
+  - path: src/app/update-schedule.ts
+    purpose: How a repeated job is timed here.
+files_to_modify:
+- file: src/backup.ts
+  change: the schedule and what is kept
+- file: src/app/server.ts
+  change: when it runs
+- file: web/src/screens/Settings.tsx
+  change: the last one, and where
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: Backup must run by itself from the first day of C, and one restore must have been tried.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.

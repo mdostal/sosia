@@ -1,0 +1,72 @@
+// rt-14: real local HTTP against disposable, invented twins only.
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { Session } from "../app/launch.ts";
+import { startServer, type AppServer } from "../app/server.ts";
+import { makeDemo } from "../demo.ts";
+
+let root: string;
+let server: AppServer | null = null;
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-auto-app-")); });
+afterEach(async () => { await server?.close(); server = null; fs.rmSync(root, { recursive: true, force: true }); });
+
+function call(port: number, method: string, route: string, key?: string, body?: unknown, origin?: string): Promise<{ status: number; json: () => any }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, method, path: route, headers: {
+      host: `127.0.0.1:${port}`, origin: origin ?? `http://127.0.0.1:${port}`,
+      ...(key ? { authorization: `Bearer ${key}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }),
+    } }, res => {
+      let text = "";
+      res.setEncoding("utf8");
+      res.on("data", chunk => { text += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, json: () => JSON.parse(text) }));
+    });
+    req.on("error", reject);
+    if (body !== undefined) req.write(JSON.stringify(body));
+    req.end();
+  });
+}
+
+async function begin(mode: "own" | "mirror") {
+  const home = path.join(root, "home");
+  makeDemo({ home, mode });
+  const session = new Session();
+  server = await startServer({ home, session });
+  const port = server.port;
+  const traded = await call(port, "POST", "/api/start", undefined, { code: session.pageCode });
+  const key = traded.json().key as string;
+  return { home, port, key, send: (method: string, body?: unknown) => call(port, method, "/api/backup/automatic", key, body) };
+}
+
+it("checks an own twin backup at startup and exposes its successful state", async () => {
+  const { send } = await begin("own");
+  const response = await send("GET");
+  expect(response.status).toBe(200);
+  const state = response.json();
+  expect(state).toMatchObject({ destination: expect.any(String), lastSuccess: expect.any(String), lastFile: expect.any(String), error: null });
+  expect(fs.existsSync(state.lastFile)).toBe(true);
+});
+
+it("leaves mirror backups unneeded at startup", async () => {
+  const { send } = await begin("mirror");
+  const response = await send("GET");
+  expect(response.status).toBe(200);
+  expect(response.json()).toMatchObject({ lastSuccess: null, lastFile: null, error: null });
+});
+
+it("saves an existing external folder, rejects a missing folder, and requires local authentication", async () => {
+  const { port, send, key } = await begin("own");
+  const destination = path.join(root, "other-disk");
+  fs.mkdirSync(destination);
+  const saved = await send("PUT", { destination });
+  expect(saved.status).toBe(200);
+  expect((await send("GET")).json().destination).toBe(destination);
+  expect((await send("PUT", { destination: path.join(root, "missing") })).status).toBe(400);
+  expect((await send("GET")).json().destination).toBe(destination);
+  expect((await call(port, "GET", "/api/backup/automatic")).status).toBe(401);
+  expect((await call(port, "PUT", "/api/backup/automatic", undefined, { destination })).status).toBe(401);
+  expect((await call(port, "PUT", "/api/backup/automatic", key, { destination }, "https://untrusted.example")).status).toBe(403);
+});

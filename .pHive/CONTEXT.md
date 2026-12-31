@@ -72,3 +72,7 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 
 - [ARCHITECTURE](../docs/ARCHITECTURE.md) — design, neighbours and the move out of GigRadar.
 - [README](../README.md) — use and promises.
+
+## Automatic backups (rt-14)
+
+Own twins are backed up daily while the app is open, with a real throwaway restore and twin table count check before publication. Settings selects an existing external folder and shows success or failure. Keep seven recent and the first UTC copy each month; never prune manual copies. The switch requires the same verified backup while holding the folder lock. Local schedule state is excluded from portable backups.

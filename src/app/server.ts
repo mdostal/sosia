@@ -1,3 +1,4 @@
+import { readAutomaticBackup, runAutomaticBackup, setAutomaticBackupDestination } from "../automatic-backup.ts";
 import { updateSchedule } from "./update-schedule.ts";
 // The local server behind the window. Node's own http, on 127.0.0.1 with a
 // port the system picks. Every request passes the guard (guard.ts) first. The
@@ -2043,6 +2044,17 @@ async function handle(
   }
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
   if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res, Boolean(remote));
+  if (pathname === "/api/backup/automatic" && (req.method === "GET" || req.method === "PUT")) {
+    if (remote) return fail(res, 403, "forbidden", "Choose the backup folder on this computer.");
+    if (req.method === "GET") return json(res, 200, readAutomaticBackup(opts.home));
+    const input = await readJson(req, 8192, "a backup folder") as { destination?: unknown } | null;
+    if (!input || typeof input.destination !== "string") return fail(res, 400, "bad_request", "Give the full path of an existing backup folder.");
+    try { return json(res, 200, setAutomaticBackupDestination(opts.home, input.destination)); }
+    catch (error) {
+      if (isBusy(error)) throw error;
+      return fail(res, 400, "bad_request", "Choose an existing, writable backup folder outside the twin's folder.");
+    }
+  }
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
   if (pathname === "/api/model" || pathname === "/api/model/keys" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, url, Boolean(remote));
@@ -2316,6 +2328,18 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     }
   }
 
+  // Follow the selected owner folder, never the demo. No overlapping jobs; shutdown waits for the copy.
+  let backupFlight: Promise<unknown> = Promise.resolve();
+  let backingUp = false;
+  const backUpAutomatically = () => {
+    if (closing || backingUp || process.env.SOSIA_UPDATE_PROBE === "1") return backupFlight;
+    backingUp = true;
+    backupFlight = runAutomaticBackup({ home: opts.home }).finally(() => { backingUp = false; });
+    return backupFlight;
+  };
+  await backUpAutomatically();
+  const backupTimer = setInterval(() => { void backUpAutomatically().catch(() => {}); }, 60_000);
+  backupTimer.unref();
   return {
     address: address.address,
     port,
@@ -2331,6 +2355,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     },
     close: async () => {
       closing = true;
+      clearInterval(backupTimer);
+      await backupFlight;
       stopReconnecting.abort();
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
