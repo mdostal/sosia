@@ -369,14 +369,15 @@ function paperOf(lines: readonly string[]): Paper {
 }
 
 /**
- * One heading. What a line in it is comes from where it stands: right above the
- * title it is the employer, between title and years too, below a title with its
- * years it is a note (a town, a contract).
- * `firm`: the line with the employer. `unsure`: a line may be another firm, so
+ * One heading. What a line in it is comes from where it stands: the lines right
+ * above the title, with nothing between, are the employer's (also its town, or
+ * what it does), one between title and years is too, and below a title with its
+ * years it is a note.
+ * `firm`: the lines that may name the employer, top first. `unsure`: a line may be another firm, so
  * the title may not take an employer from further up.
  */
-interface Block { top: number; role?: number; date?: number; firm?: number; notes: number[]; unsure: boolean }
-interface Heading { block: Block; employer?: number }
+interface Block { top: number; role?: number; date?: number; firm: number[]; notes: number[]; unsure: boolean }
+interface Heading { block: Block; employer: number[] }
 
 /** The headings of a paper for a question that knows some names of employers and roles. */
 class Headings {
@@ -413,22 +414,35 @@ class Headings {
 
   /** The heading that ends at line `bottom`, without notes: a date, a title and a firm, each once. */
   private core(bottom: number): Block {
-    const block: Block = { top: bottom, notes: [], unsure: false };
+    const block: Block = { top: bottom, firm: [], notes: [], unsure: false };
     for (let i = bottom; i >= 1 && bottom - i <= HEADING_REACH; i = this.over(i)) {
       const shape = this.shape(i);
       if (shape.is !== "head") break;
-      if ((shape.date && block.date) || (shape.role && block.role) || (shape.other && block.firm)) break;
+      if ((shape.date && block.date) || (shape.role && block.role) || (shape.other && block.firm.length)) break;
       // Below the years, and no title yet: not of this heading by itself.
-      if (shape.date && block.firm && !block.role) break;
+      if (shape.date && block.firm.length && !block.role) break;
       const starts = shape.other && !shape.role && block.role !== undefined;
       if (shape.date) block.date = i;
       if (shape.role) block.role = i;
-      if (shape.other) block.firm = i;
+      if (shape.other) block.firm = [i];
       block.top = i;
-      // The employer right above a title starts the block.
       if (starts) break;
     }
-    return block;
+    return this.withLinesAbove(block);
+  }
+  /** All lines that stand together right above a title are its employer's. A second title among them counts only right above the first. */
+  private withLinesAbove(block: Block): Block {
+    const { role, date, firm } = block;
+    if (!role || (firm.length && firm[0] !== block.top) || firm[0] === role) return block;
+    const plain = (at: number): boolean => { const shape = this.shape(at); return shape.is === "head" && shape.other && !shape.role && !shape.date && !this.paper.empty(at); };
+    let i = block.top - 1;
+    if (!firm.length && date) for (let shape = this.shape(i); shape.is === "head" && shape.role && !shape.other && !shape.date; shape = this.shape(i)) i--;
+    const more: number[] = [];
+    for (; plain(i) && block.top - i <= HEADING_REACH; i--) more.unshift(i);
+    if (!more.length) return block;
+    const lines = [...more, ...Array.from({ length: block.top - 1 - more.at(-1)! }, (_, n) => more.at(-1)! + 1 + n), ...firm];
+    // Another heading right above: where this one starts cannot be told.
+    return this.isHead(i) ? { ...block, firm: [], unsure: true } : { ...block, top: more[0]!, firm: lines };
   }
 
   /** The heading that ends at line `bottom`, with the notes below its title. */
@@ -437,19 +451,19 @@ class Headings {
     const above = this.over(block.top);
     if (!this.isHead(above)) return this.listed(block);
     const line = this.paper.line(bottom).trim();
-    if (block.top === bottom && !block.date && !(block.role && block.firm) && depth < 4 && !/:$/.test(line) && /\p{Ll}/u.test(line)) {
+    if (block.top === bottom && !block.date && !(block.role && block.firm.length) && depth < 4 && !/:$/.test(line) && /\p{Ll}/u.test(line)) {
       const upper = this.blockAt(above, depth + 1);
       const years = upper.date !== undefined && this.shape(upper.date);
       // Only a title with years of its own, not those of the employer, has notes below it.
       if (upper.role && years && years.is === "head" && (years.role || !years.other)) {
         if (!this.knownIn(bottom).length) return { ...upper, notes: [...upper.notes, bottom], unsure: upper.unsure || !this.isLinkedIn(upper) };
-        if (!upper.firm && !upper.notes.length) return { ...upper, firm: bottom };
+        if (!upper.firm.length && !upper.notes.length) return { ...upper, firm: [bottom] };
       }
     }
     // The employer line may belong to the title above it, when that one has no other.
-    if (block.firm === block.top && block.role && block.firm !== block.role && block.firm !== block.date) {
+    if (block.firm[0] === block.top && block.role && block.top !== block.role && block.top !== block.date) {
       const upper = this.core(above);
-      if (!upper.firm && (upper.role || upper.date)) return { ...block, firm: undefined, unsure: true };
+      if (!upper.firm.length && (upper.role || upper.date)) return { ...block, firm: [], unsure: true };
     }
     return this.listed(block);
   }
@@ -459,7 +473,7 @@ class Headings {
   }
   /** A firm in a list of clients is no employer. */
   private listed(block: Block): Block {
-    return block.firm === block.top && LISTS_FIRMS.test(this.sectionOver(block.top)) ? { ...block, firm: undefined, unsure: true } : block;
+    return block.firm[0] === block.top && LISTS_FIRMS.test(this.sectionOver(block.top)) ? { ...block, firm: [], unsure: true } : block;
   }
   /** The section title right above a line, with only names and empty lines between; "" when there is none. */
   private sectionOver(at: number): string {
@@ -472,34 +486,35 @@ class Headings {
   }
 
   /** The employer line over a title that names none, with only other such titles and their duties between. */
-  private employerOver(block: Block, at: number, passed: number[]): number | undefined {
+  private employerOver(block: Block, at: number, passed: number[]): number[] {
     const { paper } = this;
-    if (!block.role || block.firm || block.unsure || OWN_ACCOUNT.test(paper.line(block.role))) return undefined;
+    if (!block.role || block.firm.length || block.unsure || OWN_ACCOUNT.test(paper.line(block.role))) return [];
     for (let i = block.top - 1; i >= 1 && at - i <= HEADING_REACH; i--) {
       const shape = this.shape(i);
-      if (shape.is === "end") return undefined;
+      if (shape.is === "end") return [];
       if (shape.is === "body") passed.push(i);
       if (shape.is !== "head") continue;
       const upper = this.blockAt(i);
-      if (upper.unsure) return undefined;
-      if (upper.firm) {
-        const line = this.shape(upper.firm);
-        const section = this.sectionOver(upper.firm);
+      if (upper.unsure) return [];
+      if (upper.firm.length) {
+        const line = this.shape(upper.firm[0]!);
+        const section = this.sectionOver(upper.top);
         // It has to stand over its titles, by itself: not in a title, not under one, not in a row of firms.
-        if (upper.firm !== upper.top || (line.is === "head" && line.role) || this.isHead(upper.firm - 1) || (section && !HOLDS_JOBS.test(section))) return undefined;
-        return this.fits(block, upper.firm) ? upper.firm : undefined;
+        if (upper.firm[0] !== upper.top || (line.is === "head" && line.role) || this.isHead(upper.top - 1) || (section && !HOLDS_JOBS.test(section))) return [];
+        return this.fits(block, upper.firm) ? upper.firm : [];
       }
-      if (!upper.role) return undefined;
+      if (!upper.role) return [];
       i = upper.top;
     }
-    return undefined;
+    return [];
   }
   /** Whether a title's years lie in those of the employer. One of the two has to have years. */
-  private fits(block: Block, firm: number): boolean {
-    const years = (at: number | undefined): string[] => (at ? [...datesInText(this.paper.line(at))].map((date) => date.slice(0, 4)).sort() : []);
-    const [mine, whole] = [years(block.date), years(firm)];
+  private fits(block: Block, firm: readonly number[]): boolean {
+    const said = (lines: readonly number[]): string => lines.map((n) => this.paper.line(n)).join("\n");
+    const years = (lines: readonly number[]): string[] => [...datesInText(said(lines))].map((date) => date.slice(0, 4)).sort();
+    const [mine, whole] = [years(block.date ? [block.date] : []), years(firm)];
     if (!mine.length || !whole.length) return mine.length + whole.length > 0;
-    const open = /\b(?:present|now|today|current|ongoing|since)\b/i.test(this.paper.line(firm));
+    const open = /\b(?:present|now|today|current|ongoing|since)\b/i.test(said(firm));
     return mine[0]! >= whole[0]! && (open || whole.length === 1 || mine.at(-1)! <= whole.at(-1)!);
   }
 
@@ -525,13 +540,13 @@ class Headings {
     const named = new Set([...linesOf({ block, employer }), ...block.notes].flatMap((n) => this.knownIn(n)));
     const names = (over: number[]): boolean => over.some((n) => this.knownIn(n).some((name) => !named.has(name)));
     if (names(passed)) return null;
-    return employer === undefined || names(between) ? { block } : { block, employer };
+    return { block, employer: names(between) ? [] : employer };
   }
 }
 
 /** The lines of a heading that name its job, top first. */
 const linesOf = ({ block, employer }: Heading): number[] =>
-  [...new Set([employer, block.firm, block.role, block.date].filter((n): n is number => n !== undefined))].sort((a, b) => a - b);
+  [...new Set([...employer, ...block.firm, block.role, block.date].filter((n): n is number => n !== undefined))].sort((a, b) => a - b);
 
 /** The nearest line above line `at` that is a heading and names one of these employers or roles, when it still reaches; otherwise null. */
 export function headingAbove(lines: string[], at: number, names: readonly string[]): string | null {
@@ -649,8 +664,8 @@ export function endsNamed(lines: string[], from: number, to: number, tie: Tie, o
       continue;
     }
     // A title's own years count before those of its employer.
-    const dated = over.block.date ?? over.employer ?? over.block.firm;
-    if (missing.every((one) => block.some((n) => placesOf(textOf(n), one.kind, one.name, "heading").length > 0)) && starts(dated ? textOf(dated) : "")) return true;
+    const dated = over.block.date ? [over.block.date] : [...over.employer, ...over.block.firm];
+    if (missing.every((one) => block.some((n) => placesOf(textOf(n), one.kind, one.name, "heading").length > 0)) && starts(dated.map(textOf).join("\n"))) return true;
   }
   return false;
 }
