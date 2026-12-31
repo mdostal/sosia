@@ -78,36 +78,45 @@ export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number
     }
     ids = [...set];
   }
-  const insert = db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason) VALUES (?, ?, ?)");
+  const hasSource = (db.prepare("PRAGMA table_info(held_evidence)").all() as Array<{ name: string }>).some((c) => c.name === "source");
+  const insert = hasSource
+    ? db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason, source) VALUES (?, ?, ?, ?)")
+    : db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason) VALUES (?, ?, ?)");
   const copyOf = hasCopy ? db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?") : null;
   const evidenceRow = hasCopy ? db.prepare("SELECT id, source, passage FROM career_evidence WHERE id = ?") : null;
-  const storedHold = hasCopy ? db.prepare("SELECT recording_id, reason FROM held_evidence WHERE evidence_id = ?") : null;
-  const ownHold = (row: { source: string; passage: string }): [number | null, string] | null => {
+  const storedHold = hasCopy
+    ? db.prepare(hasSource ? "SELECT recording_id, reason, source FROM held_evidence WHERE evidence_id = ?" : "SELECT recording_id, reason, NULL AS source FROM held_evidence WHERE evidence_id = ?")
+    : null;
+  const ownHold = (row: { source: string; passage: string }): [number | null, string, string | null] | null => {
     const own = holds(row.source);
-    if (own !== null) return own === GONE ? [null, GONE] : [episodeIdOf(db, row.source), ITS_RECORDING];
+    if (own !== null) return own === GONE ? [null, GONE, null] : [episodeIdOf(db, row.source), ITS_RECORDING, null];
     const passage = squeeze(row.passage);
     const quoted = turns.find((turn) => passage.includes(turn.text) || (passage.length >= QUOTE_MIN && turn.text.includes(passage)));
-    return quoted ? [quoted.id, "it quotes a held recording"] : null;
+    return quoted ? [quoted.id, "it quotes a held recording", null] : null;
   };
   let count = 0;
   for (const row of db.prepare(`SELECT id, source, passage FROM career_evidence${ids ? " WHERE id IN (SELECT value FROM json_each(?))" : ""}`).iterate(...(ids ? [JSON.stringify(ids)] : [])) as Iterable<{ id: number; source: string; passage: string }>) {
-    let hold: [number | null, string] | null = null;
+    let hold: [number | null, string, string | null] | null = null;
     const mapped = copyOf?.get(row.id) as { original_id: number } | undefined;
     if (mapped && Number(mapped.original_id) !== Number(row.id)) {
       const original = evidenceRow!.get(Number(mapped.original_id)) as { id: number; source: string; passage: string } | undefined;
-      if (!original) hold = [null, ORIGINAL_GONE];
+      if (!original) hold = [null, ORIGINAL_GONE, null];
       else {
         hold = ownHold(original);
         if (!hold) {
-          const prev = storedHold!.get(Number(mapped.original_id)) as { recording_id: number | null; reason: string } | undefined;
-          if (prev && (prev.recording_id === null ? prev.reason !== GONE && prev.reason !== ORIGINAL_GONE : holds(`sosia:recording/${prev.recording_id}`) !== null)) {
-            hold = [prev.recording_id, prev.reason];
+          const prev = storedHold!.get(Number(mapped.original_id)) as { recording_id: number | null; reason: string; source: string | null } | undefined;
+          if (prev) {
+            if (prev.source) {
+              if (holds(prev.source) !== null) hold = [prev.recording_id, prev.reason, prev.source];
+            } else if (prev.recording_id === null ? prev.reason !== GONE && prev.reason !== ORIGINAL_GONE : holds(`sosia:recording/${prev.recording_id}`) !== null) {
+              hold = [prev.recording_id, prev.reason, null];
+            }
           }
         }
       }
     }
     if (!hold) hold = ownHold(row);
-    if (hold) count += Number(insert.run(row.id, hold[0], hold[1]).changes);
+    if (hold) count += Number((hasSource ? insert.run(row.id, hold[0], hold[1], hold[2]) : insert.run(row.id, hold[0], hold[1])).changes);
   }
   return count;
 }

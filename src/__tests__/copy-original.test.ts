@@ -491,3 +491,60 @@ describe("copy whose original row is gone", () => {
     expect(plan.pieces.map((p) => p.link)).not.toContain(copyLink);
   });
 });
+
+describe("format-10 held_evidence.source on copies", () => {
+  it("does not permanently hold a copy when the original's held_evidence.source is free, and follows release when held", () => {
+    const { original, copy } = seedCopyPair({
+      originalKind: "document",
+      copyKind: "document",
+      originalPassage: "Original harbour schedule note.",
+      copyPassage: "Copied harbour schedule note.",
+    });
+
+    withBoth((db) => {
+      const doc = db.prepare("INSERT INTO documents (name, hash, text, added_at) VALUES (?, ?, ?, ?)").run("notes.txt", "hash-free-doc", "Free harbour schedule note.", NOW);
+      const freeDocSource = `sosia:document/${Number(doc.lastInsertRowid)}`;
+      // Original has a format-10 held_evidence row pointing at a free document (recording_id = NULL).
+      db.prepare("INSERT INTO held_evidence (evidence_id, recording_id, reason, source) VALUES (?, NULL, ?, ?)").run(original.id, "it quotes a held paper", freeDocSource);
+
+      expect(evidenceHold(db, original.id)).toBeNull();
+      expect(evidenceHold(db, copy.id)).toBeNull();
+
+      holdEvidence(db, [copy.id]);
+      expect(evidenceHold(db, copy.id)).toBeNull();
+      expect(db.prepare("SELECT * FROM held_evidence WHERE evidence_id = ?").get(copy.id)).toBeUndefined();
+    });
+
+    // Now test a format-10 source row pointing to a held recording (recording_id = NULL, source = sosia:recording/<id>):
+    // copy should inherit the source column, stay held while the recording is held, and become free once released.
+    const rec = addTranscript(
+      home,
+      { name: "private-check-in.txt", text: "Owner: Private medical appointment discussed here.", date: "2026-01-02" },
+      at,
+    ) as { id: number };
+    nameSpeaker(home, rec.id, "Owner");
+    holdRecording(home, rec.id);
+    const recSource = `sosia:recording/${rec.id}`;
+    const pair2 = seedCopyPair({
+      originalKind: "document",
+      copyKind: "document",
+      originalPassage: "Original short excerpt.",
+      copyPassage: "Copied short excerpt.",
+    });
+
+    withBoth((db) => {
+      db.prepare("INSERT INTO held_evidence (evidence_id, recording_id, reason, source) VALUES (?, NULL, ?, ?)").run(pair2.original.id, "it quotes a held recording", recSource);
+      holdEvidence(db, [pair2.copy.id]);
+      expect(evidenceHold(db, pair2.original.id)).toBe("it quotes a held recording");
+      expect(evidenceHold(db, pair2.copy.id)).toBe("it quotes a held recording");
+      const copyRow = db.prepare("SELECT source FROM held_evidence WHERE evidence_id = ?").get(pair2.copy.id) as { source: string | null } | undefined;
+      expect(copyRow?.source).toBe(recSource);
+    });
+
+    releaseRecording(home, rec.id);
+    withBoth((db) => {
+      expect(evidenceHold(db, pair2.original.id)).toBeNull();
+      expect(evidenceHold(db, pair2.copy.id)).toBeNull();
+    });
+  });
+});
