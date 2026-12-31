@@ -155,6 +155,15 @@ describe("text copies of what is closed", () => {
     addsUp(report);
   });
 
+  it.each([".private", "private"])("stay out for a named folder the computer keeps shut: %s", async (name) => {
+    const vault = tree({ [`${name}/tax.md`]: "Tax." });
+    const exports = tree({ "copies/tax.txt": "Tax, as text." });
+    close(path.join(vault, name));
+    const report = await loadFolders(twin(), { folders: [path.join(vault, name)], copies: [path.join(exports, "copies")] });
+    expect(report.cameIn).toEqual([]);
+    expect(names(report.leftOut)).toEqual(["tax.txt"]);
+  });
+
   it("a hidden folder beside them puts no copy in doubt", async () => {
     const root = tree({ "work/plan.md": "Plan.", ".cache/x.txt": "X.", "text/loose.txt": "A loose page." });
     const report = await loadFolders(twin(), { folders: [root], copies: [path.join(root, "text")] });
@@ -265,12 +274,14 @@ describe("LinkedIn files", () => {
   });
 
   it("the same export with other spaces is one document, in a look and in the load", async () => {
-    const root = tree({ "one/Skills.csv": "Name\nTypeScript\n", "two/Skills.csv": "Name\n  TypeScript\n" });
+    const root = tree({ "one/Skills.csv": "Name\nTypeScript\n", "two/Skills.csv": "Name\n  TypeScript\n", "three/Skills.csv": "Name\n  TypeScript\n" });
     const home = twin();
     const looked = await loadFolders(home, { folders: [root], look: true });
     const report = await loadFolders(home, { folders: [root] });
-    expect(report.counts).toMatchObject({ cameIn: 1, sameAs: 1, waiting: 1 });
-    expect(looked.counts).toMatchObject({ cameIn: 1, sameAs: 1 });
+    expect(report.counts).toMatchObject({ cameIn: 1, sameAs: 2, waiting: 1 });
+    expect(looked.counts).toMatchObject({ cameIn: 1, sameAs: 2 });
+    const more = tree({ "four/Skills.csv": "Name\n   TypeScript\n", "five/Skills.csv": "Name\n   TypeScript\n" });
+    expect((await loadFolders(home, { folders: [more] })).counts).toMatchObject({ cameIn: 0, sameAs: 2, waiting: 0 });
     expect(documents(home)).toHaveLength(1);
   });
 
