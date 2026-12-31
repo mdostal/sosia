@@ -488,6 +488,10 @@ The private check is a short word list. It errs toward holding. It is a first ne
 
 A transcript the owner adds (ap-09) becomes a recording with source `transcript`, checked the same way. The owner's choices on it are kept on the recording itself (`metadata.sosia`): which speakers are the owner ("Speaker 1" is held until the owner says that is them), that it is not private, or that the owner holds it. Holding by the owner wins over everything else. Each choice re-runs the check for that recording alone (`reindexRecording`), so its turns and the evidence from it move into or out of the index at once. A turn opens at `sosia:recording/<id>#turn=<n>`.
 
+### One test for everything held
+
+`src/__tests__/marker-everywhere.test.ts` puts one made-up word in one source and in everything read from it, holds that source in each way there is (`STATES`), names it both ways, and reads every place that gives out words (`PLACES`). The word may be in none of them, and every place that gives words must show it once nothing is held, so none is walked for nothing. **A new reader adds a line to `PLACES`, a new way to hold a line to `STATES`.** Three rules came from it: the reason on an edge waits when every piece of its evidence waits (`reasonShown`), a held recording has no title in what forgetting says, and a held interview shows no turns and no suggestions in its own view, only that it is held, its numbers and the question that waits.
+
 ## The database file
 
 `twin.db` carries its own SQLite application id. A file without it is refused before any table is created, so a twin can never grow inside another program's database. The folder and file are readable by the owner only.
