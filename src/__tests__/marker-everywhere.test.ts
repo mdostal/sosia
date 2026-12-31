@@ -34,6 +34,7 @@ import { sourceHeld } from "../recording-hold.ts";
 import { nextTalk } from "../review.ts";
 import { pieceSideView, SOURCES, sourcePieces, sidesView, type Source } from "../sides.ts";
 import { skillsFor } from "../skills.ts";
+import { addWriting, openWriting } from "../writing.ts";
 import { bears, find, named, open, prove, resumeFacts } from "../twin.ts";
 import { read, view, waiting, weaver } from "./interview-fixture.ts";
 
@@ -304,6 +305,23 @@ describe("an interview of the owner's that is held", () => {
     expect(view(home, recording).question).not.toBeNull();
     expect(showing(home)).toEqual([]);
   });
+});
+
+// ---- who the owner wrote to ----
+
+it("gives the name of a reader of the owner's writing to no place", () => {
+  makeDemo({ home });
+  const { id, free } = STATES[0]![1](home);
+  readFrom(home, `sosia:recording/${id}#turn=0`, id);
+  free();
+  const writing = openWriting(home);
+  try {
+    addWriting(writing, { source: "mail", id: "1", kind: "email", writtenAt: "2014-05-02", text: "I fixed the kiln door last night and it closes without a fight now.", readers: ["Ada Orr <ada@example.com>"] });
+    // Everything above gave its word out; from here the word stands only in a reader's name.
+    writing.prepare("UPDATE pieces SET readers = ?").run(JSON.stringify([`The ${MARKER} reader <reader@example.com>`]));
+  } finally { writing.close(); }
+  holdRecording(home, id);
+  expect(showing(home)).toEqual([]);
 });
 
 // ---- how long forgetting takes (limit S7) ----

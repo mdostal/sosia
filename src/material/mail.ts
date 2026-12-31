@@ -13,6 +13,8 @@ export interface Mail {
   messageId: string | null;
   /** The first message of the thread, when the headers say which. */
   thread: string | null;
+  /** Everybody under To and Cc, or null when the mail names nobody. Bcc is never read. */
+  readers: string[] | null;
   text: string;
 }
 
@@ -120,6 +122,44 @@ function sender(from: string): { name: string; address: string | null } {
   return { name: decoded, address: null };
 }
 
+/** The entries of an address header, split before decoding, as a name may hold a comma. A group's label is dropped. */
+function addresses(value: string): string[] {
+  const out: string[] = [];
+  let entry = "", quoted = false, depth = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const c = value[i]!;
+    if (c === "\\") {
+      entry += c + (value[++i] ?? "");
+      continue;
+    }
+    if (c === '"') quoted = !quoted;
+    else if (!quoted) {
+      if (c === "<" || c === "(" || c === "[") depth += 1;
+      else if (c === ">" || c === ")" || c === "]") depth -= 1;
+      else if (depth <= 0 && (c === "," || c === ";")) {
+        out.push(entry);
+        entry = "";
+        continue;
+      } else if (depth <= 0 && c === ":") {
+        entry = "";
+        continue;
+      }
+    }
+    entry += c;
+  }
+  out.push(entry);
+  return out.filter((one) => one.trim());
+}
+
+/** Who a mail was written to, each as "Name <address>", or as the one of the two it gives. */
+function readersOf(headers: Headers): string[] | null {
+  const readers = [...addresses(headers.get("to") ?? ""), ...addresses(headers.get("cc") ?? "")].map((entry) => {
+    const { name, address } = sender(entry);
+    return address && name !== address ? `${name} <${address}>` : name;
+  });
+  return readers.length ? [...new Set(readers)] : null;
+}
+
 /** First nonempty angle-delimited ID, including malformed nested starts as before. */
 function messageId(value: string): string | null {
   let at = 0;
@@ -152,6 +192,7 @@ export function readMail(bytes: Uint8Array): Mail {
     subject: decodeHeader(headers.get("subject") ?? "").trim(),
     messageId: id,
     thread: first,
+    readers: readersOf(headers),
     text: text.replace(/\r\n?/g, "\n"),
   };
 }

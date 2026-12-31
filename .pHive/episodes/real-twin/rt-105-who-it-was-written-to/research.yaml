@@ -1,0 +1,8 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31T20:46:13Z"
+findings:
+  - "The only source that names a reader today is a mail the owner sent (intake.ts, material/mail.ts). Chat and interview answers name nobody."
+  - "A piece loses its words in leaveOut, dropBoilerplate, addWriting (judged left out on a second read) and forget, which deletes the row and vacuums."
+  - "listWriting and writingStatus name their columns, and training/voice.py selects its own, so none of them gives the new column out."
+  - "Intake skips a file that has not changed, so a mail read before this gets its readers only when it is read again."

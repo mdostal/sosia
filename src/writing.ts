@@ -39,6 +39,12 @@ export interface WritingInput {
   pasted?: boolean;
   /** What it rests on is held: it is kept, and waits until that is let go. */
   held?: boolean;
+  /**
+   * Who it was written to, where the source names them; null or nothing when
+   * unknown. Names of other people, for the owner alone (D92): no model, door,
+   * public copy, log or training script reads them.
+   */
+  readers?: string[] | null;
 }
 
 /**
@@ -136,7 +142,7 @@ export function writingPrint(input: Pick<WritingInput, "kind" | "text">): string
 }
 
 /** Columns a store from an earlier version does not have yet. */
-const LATER_COLUMNS = ["held_from_state", "held_from_reason"];
+const LATER_COLUMNS = ["held_from_state", "held_from_reason", "readers"];
 
 const missingColumns = (db: DatabaseSync): string[] => {
   const has = new Set((db.prepare("PRAGMA table_info(pieces)").all() as Array<{ name: string }>).map((column) => column.name));
@@ -147,6 +153,13 @@ const missingColumns = (db: DatabaseSync): string[] => {
 const BUSY_MS = 5000;
 
 export function openWriting(home: string): DatabaseSync {
+  const db = opened(home);
+  // What is taken out of the store, a reader's name among it, does not linger in its free pages.
+  db.exec("PRAGMA secure_delete = ON");
+  return db;
+}
+
+function opened(home: string): DatabaseSync {
   const file = path.join(home, "writing.db");
   if (!fs.existsSync(file)) {
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -159,7 +172,7 @@ export function openWriting(home: string): DatabaseSync {
         written_at TEXT, title TEXT, text TEXT NOT NULL, words INTEGER NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('own', 'ask', 'held', 'left out')), reason TEXT,
         owner_said INTEGER NOT NULL DEFAULT 0, held_back INTEGER NOT NULL, fingerprint TEXT NOT NULL,
-        held_from_state TEXT, held_from_reason TEXT,
+        held_from_state TEXT, held_from_reason TEXT, readers TEXT,
         UNIQUE (source, external_id)
       );
       CREATE INDEX pieces_fingerprint ON pieces (fingerprint);
@@ -193,22 +206,26 @@ export function addWriting(db: DatabaseSync, input: WritingInput): WritingState 
   // A forgotten piece is never taken back, and nothing of it is stored.
   if (db.prepare("SELECT 1 FROM forgotten WHERE fingerprint = ?").get(fingerprint)) return "left out";
   const keep = state !== "left out";
-  const old = db.prepare("SELECT state, reason, owner_said, held_from_state, held_from_reason FROM pieces WHERE source = ? AND external_id = ?").get(input.source, input.id) as
-    | { state: WritingState; reason: string | null; owner_said: number; held_from_state: WritingState | null; held_from_reason: string | null }
+  const old = db.prepare("SELECT state, reason, owner_said, held_from_state, held_from_reason, readers FROM pieces WHERE source = ? AND external_id = ?").get(input.source, input.id) as
+    | { state: WritingState; reason: string | null; owner_said: number; held_from_state: WritingState | null; held_from_reason: string | null; readers: string | null }
     | undefined;
   // What it is apart from any hold. What the owner decided about it stays.
   let real = state, why = reason;
   if (old?.owner_said) [real, why] = old.held_from_state ? [old.held_from_state, old.held_from_reason] : [old.state, old.reason];
   // Adding a piece again never lets it go: only the hold does that.
   const waits = real !== "left out" && (input.held === true || Boolean(old?.held_from_state));
+  // A source that names nobody leaves what is known. A piece that is left out keeps no name.
+  const named = Array.isArray(input.readers) ? input.readers.filter((one) => typeof one === "string" && one.trim()) : [];
+  const readers = real === "left out" ? null : named.length ? JSON.stringify(named) : (old?.readers ?? null);
   db.prepare(
-    `INSERT INTO pieces (source, external_id, kind, written_at, title, text, words, state, reason, held_from_state, held_from_reason, held_back, fingerprint)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO pieces (source, external_id, kind, written_at, title, text, words, state, reason, held_from_state, held_from_reason, held_back, fingerprint, readers)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (source, external_id) DO UPDATE SET kind = excluded.kind, written_at = excluded.written_at, title = excluded.title,
        text = excluded.text, words = excluded.words, held_back = excluded.held_back, fingerprint = excluded.fingerprint,
-       state = excluded.state, reason = excluded.reason, held_from_state = excluded.held_from_state, held_from_reason = excluded.held_from_reason`,
+       state = excluded.state, reason = excluded.reason, held_from_state = excluded.held_from_state, held_from_reason = excluded.held_from_reason,
+       readers = excluded.readers`,
   ).run(input.source, input.id, input.kind, input.writtenAt, keep && input.kind !== "email" ? (input.title ?? null) : null, keep ? text : "", keep ? countWords(text) : 0,
-    waits ? "held" : real, waits ? ITS_INTERVIEW_HELD : why, waits ? real : null, waits ? why : null, isHeldBack(input.thread ?? `${input.source}/${input.id}`) ? 1 : 0, fingerprint);
+    waits ? "held" : real, waits ? ITS_INTERVIEW_HELD : why, waits ? real : null, waits ? why : null, isHeldBack(input.thread ?? `${input.source}/${input.id}`) ? 1 : 0, fingerprint, readers);
   return waits ? "held" : state;
 }
 
@@ -243,7 +260,7 @@ export function dropWriting(db: DatabaseSync, source: string, thread: string): n
 /** Leaves one piece out, whatever state it had: the owner took it back. Its words are overwritten on disk, and it is not added again. */
 export function leaveOut(db: DatabaseSync, source: string, id: string): boolean {
   db.exec("PRAGMA secure_delete = ON");
-  return Number(db.prepare("UPDATE pieces SET state = 'left out', reason = 'taken back', owner_said = 1, held_from_state = NULL, held_from_reason = NULL, title = NULL, text = '', words = 0, fingerprint = ? WHERE source = ? AND external_id = ?").run(createHash("sha256").update(`taken back\0${source}\0${id}`).digest("hex"), source, id).changes) > 0;
+  return Number(db.prepare("UPDATE pieces SET state = 'left out', reason = 'taken back', owner_said = 1, held_from_state = NULL, held_from_reason = NULL, readers = NULL, title = NULL, text = '', words = 0, fingerprint = ? WHERE source = ? AND external_id = ?").run(createHash("sha256").update(`taken back\0${source}\0${id}`).digest("hex"), source, id).changes) > 0;
 }
 
 /**
@@ -258,6 +275,7 @@ export function dropBoilerplate(db: DatabaseSync, atLeast = 5): number {
   const seen = new Map<string, number>();
   for (const row of rows) for (const part of new Set(paragraphs(row.text).map(key))) seen.set(part, (seen.get(part) ?? 0) + 1);
   const save = db.prepare("UPDATE pieces SET text = ?, words = ?, state = ?, reason = ? WHERE id = ?");
+  const forgetReaders = db.prepare("UPDATE pieces SET readers = NULL WHERE id = ?");
   let cut = 0;
   for (const row of rows) {
     const parts = paragraphs(row.text);
@@ -266,7 +284,10 @@ export function dropBoilerplate(db: DatabaseSync, atLeast = 5): number {
     cut += parts.length - kept.length;
     const text = kept.join("\n\n");
     const words = countWords(text);
-    if (words < MIN_WORDS[row.kind]) save.run("", 0, "left out", "only boilerplate", row.id);
+    if (words < MIN_WORDS[row.kind]) {
+      save.run("", 0, "left out", "only boilerplate", row.id);
+      forgetReaders.run(row.id);
+    }
     else save.run(text, words, "own", null, row.id);
   }
   return cut;

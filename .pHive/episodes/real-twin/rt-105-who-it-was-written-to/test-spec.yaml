@@ -1,0 +1,7 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31T20:46:13Z"
+tests:
+  - src/__tests__/writing-readers.test.ts
+  - src/__tests__/marker-everywhere.test.ts
+notes: "Each criterion has a test. The bytes of writing.db are searched for the made-up name after each way a piece goes, on a store of many pages."
