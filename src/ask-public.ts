@@ -16,7 +16,7 @@ import { DatabaseSync } from "node:sqlite";
 import { isStepCount, streamText, tool, type LanguageModel, type ModelMessage } from "ai";
 import { z } from "zod";
 
-import { languageModel, explain, ModelError, type ClientOptions, type ModelErrorCode } from "./model/client.ts";
+import { languageModel, explain, ModelError, neverSent, type ClientOptions, type ModelErrorCode } from "./model/client.ts";
 import type { ModelSetting } from "./model/config.ts";
 
 /** A link, wherever it stands in a text. Same shape as src/draft/claims.ts, kept here so nothing of the twin is imported. */
@@ -380,10 +380,10 @@ export function aiPublicEngine(model: LanguageModel, setting: ModelSetting, opts
       });
       for await (const part of result.fullStream) {
         if (part.type === "text-delta") yield part.text;
-        else if (part.type === "error") throw explain(part.error, setting);
+        else if (part.type === "error") throw publicFailure(part.error, setting);
         else if (part.type === "abort") {
           if (signal.aborted) return;
-          throw explain(limit.reason ?? new DOMException("The model took too long.", "TimeoutError"), setting);
+          throw publicFailure(limit.reason ?? new DOMException("The model took too long.", "TimeoutError"), setting);
         }
       }
     },
@@ -426,8 +426,14 @@ export interface AskInput {
   visitor: string;
 }
 
-/** The failures in which the model did no work. */
-const NEVER_ANSWERED: ReadonlySet<string> = new Set(["offline", "model_not_running", "bad_key", "too_many", "unknown_model", "not_signed_in", "no_model"]);
+/** The model said no at the door. */
+const REFUSED: ReadonlySet<string> = new Set(["bad_key", "too_many", "unknown_model", "not_signed_in", "no_model"]);
+/** A failure in which the model certainly did no work, so none is billed. */
+export class NotBilled extends ModelError {}
+const publicFailure = (error: unknown, setting: ModelSetting): ModelError => {
+  const said = explain(error, setting);
+  return REFUSED.has(said.code) || neverSent(error) ? new NotBilled(said.code, said.message) : said;
+};
 
 export interface AskDeps {
   copy: DatabaseSync;
@@ -486,8 +492,8 @@ export async function askPublic(input: AskInput, deps: AskDeps): Promise<PublicA
     for await (const chunk of deps.engine.run({ system: systemForPublic(about), said: [...(input.earlier ?? []), { by: "visitor", text: question }], tools, signal: deps.signal ?? new AbortController().signal })) text += chunk;
   } catch (error) {
     const code = error instanceof ModelError ? error.code : "failed";
-    // A model that was never reached, or said no at the door, bills nothing. One that began, or failed for a reason nobody knows, may have.
-    if (!text && !looked && NEVER_ANSWERED.has(code)) deps.ledger.refund(day, deps.limits.centsPerAnswer);
+    // A model that was never reached, or said no at the door, bills nothing. One that began, took too long, or failed for a reason nobody knows, may have.
+    if (!text && !looked && error instanceof NotBilled) deps.ledger.refund(day, deps.limits.centsPerAnswer);
     // The visitor heard that the owner will answer: so the owner must see it (PANT-4345).
     deps.keepForOwner(question);
     return { ...plain(ERROR_SAID, "message", "error"), code };

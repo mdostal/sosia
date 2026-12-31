@@ -96,25 +96,35 @@ export async function findKeys(words: string): Promise<PortunusKey[]> {
     .slice(0, 50);
 }
 
-const kept = new Map<string, { value: Promise<string>; until: number; known?: string }>();
+interface Kept {
+  value: Promise<string>;
+  until: number;
+  known?: string;
+  /** Takes it away after ten minutes, also when nobody asks for it again. */
+  end: NodeJS.Timeout;
+}
+const kept = new Map<string, Kept>();
+
+/** The clock goes too: it would hold on to the key until it rings. */
+function drop(name: string, entry: Kept | undefined): void {
+  if (!entry || kept.get(name) !== entry) return;
+  clearTimeout(entry.end);
+  kept.delete(name);
+}
 
 /** The key by this name, from memory or from Portunus. Throws a PortunusError. */
 export function keyFromPortunus(name: string): Promise<string> {
   const have = kept.get(name);
   if (have && have.until > Date.now()) return have.value;
+  drop(name, have);
   const value = resolveKey(name);
-  const entry: { value: Promise<string>; until: number; known?: string } = { value, until: Date.now() + KEEP_MS };
+  const entry: Kept = { value, until: Date.now() + KEEP_MS, end: setTimeout(() => drop(name, entry), KEEP_MS) };
+  entry.end.unref();
   kept.set(name, entry);
-  // Gone after ten minutes, also when nobody asks for it again.
-  setTimeout(() => {
-    if (kept.get(name) === entry) kept.delete(name);
-  }, KEEP_MS).unref();
   value.then(
     (key) => (entry.known = key),
     // A refusal is not kept: the next request asks again.
-    () => {
-      if (kept.get(name) === entry) kept.delete(name);
-    },
+    () => drop(name, entry),
   );
   return value;
 }
@@ -127,8 +137,7 @@ export function holdsKey(name: string, text: string): boolean {
 
 /** Lets a key go, so the next request asks Portunus again: after the model refused it, or when another is chosen. */
 export function letKeyGo(name?: string): void {
-  if (name === undefined) kept.clear();
-  else kept.delete(name);
+  for (const [one, entry] of [...kept]) if (name === undefined || one === name) drop(one, entry);
 }
 
 async function resolveKey(name: string): Promise<string> {

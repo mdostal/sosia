@@ -236,6 +236,7 @@ export function Updates({ ended }: { ended: (error: unknown) => string }) {
     setError(null);
     send<UpdateAnswer>("POST", "/api/update", { [action]: true })
       .then((found) => {
+        if (!here.current) return;
         setView(found);
         if (action === "restart") hearBack(8);
       })

@@ -13,7 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
-import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
+import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
 import { takeLock } from "./lock.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
@@ -357,7 +357,8 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
     const writingPrints = p.documents.map((row) => documentPrint(row.text)).filter(Boolean);
     const work: Work = { prints, files: files.map((f) => `files/${path.basename(f)}`), links, chats, writingPrints };
     const mirror = getMeta(db, "mode") === "mirror";
-    const copies = copiesHolding(home, links);
+    // A fact that stays but loses the yes goes out of a public copy as well.
+    const copies = copiesHolding(home, [...links, ...losesYes(db, p).map((node) => `sosia:fact/${node.id}`)]);
     return {
       kind,
       work,

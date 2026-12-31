@@ -127,6 +127,13 @@ export function goneLinks(p: Plan): string[] {
   return [...p.links, ...[...p.evidence].map((id) => `sosia:evidence/${id}`), ...p.nodesGone.map((node) => `sosia:fact/${node.id}`), ...p.suggestions.map((id) => `sosia:suggestion/${id}`)];
 }
 
+/** A fact that stays, with nothing of the owner's left behind it, is no longer confirmed: the yes goes with its source. True before the plan is applied and after. */
+export function losesYes(db: DatabaseSync, p: Plan): Plan["weaker"] {
+  const ownerKind = hasColumn(db, "career_evidence", "owner_confirmed") ? "owner_confirmed = 1 OR source_kind = 'owner'" : "source_kind = 'owner'";
+  const own = db.prepare(`SELECT id FROM career_evidence WHERE target = ? AND (${ownerKind})`);
+  return p.weaker.filter((node) => (own.all(`node:${node.id}`) as Array<{ id: number }>).every((row) => p.evidence.has(Number(row.id))));
+}
+
 /** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */
 export function apply(db: DatabaseSync, p: Plan): void {
   const run = (sql: string, ...values: Array<string | number>): void => {
@@ -152,10 +159,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
     run("UPDATE career_nodes SET supersedes_id = NULL WHERE supersedes_id = ?", node.id);
     run("DELETE FROM career_nodes WHERE id = ?", node.id);
   }
-  // A fact that stays, with nothing of the owner's left behind it, is no longer confirmed: the yes went with its source.
-  const ownerKind = hasColumn(db, "career_evidence", "owner_confirmed") ? "owner_confirmed = 1 OR source_kind = 'owner'" : "source_kind = 'owner'";
-  for (const node of p.weaker) {
-    if (db.prepare(`SELECT 1 FROM career_evidence WHERE target = ? AND (${ownerKind})`).get(`node:${node.id}`)) continue;
+  for (const node of losesYes(db, p)) {
     ifTable("owner_yes", "DELETE FROM owner_yes WHERE node_id = ?", node.id);
     if (hasColumn(db, "career_nodes", "confirmation_state")) run("UPDATE career_nodes SET confirmation_state = 'inferred' WHERE id = ? AND confirmation_state = 'owner_confirmed'", node.id);
   }
