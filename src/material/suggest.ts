@@ -9,14 +9,16 @@
 // earlier one from this document when it would change the same thing, on
 // whatever line the model found it, so a no is never asked again because the
 // model quoted another sentence or worded it another way.
+import type { DatabaseSync } from "node:sqlite";
+
 import { z } from "zod";
 
 import { readWrittenDate } from "../graph/dates.ts";
 import { comparePartialDates } from "../graph/store.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
-import { getMeta, openTwin } from "../home.ts";
+import { getMeta, openTwin, setMeta } from "../home.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
-import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggest, type Change } from "../record.ts";
+import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggest, type Change, write } from "../record.ts";
 import { placeOf } from "./slides.ts";
 
 /** How much text one question carries; a longer document is asked about in parts. */
@@ -226,6 +228,11 @@ export function suggestedBefore(home: string, base: string): Set<string> {
   }
 }
 
+const READ_MARK = "read-by-model:";
+
+/** Whether the owner's model read this document to its end before. */
+export const wasRead = (db: DatabaseSync, hash: string): boolean => getMeta(db, `${READ_MARK}${hash}`) !== null;
+
 /**
  * The owner's model reads one document and suggests. Throws a DecisionError
  * when there is no such document, a MirrorError on a mirror (before anything
@@ -233,10 +240,10 @@ export function suggestedBefore(home: string, base: string): Set<string> {
  */
 export async function readDocument(home: string, document: number, reader: ModelClient, opts: { signal?: AbortSignal; now?: string } = {}): Promise<ReadOutcome> {
   const db = openTwin(home);
-  let row: { name: string; text: string } | undefined;
+  let row: { name: string; text: string; hash: string } | undefined;
   try {
     if (getMeta(db, "mode") !== "own") throw new MirrorError();
-    row = db.prepare("SELECT name, text FROM documents WHERE id = ?").get(document) as { name: string; text: string } | undefined;
+    row = db.prepare("SELECT name, text, hash FROM documents WHERE id = ?").get(document) as { name: string; text: string; hash: string } | undefined;
   } finally {
     db.close();
   }
@@ -281,5 +288,10 @@ export async function readDocument(home: string, document: number, reader: Model
     else outcome.dropped++;
   }
   outcome.suggestions = kept.map(({ s }) => s);
+  // Remembered only when every part was understood, and only while the document is still there.
+  const { hash } = row;
+  if (!outcome.unreadable) write(home, (twin) => {
+    if (twin.prepare("SELECT 1 FROM documents WHERE hash = ?").get(hash)) setMeta(twin, `${READ_MARK}${hash}`, opts.now ?? new Date().toISOString());
+  });
   return outcome;
 }
