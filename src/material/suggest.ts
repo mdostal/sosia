@@ -19,6 +19,7 @@ import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin, setMeta } from "../home.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
 import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggestIn, type Change, write } from "../record.ts";
+import { dateAmong, datesInText } from "./dates-in-text.ts";
 import { placeOf } from "./slides.ts";
 
 /** How much text one question carries; a longer document is asked about in parts. */
@@ -227,50 +228,19 @@ function names(text: string, name: string): boolean {
   return want.trim() !== "" && (wordsOf(text).includes(want) || wordsOf(text.replace(/\p{Pd}\s*\n\s*/gu, "")).includes(want));
 }
 
-const MONTHS = ["jan(?:uary)?", "feb(?:ruary)?", "mar(?:ch)?", "apr(?:il)?", "may", "june?", "july?", "aug(?:ust)?", "sept?(?:ember)?", "oct(?:ober)?", "nov(?:ember)?", "dec(?:ember)?"];
-/** How far a month may stand before its year: "March to August 2019". */
-const NEAR = 40;
-
-/** A date as exactly as the text has it: the day and month only when they stand beside the year, and nothing when the year is not there. */
+/** The dates of the text asked about last: every suggestion of a document asks about the same one. */
+let lastRead: { text: string; dates: Set<string> } | null = null;
 function dateIn(text: string, date: string): string | null {
-  const plain = text.normalize("NFKC").replace(/[\u2018\u2019\u02bc]/g, "'").replace(/[\u2010\u2011\u2212]/g, "-").replace(/\s+/g, " ");
-  const [year, month, day] = date.split("-") as [string, string?, string?];
-  const short = year.slice(2);
-  // Two digits mean the last such year that has come.
-  const thisCentury = Number(`20${short}`) <= new Date().getFullYear() ? `20${short}` : `19${short}`;
-  const at: Array<{ from: number; to: number; month?: string }> = [];
-  for (const found of plain.matchAll(new RegExp(`(?<!\\d)${year}(?!\\d)`, "g"))) at.push({ from: found.index, to: found.index + 4 });
-  // 2019-21 and, with a long dash, 2009–11; 2009-11 is a month.
-  for (const found of plain.matchAll(new RegExp(`(?<!\\d)(\\d{4}) ?([-/–—]) ?'?${short}(?![\\d-])`, "g"))) {
-    if (found[1]!.slice(0, 2) === year.slice(0, 2) && Number(year) > Number(found[1]) && (Number(short) > 12 || /[–—]/.test(found[2]!))) at.push({ from: found.index, to: found.index + found[0].length });
-  }
-  if (year === thisCentury) {
-    for (const found of plain.matchAll(new RegExp(`(?<![\\p{L}\\d])'${short}(?![\\p{L}\\d])`, "gu"))) at.push({ from: found.index, to: found.index + 3 });
-    for (const found of plain.matchAll(new RegExp(`(?<![\\d/])(\\d{1,2})/${short}(?![\\d/])`, "g"))) {
-      if (Number(found[1]) >= 1 && Number(found[1]) <= 12) at.push({ from: found.index, to: found.index + found[0].length, month: found[1]!.padStart(2, "0") });
-    }
-  }
-  if (!at.length) return null;
-  if (!month) return year;
-  const name = MONTHS[Number(month) - 1]!;
-  const number = `0?${Number(month)}`;
-  let best = year;
-  for (const one of at) {
-    const before = plain.slice(Math.max(0, one.from - NEAR), one.from);
-    const after = plain.slice(one.to, one.to + 12);
-    const named = new RegExp(`(?<!\\p{L})${name}(?!\\p{L})`, "iu");
-    const beside = one.month === month || named.test(before) || new RegExp(`^,? ?${name}(?!\\p{L})`, "iu").test(after) || new RegExp(`(?<!\\d)${number}[/.-]$`).test(before) || new RegExp(`(?<!\\d)${number}[/.-]\\d{1,2}[/.-]$`).test(before) || new RegExp(`(?<!\\d)\\d{1,2}[/.-]${number}[/.-]$`).test(before) || new RegExp(`^[/.-]${number}(?!\\d)`).test(after);
-    if (!beside) continue;
-    best = `${year}-${month}`;
-    if (day && new RegExp(`(?<!\\d)0?${Number(day)}(?:st|nd|rd|th)?(?!\\d)`).test(`${before.slice(-20)}|${after}`)) return date;
-  }
-  return best;
+  if (lastRead?.text !== text) lastRead = { text, dates: datesInText(text) };
+  return dateAmong(lastRead.dates, date);
 }
 
 /** The suggestion without an employer or a date that the document does not have: a model may fill in what it thinks it knows. */
 export function asWritten(change: Change, text: string): Change {
-  if (change.do !== "fact" || change.kind === "certification") return change;
+  if (change.do !== "fact") return change;
   const { employer, from, to, ...rest } = change;
+  // Its dates were checked against its own passage (readAnswer).
+  if (change.kind === "certification") return { ...rest, ...(from ? { from } : {}), ...(to ? { to } : {}) };
   let start = from && HAS_DATES.has(change.kind) ? dateIn(text, from) : null;
   let end = to && HAS_DATES.has(change.kind) ? dateIn(text, to) : null;
   if (start && end && comparePartialDates(start, end) > 0) start = end = null;

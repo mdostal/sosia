@@ -281,7 +281,31 @@ describe("asWritten, case by case", () => {
     ["Marketing and junior work, 2019", { from: "2019-03", to: "2019-06" }, { from: "2019", to: "2019" }],
     ["One: 2015 to 2018. Two: 2019 to 2021.", { from: "2021", to: "2015" }, {}],
     ["Order 120195", { from: "2019" }, {}],
+    ["Potter, 2019-08", { from: "2019-08-08" }, { from: "2019-08" }],
+    ["Potter, 03/2019", { from: "2019-03-03" }, { from: "2019-03" }],
+    ["Potter, 2019-08-05", { from: "2019-08-08" }, { from: "2019-08" }],
+    ["Potter, 15/08/2019", { from: "2019-08-08" }, { from: "2019-08" }],
+    ["Potter, 15/08/2019", { from: "2019-08-15" }, { from: "2019-08-15" }],
+    ["Potter, 03/19 - 08/21", { from: "2019-03-21" }, { from: "2019-03" }],
+    ["Potter, March 2019 \u2013 Aug \u201921", { from: "2019-03-21", to: "2021-08" }, { from: "2019-03", to: "2021-08" }],
+    ["Potter, March 2019 \u2013 August 2021", { from: "2019-08", to: "2021-03" }, { from: "2019", to: "2021" }],
+    ["Potter, March 2019\u201321", { from: "2019-03", to: "2021-03" }, { from: "2019-03", to: "2021" }],
+    ["Work may include glazing in 2021.", { from: "2021-05" }, { from: "2021" }],
+    ["Since May 2021", { from: "2021-05" }, { from: "2021-05" }],
+    ["It may 2021", { from: "2021-05" }, { from: "2021" }],
+    ["Potter, 2019, September 15", { from: "2019-09-15" }, { from: "2019-09-15" }],
+    ["March 3 to August 9, 2019", { from: "2019-03-03", to: "2019-08-09" }, { from: "2019-03-03", to: "2019-08-09" }],
+    ["Mar.2019-Aug.2021", { from: "2019-03", to: "2021-08" }, { from: "2019-03", to: "2021-08" }],
+    ["MARCH 2019 - PRESENT", { from: "2019-03" }, { from: "2019-03" }],
+    ["Jan 2019 - Feb 2020 March 2021", { from: "2020-03" }, { from: "2020" }],
+    ["2015-2018", { from: "2015", to: "2018" }, { from: "2015", to: "2018" }],
+    ["2015\u20132018", { from: "2015", to: "2018" }, { from: "2015", to: "2018" }],
   ])("dates in %s", (text, said, want) => expect(kept(text, said)).toEqual(want));
+
+  it("a certificate has a giver, not an employer", () => {
+    const change = { do: "fact", kind: "certification", name: "Kiln Safety", from: "2019" } as const;
+    expect(asWritten({ ...change, employer: "Kiln Works" }, "Kiln Works. Kiln Safety, earned 2019")).toEqual(change);
+  });
 
   it("a skill gets no dates", () => {
     expect(asWritten({ do: "fact", kind: "skill", name: "Firing", from: "2019", to: "2022" }, "Certificate, earned 2019, expires 2022")).toEqual({ do: "fact", kind: "skill", name: "Firing" });
