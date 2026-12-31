@@ -41,6 +41,7 @@ import { countWaiting, openSource, listEvidence, listFacts, listRecordings, list
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
+import { addPage, type PageFetch, type PageLookup } from "../material/page.ts";
 import { stopSound } from "../material/sound-worker.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
@@ -1068,6 +1069,7 @@ async function forgetRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
 
 const AddQuery = z.object({ name: z.string().trim().min(1).max(400), as: z.enum(["document", "transcript"]).optional() });
 const TextInput = z.object({ name: z.string().max(400).optional(), text: z.string().min(1).max(2_000_000), as: z.enum(["document", "transcript"]).optional() }).strict();
+const PageInput = z.object({ url: z.string().trim().min(1).max(2048) }).strict();
 const LinesInput = z.object({ from: z.number().int().positive(), to: z.number().int().positive().optional(), change: ChangeSchema }).strict();
 const SpeakerInput = z.object({ speaker: z.string().trim().min(1).max(400) }).strict();
 const RECORDING_CHOICE = /^\/api\/recordings\/(\d+)\/(speaker|unname|release|hold)$/;
@@ -1125,6 +1127,11 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
       if (!input.success) return fail(res, 400, "bad_request", "That is not text to add.");
       const name = input.data.name?.trim() || (input.data.as === "transcript" ? "Pasted transcript" : "Pasted text");
       return json(res, 200, input.data.as === "transcript" ? addTranscript(opts.home, { name, text: input.data.text }) : addText(opts.home, { name, text: input.data.text }));
+    }
+    if (pathname === "/api/documents/page") {
+      const input = PageInput.safeParse(await readJson(req, 16 * 1024, "a web address"));
+      if (!input.success) return fail(res, 400, "bad_request", "Type a web address starting with https://.");
+      return json(res, 200, await addPage(opts.home, input.data.url, { ...(opts.pageFetch ? { fetch: opts.pageFetch } : {}), ...(opts.pageLookup ? { lookup: opts.pageLookup } : {}) }));
     }
     const lines = DOCUMENT_LINES.exec(pathname);
     if (lines) {
@@ -2177,6 +2184,9 @@ export interface ServerOptions {
   heimdallAddress?: string;
   /** In place of the global fetch for the owner's website (ap-31), for tests. */
   siteFetch?: typeof globalThis.fetch;
+  /** In place of global fetch/lookup for the owner's own web pages (rt-19), for tests. */
+  pageFetch?: PageFetch;
+  pageLookup?: PageLookup;
   /** In place of the global fetch for models, for tests. */
   fetch?: typeof globalThis.fetch;
   /** Makes the client for a saved setting; for tests, a scripted model. */

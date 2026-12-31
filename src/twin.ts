@@ -4,7 +4,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificates, linkedCertificatesFor, certificateWords, type LinkedCertificate } from "./linked-certificates.ts";
-import { documentCopyOf } from "./material/text-identity.ts";
+import { documentCopyOf, documentPageUrl } from "./material/text-identity.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import {
   backsDirectly,
@@ -113,12 +113,12 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   return [...facts, ...hits.filter((hit) => !seen.has(hit.link))].slice(0, limit);
 }
 
-const LINK = /^sosia:(fact|evidence|recording|document)\/(\d+)(?:#(turn|t|line)=(\d+))?$/;
+const LINK = /^sosia:(fact|evidence|recording|document)\/(\d+)(?:#(turn|t|line|slide)=(\d+))?$/;
 
 /**
  * The full record behind a link. A recording opens at the turn (or second),
- * and a document at the line, with the two around it on each side, each
- * with its own link.
+ * and a document at the line (or slide, for presentations), with the two around
+ * it on each side, each with its own link.
  */
 export function open(db: DatabaseSync, link: string) {
   const commit = COMMIT.exec(link.trim());
@@ -129,11 +129,11 @@ export function open(db: DatabaseSync, link: string) {
     return opened && { ...opened, kind: "commit" as const };
   }
   const match = LINK.exec(link.trim());
-  const units: Record<string, ReadonlyArray<string | undefined>> = { fact: [undefined], evidence: [undefined], recording: [undefined, "turn", "t"], document: [undefined, "line"] };
+  const units: Record<string, ReadonlyArray<string | undefined>> = { fact: [undefined], evidence: [undefined], recording: [undefined, "turn", "t"], document: [undefined, "line", "slide"] };
   if (!match || !units[match[1]!]!.includes(match[3])) throw new Error(`Not a twin link: ${link}`);
   const [, kind, rawId, unit, place] = match;
   const id = Number(rawId);
-  if (kind === "document") return openDocument(db, link, id, place === undefined ? 1 : Number(place));
+  if (kind === "document") return openDocument(db, link, id, place === undefined ? 1 : Number(place), `sosia:document/${id}`, unit === "slide" ? "slide" : "line");
   if (kind === "fact") {
     const detail = getCareerNodeDetail(id, { db });
     if (!detail) return null;
@@ -175,18 +175,53 @@ export function open(db: DatabaseSync, link: string) {
   return { ...base, held: null, turns: turns.map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
 }
 
-/** A document the owner added, at one line (1 is the first). A file without text opens with no lines, and says so. A commit's record opens the same way, under its own link. */
-function openDocument(db: DatabaseSync, link: string, id: number, line: number, at = `sosia:document/${id}`) {
+const isSlideDeck = (name: string) => /\.(pptx|odp)$/i.test(name);
+
+/** Slide number (1-based) for each 0-based line index of a presentation, or null when not a slide deck. */
+function slideNumbersOf(name: string, all: readonly string[]): number[] | null {
+  if (!isSlideDeck(name)) return null;
+  const out: number[] = [];
+  let current = 0;
+  for (const text of all) {
+    const match = /^Slide (\d+)$/.exec(text);
+    if (match) current = Number(match[1]);
+    out.push(current || 1);
+  }
+  return out;
+}
+
+/** A document the owner added, at one line or slide (1 is the first). A file without text opens with no lines, and says so. A commit's record opens the same way, under its own link. */
+function openDocument(db: DatabaseSync, link: string, id: number, place: number, at = `sosia:document/${id}`, unit: "line" | "slide" = "line") {
   const row = db.prepare("SELECT id, hash, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; hash: string; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
   if (!row) return null;
   const copyOf = documentCopyOf(db, row.hash);
-  const base = { ...(copyOf ? { copyOf } : {}), link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
-  if (!row.text.trim()) return line === 1 ? { ...base, note: row.read_note ?? ("no text" as const), lineCount: 0, lines: [] } : null;
+  const url = documentPageUrl(db, row.hash);
+  const base = { ...(copyOf ? { copyOf } : {}), ...(url ? { url } : {}), link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
+  if (!row.text.trim()) return unit === "line" && place === 1 ? { ...base, note: row.read_note ?? ("no text" as const), lineCount: 0, lines: [] } : null;
   const all = row.text.split("\n");
+  const slides = slideNumbersOf(row.name, all);
+  if (unit === "slide") {
+    if (!slides || place < 1) return null;
+    const start = slides.findIndex((s) => s === place);
+    if (start < 0) return null;
+    let end = start;
+    while (end + 1 < slides.length && slides[end + 1] === place) end += 1;
+    while (end > start && !all[end]!.trim()) end -= 1;
+    const lines = [];
+    for (let i = start; i <= end; i += 1) {
+      lines.push({ link: `${at}#slide=${place}`, line: i + 1, slide: place, here: i === start, text: all[i]! });
+    }
+    return { ...base, note: null, slide: place, lineCount: all.length, lines };
+  }
+  const line = place;
   if (line < 1 || line > all.length) return null;
   const lines = [];
-  for (let n = Math.max(1, line - 2); n <= Math.min(all.length, line + 2); n += 1) lines.push({ link: `${at}#line=${n}`, line: n, here: n === line, text: all[n - 1]! });
-  return { ...base, note: null, lineCount: all.length, lines };
+  for (let n = Math.max(1, line - 2); n <= Math.min(all.length, line + 2); n += 1) {
+    const slide = slides ? slides[n - 1]! : undefined;
+    lines.push({ link: slide ? `${at}#slide=${slide}` : `${at}#line=${n}`, line: n, ...(slide ? { slide } : {}), here: n === line, text: all[n - 1]! });
+  }
+  const slide = slides ? slides[line - 1]! : undefined;
+  return { ...base, note: null, ...(slide ? { slide } : {}), lineCount: all.length, lines };
 }
 
 /** The most lines one read of a whole document gives. */
@@ -196,17 +231,23 @@ export function readDocument(db: DatabaseSync, id: number) {
   const row = db.prepare("SELECT id, hash, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; hash: string; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
   if (!row) return null;
   const copyOf = documentCopyOf(db, row.hash);
+  const url = documentPageUrl(db, row.hash);
   const all = row.text.trim() ? row.text.split("\n") : [];
+  const slides = slideNumbersOf(row.name, all);
   const shown = all.slice(0, DOCUMENT_LINES_MAX);
   return {
     ...(copyOf ? { copyOf } : {}),
+    ...(url ? { url } : {}),
     link: `sosia:document/${id}`,
     name: row.name,
     date: row.added_at,
     file: row.file !== null,
     note: all.length === 0 ? row.read_note ?? ("no text" as const) : null,
     lineCount: all.length,
-    lines: shown.map((text, i) => ({ link: `sosia:document/${id}#line=${i + 1}`, line: i + 1, here: false, text })),
+    lines: shown.map((text, i) => {
+      const slide = slides ? slides[i]! : undefined;
+      return { link: slide ? `sosia:document/${id}#slide=${slide}` : `sosia:document/${id}#line=${i + 1}`, line: i + 1, ...(slide ? { slide } : {}), here: false, text };
+    }),
   };
 }
 

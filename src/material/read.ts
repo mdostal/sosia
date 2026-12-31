@@ -5,12 +5,13 @@
 // one column after the other. Nothing here writes; record.ts keeps it.
 import zlib from "node:zlib";
 import { Worker } from "node:worker_threads";
+import { SaxesParser } from "saxes";
 import { docText, odtText, htmlText, rtfText, MAX_TEXT, trimNewlines } from "./legacy.ts";
 
 /** A file that could not be read, and why, in the owner's words. */
 export class ReadError extends Error {}
 
-export type Kind = "pdf" | "docx" | "doc" | "odt" | "rtf" | "html" | "text";
+export type Kind = "pdf" | "docx" | "doc" | "odt" | "pptx" | "odp" | "rtf" | "html" | "text";
 
 export interface Read {
   kind: Kind;
@@ -30,9 +31,13 @@ export function kindOf(name: string, bytes: Uint8Array): Kind | null {
   const head = Buffer.from(bytes.subarray(0, 8));
   if (head.subarray(0, 5).toString("latin1") === "%PDF-") return "pdf";
   if (head.length >= 4 && head.readUInt32LE(0) === 0x04034b50 && /\.docx$/i.test(name)) return "docx";
+  if (head.length >= 4 && head.readUInt32LE(0) === 0x04034b50 && /\.pptx$/i.test(name)) return "pptx";
+  if (head.length >= 4 && head.readUInt32LE(0) === 0x04034b50 && /\.odp$/i.test(name)) return "odp";
   if (head.length >= 8 && head.equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))) return "doc";
   if (/^\{\\rtf(?:1)?\b/.test(Buffer.from(bytes.subarray(0, 16)).toString("latin1"))) return "rtf";
   if (/\.odt$/i.test(name)) return "odt";
+  if (/\.odp$/i.test(name)) return "odp";
+  if (/\.pptx$/i.test(name)) return "pptx";
   if (/\.rtf$/i.test(name)) return "rtf";
   if (/\.html?$/i.test(name)) return "html";
   if (/\.pdf$/i.test(name)) return "pdf";
@@ -71,10 +76,12 @@ export async function readFile(name: string, bytes: Uint8Array): Promise<Read> {
   if (!bytes.length) throw new ReadError("This file is empty.");
   const kind = kindOf(name, bytes);
 
-  if (kind === null) throw new ReadError("Sosia reads PDF, Word, OpenDocument, RTF, HTML and text files. This is none of them.");
+  if (kind === null) throw new ReadError("Sosia reads PDF, Word, OpenDocument, slides (.pptx, .odp), RTF, HTML and text files. This is none of them.");
   if (kind === "text") return { kind, text: tidy(asText(bytes)!), pages: null };
   try {
     if (kind === "docx") return { kind, text: tidy(readDocx(bytes)), pages: null };
+    if (kind === "pptx") return readPptx(bytes);
+    if (kind === "odp") return readOdp(bytes);
     if (kind === "doc") return { kind, text: tidy(docText(bytes)), pages: null };
     if (kind === "rtf") return { kind, text: tidy(rtfText(bytes)), pages: null };
     if (kind === "html") return { kind, text: tidy(htmlText(bytes)), pages: null };
@@ -214,6 +221,267 @@ function readDocx(bytes: Uint8Array): string {
     lines.push(pieces.join(""));
   }
   return lines.join("\n");
+}
+
+// ---- Slides (.pptx, .odp) ----
+
+const MAX_XML_DEPTH = 64;
+const DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships";
+const PRES_NS = "http://schemas.openxmlformats.org/presentationml/2006/main";
+const ODF_OFFICE_NS = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+const ODF_PRES_NS = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
+const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const ODF_SCRIPT_NS = "urn:oasis:names:tc:opendocument:xmlns:script:1.0";
+
+/** Normalizes a relative zip path (e.g. "../notesSlides/notesSlide1.xml" from "ppt/slides/"). Null on traversal or external URI. */
+function resolveZipPath(baseDir: string, target: string): string | null {
+  if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith("//") || target.startsWith("\\")) return null;
+  const parts = (target.startsWith("/") ? target.slice(1) : `${baseDir}${target}`).split("/");
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (!out.length) return null;
+      out.pop();
+    } else out.push(part);
+  }
+  return out.join("/");
+}
+
+/** Parses an OOXML .rels file into internal-only relationships (external targets are ignored, never fetched). */
+function parseRels(xml: Buffer): Map<string, { type: string; target: string }> {
+  const rels = new Map<string, { type: string; target: string }>();
+  const parser = new SaxesParser({ xmlns: true });
+  let depth = 0;
+  const bad = () => { throw new ReadError("This presentation could not be read safely."); };
+  parser.on("doctype", bad);
+  parser.on("error", bad);
+  parser.on("opentag", (tag) => {
+    if (++depth > MAX_XML_DEPTH) bad();
+    if (tag.local !== "Relationship" || (tag.uri && tag.uri !== PKG_REL_NS)) return;
+    const attr = (local: string) => Object.values(tag.attributes).find((a) => a.local === local)?.value;
+    if (attr("TargetMode")?.toLowerCase() === "external") return;
+    const id = attr("Id");
+    const type = attr("Type");
+    const target = attr("Target");
+    if (id && type && target) rels.set(id, { type, target });
+  });
+  parser.on("closetag", () => { depth -= 1; });
+  parser.write(new TextDecoder("utf-8", { fatal: true }).decode(xml)).close();
+  return rels;
+}
+
+/** Extracts paragraphs from DrawingML (<a:p> / <a:t>) inside a slide or notes XML. */
+function drawingText(xml: Buffer): string {
+  const lines: string[] = [];
+  let current: string[] | null = null;
+  let inText = false;
+  let depth = 0;
+  let total = 0;
+  const parser = new SaxesParser({ xmlns: true });
+  const bad = () => { throw new ReadError("This presentation could not be read safely."); };
+  parser.on("doctype", bad);
+  parser.on("error", bad);
+  parser.on("opentag", (tag) => {
+    if (++depth > MAX_XML_DEPTH) bad();
+    if (tag.uri !== DRAWING_NS) return;
+    if (tag.local === "p") current = [];
+    else if (current && tag.local === "t") inText = true;
+    else if (current && tag.local === "br") current.push("\n");
+    else if (current && tag.local === "tab") current.push("\t");
+  });
+  parser.on("closetag", (tag) => {
+    if (tag.uri === DRAWING_NS) {
+      if (tag.local === "t") inText = false;
+      else if (tag.local === "p" && current) {
+        const line = current.join("").trim();
+        if (line) {
+          total += line.length;
+          if (total > MAX_TEXT) throw new ReadError("This archive is locked or expands beyond the reading limit.");
+          lines.push(line);
+        }
+        current = null;
+      }
+    }
+    depth -= 1;
+  });
+  parser.on("text", (value) => { if (inText && current) current.push(value); });
+  parser.on("cdata", (value) => { if (inText && current) current.push(value); });
+  parser.write(new TextDecoder("utf-8", { fatal: true }).decode(xml)).close();
+  return lines.join("\n");
+}
+
+function formatSlides(slides: Array<{ body: string; notes: string }>): string {
+  return slides
+    .map((slide, index) => {
+      const parts = [`Slide ${index + 1}`];
+      if (slide.body) parts.push(slide.body);
+      if (slide.notes) parts.push("Speaker notes:", slide.notes);
+      return parts.join("\n");
+    })
+    .join("\n\n");
+}
+
+/** Reads a .pptx presentation locally. Refuses macros and zip bombs; never fetches external links. */
+function readPptx(bytes: Uint8Array): Read {
+  const names = zipNames(bytes);
+  if (!names) throw new ReadError("This presentation could not be opened. It may be damaged, or not a .pptx inside.");
+  if (names.some((name) => /(?:^|\/)(?:vbaProject\.bin|vbaData\.xml)$/i.test(name) || /\.bin$/i.test(name) && /vba/i.test(name))) {
+    throw new ReadError("This presentation contains macros and was not read.");
+  }
+  let budget = MAX_TEXT;
+  const take = (entryName: string): Buffer | null => {
+    const data = unzip(bytes, entryName);
+    if (!data) return null;
+    budget -= data.length;
+    if (budget < 0) throw new ReadError("This archive is locked or expands beyond the reading limit.");
+    return data;
+  };
+  const contentTypes = take("[Content_Types].xml");
+  if (contentTypes && /vbaProject|macroEnabled/i.test(contentTypes.toString("utf8"))) {
+    throw new ReadError("This presentation contains macros and was not read.");
+  }
+
+  let slidePaths: string[] = [];
+  const presXml = take("ppt/presentation.xml");
+  const presRelsXml = take("ppt/_rels/presentation.xml.rels");
+  if (presXml && presRelsXml) {
+    const rels = parseRels(presRelsXml);
+    const parser = new SaxesParser({ xmlns: true });
+    let depth = 0;
+    const bad = () => { throw new ReadError("This presentation could not be read safely."); };
+    parser.on("doctype", bad);
+    parser.on("error", bad);
+    parser.on("opentag", (tag) => {
+      if (++depth > MAX_XML_DEPTH) bad();
+      if (tag.uri === PRES_NS && tag.local === "sldId") {
+        const rId = Object.values(tag.attributes).find((a) => a.uri === REL_NS && a.local === "id")?.value;
+        const rel = rId ? rels.get(rId) : undefined;
+        const resolved = rel ? resolveZipPath("ppt/", rel.target) : null;
+        if (resolved) slidePaths.push(resolved);
+      }
+    });
+    parser.on("closetag", () => { depth -= 1; });
+    parser.write(new TextDecoder("utf-8", { fatal: true }).decode(presXml)).close();
+  }
+  if (!slidePaths.length) {
+    slidePaths = names
+      .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
+      .sort((a, b) => Number(/\d+/.exec(a)![0]) - Number(/\d+/.exec(b)![0]));
+  }
+  if (!slidePaths.length) throw new ReadError("This presentation has no slides that Sosia could read.");
+
+  const slides: Array<{ body: string; notes: string }> = [];
+  for (const slidePath of slidePaths) {
+    const slideXml = take(slidePath);
+    if (!slideXml) continue;
+    const body = drawingText(slideXml);
+    let notes = "";
+    const slash = slidePath.lastIndexOf("/");
+    const dir = slash >= 0 ? slidePath.slice(0, slash + 1) : "";
+    const base = slash >= 0 ? slidePath.slice(slash + 1) : slidePath;
+    const relsXml = take(`${dir}_rels/${base}.rels`);
+    if (relsXml) {
+      const rels = parseRels(relsXml);
+      for (const rel of rels.values()) {
+        if (/\/notesSlide$/i.test(rel.type)) {
+          const notesPath = resolveZipPath(dir, rel.target);
+          const notesXml = notesPath ? take(notesPath) : null;
+          if (notesXml) notes = drawingText(notesXml);
+          break;
+        }
+      }
+    }
+    slides.push({ body, notes });
+  }
+  const text = tidy(formatSlides(slides));
+  if (text.length > MAX_TEXT) throw new ReadError("This archive is locked or expands beyond the reading limit.");
+  return { kind: "pptx", text, pages: slides.length };
+}
+
+/** Reads an OpenDocument .odp presentation locally. Refuses macros and zip bombs; never fetches external links. */
+function readOdp(bytes: Uint8Array): Read {
+  const names = zipNames(bytes);
+  if (!names) throw new ReadError("This presentation could not be opened. It may be damaged, or not an .odp inside.");
+  if (names.some((name) => /^(?:Basic|Scripts)\//i.test(name))) {
+    throw new ReadError("This presentation contains macros and was not read.");
+  }
+  const xml = unzip(bytes, "content.xml");
+  if (!xml) throw new ReadError("This presentation could not be opened. It may be damaged, or not an .odp inside.");
+
+  const slides: Array<{ body: string[]; notes: string[] }> = [];
+  let currentSlide: { body: string[]; notes: string[] } | null = null;
+  let inPresentation = 0;
+  let inNotes = 0;
+  let inParagraph = 0;
+  let paragraph: string[] = [];
+  let depth = 0;
+  let total = 0;
+
+  const parser = new SaxesParser({ xmlns: true });
+  const bad = () => { throw new ReadError("This presentation could not be read safely."); };
+  parser.on("doctype", bad);
+  parser.on("error", bad);
+  parser.on("opentag", (tag) => {
+    if (++depth > MAX_XML_DEPTH) bad();
+    if ((tag.uri === ODF_OFFICE_NS && tag.local === "script") || (tag.uri === ODF_SCRIPT_NS && tag.local === "event-listener")) {
+      throw new ReadError("This presentation contains macros and was not read.");
+    }
+    if (tag.uri === ODF_OFFICE_NS && tag.local === "presentation") { inPresentation += 1; return; }
+    if (!inPresentation) return;
+    if (tag.uri === ODF_DRAW_NS && tag.local === "page") {
+      currentSlide = { body: [], notes: [] };
+      slides.push(currentSlide);
+      return;
+    }
+    if (!currentSlide) return;
+    if (tag.uri === ODF_PRES_NS && tag.local === "notes") { inNotes += 1; return; }
+    if (tag.uri === ODF_TEXT_NS) {
+      if (tag.local === "p" || tag.local === "h") {
+        if (inParagraph === 0) paragraph = [];
+        inParagraph += 1;
+      } else if (inParagraph > 0) {
+        if (tag.local === "tab") paragraph.push("\t");
+        else if (tag.local === "line-break") paragraph.push("\n");
+        else if (tag.local === "s") {
+          const count = Object.values(tag.attributes).find((a) => a.uri === ODF_TEXT_NS && a.local === "c")?.value ?? "1";
+          if (!/^\d{1,5}$/.test(count) || Number(count) > 10000) bad();
+          paragraph.push(" ".repeat(Number(count)));
+        }
+      }
+    }
+  });
+  parser.on("closetag", (tag) => {
+    if (tag.uri === ODF_TEXT_NS && (tag.local === "p" || tag.local === "h") && inParagraph > 0) {
+      inParagraph -= 1;
+      if (inParagraph === 0 && currentSlide) {
+        const line = paragraph.join("").trim();
+        if (line) {
+          total += line.length;
+          if (total > MAX_TEXT) throw new ReadError("This archive is locked or expands beyond the reading limit.");
+          (inNotes > 0 ? currentSlide.notes : currentSlide.body).push(line);
+        }
+      }
+    } else if (tag.uri === ODF_PRES_NS && tag.local === "notes" && inNotes > 0) {
+      inNotes -= 1;
+    } else if (tag.uri === ODF_DRAW_NS && tag.local === "page") {
+      currentSlide = null;
+    } else if (tag.uri === ODF_OFFICE_NS && tag.local === "presentation" && inPresentation > 0) {
+      inPresentation -= 1;
+    }
+    depth -= 1;
+  });
+  parser.on("text", (value) => { if (inParagraph > 0) paragraph.push(value); });
+  parser.on("cdata", (value) => { if (inParagraph > 0) paragraph.push(value); });
+  parser.write(new TextDecoder("utf-8", { fatal: true }).decode(xml)).close();
+
+  if (!slides.length) throw new ReadError("This presentation has no slides that Sosia could read.");
+  const text = tidy(formatSlides(slides.map((s) => ({ body: s.body.join("\n"), notes: s.notes.join("\n") }))));
+  if (text.length > MAX_TEXT) throw new ReadError("This archive is locked or expands beyond the reading limit.");
+  return { kind: "odp", text, pages: slides.length };
 }
 
 // ---- PDF ----
