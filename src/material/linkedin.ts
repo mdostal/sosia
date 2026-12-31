@@ -6,6 +6,7 @@
 // people's. The zip itself is never kept, because it holds them; what is kept
 // is one document made of the four parts, word for word, so each suggestion
 // opens at its line. A newer export suggests only what is new.
+import { readWrittenDate } from "../graph/dates.ts";
 import { comparePartialDates } from "../graph/store.ts";
 import { careerNodeKey } from "../graph/index.ts";
 import { openTwin } from "../home.ts";
@@ -105,31 +106,10 @@ function csvRows(text: string): CsvRow[] {
   return rows;
 }
 
-const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const month = (word: string): string | null => {
-  const at = MONTHS.indexOf(word.slice(0, 3).toLowerCase());
-  return at < 0 ? null : String(at + 1).padStart(2, "0");
-};
-const day = (n: string): string | null => (Number(n) >= 1 && Number(n) <= 31 ? n.padStart(2, "0") : null);
-
 /** A date as the graph keeps it (2019, 2019-03, 2019-03-04), or undefined when it cannot be read. Never guessed. */
 export function linkedInDate(value: string | undefined): string | undefined {
-  const text = value?.trim() ?? "";
-  let m: RegExpExecArray | null;
-  if ((m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/.exec(text))) return text;
-  if ((m = /^([A-Za-z]{3,9})\.? (\d{4})$/.exec(text))) {
-    const mm = month(m[1]!);
-    return mm ? `${m[2]}-${mm}` : undefined;
-  }
-  if ((m = /^(\d{1,2}) ([A-Za-z]{3,9})\.? (\d{4})$/.exec(text))) {
-    const [mm, dd] = [month(m[2]!), day(m[1]!)];
-    return mm && dd ? `${m[3]}-${mm}-${dd}` : undefined;
-  }
-  if ((m = /^([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})$/.exec(text))) {
-    const [mm, dd] = [month(m[1]!), day(m[2]!)];
-    return mm && dd ? `${m[3]}-${mm}-${dd}` : undefined;
-  }
-  return undefined;
+  const read = readWrittenDate(value);
+  return read && "at" in read ? read.at : undefined;
 }
 
 /** A fact with only the parts that are there; dates that run backwards are left out, not guessed. */

@@ -137,6 +137,42 @@ describe("the timeline", () => {
     for (const year of ["2017", "2019", "2024"]) expect(within(drawn).getByText(year)).toBeTruthy();
   });
 
+  it("says Title, Employer in the chart and in the table, and never the employer twice (rt-03)", async () => {
+    show({
+      "/api/facts": (url) => ({
+        body: {
+          items:
+            url.searchParams.get("kind") === "role"
+              ? [
+                  fact(51, "Net mender", { kind: "role", validFrom: "2019-03", validTo: "2021-06", employers: ["Tidewater Rope"] }),
+                  fact(52, "Printer at Pine Street Press", { kind: "role", validFrom: "2022", validTo: "2023", employers: ["Pine Street Press"] }),
+                ]
+              : url.searchParams.get("kind") === "project"
+                ? [fact(53, "Jig planner", { kind: "project", validFrom: "2022", validTo: "2023", employers: ["Pine Street Press"] })]
+                : [],
+          next: null,
+        },
+      }),
+    });
+    const drawn = await chart();
+    expect(within(drawn).getByText("Net mender, Tidewater Rope")).toBeTruthy();
+    expect(within(drawn).getByText("Net mender, Tidewater Rope, from March 2019 to June 2021")).toBeTruthy();
+    const table = screen.getByRole("table", { name: /the same years and themes/i });
+    expect(within(within(table).getByRole("row", { name: /^2020/ })).getAllByRole("cell")[0]!.textContent).toBe("Net mender, Tidewater Rope");
+    expect(within(within(table).getByRole("row", { name: /^2022/ })).getAllByRole("cell")[0]!.textContent).toBe("Printer at Pine Street Press; Jig planner");
+  });
+
+  it("says still going only when the source does, and otherwise that the end is not on file (rt-02)", async () => {
+    show({
+      "/api/facts": (url) => ({
+        body: { items: url.searchParams.get("kind") === "role" ? [fact(54, "Net mender", { kind: "role", validFrom: "2019-03", end: "ongoing" }), fact(55, "Lock keeper", { kind: "role", validFrom: "2020" })] : [], next: null },
+      }),
+    });
+    const drawn = await chart();
+    expect(within(drawn).getByText("Net mender, from March 2019, still going").closest(".tl-open")).toBeNull();
+    expect(within(drawn).getByText("Lock keeper, from 2020; the end is not on file").closest(".tl-open")).toBeTruthy();
+  });
+
   it("draws no bar for a role without a date, and says so", async () => {
     show();
     const drawn = await chart();
@@ -180,7 +216,7 @@ describe("the timeline", () => {
       .map((b) => b.getAttribute("aria-label"));
     expect(labels).toEqual(["Rim taping: 31 December 2024, a recording", "Rim taping: 12 March 2025, a recording", "Rim taping: 12 March 2025, a recording"]);
     const table = screen.getByRole("table", { name: /the same years and themes/i });
-    expect(within(within(table).getByRole("row", { name: /^2024/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder, Jig planner", "1"]);
+    expect(within(within(table).getByRole("row", { name: /^2024/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder; Jig planner", "1"]);
     expect(within(within(table).getByRole("row", { name: /^2025/ })).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder", "2"]);
   });
 
@@ -225,7 +261,7 @@ describe("the timeline", () => {
     const head = within(table).getAllByRole("columnheader").map((h) => h.textContent);
     expect(head).toEqual(["Year", "What you did", "Wheel truing", "Saddle stitching", "Enamel badges", "Fork raking", "Lug carving"]);
     const y2023 = within(table).getByRole("row", { name: /^2023/ });
-    expect(within(y2023).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder, Jig planner", "2", "1", "0", "0", "1"]);
+    expect(within(y2023).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Frame builder; Jig planner", "2", "1", "0", "0", "1"]);
   });
 
   it("adds a theme from the rest by searching", async () => {
@@ -298,6 +334,22 @@ describe("the timeline on a phone", () => {
     expect(within(y2023).getByText("from June 2023 to March 2024")).toBeTruthy();
     expect(within(y2023).getByRole("button", { name: /Wheel truing\s*2 moments/ })).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/gap|unemploy|out of work|between jobs|no job/i);
+  });
+
+  it("says Title, Employer and still going in the list too, and drops an employer only when the title names it", async () => {
+    phone();
+    show({
+      "/api/facts": (url) => ({
+        body: {
+          items: url.searchParams.get("kind") === "role" ? [fact(56, "Lead architect", { kind: "role", validFrom: "2024", end: "ongoing", employers: ["Arc"] }), fact(57, "Printer at Pine Street Press", { kind: "role", validFrom: "2024", employers: ["Pine Street Press"] })] : [],
+          next: null,
+        },
+      }),
+    });
+    const y2024 = within(await list()).getByRole("heading", { level: 2, name: "2024" }).closest("li")!;
+    expect(within(y2024).getByText("Lead architect, Arc")).toBeTruthy();
+    expect(within(y2024).getByText("from 2024, still going")).toBeTruthy();
+    expect(within(y2024).getByText("Printer at Pine Street Press")).toBeTruthy();
   });
 
   it("a theme opens its moments, and a moment shows its words", async () => {

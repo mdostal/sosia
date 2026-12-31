@@ -1,0 +1,68 @@
+id: rt-15-old-documents
+epic: real-twin
+title: Old Word, OpenDocument, RTF and web pages can be added
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+description: |-
+  Intake and Add read .pdf, .docx, .txt and .md. Old job history is often in .doc, .odt, .rtf and .html. Read those too, on this computer, with no outside program needed. A file that is only pictures (a scan) is kept and said to be one, never called empty. Files are untrusted: size and depth limits, no macros, nothing fetched from the web.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given a made-up .doc, .odt, .rtf and .html, when added, then its words can be read and each line has its link.
+- Given the same text as .doc and .docx, when both are added, then both are kept and count as one source.
+- Given a scanned PDF, when added, then it is kept and says it holds pictures only.
+- Given a broken file, a zip bomb or a page with outside links, when added, then it is refused or read safely, and nothing is fetched.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/material/read.ts
+    purpose: Reads .docx and .pdf today.
+files_to_modify:
+- file: src/material/read.ts
+  change: the new readers
+- file: src/intake.ts
+  change: the new types
+- file: package.json
+  change: any new package, with an MIT-compatible licence
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: The folder beside GigRadar is a source of its own. An intake reads it directly, old Word and OpenDocument files too.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.
