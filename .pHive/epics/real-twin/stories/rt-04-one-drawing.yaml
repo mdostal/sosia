@@ -1,0 +1,65 @@
+id: rt-04-one-drawing
+epic: real-twin
+title: 'One drawing: timeline, tray and the work and friends switches'
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-01-before-picture
+description: |-
+  One set of pictures for everything new on the timeline and on the voice cards, so release A builds nothing that B throws away: one row per employer with roles on it and projects inside, names that stay readable on a phone, the tray "Work without dates", the list "Moments without a date", the number of hidden repository projects, and "For work" and "For friends" under each version, in all three ways of answering.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given the drawings, when opened at 1440 and 390 wide, light and dark, then every state above is there and no name is cut off.
+- Given Ariadne's review, when done, then no contrast is below 4.5 for text and 3 for shapes, and every movement is in .pHive/brand/motion.yaml.
+- Given the owner has not said yes, when rt-05 or rt-07 would start, then they wait.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: design
+  description: 'Run /plugin-hive:design on one brief: the tray, the two switches and the timeline of part B together. Start from 3-timeline.html and .pHive/design/voice-cards/.'
+  agent: ui-designer
+- id: design-review
+  description: Run /plugin-hive:design-review with Ariadne for contrast and motion, light and dark.
+  agent: reviewer
+  depends_on:
+  - design
+- id: owner-look
+  description: Show the pictures to the owner once. Wait for a yes or for what to change.
+  agent: orchestrator
+  depends_on:
+  - design-review
+- id: integrate
+  description: One pull request to dev with the drawings and the handoff entry in .pHive/design/index.yaml.
+  agent: developer
+  depends_on:
+  - owner-look
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/app-look/3-timeline.html
+    purpose: The accepted timeline.
+  - path: .pHive/design/voice-cards/
+    purpose: The three accepted ways.
+  - path: .pHive/audits/real-twin-before/
+    purpose: What Ariadne found before.
+files_to_modify:
+- file: .pHive/design/
+  change: the drawings and the handoff entry
+- file: .pHive/brand/motion.yaml
+  change: any new movement, first
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: A5, one drawing for all of it. A4 and A7 wait for it.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.
