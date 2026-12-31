@@ -243,8 +243,9 @@ function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { w
   const [focusOn, setFocusOn] = useState<string | "top" | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
 
-  const all: Ask[] = [...waiting.suggestions.map((row): Ask => ({ type: "suggestion", row: fresh[row.id] ?? row })), ...waiting.facts.map((fact): Ask => ({ type: "fact", fact }))];
-  const asks = [...all.filter(ready), ...all.filter((ask) => !ready(ask))].slice(0, SHORT);
+  const all: Ask[] = [...waiting.suggestions.map((row): Ask => ({ type: "suggestion", row })), ...waiting.facts.map((fact): Ask => ({ type: "fact", fact }))];
+  // Each keeps the place it had when Home opened, so one that changed under a yes stays, with why nothing was stored.
+  const asks = [...all.filter(ready), ...all.filter((ask) => !ready(ask))].slice(0, SHORT).map((ask): Ask => (ask.type === "suggestion" ? { ...ask, row: fresh[ask.row.id] ?? ask.row } : ask));
   // Counted against the total Home opened with: what is decided here stays in the list with its answer.
   const more = total - asks.length;
 

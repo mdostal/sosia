@@ -261,4 +261,19 @@ describe("a test whose words changed since they were shown", () => {
     const sent = calls.filter((call) => call.url.pathname === "/api/suggestions/accept").map((call) => JSON.parse(String(call.init.body)));
     expect(sent).toEqual([{ id: 5, label: old }, { id: 5, label: fresh }]);
   });
+
+  it.each([["busy", false], ["session_ended", true]])("when the new words cannot be read (%s), the first message stays unless the session ended", async (code, ends) => {
+    const change = { do: "test", kind: "skill", name: "Wheel truing", level: "intermediate", test: "Shop quiz" };
+    const message = "This changed since it was shown. Nothing was stored. It now says: Wheel truing: goes to intermediate.";
+    serve({
+      "/api/waiting": (url) => (url.searchParams.get("after") === "s4" ? { status: ends ? 401 : 409, body: { error: { code, message: "x" } } } : page([suggestion(5, "Wheel truing", { change })])),
+      "/api/suggestions/accept": { status: 409, body: { error: { code: "changed", message } } },
+    });
+    const ended = vi.fn();
+    render(<Waiting onSessionEnded={ended} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, Wheel truing" }));
+    if (ends) return vi.waitFor(() => expect(ended).toHaveBeenCalled());
+    expect((await screen.findByRole("alert")).textContent).toContain(message);
+    expect(ended).not.toHaveBeenCalled();
+  });
 });

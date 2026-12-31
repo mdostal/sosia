@@ -120,7 +120,12 @@ export async function sayYes(row: WaitingRow, more: Record<string, unknown>, cha
   } catch (error) {
     if (error instanceof ApiError && error.code === "changed") {
       // The row shows the new words, so the next yes is a yes to those.
-      const now = (await get<Page<WaitingRow>>("/api/waiting", { after: `s${row.id - 1}`, limit: 1 })).items.find((one) => one.id === row.id);
+      const page = await get<Page<WaitingRow>>("/api/waiting", { after: `s${row.id - 1}`, limit: 1 }).catch((later: unknown) => {
+        if (later instanceof ApiError && later.code === "session_ended") throw later;
+        // Why the yes was not stored is what the owner has to read, not that the new words could not be fetched.
+        return null;
+      });
+      const now = page?.items.find((one) => one.id === row.id);
       if (now) changed(now);
     }
     throw error;
