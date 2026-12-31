@@ -154,7 +154,6 @@ cross_cutting:
 risks:
 - 212 was built on tables that no longer exist; a merge that looks clean may still write a column by its old name.
 - A twin of the builder that ran 212 may hold the setting "on". The setting is not read while passes are shut.
-- rt-27a's story file on its branch is named rt-27a-auto-tables; epic.yaml says rt-27a-auto-accept-tables. Same story.
 references:
 - path: .pHive/epics/real-twin/docs/career-structured-outline.md
   relevant_excerpt: 'rt-27b: "`setAuto`, `runAuto`, `undoAuto` throw DecisionError(decided, Not yet) unless opts.open === true; only tests pass it."'

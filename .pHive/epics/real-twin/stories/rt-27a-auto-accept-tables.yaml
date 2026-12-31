@@ -46,6 +46,10 @@ acceptance_criteria:
 - Given hand-made auto_passes, auto_accepts and auto_ratings rows on a fact of the made-up skill Ledgerline, when that fact is forgotten, then no auto_accepts or auto_ratings row for it is left and the pass keeps its accepted_count.
 - Given an auto_accepts row whose job is the made-up employer Gullwing Ferries, when the employer is forgotten and the target stays, then job is null and the row stays.
 - Given the upgraded twin, when every column of the three tables is read, then none holds "Gullwing Ferries", "Ledgerline" or "Marlo".
+- Given a forgotten paper, when the log is read, then its suggestions are gone from it, and a line goes with its last suggestion or with its fact, rating included, in snapshots and backups too.
+- Given a line the owner undid, when its papers are forgotten and another one that waits says the same, then the log still knows that it was undone, also when its fact went.
+- Given forgotten evidence, when the log is read, then no line that stays names it, in snapshots and backups too.
+- Given an undone line that is forgotten, when another line uses the same fact, then that one does not become its maker.
 steps:
 - id: research
   description: Read SUGGESTION_TABLES and createTwin in src/home.ts, UPGRADE_STEPS in src/upgrade.ts, acceptOne, acceptFacet and waitAgain in src/record.ts, plan and apply in src/forget-twin.ts, and the diff of pull request 212 in the same four files.
