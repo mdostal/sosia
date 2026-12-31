@@ -1,0 +1,27 @@
+{
+  "roles": [
+    {
+      "employer": "Northwind Kilns",
+      "title": "Potter",
+      "from": "2019",
+      "to": "2022",
+      "passage": "Ines Hart was potter at Northwind Kilns from 2019 to 2022.",
+      "in": [
+        "ines-made-up-resume.pdf"
+      ],
+      "confirmed": true
+    }
+  ],
+  "items": [
+    {
+      "kind": "skill",
+      "name": "Wheel throwing",
+      "employer": "Northwind Kilns",
+      "usedIn": [
+        "Vase project"
+      ],
+      "passage": "I shaped a vase on the wheel.",
+      "in": []
+    }
+  ]
+}

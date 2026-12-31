@@ -1,0 +1,17 @@
+skill: execute
+story_id: rt-22-skills-for-neighbours
+methodology: tdd
+methodology_source: story
+gate_lift_fired: false
+backend_sources:
+  execution_runtime: local Codex collaboration API
+  execution_mode: sequential single-story roster phases
+  executor: orchestrator-narrated
+delegated_phases: [research, test-spec, implement, review]
+review_verdict: passed
+focused_tests_passed: 149
+full_gate: deferred-to-operator
+scope_changes:
+  - Explicit skill privacy also applied to existing reads and public-copy metadata.
+  - Owner-approved existing controls replace the story's new-design phase.
+nonsensical_defaults: []

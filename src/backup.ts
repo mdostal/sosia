@@ -352,7 +352,17 @@ async function makeBackupLocked(input: BackupInput, verify?: (report: BackupRepo
     }
     fsyncFile(part);
     checkFolder();
-    renameLocked(part, path.join(folder, path.basename(target)));
+    // Verified callers recheck the chosen path too. Preserve its spelling when
+    // it contains no redirect (apart from the fixed macOS system aliases).
+    checkParent?.();
+    let publishTo = path.join(folder, path.basename(target));
+    if (checkParent) {
+      try {
+        unlinked(path.dirname(target));
+        if (fs.realpathSync(path.dirname(target)) === folder) publishTo = target;
+      } catch { /* A linked home still publishes in the pinned real folder. */ }
+    }
+    renameLocked(part, publishTo);
     fsyncDir(folder);
     return { file: target, files, skipped, kept: KEPT };
   } finally {
@@ -647,12 +657,25 @@ export async function makeVerifiedBackupLocked(input: BackupInput): Promise<Back
     const target = path.resolve(input.to ?? path.join(home, BACKUPS_DIR, `sosia-${(input.now ?? new Date()).toISOString().replaceAll(":", "-")}-${randomUUID()}${BACKUP_SUFFIX}`));
     // The twin itself may lie below a link; its own folder is judged from where it really is.
     const realHome = fs.realpathSync(home);
-    const within = (from: string) => {
-      const relative = path.relative(from, target);
+    const within = (from: string, to = target) => {
+      const relative = path.relative(from, to);
       return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) ? relative : null;
     };
     const relative = within(home) ?? within(realHome);
-    if (relative !== null && relative.split(path.sep)[0] !== BACKUPS_DIR) {
+    // A home reached through a user link and a target reached through /tmp
+    // can spell the same physical folder differently. Compare real ancestry
+    // before allowing a supposedly external destination, including new parents.
+    let ancestor = path.dirname(target);
+    const missing: string[] = [];
+    while (!fs.existsSync(ancestor)) {
+      missing.unshift(path.basename(ancestor));
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
+    }
+    const physicalTarget = path.join(fs.realpathSync(ancestor), ...missing, path.basename(target));
+    const contained = relative ?? within(realHome, physicalTarget);
+    if (contained !== null && contained.split(path.sep)[0] !== BACKUPS_DIR) {
       throw new Error("The switch backup destination must be in backups or outside the twin folder");
     }
     const parent = path.dirname(relative === null ? target : path.join(realHome, relative));

@@ -1,0 +1,17 @@
+epic_id: real-twin
+story_id: rt-22-skills-for-neighbours
+created: "2026-12-31"
+methodology: tdd
+execution_runtime:
+  adapter: sequential
+  reason: One assigned story, using foreground Codex roster agents.
+constraints:
+  - Only rt-22 and its neighbour permission; no other epic stories.
+  - Made-up fixtures only; never access SOSIA_HOME or real twins.
+  - Focused tests with --maxWorkers=2, both typechecks, scripts/check-public.
+  - Full scripts/verify and scripts/gate-summary remain with the operator.
+  - One PR to dev; no self-merge; parent owns platform delivery.
+decisions:
+  - Owner accepted the D6 exception and waived the rt-21 dependency; life remains null.
+  - Existing Neighbours permission row and tokens need no new design approval.
+  - Research, failing test specification, implementation, independent review, integration.

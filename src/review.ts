@@ -8,13 +8,14 @@
 // The reading is plain words, not a model: a level word next to a name, or
 // "all of them". Whatever it cannot read for sure stays waiting, and the
 // read-back shows the owner exactly what it understood.
+import { factIdentities } from "./suggestion-identity.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { careerNodeKey } from "./graph/index.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { listWaiting } from "./owner.ts";
-import { decide, MirrorError, type Change, type Decision } from "./record.ts";
+import { changeKey, decide, MirrorError, type Change, type Decision } from "./record.ts";
 import type { Level } from "./twin.ts";
 
 /** About eight things at a time. */
@@ -93,9 +94,14 @@ const LEVEL_ORDER: readonly Level[] = ["entry", "intermediate", "advanced", "exp
  */
 export function waitingGroups(db: DatabaseSync): Group[] {
   const rows: Array<{ id: number; change: Change; from: string; passage: string }> = [];
-  for (let after: string | undefined, page; (page = listWaiting(db, { limit: 200, ...(after ? { after } : {}) })); ) {
+  // A denial cannot name an employer or a start, so every fact with that name is left to the waiting screen.
+  const disputed = new Set<string>();
+  const nameOf = (c: Change): string => JSON.stringify([c.kind, careerNodeKey(c.kind, c.name)]);
+  for (let after: string | undefined, page; (page = listWaiting(db, { limit: 200, against: false, ...(after ? { after } : {}) })); ) {
     for (const item of page.items) {
       if (item.type !== "suggestion" || item.held || !item.change) continue;
+      if (item.change.do === "evidence" && item.change.stance === "denies") disputed.add(nameOf(item.change));
+      if (item.matches?.length) continue;
       // The owner's own words on a facet have no level to say: they get their yes beside the answer, or on Waiting.
       // Certificates need their giver, number and dates shown individually in Waiting.
       if (item.change.do === "facet" || item.change.kind === "certification") continue;
@@ -104,27 +110,27 @@ export function waitingGroups(db: DatabaseSync): Group[] {
     if (!page.next || !page.next.startsWith("s")) break;
     after = page.next;
   }
+  const facts=factIdentities(db);
   const groups = new Map<string, Group>();
-  const disputed = new Set<string>();
   for (const row of rows) {
     const c = row.change;
     const asks: Asks = c.kind === "skill" || c.do === "level" || c.do === "test" ? "level" : "yes";
-    const key = JSON.stringify([c.kind, careerNodeKey(c.kind, c.name), asks]);
-    if (c.do === "evidence" && c.stance === "denies") disputed.add(key);
+    const key = JSON.stringify([c.kind, changeKey(c, db, facts), asks]);
     let group = groups.get(key);
     if (!group) {
-      group = { kind: c.kind, name: c.name, asks, ids: [], suggested: [], passages: [], names: [], changes: [] };
+      const display = c.do === "fact" && c.employer && ["project", "outcome", "role"].includes(c.kind) ? `${c.name} (${c.employer}${c.kind === "role" && c.from ? `, ${c.from}` : ""})` : c.kind === "role" && c.do === "fact" && c.from ? `${c.name} (${c.from})` : c.name;
+      group = { kind: c.kind, name: display, asks, ids: [], suggested: [], passages: [], names: [], changes: [] };
       groups.set(key, group);
     }
     group.ids.push(row.id);
     group.changes.push({ id: row.id, change: c });
     if ((c.do === "level" || c.do === "test") && !group.suggested.includes(c.level)) group.suggested.push(c.level);
-    if (!group.names.includes(c.name)) group.names.push(c.name);
+    if (!group.names.includes(group.name)) group.names.push(group.name);
     if (group.passages.length < 3) group.passages.push({ source: row.from, passage: row.passage });
   }
   return [...groups]
-    .filter(([key]) => !disputed.has(key))
     .map(([, group]) => group)
+    .filter((group) => !group.changes.some(({ change }) => disputed.has(nameOf(change))))
     .sort((a, b) => (a.asks === b.asks ? 0 : a.asks === "level" ? -1 : 1) || b.ids.length - a.ids.length || a.ids[0]! - b.ids[0]!);
 }
 

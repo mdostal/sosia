@@ -107,6 +107,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
             {evidence.map((piece) => (
               <li key={piece.id}>
                 <blockquote className="mo-exact">{piece.passage}</blockquote>
+                {piece.context?.map((context, i) => <p key={i} className="soft">{context}</p>)}
                 <p className="soft">
                   {piece.sourceKind}: {piece.source}
                   {piece.stance === "denies" ? " · says it is not so" : ""}
@@ -133,6 +134,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
     return (
       <div className="source-body">
         <p className="soft">Evidence</p>
+        {found.context?.map((context, i) => <p key={i} className="soft">{context}</p>)}
         <blockquote className="mo-exact">{found.evidence.passage}</blockquote>
         <p className="soft">
           {found.evidence.source_kind}: {found.evidence.source}
@@ -245,8 +247,8 @@ function HeldRecording({ id, turn, date, reason, onSessionEnded }: { id: string;
 
 /**
  * Who may see this piece, for anybody but the owner (so-03): its level and
- * where that comes from, and the owner's choice. A skill has no level of its
- * own; a client is asked "May we name them?". If Sosia cannot tell, nothing
+ * where that comes from, and the owner's choice. A skill starts described;
+ * a client is asked "May we name them?". If Sosia cannot tell, nothing
  * shows: the rest of the source still opens.
  */
 function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: () => void }) {
@@ -283,12 +285,9 @@ function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: (
   return (
     <section className="source-body seen-it" aria-labelledby={`${name}-h`}>
       <h3 id={`${name}-h`}>Who may see it</h3>
-      {answer.skill ? (
-        <p className="soft">{seenFrom(answer)}</p>
-      ) : (
-        <fieldset>
+      <fieldset>
           <legend className="soft">For anybody but you. {seenFrom(answer)}</legend>
-          {SEEN_LEVELS.map((level) => (
+          {SEEN_LEVELS.filter(level => !answer.skill || level.seen !== "public").map((level) => (
             <label key={level.seen} className="seen-level">
               <input
                 type="radio"
@@ -303,12 +302,11 @@ function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: (
             </label>
           ))}
           {answer.from === "piece" && (
-            <button type="button" className="btn mo-press" onClick={() => void choose("/api/seen/pieces", { link, seen: null }, "This piece follows its source again.")}>
-              Follow its source
+            <button type="button" className="btn mo-press" onClick={() => void choose("/api/seen/pieces", { link, seen: null }, answer.skill ? "This skill may be described again." : "This piece follows its source again.")}>
+              {answer.skill ? "Use the skill default" : "Follow its source"}
             </button>
           )}
         </fieldset>
-      )}
       {answer.client && (
         <p>
           <button

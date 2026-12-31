@@ -34,13 +34,17 @@ The tests make up their own people and twins in temporary folders. [CONTRIBUTING
 ```sh
 export SOSIA_HOME=/path/to/a/private/folder
 node src/cli.ts import gigradar --db /path/to/gigs.db --owner "Your Name"   # as the transcripts spell it
+node src/cli.ts feed /path/to/gigradar-export   # after the twin owns its records; nothing in the folder is confirmed
 node src/cli.ts find "kiln controller"
 node src/cli.ts open "sosia:recording/1#turn=1"
 node src/cli.ts prove Soldering
 node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
 
+The feed waits in **Waiting**, grouped by employer with **Show more** for later pages. Existing words and dates stay unchanged on Yes; **Change it first** makes an explicit edit. Refused facts and forgotten sources stay out. Export writers follow the [format-1 contract](docs/neighbours.md#gigradar-export-hand-over-format-1).
+
 To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), and use the GigRadar installation that advertises continued collecting:
+
 
 ```sh
 node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar /path/to/gigradar
@@ -335,3 +339,7 @@ MIT, see [LICENSE](LICENSE). Help is welcome: [CONTRIBUTING.md](CONTRIBUTING.md)
 | Teal | `#0d5257` | `#20696c` | the twin |
 
 The rest is in [the brand guide](.pHive/brand/brand-guide.html) and [brand-system.yaml](.pHive/brand/brand-system.yaml). They are right; a copy anywhere else may be old.
+
+Named neighbours can load shared skills with `twin_skills` after the owner enables
+**Skills** in Settings → Neighbours. The `sosia.skills/1` contract supports complete
+loads, paginated changes and private withdrawals; see [the tested example](docs/neighbours.md#a-learner-loading-skills).

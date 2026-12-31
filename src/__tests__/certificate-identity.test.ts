@@ -32,7 +32,7 @@ it('keeps ambiguous, conflicting issuer, number, dates, level, version and exam 
   for(const [i,more] of [{issuer:'A'},{issuer:'B'},{}, {issuer:'A',credentialId:'id1'}, {issuer:'A',credentialId:'id2'}, {name:'Kiln Safety Associate Certificate'},{name:'Kiln Safety Professional Certificate'},{name:'Kiln Safety Certificate v2'},{name:'Kiln Safety Certificate exam 42'}].entries()) add(String(i),more);
   expect(waiting().length).toBeGreaterThanOrEqual(7);
 });
-it('enriches an active legacy certificate only after yes and undo restores original',()=>{
+it('preserves an existing certificate on yes and undo restores original',()=>{
   const db=new DatabaseSync(twinDbPath(home));
   const node=upsertCareerNode({kind:'certification',name:base.name,attributes:{issuer:'Ember Guild',start:'Mar 2019',end:'Mar 2022'}},{db});
   const original=db.prepare('SELECT * FROM career_nodes WHERE id=?').get(node.id); db.close();
@@ -41,7 +41,7 @@ it('enriches an active legacy certificate only after yes and undo restores origi
   expect(read(db=>db.prepare('SELECT * FROM career_nodes WHERE id=?').get(node.id))).toEqual(original);
   const id=waiting()[0]!.id; accept(home,[id]);
   expect(read(db=>listCareerNodes({kind:'certification'},{db}))).toHaveLength(1);
-  expect(read(db=>listCareerNodes({kind:'certification'},{db}))[0]).toMatchObject({validFrom:'2019-03',attributes:{credentialId:'EG12'}});
+  expect(read(db=>listCareerNodes({kind:'certification'},{db}))[0]).toMatchObject({validFrom:'2019-03',attributes:{issuer:'Ember Guild',start:'Mar 2019',end:'Mar 2022'}});
   takeBack(home,id);
   expect(read(db=>db.prepare('SELECT * FROM career_nodes WHERE id=?').get(node.id))).toEqual(original);
 });

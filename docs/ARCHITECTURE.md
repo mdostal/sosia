@@ -162,7 +162,7 @@ For anybody but the owner (a neighbour, an agent, the twin answering for the own
 - **Private**: nothing of it comes back, not even that it is there, and it adds nothing to a proof.
 - **May be described**: the skill and its proof come back, with the piece's link and kind, never its words.
 - **Public**: its words come back with their link. A public recording gives only the owner's own turns.
-- **Skills** have no level of their own: a skill's name and proof may be told, and each piece behind it keeps its own level. The proof a neighbour sees is counted again from what it may see, so "proven" can turn into "not proven yet". Unknown stays unknown, never "no".
+- **Skills** start described: a skill's name and proof may be told unless the owner makes that skill private. Each piece behind it keeps its own level. The proof a neighbour sees is counted again from what it may see, so "proven" can turn into "not proven yet". Unknown stays unknown, never "no".
 
 **Where a level comes from** (`src/for-others.ts`, `seenOf`): the piece's own choice, then the narrowest source with a choice, then the first read. On the first read a website, a profile (LinkedIn) or a repository is public, because it is public today; everything else, and every new piece, is private. A private repository cannot be told apart, so the owner closes it by source or by piece.
 
@@ -377,7 +377,7 @@ Every write is refused on a mirror, and while a restore is not finished; a write
 
 ### The owner's reads
 
-The door answers questions; it cannot list. `src/owner.ts` lists for the owner's own eyes: `listFacts`, `listEvidence`, `listRecordings`, `readRecording` and `listWaiting`. They only read, and they are never offered through `src/mcp.ts` or to a model.
+The door answers questions; it cannot list, with one explicit exception to D6: `twin_skills` for a named neighbour with the separate default-off `skills` permission (rt-22). `src/owner.ts` lists for the owner's own eyes: `listFacts`, `listEvidence`, `listRecordings`, `readRecording` and `listWaiting`. They only read, and they are never offered through `src/mcp.ts` or to a model.
 
 - **Pages.** Each list gives `{ items, next }`, by id, so paging through gives every record exactly once. Pass `next` back as `after`.
 - **Everything shows, held things by their link.** A held recording or piece of evidence lists its link, date and reason, and nothing it says. `readRecording(db, id, { show: true })` gives a held recording's words, because the owner asked on purpose.
@@ -484,6 +484,10 @@ Routes: `GET /api/forget?link=` (what goes) and `POST /api/forget` `{ link }`. T
 ## One lock on the folder (ap-10)
 
 `src/lock.ts`. Import, restore, upgrade, backup, forget, a write from `src/record.ts` and the switch (both ways) take `sosia.lock` in the twin's folder, made with an exclusive create and holding who took it and when. A second one is refused with a `BusyError` that names what runs and says nothing was changed; a lock whose process is gone is taken over. `/api/status` says what holds the folder, and the window shows it while it runs. During an import or a backup the twin still answers as it was; during a restore, an upgrade or the switch every route but status answers `busy`.
+
+## The feed from GigRadar (rt-13)
+
+Once the twin owns its records, GigRadar does not write them. It writes a folder (`gigradar export --for-sosia DIR`, mode 0700, files 0600): the profile by employer, dates with the passage they were read from, originals by hash, new recordings, and resumes already opened with GigRadar's own key. `src/material/gigradar-profile.ts` reads that folder and suggests. Nothing in it is confirmed. The same passage in several files is one source. A resume marked as a copy of its base is kept and is not a new source. A fact the owner refused, from any source, is not asked again. The folder is emptied after the read. Each new piece keeps the program it came from, so GigRadar's side still applies; existing pieces keep their origin. The lock covers the complete read, validation and cleanup; all database writes share one transaction, with a per-batch refusal/certificate index and only touched suggestions retagged. Blobs are cached by hash. Evidence points to real document lines, with GigRadar kept as origin metadata. An ordinary yes preserves confirmed words/dates; an unconfirmed match shows both versions and confirms the proposed details. The owner explicitly edits a confirmed record. A new-fact refusal applies across all adapters; a refused added source covers only its claim/source; level/test refusals cover only the refused level/test, and other refusals cover only themselves. Set-aside denials do not count; a later owner confirmation wins. Forgotten originals/recordings are skipped in preflight. Employer aliases keep all source spellings/ranges; one suggestion identity scopes work by employer and roles by start date, separately from the display name. All matching lives in `suggestion-identity.ts`: employer nodes through role_at/part_of edges and aliases, role starts at shared precision, and untouched titles. A unique unscoped fact is reused; ambiguous records are shown for an explicit target choice. All refusal decisions live in `suggestion-refusals.ts`, retaining typed targets, claims and sources. Owner renames update the existing node and key without changing links. New sources after acceptance return in one Waiting card per fact. Waiting pages with Show more. The exact wire contract and report are in [neighbours.md](neighbours.md#gigradar-export-hand-over-format-1).
 
 ## Moving out of GigRadar
 
@@ -598,3 +602,29 @@ Certificates are their own facts. `issuer` and `credentialId` live in attributes
 Certificate suggestions use a source-independent identity: case, punctuation and certificate/certification wording normalize, while giver, credential number and earned date distinguish credentials and renewals. Missing fields and coarser dates are compatible with known, more precise values. Only an unambiguous match merges: a waiting question gathers every source and keeps the most precise fields; a conflicting giver, number or date remains separate. Acceptance also matches existing certificate facts; certificates stored inside older skill nodes remain untouched. The graph's optional certification-only `identityKey` keeps identical display names from merging at acceptance. Existing graph callers still use name keys. Name-only certificate corrections resolve only when exactly one certificate matches; missing or ambiguous targets are refused. Conversational review leaves certificates to detailed Waiting rather than grouping display names. On yes, named existing skills receive `evidenced_by` links; no skill is created, confirmed or dated by that yes. Undo removes only newly created links.
 
 Linked certificates count as proof on file in skill reads (`prove`, `listFacts`, Record and SourcePanel), showing giver, earned date and expiry without changing practice or freshness. Search matches giver and certificate aliases; resume facts include certificates linked to a named skill. Timeline applies date precision equally in its chart, table and list. Credential-number metadata is available only in owner Record, SourcePanel and Waiting reads; generic program reads omit it. LinkedIn credential fields are replaced during ingestion, so document text, evidence, search indexes, meaning sync and public copies never receive those field values. Ordinary document and resume words are unchanged and follow existing visibility rules. There is no number-based prose scrubber.
+
+### Skills for neighbours (rt-22, D6)
+
+`src/skills.ts` serves `twin_skills` (`sosia.skills/1`) only on the named-neighbour
+MCP server. The separate `skills` permission starts off, including for paired
+apps; the existing Neighbours switches use the same permission list as HTTP
+validation. Owner chat keeps its four-read contract. Life provenance remains
+null until the life story lands. See [the tested adapter contract](neighbours.md#a-learner-loading-skills).
+
+The export reuses proof/confirmation logic by node identity and filters evidence
+with the current neighbour's side and visibility. Skills cross sides by default;
+an explicit piece privacy choice now overrides that default in every neighbour
+read. Changed skill words make a prior explicit choice private until reviewed.
+Co-use requires a shared visible piece and exposes links only. Withdrawals carry
+no names or reasons; a joined survivor is named by link only when visible.
+
+Opaque marks/cursors and per-link fingerprints live under `skills:` in the
+private `neighbours.db` settings table. No skill names or passages are cached.
+Snapshots expire after seven days; at most 64 snapshots and 100,000 skills per
+snapshot are retained. Pages contain 100 entries. A mark becomes usable only
+when its final page is returned. Every continuation rebuilds and compares the
+current visible snapshot and delta; a change returns `mark_unknown` and requires
+a complete restart. This prevents stale disclosure and lost between-page edits.
+Identity includes token generation and side; permission/switch/side/token edits,
+removal and backup copying clear the relevant cache. The cache writes never
+change a fact or a yes, so the tool is annotated read-only.
