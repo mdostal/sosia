@@ -11,8 +11,7 @@ import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
-import { careerNodeKey } from "./graph/index.ts";
-import { factIdentities, saysTheSame } from "./suggestion-identity.ts";
+import { factIdentities, namedKey, saysTheSame } from "./suggestion-identity.ts";
 import type { Tie } from "./ties.ts";
 
 export const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
@@ -34,6 +33,8 @@ export interface Plan {
   episodes: Array<{ id: number; file: string | null; body: string }>;
   /** The source links, here: `sosia:document/<id>`, `sosia:recording/<id>`. */
   links: string[];
+  /** What their programs call the recordings that go: `episode:<program>:<id>`. */
+  episodeNames: ReadonlySet<string>;
   evidence: Set<number>;
   suggestions: number[];
   retainedSuggestions: Array<{id:number; sources:string; nodeId:number; seq?:number}>;
@@ -44,6 +45,9 @@ export interface Plan {
 }
 
 export const startsWith = (value: string, link: string): boolean => value === link || value.startsWith(`${link}#`);
+
+/** Whether a source is one of those that go, by its link or by the name its program gives a recording (`episode:<program>:<id>`). Every column that names a source asks this. */
+const isGone = (p: Pick<Plan, "links" | "episodeNames">, source: string): boolean => p.episodeNames.has(source) || p.links.some((link) => startsWith(source, link));
 
 /** Finds every document and recording known by one of the prints, and everything that hangs on them. Reads only. */
 export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
@@ -59,11 +63,11 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
       )
     : [];
   const links = [...documents.map((row) => `sosia:document/${row.id}`), ...episodes.map((row) => `sosia:recording/${row.id}`)];
-  const episodeSources = new Set(episodes.map((row) => `episode:${row.source}:${row.external_id}`));
   const result: Plan = {
     documents: documents.map((row) => ({ id: Number(row.id), hash: row.hash, file: row.file, text: row.text })),
     episodes: episodes.map((row) => ({ id: Number(row.id), file: row.file_path ?? null, body: row.body })),
     links,
+    episodeNames: new Set(episodes.map((row) => `episode:${row.source}:${row.external_id}`)),
     evidence: new Set(),
     suggestions: [],
     retainedSuggestions: [],
@@ -90,7 +94,7 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     const sourceColumn = hasColumn(db, "suggestions", "sources") ? "sources" : "'[]' AS sources";
     for (const row of db.prepare(`SELECT id, state, from_source, undo, ${sourceColumn} FROM suggestions`).all() as Array<{id:number;state:string;from_source:string;undo:string|null;sources:string}>) {
       const sources=JSON.parse(row.sources) as Array<{source:string;change?:unknown}>;
-      const gone=(source:string)=>links.some(link=>startsWith(source,link));
+      const gone=(source:string)=>isGone(result,source);
       if(!gone(row.from_source) && !sources.some(s=>gone(s.source))) continue;
       const left=sources.filter(s=>!gone(s.source));
       const undo=row.undo ? JSON.parse(row.undo) : null;
@@ -103,10 +107,10 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   const targets = new Set<string>();
   // Evidence that waits because it quotes the source goes with it, also when its own words are too few to tell.
   const quoting = new Set(hasTable(db, "held_evidence") && hasColumn(db, "held_evidence", "source")
-    ? (db.prepare("SELECT evidence_id, source FROM held_evidence WHERE source IS NOT NULL").all() as Array<{ evidence_id: number; source: string }>).filter((row) => links.some((link) => startsWith(row.source, link))).map((row) => row.evidence_id)
+    ? (db.prepare("SELECT evidence_id, source FROM held_evidence WHERE source IS NOT NULL").all() as Array<{ evidence_id: number; source: string }>).filter((row) => isGone(result, row.source)).map((row) => row.evidence_id)
     : []);
   for (const row of rows) {
-    if (quoting.has(row.id) || links.some((link) => startsWith(row.source, link)) || episodeSources.has(row.source) || ownerEvidence.has(row.source) || quotes(row.passage)) {
+    if (quoting.has(row.id) || isGone(result, row.source) || ownerEvidence.has(row.source) || quotes(row.passage)) {
       result.evidence.add(Number(row.id));
       targets.add(row.target);
     }
@@ -182,10 +186,7 @@ function heirsOf(db: DatabaseSync, undone: ReadonlySet<number>, going: readonly 
   const heirs = new Map<number, number[]>();
   if (!undone.size) return heirs;
   const facts = factIdentities(db);
-  const name = (change: Change | Tie): string => {
-    const key = careerNodeKey(change.kind, change.name);
-    return change.kind === "employer" ? facts.employerKeys.get(key) ?? key : key;
-  };
+  const name = (change: Change | Tie): string => namedKey(change, facts);
   const byName = new Map<string, Array<{ id: number; change: Change | Tie }>>();
   for (const row of db.prepare("SELECT id, what FROM suggestions WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id").all(JSON.stringify([...undone])) as Array<{ id: number; what: string }>) {
     const change = JSON.parse(row.what) as Change | Tie;
@@ -203,10 +204,10 @@ function heirsOf(db: DatabaseSync, undone: ReadonlySet<number>, going: readonly 
 function forgetUndone(db: DatabaseSync, p: Plan): void {
   const going = JSON.stringify(p.suggestions), IN = "IN (SELECT value FROM json_each(?))";
   const lines = hasTable(db, "auto_accepts") ? (db.prepare(`SELECT l.accept_id AS line, l.suggestion_id AS id FROM auto_accept_suggestions l JOIN auto_accepts a ON a.id = l.accept_id WHERE l.suggestion_id ${IN} AND a.state = 'undone'`).all(going) as Array<{ line: number; id: number }>) : [];
-  const rows = hasTable(db, "undone") ? (db.prepare(`SELECT suggestion_id AS id, print, press, "by", undone_at FROM undone WHERE suggestion_id ${IN} ORDER BY suggestion_id`).all(going) as Array<{ id: number; print: string; press: string; by: string; undone_at: string }>) : [];
+  const rows = hasTable(db, "undone") ? (db.prepare(`SELECT suggestion_id AS id, print, press, "by", undone_at FROM undone WHERE suggestion_id ${IN} ORDER BY suggestion_id, print`).all(going) as Array<{ id: number; print: string; press: string; by: string; undone_at: string }>) : [];
   const heirs = heirsOf(db, new Set([...lines, ...rows].map((row) => row.id)), p.suggestions);
   for (const { line, id } of lines) for (const heir of heirs.get(id) ?? []) db.prepare("INSERT OR IGNORE INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(line, heir);
-  // One that was undone itself keeps its own press.
+  // One heir can take over several, each with its own press. The same line undone by itself keeps the press it has.
   for (const row of rows) for (const heir of heirs.get(row.id) ?? []) db.prepare('INSERT OR IGNORE INTO undone (suggestion_id, print, press, "by", undone_at) VALUES (?, ?, ?, ?, ?)').run(heir, row.print, row.press, row.by, row.undone_at);
   if (rows.length) db.prepare(`DELETE FROM undone WHERE suggestion_id ${IN}`).run(going);
 }
@@ -284,7 +285,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
       const at = db.prepare("SELECT value, source FROM career_facets WHERE node_id = ? AND facet = ?").get(undo.nodeId, undo.change.facet!) as { value: string | null; source: string } | undefined;
       if (!at) continue;
       const left = withoutWords(at.value, undo.change.value!);
-      const gone = (source: string): boolean => p.links.some((link) => startsWith(source, link));
+      const gone = (source: string): boolean => isGone(p, source);
       if (left === null) run("DELETE FROM career_facets WHERE node_id = ? AND facet = ?", undo.nodeId, undo.change.facet!);
       else run("UPDATE career_facets SET value = ?, source = ? WHERE node_id = ? AND facet = ?", left, !gone(at.source) ? at.source : undo.facet.had && !gone(undo.facet.had.source) ? undo.facet.had.source : `sosia:fact/${undo.nodeId}`, undo.nodeId, undo.change.facet!);
     }
@@ -323,7 +324,9 @@ export function apply(db: DatabaseSync, p: Plan): void {
     ifTable("paper_holds", "DELETE FROM paper_holds WHERE document_id = ?", document.id);
     run("DELETE FROM documents WHERE id = ?", document.id);
   }
-  if (hasTable(db, "career_facets") && hasColumn(db, "career_facets", "source")) for (const link of p.links) run("DELETE FROM career_facets WHERE source = ? OR substr(source, 1, ?) = ?", link, link.length + 1, `${link}#`);
+  if (hasTable(db, "career_facets") && hasColumn(db, "career_facets", "source")) {
+    for (const { source } of db.prepare("SELECT DISTINCT source FROM career_facets").all() as Array<{ source: string }>) if (isGone(p, source)) run("DELETE FROM career_facets WHERE source = ?", source);
+  }
   if (hasTable(db, "find_index")) {
     const drop = db.prepare("DELETE FROM find_index WHERE link = ?");
     for (const link of goneLinks(p)) drop.run(link);

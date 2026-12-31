@@ -13,7 +13,7 @@ import { forget } from "../forget.ts";
 import { evidenceHold, holdEvidence } from "../held.ts";
 import { createTwin, openTwin, TWIN_FORMAT, twinDbPath, WAITING_NOT_TIED } from "../home.ts";
 import { accept, addDocument, suggest, write } from "../record.ts";
-import { factIdentities, saysTheSame } from "../suggestion-identity.ts";
+import { factIdentities, sameSuggestionIdentity, saysTheSame } from "../suggestion-identity.ts";
 import { TieSchema } from "../ties.ts";
 import { UPGRADE_CHANGES, upgradeTwin } from "../upgrade.ts";
 
@@ -161,6 +161,10 @@ describe("the tables of format 10", () => {
     // A copy has one original.
     insert("piece_copy", { copy_id: 12, original_id: 7 });
     expect(() => insert("piece_copy", { copy_id: 12, original_id: 8 })).toThrow(/UNIQUE/);
+    // One suggestion can stand for several lines that were undone, each once.
+    insert("undone", { ...undo, print: "q", press: "y" });
+    expect(() => insert("undone", { ...undo, press: "z" })).toThrow(/UNIQUE/);
+    expect(all("SELECT name, pk FROM pragma_table_info('undone') WHERE pk ORDER BY pk")).toEqual([{ name: "suggestion_id", pk: 1 }, { name: "print", pk: 2 }]);
   });
 
   it("let go of a suggestion or a paper that is deleted, since its number can be given again", () => {
@@ -271,12 +275,37 @@ describe("forgetting, in the twin, its snapshot and its backup", () => {
     }
   });
 
+  it("takes what names a recording as its program does: the evidence that quotes it, a suggestion and words on a facet", async () => {
+    const word = "COBBLESTONEVANE", source = "episode:circleback:ext-1";
+    const recording = (external: string) => insert("episodes", { source: "circleback", external_id: external, title: "Made-up talk", body: "", content_hash: external, occurred_at: at.now, ingested_at: at.now, updated_at: at.now, metadata: "{}" });
+    const gone = recording("ext-1"), stays = recording("ext-1#2");
+    // Too short to be found by its words, as above.
+    const quoting = evidence("node:1", "made-up:1", word), other = evidence("node:1", "made-up:2", "Brief.");
+    insert("held_evidence", { evidence_id: quoting, recording_id: null, reason: "it quotes a held recording", source });
+    insert("held_evidence", { evidence_id: other, recording_id: null, reason: "it quotes a held recording", source: `${source}#2` });
+    const suggestion = (from: string, name: string) => insert("suggestions", { from_source: from, what: JSON.stringify({ do: "fact", kind: "skill", name }), passage: name, fingerprint: name, made_at: at.now });
+    suggestion(source, `${word} firing`);
+    const kept = suggestion(`${source}#2`, "Kiln firing");
+    insert("career_facets", { node_id: 1, facet: "architecture", status: "answered", value: `With ${word}`, source, updated_at: at.now });
+    for (const file of await afterForgetting(`sosia:recording/${gone}`)) {
+      expect(all(`SELECT evidence_id FROM held_evidence WHERE evidence_id IN (${quoting}, ${other})`, file), file).toEqual([{ evidence_id: other }]);
+      expect(all(`SELECT id FROM career_evidence WHERE id IN (${quoting}, ${other})`, file), file).toEqual([{ id: other }]);
+      expect(all("SELECT id FROM suggestions WHERE from_source LIKE 'episode:%'", file), file).toEqual([{ id: kept }]);
+      expect(all(`SELECT source FROM career_facets WHERE source LIKE 'episode:%'`, file), file).toEqual([]);
+      expect(all(`SELECT id FROM episodes WHERE id = ${stays}`, file), file).toHaveLength(1);
+    }
+    // In no byte of any file: the twin, its log, the snapshot, the backup and what was restored from it.
+    const files = fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
+    expect(files.filter((file) => fs.readFileSync(file).includes(word))).toEqual([]);
+    expect(files.some((file) => file.endsWith("saved.sosia"))).toBe(true);
+  });
+
   it("hands what was undone to those that say the same and wait, else lets it go", async () => {
     const one = paper("one"), alone = paper("alone", { name: "Kiln Porter" });
     undone(one.id, "print-1");
     undone(alone.id, "print-2", "press-2");
     const later = paper("later"), another = paper("another"), no = paper("other", { from: "2011" });
-    undone(another.id, "print-1", "press-3");
+    undone(another.id, "print-1", "press-3"); // the same line, undone by itself: its own press stays
     for (const file of await afterForgetting(one.link)) {
       expect(all("SELECT suggestion_id, print, press, \"by\", undone_at FROM undone ORDER BY suggestion_id", file), file).toEqual([
         { suggestion_id: alone.id, print: "print-2", press: "press-2", by: "owner", undone_at: at.now },
@@ -355,6 +384,67 @@ describe("what says the same as something the owner undid", () => {
     expect(all("SELECT suggestion_id FROM undone")).toEqual([{ suggestion_id: other.id }]);
     expect(all("SELECT accept_id, suggestion_id FROM auto_accept_suggestions")).toEqual([{ accept_id: accepted, suggestion_id: other.id }]);
     expect(another.id).toBeGreaterThan(other.id);
+  });
+
+  it("keeps both of two ties that were undone apart, on the one without a start that says the same as each", async () => {
+    const [a, b, stays] = [paper("one"), paper("two"), paper("three")];
+    const [first, second, open] = [tied(a, tie({ from: "2009" })), tied(b, tie({ from: "2014" })), tied(stays, tie({}))];
+    const lines = [line(first), line(second)];
+    undone(first, "print-2009", "press-1");
+    undone(second, "print-2014", "press-2");
+    await forget(home, a.link);
+    await forget(home, b.link);
+    expect(all("SELECT suggestion_id, print, press FROM undone ORDER BY print")).toEqual([{ suggestion_id: open, print: "print-2009", press: "press-1" }, { suggestion_id: open, print: "print-2014", press: "press-2" }]);
+    expect(all("SELECT accept_id, suggestion_id FROM auto_accept_suggestions ORDER BY accept_id")).toEqual(lines.map((id) => ({ accept_id: id, suggestion_id: open })));
+  });
+
+  const QUILL = { kind: "employer", key: "quill-kilns", name: "Quill Kilns", attributes: '{"aliases":["Quill Kiln Works"]}', created_at: at.now, updated_at: at.now };
+  const HARBOUR = { do: "fact", kind: "certification", name: "Harbour Safety Certificate", issuer: "Port Authority", credentialId: "HS-2020", from: "2020" };
+  const JOB = { do: "fact", kind: "role", name: "Glaze Maker", employer: "Quill Kilns", from: "2020" }, SKILL = { do: "fact", kind: "skill", name: "Kiln Firing" };
+  /** What was undone, what waits, and whether the undo goes on to it. */
+  const PAIRS: Array<[string, Row, Row, boolean]> = [
+    ["an employer under its other name on file", { do: "fact", kind: "employer", name: "Quill Kilns" }, { do: "fact", kind: "employer", name: "Quill Kiln Works" }, true],
+    ["another employer", { do: "fact", kind: "employer", name: "Quill Kilns" }, { do: "fact", kind: "employer", name: "Tidewater Potters" }, false],
+    ["a job from 2020 and from 2020-04", JOB, { ...JOB, from: "2020-04", summary: "Mixes glazes" }, true],
+    ["a job from another year", JOB, { ...JOB, from: "2011" }, false],
+    ["a job that does not say when", JOB, { do: "fact", kind: "role", name: "Glaze Maker", employer: "Quill Kilns" }, false],
+    ["a certificate spelled as a certification", HARBOUR, { ...HARBOUR, name: "Harbour Safety Certification" }, true],
+    ["a certificate that says less", HARBOUR, { do: "fact", kind: "certification", name: "Harbour Safety Certificate" }, true],
+    ["a certificate of another giver", HARBOUR, { ...HARBOUR, issuer: "Other Board" }, false],
+    ["a certificate with another number", HARBOUR, { ...HARBOUR, credentialId: "HS-2024" }, false],
+    ["a certificate of another year", HARBOUR, { ...HARBOUR, from: "2024" }, false],
+    ["a level", SKILL, { do: "level", kind: "skill", name: "Kiln Firing", level: "expert" }, false],
+    ["evidence", SKILL, { do: "evidence", kind: "skill", name: "Kiln Firing", stance: "affirms" }, false],
+    ["a no", { do: "evidence", kind: "skill", name: "Kiln Firing", stance: "affirms" }, { do: "evidence", kind: "skill", name: "Kiln Firing", stance: "denies" }, false],
+    ["the same no", { do: "evidence", kind: "skill", name: "Kiln Firing", stance: "denies" }, { do: "evidence", kind: "skill", name: "kiln firing", stance: "denies" }, true],
+    ["another level", { do: "level", kind: "skill", name: "Kiln Firing", level: "expert" }, { do: "level", kind: "skill", name: "Kiln Firing", level: "entry" }, false],
+    ["another test", { do: "test", kind: "skill", name: "Kiln Firing", level: "expert", test: "Cone 6" }, { do: "test", kind: "skill", name: "Kiln Firing", level: "expert", test: "Cone 10" }, false],
+    ["other words on a facet", { do: "facet", kind: "skill", name: "Kiln Firing", facet: "architecture", value: "By hand" }, { do: "facet", kind: "skill", name: "Kiln Firing", facet: "architecture", value: "By gas" }, false],
+    ["a tie and a fact", tie({}), { do: "fact", kind: "skill", name: "Ledgerline" }, false],
+  ];
+  it.each(PAIRS)("decides about %s, both ways round, and forgetting follows it", async (_name, was, other, same) => {
+    insert("career_nodes", QUILL);
+    const facts = read((db) => factIdentities(db));
+    expect([saysTheSame(was as never, other as never, facts), saysTheSame(other as never, was as never, facts)]).toEqual([same, same]);
+    // Where the two are about one subject the claim can still differ, never the other way round.
+    const [a, b] = [paper("one", { name: "Kiln Porter" }), paper("two", { name: "Kiln Porter" })];
+    const undid = tied(a, was), waits = tied(b, other), accepted = line(undid);
+    undone(undid, "print-1");
+    await forget(home, a.link);
+    expect(all("SELECT suggestion_id, print FROM undone")).toEqual(same ? [{ suggestion_id: waits, print: "print-1" }] : []);
+    expect(all("SELECT accept_id, suggestion_id FROM auto_accept_suggestions")).toEqual(same ? [{ accept_id: accepted, suggestion_id: waits }] : []);
+  });
+
+  it("agrees with sameSuggestionIdentity for claims of one kind, but for the other name of an employer", () => {
+    insert("career_nodes", QUILL);
+    const facts = read((db) => factIdentities(db));
+    const claims = PAIRS.flatMap(([, a, b]) => [a, b]).filter((claim) => claim.do === "fact") as never[];
+    for (const a of claims) for (const b of claims) {
+      const pair = [a, b] as Array<{ kind: string; name: string }>, spelled = pair.every((one) => one.kind === "employer") && pair[0]!.name !== pair[1]!.name && pair.every((one) => one.name.startsWith("Quill"));
+      expect(saysTheSame(a, b, facts), JSON.stringify(pair)).toBe(spelled || sameSuggestionIdentity(a, b, facts));
+      // A no the owner gave to one spelling is no no to the employer itself.
+      if (spelled) expect(sameSuggestionIdentity(a, b, facts)).toBe(false);
+    }
   });
 
   it("is one question for every kind of claim", () => {

@@ -76,10 +76,11 @@ export const CAREER_TABLES = `
     "by" TEXT NOT NULL CHECK ("by" IN ('owner', 'words')), reason TEXT, rule TEXT, looked_at TEXT NOT NULL
   );
   -- What was taken back, so no pass takes it in again. print: what the line says, one-way. press: one press of
-  -- the button, the set that "Take it in again" brings back.
+  -- the button, the set that "Take it in again" brings back. One suggestion can stand for several such lines: a tie
+  -- without a start says the same as the one from 2009 and as the one from 2014.
   CREATE TABLE IF NOT EXISTS undone (
-    suggestion_id INTEGER PRIMARY KEY REFERENCES suggestions(id) ON DELETE CASCADE, print TEXT NOT NULL, press TEXT NOT NULL,
-    "by" TEXT NOT NULL CHECK ("by" IN ('owner', 'auto')), undone_at TEXT NOT NULL
+    suggestion_id INTEGER NOT NULL REFERENCES suggestions(id) ON DELETE CASCADE, print TEXT NOT NULL, press TEXT NOT NULL,
+    "by" TEXT NOT NULL CHECK ("by" IN ('owner', 'auto')), undone_at TEXT NOT NULL, PRIMARY KEY (suggestion_id, print)
   );
   CREATE INDEX IF NOT EXISTS undone_print ON undone(print);
   CREATE INDEX IF NOT EXISTS undone_press ON undone(press);
