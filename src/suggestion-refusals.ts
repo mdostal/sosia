@@ -18,11 +18,13 @@ function reach(change: Change, facts: FactIdentities): { target: string | null; 
     const node = matchingFact(change, facts);
     return { target: node ? `node:${node.id}` : null, whole: change.do === 'fact' && !factMatches(change, facts).maybe.some(row => row.confirmation_state === 'owner_confirmed') };
 }
-export function recordRefusal(db: DatabaseSync, id: number, now: string, opts: { line?: LineRefusal; facts?: FactIdentities } = {}): void {
+/** What the owner could read when they said no, kept when a source of the suggestion was held: the no covers these words only. */
+interface SaidThen { change: Change; sources: Array<{ source: string; change?: Change }> }
+export function recordRefusal(db: DatabaseSync, id: number, now: string, opts: { line?: LineRefusal; facts?: FactIdentities; said?: SaidThen } = {}): void {
     const row = db.prepare('SELECT what FROM suggestions WHERE id=?').get(id) as {
         what: string;
     };
-    const refusal = { ...reach(JSON.parse(row.what) as Change, opts.facts ?? factIdentities(db)), ...(opts.line ? { line: opts.line } : {}) };
+    const refusal = { ...reach(opts.said?.change ?? JSON.parse(row.what) as Change, opts.facts ?? factIdentities(db)), ...(opts.line ? { line: opts.line } : {}), ...(opts.said ? { said: opts.said } : {}) };
     db.prepare("UPDATE suggestions SET state='no',decided_at=?,undo=? WHERE id=?").run(now, JSON.stringify({ refusal }), id);
 }
 export function refusalIndex(db: DatabaseSync) {
@@ -34,11 +36,9 @@ export function refusalIndex(db: DatabaseSync) {
         decided_at: string;
         undo: string | null;
     }>) {
-        const change = JSON.parse(row.what) as Change, now = reach(change, facts), saved = row.undo ? JSON.parse(row.undo).refusal : undefined;
-        const sources = JSON.parse(row.sources ?? '[]') as Array<{
-            source: string;
-            change?: Change;
-        }>;
+        const saved = row.undo ? JSON.parse(row.undo).refusal : undefined, said = saved?.said as SaidThen | undefined;
+        const change = said?.change ?? JSON.parse(row.what) as Change, now = reach(change, facts);
+        const sources = said?.sources ?? JSON.parse(row.sources ?? '[]') as SaidThen['sources'];
         for (const source of sources.length ? sources : [{ source: row.from_source, change }])
             found.push({ change: source.change ?? change, source: source.source, at: row.decided_at, target: saved?.target ?? now.target, whole: change.do === 'fact' && (saved?.whole ?? now.whole), ...(saved?.line ? { line: saved.line } : {}) });
     }

@@ -24,8 +24,8 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
 import type { Passage, SideOf } from "./model/for-model.ts";
-import { fromGigradar, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
-import { find, open, PROOF_MEANS, PROOF_OF, prove, status, type Hit, type Proof } from "./twin.ts";
+import { fromGigradar, heldBack, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
+import { find, open, PROOF_MEANS, PROOF_OF, prove, skillsWithLevel, status, type Hit, type Proof } from "./twin.ts";
 
 /** Sources that are out on the web already when Sosia first reads them: public until the owner says otherwise. */
 export const PUBLIC_TODAY: ReadonlySet<Source> = new Set<Source>(["site", "linkedin", "repo"]);
@@ -170,10 +170,11 @@ export function othersView(db: DatabaseSync, choices: DatabaseSync): OthersView 
     });
   const own: OthersView["pieces"] = [];
   const again: OthersView["again"] = [];
+  const back = heldBack(db);
   for (const choice of piecesSeen(choices)) {
     const info = infoOf(db, choice.link, mirror);
     if (!info) continue;
-    (info.print === choice.print ? own : again).push({ link: choice.link, title: info.title, seen: choice.seen });
+    (info.print === choice.print ? own : again).push({ link: choice.link, title: back(choice.link, info).title, seen: choice.seen });
   }
   const yes = clientNames(choices);
   const clients = (db.prepare("SELECT id, name FROM career_nodes WHERE kind = 'client' AND invalidated_at IS NULL ORDER BY name COLLATE NOCASE").all() as Array<{ id: number; name: string }>).map((row) => {
@@ -365,8 +366,8 @@ export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersC
       answer = proveFor(db, call.result, limit, call.requestedSkill);
       break;
     case "status": {
-      const skills = (db.prepare("SELECT id, fluency_tier FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL").all() as Array<{ id: number; fluency_tier: string | null }>).filter(row => limit(`sosia:fact/${row.id}`) !== "private");
-      answer = { status: { skills: skills.length, skillsWithLevel: skills.filter(row => row.fluency_tier !== null && row.fluency_tier !== "rusty").length }, passages: [], described: [] };
+      const skills = (db.prepare("SELECT id FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL").all() as Array<{ id: number }>).filter(row => limit(`sosia:fact/${row.id}`) !== "private"), levels = skillsWithLevel(db);
+      answer = { status: { skills: skills.length, skillsWithLevel: skills.filter(row => levels.has(Number(row.id))).length }, passages: [], described: [] };
       break;
     }
   }

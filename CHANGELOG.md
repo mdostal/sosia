@@ -2,7 +2,19 @@
 
 ## Unreleased
 
+## 0.13.0: the rest of your LinkedIn
+
+- A LinkedIn export now brings in all it says about you: honors, courses, volunteering, languages, your headline and summary, beside jobs, skills, education, publications and certificates. Each line waits for your yes. Recommendations are kept as other people's words. Your birth date, address and phone number are left out.
+- An export you loaded before is read once more by `sosia load`, and only what is new waits.
+- A passed test never lowers the level you have on file. A higher test raises it on your yes, and Waiting says beforehand what your yes will do.
+- A passed test whose recording is held, or is not here, only waits: a yes to it stores nothing and says why.
+- When something changed just before your yes, Home and Waiting keep it in its place and say that nothing was stored.
+- Record and Home's count give the level you said yes to, not one that was only proposed since. A withdrawn skill shows no level.
+- In a review by talking you can use any spelling of a name that waits, such as "Node JS" for "Node-JS".
 - On a phone, the first tap after swiping a voice card is no longer lost.
+- A suggestion that a held recording and another source both make now waits for your yes from the other source alone, whichever came first. What the recording says stays out of what is shown, of which fact it goes onto and of what is stored, until you let the recording in.
+- A suggestion from an older Sosia that cannot tell what each source said waits as a whole while one of them is held.
+- Add no longer shows the title of a held transcript.
 - A program you connected is told only of the tools you let it use, not of all of them. Change what it may do and its list follows.
 
 ## 0.7.3: your work, with its dates

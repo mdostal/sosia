@@ -320,7 +320,7 @@ export interface ReviewTalk {
 /** POST /api/review {answer}: what the answer would store, and what stays waiting. Nothing is written yet. */
 export interface ReviewReadBack {
   answer: string;
-  store: Array<{ kind: string; name: string; ids: number[]; level?: Level; answer?: "yes" | "no" }>;
+  store: Array<{ kind: string; name: string; ids: number[]; level?: Level; told?: Level; answer?: "yes" | "no" }>;
   unclear: Array<{ kind: string; name: string; ids: number[]; reason: string }>;
   said: string;
   token: string;
@@ -698,7 +698,8 @@ export interface AddedRecording {
   kind: "recording";
   link: string;
   id: number;
-  name: string;
+  /** Null while it is held: its title can be the private part. */
+  name: string | null;
   addedAt: string;
   held: string | null;
   speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;
