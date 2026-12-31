@@ -58,7 +58,7 @@ sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the o
 sosia intake list | sync   the folders new material is read from, and the ones never read; sync takes what is new in them
 sosia intake add <folder> [--kind any|recordings|archive|documents|mail] | remove <folder>   names a folder to read, or stops reading it
 sosia intake refuse <folder> | allow <folder>   a folder never read, nor anything under it, whatever else is named
-sosia load <folder...> [--look] [--copies <folder>] [--leave-out <name-or-folder>] [--leave-out-file <file>] [--share]   loads a lot at once, resumes after stop, never says yes for the owner; --look stores nothing, --share prints counts only with no names
+sosia load <folder...> [--look] [--copies <folder>] [--corrections <folder>] [--keep <file name>] [--leave-out <name-or-folder>] [--leave-out-file <file>] [--share]   loads a lot at once, resumes after stop, never says yes for the owner; --look stores nothing, --share prints counts only with no names
 sosia repo list | sync   the repositories the owner's commits are read from; sync suggests the skills their newest commits show
 sosia repo add <folder> [--label <name>] | remove <folder>   names a repository on this computer, and what the twin calls it
 sosia repo me <email> | not-me <email>   says which commit author is the owner, in every repository, or takes it back
@@ -256,7 +256,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, backup: { type: "string" }, gigradar: { type: "string" }, hourly: { type: "boolean" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" }, look: { type: "boolean" }, share: { type: "boolean" }, copies: { type: "string", multiple: true }, "leave-out": { type: "string", multiple: true }, "leave-out-file": { type: "string" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, backup: { type: "string" }, gigradar: { type: "string" }, hourly: { type: "boolean" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" }, look: { type: "boolean" }, share: { type: "boolean" }, copies: { type: "string", multiple: true }, corrections: { type: "string", multiple: true }, keep: { type: "string", multiple: true }, "leave-out": { type: "string", multiple: true }, "leave-out-file": { type: "string" } } });
   const [command, ...rest] = positionals;
   if (values.help) return usageFor(command);
   if (command === "demo") {
@@ -289,6 +289,8 @@ async function main(): Promise<unknown> {
       const report = await loadFolders(home, {
         folders: rest,
         ...(values.copies ? { copies: values.copies } : {}),
+        ...(values.corrections ? { corrections: values.corrections } : {}),
+        ...(values.keep ? { keep: values.keep } : {}),
         ...(values["leave-out"] ? { leaveOut: values["leave-out"] } : {}),
         ...(values["leave-out-file"] ? { leaveOutFile: values["leave-out-file"] } : {}),
         look: values.look === true,

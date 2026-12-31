@@ -13,11 +13,15 @@ import { addLinkedIn, addLinkedInLoose, isLinkedInExport, linkedInPartFor, readL
 import { MAX_FILE_BYTES, readFile, ReadError } from "./material/read.ts";
 import { privateJson } from "./material/sound-worker.ts";
 import { documentTextIdentity } from "./material/text-identity.ts";
-import { addFile, MirrorError } from "./record.ts";
+import { addFile, MirrorError, noteProgram, write } from "./record.ts";
 
 export interface LoadOptions {
   folders: string[];
   copies?: string[];
+  /** Folders of notes about what the owner corrected; kept with that origin. */
+  corrections?: string[];
+  /** File names left out by default (a health paper, a transcript, by its name) that the owner wants in. Never wins over the leave-out list. */
+  keep?: string[];
   leaveOut?: string[];
   leaveOutFile?: string;
   look?: boolean;
@@ -40,8 +44,12 @@ export interface LoadReport {
   cameIn: LoadFileEntry[];
   sameAs: LoadFileEntry[];
   leftOut: LoadFileEntry[];
-  couldNotRead: Array<{ name: string; kind: string; why: string }>;
+  couldNotRead: LoadFileEntry[];
+  /** Files a stopped load did not come to; empty when it finished. */
+  notReached: LoadFileEntry[];
   counts: {
+    notReached: number;
+    corrections: number;
     filesFound: number;
     cameIn: number;
     sameAs: number;
@@ -66,6 +74,10 @@ const TRANSCRIPT_TYPES = new Set([".vtt", ".srt"]);
 const HEALTH_PATTERN = /(^|[\s._-])(health|medical|patient|diagnosis|prescription|bloodwork|lab[-_ ]?results?|doctor|clinic|hospital|therapy|vaccine|immunization|dental|hipaa)([\s._-]|$)/i;
 const TRANSCRIPT_NAME_PATTERN = /(^|[\s._-])transcripts?([\s._-]|$)/i;
 
+/** The origin a correction note is kept with. Its wording is not the owner's own. */
+export const CORRECTIONS_PROGRAM = "notes of your corrections";
+
+const NOT_READ = "not a kind Sosia reads";
 const keyOf = (file: string): string => createHash("sha256").update(file).digest("hex");
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 const stemOf = (name: string): string => path.basename(name, path.extname(name)).toLowerCase();
@@ -133,25 +145,25 @@ function isLeftOutPath(fullPath: string, name: string, rules: LeaveOutRules): bo
   return rules.paths.some((p) => within(real, p));
 }
 
-function classifyByName(name: string): { kind: string; defaultLeaveOut?: string } {
+function classifyByName(name: string, keep: boolean): { kind: string; defaultLeaveOut?: string } {
   const ext = path.extname(name).toLowerCase();
   const stem = stemOf(name);
   if (MAIL_TYPES.has(ext)) return { kind: "mail", defaultLeaveOut: "mail is left out by default" };
-  if (TRANSCRIPT_TYPES.has(ext) || TRANSCRIPT_NAME_PATTERN.test(stem)) {
+  if (TRANSCRIPT_TYPES.has(ext) || (!keep && TRANSCRIPT_NAME_PATTERN.test(stem))) {
     return { kind: "transcript", defaultLeaveOut: "transcript is left out by default" };
   }
-  if (HEALTH_PATTERN.test(stem)) {
+  if (!keep && HEALTH_PATTERN.test(stem)) {
     return { kind: "health", defaultLeaveOut: "health paper is left out by default" };
   }
   if (ext === ".csv") {
     if (linkedInPartFor(name)) return { kind: "linkedin" };
-    return { kind: "unknown", defaultLeaveOut: "not a kind Sosia reads" };
+    return { kind: "unknown", defaultLeaveOut: NOT_READ };
   }
   if (ext === ".zip") return { kind: "zip" };
   if (SLIDE_TYPES.has(ext)) return { kind: "slides" };
   if (DOCUMENT_TYPES.has(ext)) return { kind: "document" };
   if (TEXT_TYPES.has(ext)) return { kind: "text" };
-  return { kind: "unknown", defaultLeaveOut: "not a kind Sosia reads" };
+  return { kind: "unknown", defaultLeaveOut: NOT_READ };
 }
 
 interface DiscoveredFile {
@@ -159,13 +171,22 @@ interface DiscoveredFile {
   dir: string;
   name: string;
   isCopy: boolean;
+  /** For a copy: its path inside the folder of copies. */
+  inCopies?: string;
   kind: string;
   leftOutReason?: string;
 }
 
+type Fate = "in" | "out" | "unread" | "waiting";
+type Bucket = LoadFileEntry[];
+
 function bump(map: Record<string, number>, key: string): void {
   map[key] = (map[key] ?? 0) + 1;
 }
+
+/** A path as copies and originals are matched: folders and name, any case, one way of writing accents. */
+const matchKey = (file: string): string => file.split(path.sep).join("/").normalize("NFC").toLowerCase();
+const withoutEnding = (file: string): string => file.slice(0, file.length - path.posix.extname(file).length);
 
 /**
  * Looks at or loads one or more folders into the twin.
@@ -195,14 +216,19 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
   const rules = buildLeaveOut(home, opts);
   const seen = readSeen(home);
 
-  const cameIn: LoadFileEntry[] = [];
-  const sameAs: LoadFileEntry[] = [];
-  const leftOut: LoadFileEntry[] = [];
-  const couldNotRead: Array<{ name: string; kind: string; why: string }> = [];
+  const cameIn: Bucket = [];
+  const sameAs: Bucket = [];
+  const leftOut: Bucket = [];
+  const couldNotRead: Bucket = [];
   let refusedFolders = 0;
   let missingFolders = 0;
   let waiting = 0;
   let stopped = false;
+
+  const keep = new Set((opts.keep ?? []).map((name) => name.trim().toLowerCase()));
+  const correctionRoots = (opts.corrections ?? []).map((f) => realOrResolved(path.resolve(f)));
+  const isCorrection = (item: DiscoveredFile): boolean => correctionRoots.some((root) => within(item.full, root));
+  let corrections = 0;
 
   const copyRoots = (opts.copies ?? []).map((f) => realOrResolved(path.resolve(f)));
   const isUnderCopyRoot = (dir: string): boolean => copyRoots.some((c) => within(dir, c));
@@ -259,7 +285,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
         discovered.push({ full, dir, name: entry.name, isCopy, kind: "hidden", leftOutReason: "hidden file" });
         continue;
       }
-      const classified = classifyByName(entry.name);
+      const classified = classifyByName(entry.name, keep.has(entry.name.toLowerCase()));
       discovered.push({
         full,
         dir,
@@ -301,14 +327,49 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
 
   for (const folder of opts.folders) walkRoot(folder, false);
   for (const folder of opts.copies ?? []) walkRoot(folder, true);
+  for (const folder of opts.corrections ?? []) walkRoot(folder, false);
 
-  // Collect stems of original (non-copy, non-left-out) files for --copies matching.
-  const originalStems = new Set<string>();
+  // Which original a text copy belongs to: the same folders and name inside the
+  // folder of copies as at the end of the original's path, so two files with one
+  // short name in different folders stay two files.
+  const fate = new Map<string, Fate>();
+  const placed = new Set<DiscoveredFile>();
+  /** Every file is put in one place once, and what became of it decides about its copies. */
+  const put = (bucket: Bucket, item: DiscoveredFile, kind: string, why?: string): void => {
+    if (placed.has(item)) throw new Error("A file was counted twice in this load");
+    placed.add(item);
+    bucket.push({ name: item.name, kind, ...(why ? { why } : {}) });
+    if (bucket === cameIn && isCorrection(item)) corrections += 1;
+    // A kind Sosia cannot read is no reason to keep its text copy out; everything else left out is.
+    if (!item.isCopy) fate.set(item.full, bucket === cameIn || bucket === sameAs ? "in" : bucket === leftOut && why !== NOT_READ ? "out" : "unread");
+  };
+  const originals = new Map<string, string[]>();
   for (const item of discovered) {
-    if (!item.isCopy && !item.leftOutReason) {
-      originalStems.add(stemOf(item.name));
+    if (item.isCopy) {
+      const root = copyRoots.find((one) => within(item.full, one)) ?? item.dir;
+      item.inCopies = matchKey(path.relative(root, item.full));
+      continue;
+    }
+    fate.set(item.full, "waiting");
+    const full = matchKey(item.full);
+    for (const whole of new Set([full, withoutEnding(full)])) {
+      const steps = whole.split("/");
+      for (let at = 1; at < steps.length; at += 1) {
+        const end = steps.slice(at).join("/");
+        const list = originals.get(end) ?? [];
+        if (!list.includes(item.full)) list.push(item.full);
+        originals.set(end, list);
+      }
     }
   }
+  /** What became of a copy's originals: one that came in makes it a double, one left out keeps it out too. */
+  const originalOf = (item: DiscoveredFile): Fate | null => {
+    if (!item.isCopy || !item.inCopies) return null;
+    const once = withoutEnding(item.inCopies);
+    const found = [...new Set([item.inCopies, once, withoutEnding(once)].flatMap((key) => originals.get(key) ?? []))].map((full) => fate.get(full)!);
+    if (!found.length) return null;
+    return found.includes("out") ? "out" : found.includes("in") ? "in" : found.includes("waiting") ? "waiting" : "unread";
+  };
 
   // Group loose LinkedIn CSVs by directory so each folder's CSVs are read as one export.
   const looseLinkedInByDir = new Map<string, DiscoveredFile[]>();
@@ -316,14 +377,10 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
 
   for (const item of discovered) {
     if (item.leftOutReason) {
-      leftOut.push({ name: item.name, kind: item.kind, why: item.leftOutReason });
+      put(leftOut, item, item.kind, item.leftOutReason);
       continue;
     }
-    if (item.isCopy && originalStems.has(stemOf(item.name))) {
-      sameAs.push({ name: item.name, kind: item.kind, why: "text copy of an original in this load" });
-      continue;
-    }
-    if (item.kind === "linkedin") {
+    if (item.kind === "linkedin" && !item.isCopy) {
       const list = looseLinkedInByDir.get(item.dir) ?? [];
       list.push(item);
       looseLinkedInByDir.set(item.dir, list);
@@ -331,6 +388,8 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
     }
     regularItems.push(item);
   }
+  // Originals first: only then is it known whether a copy is needed.
+  regularItems.sort((a, b) => Number(a.isCopy) - Number(b.isCopy));
 
   // Process loose LinkedIn CSV groups.
   for (const [dir, group] of looseLinkedInByDir) {
@@ -351,7 +410,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
         }
         stats.push({ item, stat, key });
       } catch (error) {
-        couldNotRead.push({ name: item.name, kind: "linkedin", why: whyNot(error) });
+        put(couldNotRead, item, "linkedin", whyNot(error));
         statFailed = true;
       }
     }
@@ -359,7 +418,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
 
     if (allSeen) {
       for (const { item } of stats) {
-        sameAs.push({ name: item.name, kind: "linkedin", why: "already loaded" });
+        put(sameAs, item, "linkedin", "already loaded");
       }
       continue;
     }
@@ -374,7 +433,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       const textId = documentTextIdentity(read.text);
       if (textId && existingTextIds.has(textId)) {
         for (const { item, stat, key } of stats) {
-          sameAs.push({ name: item.name, kind: "linkedin", why: "same text as a document already in the twin" });
+          put(sameAs, item, "linkedin", "same text as a document already in the twin");
           if (!look) seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
         }
         if (!look) writeSeen(home, seen);
@@ -382,22 +441,22 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       }
       if (look) {
         if (textId) existingTextIds.add(textId);
-        for (const { item } of stats) cameIn.push({ name: item.name, kind: "linkedin" });
+        for (const { item } of stats) put(cameIn, item, "linkedin");
       } else {
         const result = addLinkedInLoose(home, { name: `LinkedIn export (${path.basename(dir)})`, files }, { now });
         waiting += result.suggested;
         if (textId) existingTextIds.add(textId);
         for (const { item, stat, key } of stats) {
           seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
-          if (result.added) cameIn.push({ name: item.name, kind: "linkedin" });
-          else sameAs.push({ name: item.name, kind: "linkedin", why: "already in the twin" });
+          if (result.added) put(cameIn, item, "linkedin");
+          else put(sameAs, item, "linkedin", "already in the twin");
         }
         writeSeen(home, seen);
       }
     } catch (error) {
       if (error instanceof MirrorError) throw error;
       const why = whyNot(error);
-      for (const { item } of stats) couldNotRead.push({ name: item.name, kind: "linkedin", why });
+      for (const { item } of stats) put(couldNotRead, item, "linkedin", why);
     }
   }
 
@@ -407,27 +466,43 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       stopped = true;
       break;
     }
+    if (item.isCopy) {
+      const original = originalOf(item);
+      if (original === "in") {
+        put(sameAs, item, item.kind, "text copy of an original in this load");
+        continue;
+      }
+      if (original === "out") {
+        put(leftOut, item, item.kind, "text copy of a file that is left out");
+        continue;
+      }
+      if (item.kind === "linkedin") {
+        put(leftOut, item, "unknown", NOT_READ);
+        continue;
+      }
+      // An original without words (a scan) or none at all: the copy is the only text there is.
+    }
     const key = keyOf(item.full);
     let stat: fs.Stats;
     try {
       stat = fs.lstatSync(item.full);
       if (!stat.isFile()) {
-        leftOut.push({ name: item.name, kind: item.kind, why: "not a regular file" });
+        put(leftOut, item, item.kind, "not a regular file");
         continue;
       }
     } catch (error) {
-      couldNotRead.push({ name: item.name, kind: item.kind, why: whyNot(error) });
+      put(couldNotRead, item, item.kind, whyNot(error));
       continue;
     }
 
     const before = seen[key];
     if (before && before.size === stat.size && before.mtimeMs === stat.mtimeMs && !before.failed) {
-      sameAs.push({ name: item.name, kind: item.kind, why: "already loaded" });
+      put(sameAs, item, item.kind, "already loaded");
       continue;
     }
 
     if (stat.size > MAX_FILE_BYTES) {
-      couldNotRead.push({ name: item.name, kind: item.kind, why: `This file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.` });
+      put(couldNotRead, item, item.kind, `This file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
       continue;
     }
 
@@ -435,21 +510,21 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
     try {
       bytes = fs.readFileSync(item.full);
     } catch (error) {
-      couldNotRead.push({ name: item.name, kind: item.kind, why: whyNot(error) });
+      put(couldNotRead, item, item.kind, whyNot(error));
       continue;
     }
 
     // Handle .zip files: only LinkedIn exports are read; other zips are left out.
     if (item.kind === "zip") {
       if (!isLinkedInExport(item.name, bytes)) {
-        leftOut.push({ name: item.name, kind: "unknown", why: "not a kind Sosia reads" });
+        put(leftOut, item, "unknown", NOT_READ);
         continue;
       }
       try {
         const read = readLinkedIn(bytes);
         const textId = documentTextIdentity(read.text);
         if (textId && existingTextIds.has(textId)) {
-          sameAs.push({ name: item.name, kind: "linkedin", why: "same text as a document already in the twin" });
+          put(sameAs, item, "linkedin", "same text as a document already in the twin");
           if (!look) {
             seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
             writeSeen(home, seen);
@@ -458,32 +533,32 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
         }
         if (look) {
           if (textId) existingTextIds.add(textId);
-          cameIn.push({ name: item.name, kind: "linkedin" });
+          put(cameIn, item, "linkedin");
         } else {
           const result = addLinkedIn(home, { name: item.name, bytes }, { now });
           waiting += result.suggested;
           if (textId) existingTextIds.add(textId);
           seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
           writeSeen(home, seen);
-          if (result.added) cameIn.push({ name: item.name, kind: "linkedin" });
-          else sameAs.push({ name: item.name, kind: "linkedin", why: "already in the twin" });
+          if (result.added) put(cameIn, item, "linkedin");
+          else put(sameAs, item, "linkedin", "already in the twin");
         }
       } catch (error) {
         if (error instanceof MirrorError) throw error;
-        couldNotRead.push({ name: item.name, kind: "linkedin", why: whyNot(error) });
+        put(couldNotRead, item, "linkedin", whyNot(error));
       }
       continue;
     }
 
     // Plain text that turns out to be a transcript is left out by default.
     if (item.kind === "text" && isTranscriptText(bytes)) {
-      leftOut.push({ name: item.name, kind: "transcript", why: "transcript is left out by default" });
+      put(leftOut, item, "transcript", "transcript is left out by default");
       continue;
     }
 
     const hash = sha256(bytes);
     if (existingHashes.has(hash)) {
-      sameAs.push({ name: item.name, kind: item.kind, why: "same bytes as a document already in the twin" });
+      put(sameAs, item, item.kind, "same bytes as a document already in the twin");
       if (!look) {
         seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
         writeSeen(home, seen);
@@ -495,12 +570,12 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       const read = await readFile(item.name, bytes);
       if (!read.text.trim()) {
         const why = read.note === "pictures only" ? "pictures only (scan without words)" : "no text";
-        couldNotRead.push({ name: item.name, kind: item.kind, why });
+        put(couldNotRead, item, item.kind, why);
         continue;
       }
       const textId = documentTextIdentity(read.text);
       if (textId && existingTextIds.has(textId)) {
-        sameAs.push({ name: item.name, kind: item.kind, why: "same text as a document already in the twin" });
+        put(sameAs, item, item.kind, "same text as a document already in the twin");
         if (!look) {
           seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
           writeSeen(home, seen);
@@ -511,19 +586,20 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       if (look) {
         existingHashes.add(hash);
         if (textId) existingTextIds.add(textId);
-        cameIn.push({ name: item.name, kind: item.kind });
+        put(cameIn, item, item.kind);
       } else {
         const added = await addFile(home, { name: item.name, bytes, as: "document" }, { now });
+        if (added.added && isCorrection(item)) write(home, (db) => noteProgram(db, added.link, CORRECTIONS_PROGRAM));
         existingHashes.add(hash);
         if (textId) existingTextIds.add(textId);
         seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
         writeSeen(home, seen);
-        if (added.added) cameIn.push({ name: item.name, kind: item.kind });
-        else sameAs.push({ name: item.name, kind: item.kind, why: "already in the twin" });
+        if (added.added) put(cameIn, item, item.kind);
+        else put(sameAs, item, item.kind, "already in the twin");
       }
     } catch (error) {
       if (error instanceof MirrorError) throw error;
-      couldNotRead.push({ name: item.name, kind: item.kind, why: whyNot(error) });
+      put(couldNotRead, item, item.kind, whyNot(error));
     }
   }
 
@@ -532,9 +608,10 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
   const leftOutByReason: Record<string, number> = {};
   for (const entry of leftOut) bump(leftOutByReason, entry.why ?? "left out");
   const couldNotReadByReason: Record<string, number> = {};
-  for (const entry of couldNotRead) bump(couldNotReadByReason, entry.why);
+  for (const entry of couldNotRead) bump(couldNotReadByReason, entry.why ?? "could not be read");
 
   const filesFound = discovered.length;
+  const notReached = discovered.filter((item) => !placed.has(item)).map((item) => ({ name: item.name, kind: item.kind }));
 
   return {
     mode: look ? "look" : "load",
@@ -546,7 +623,10 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
     sameAs,
     leftOut,
     couldNotRead,
+    notReached,
     counts: {
+      notReached: notReached.length,
+      corrections,
       filesFound,
       cameIn: cameIn.length,
       sameAs: sameAs.length,
@@ -576,6 +656,8 @@ export function formatShareableReport(report: LoadReport): string {
   lines.push(`The same as: ${c.sameAs}`);
   lines.push(`Left out: ${c.leftOut}`);
   lines.push(`Could not be read: ${c.couldNotRead}`);
+  if (c.notReached > 0) lines.push(`Not reached yet: ${c.notReached}`);
+  if (c.corrections > 0) lines.push(`Corrections to look at: ${c.corrections}`);
   if (c.refusedFolders > 0) lines.push(`Refused folders: ${c.refusedFolders}`);
   if (c.missingFolders > 0) lines.push(`Missing folders: ${c.missingFolders}`);
   if (report.mode === "load") lines.push(`Waiting for owner's yes: ${c.waiting}`);

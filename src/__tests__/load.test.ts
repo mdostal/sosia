@@ -170,6 +170,53 @@ describe("rt-23 bulk load", () => {
     expect(docCount(home)).toBe(2);
   });
 
+  it("matches a copy to its original by folder and name, and lets the original decide", async () => {
+    const home = makeOwnTwin();
+    const root = tempDir("sosia-load-tree-");
+    const put = (file: string, text: string | Buffer) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), text); };
+    put("sources/shop/about.md", "The kiln shop, as written.");
+    put("sources/shop/family-health.md", "Not for the twin.");
+    put("sources/shop/Languages.csv", "Name\nEsperanto\n");
+    put("sources/shop/scan.txt", "   ");
+    put("text/shop/about.txt", "The kiln shop, taken out of the file.");
+    put("text/site/about.txt", "Another page that is also called about.");
+    put("text/shop/family-health.md.txt", "Not for the twin either.");
+    put("text/shop/Languages.csv.txt", "Speaks Esperanto.");
+    put("text/shop/scan.txt", "What the scan said.");
+    const report = await loadFolders(home, { folders: [root], copies: [path.join(root, "text")] });
+    expect(report.cameIn.map((one) => one.name).sort()).toEqual(["Languages.csv.txt", "about.md", "about.txt", "scan.txt"]);
+    expect(report.sameAs).toMatchObject([{ name: "about.txt" }]);
+    expect(report.leftOut.map((one) => one.name).sort()).toEqual(["Languages.csv", "family-health.md", "family-health.md.txt"]);
+    expect(report.couldNotRead).toMatchObject([{ name: "scan.txt" }]);
+    expect(report.counts.filesFound).toBe(9);
+  });
+
+  it("keeps a wrongly named file in on the owner's word, but never against the leave-out list", async () => {
+    const home = makeOwnTwin();
+    const folder = tempDir("sosia-load-keep-");
+    fs.writeFileSync(path.join(folder, "resume-health-software.txt"), "Built software for clinics.");
+    fs.writeFileSync(path.join(folder, "family-health.txt"), "Private.");
+    const keep = ["resume-health-software.txt", "family-health.txt"];
+    const report = await loadFolders(home, { folders: [folder], keep, leaveOut: ["family-health.txt"] });
+    expect(report.cameIn.map((one) => one.name)).toEqual(["resume-health-software.txt"]);
+    expect(report.leftOut).toMatchObject([{ name: "family-health.txt", why: "on the leave-out list" }]);
+  });
+
+  it("keeps notes of corrections with their own origin and confirms nothing", async () => {
+    const home = makeOwnTwin();
+    const folder = tempDir("sosia-load-corr-");
+    fs.mkdirSync(path.join(folder, "rules"));
+    fs.writeFileSync(path.join(folder, "resume.txt"), "Kiln lead from 2019.");
+    fs.writeFileSync(path.join(folder, "rules", "dates.md"), "The kiln job began in 2020, not 2019.");
+    const report = await loadFolders(home, { folders: [folder], corrections: [path.join(folder, "rules")] });
+    expect(report.counts).toMatchObject({ filesFound: 2, cameIn: 2, corrections: 1 });
+    const db = openTwin(home);
+    try {
+      expect(db.prepare("SELECT d.name, o.program, o.said_yes FROM piece_origin o JOIN documents d ON o.piece = 'sosia:document/' || d.id").all()).toEqual([{ name: "dates.md", program: "notes of your corrections", said_yes: 0 }]);
+    } finally { db.close(); }
+    expect(confirmedFactCount(home)).toBe(0);
+  });
+
   it("resumes after being stopped and stores nothing twice", async () => {
     const home = makeOwnTwin();
     const folder = tempDir("sosia-load-resume-");
@@ -181,6 +228,7 @@ describe("rt-23 bulk load", () => {
     ac.abort();
     const stoppedReport = await loadFolders(home, { folders: [folder], signal: ac.signal });
     expect(stoppedReport.stopped).toBe(true);
+    expect(stoppedReport.counts).toMatchObject({ filesFound: 2, notReached: 2, cameIn: 0 });
     expect(docCount(home)).toBe(0);
 
     const first = await loadFolders(home, { folders: [folder] });
