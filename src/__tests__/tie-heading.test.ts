@@ -219,6 +219,35 @@ describe("what looks like the same job and is not", () => {
     expect(anywhere("Systems developer, 2009 - 2012\nKept the timetables in Ledgerline.", role)).toBe(true);
   });
 
+  it("gives each title under one employer its own duties", () => {
+    const paper = LAYOUTS.find((one) => one.name === "two titles at one employer")!.paper;
+    const lead: Far = { kind: "role", name: "Lead developer", employer: "Gullwing Ferries" };
+    expect(anywhere(paper, lead)).toBe(false);
+    expect(anywhere(paper, { ...SYSTEMS, from: "2009" })).toBe(true);
+    expect(anywhere(paper, { ...SYSTEMS, from: "2011" })).toBe(false);
+    expect(headingInto(paper.split("\n"), 5)).toBe("Gullwing Ferries\nSystems developer, 2009 - 2011");
+  });
+
+  it.each([
+    ["the firm stands under the first title, not over it", "Lead developer, 2011 - 2012\nGullwing Ferries\n- Kept the log\nSystems developer, 2009 - 2011\n- Kept the books in Ledgerline"],
+    ["the first title has a firm of its own", "Lead developer, Gullwing Ferries, 2011 - 2012\n- Kept the log\nSystems developer, 2009 - 2011\n- Kept the books in Ledgerline"],
+    ["the title has another firm", "Gullwing Ferries\nLead developer, 2011 - 2012\n- Kept the log\nClerk, Tern Council, 2009 - 2011\n- Kept the books in Ledgerline"],
+    ["the title has a firm of one word", "Gullwing Ferries\nLead developer, 2011 - 2012\n- Kept the log\nClerk\nTernly\n2009 - 2011\n- Kept the books in Ledgerline"],
+    ["the next employer line", "Gullwing Ferries\nLead developer, 2011 - 2012\n- Kept the log\nTern Council\nClerk, 2009 - 2011\n- Kept the books in Ledgerline"],
+    ["work for oneself", "Gullwing Ferries\nLead developer, 2011 - 2012\n- Kept the log\n\nFreelance developer, 2009 - 2011\n- Kept the books in Ledgerline"],
+    ["years outside the employer's", "Gullwing Ferries, 2011 - 2012\nLead developer\n- Kept the log\n\nClerk, 2005 - 2008\n- Kept the books in Ledgerline"],
+    ["a section between", "Gullwing Ferries\nLead developer, 2011 - 2012\n- Kept the log\n\nVolunteering\nTreasurer and clerk, 2009 - 2011\n- Kept the books in Ledgerline"],
+    ["a list of clients above", "Clients\nGullwing Ferries\n\nSystems developer, 2009 - 2011\n- Kept the books in Ledgerline"],
+    ["two firms, one title", "Gullwing Ferries\nTern Council\nClerk, 2009 - 2011\n- Kept the books in Ledgerline"],
+    ["a firm of one word at the end of the job above", "2012 - 2016\nLead developer\nGullwing\n2009 - 2012\nClerk\nTernly\n- Kept the books in Ledgerline", "Gullwing"],
+    ["a title in capitals right below", "Gullwing Ferries\nEARLIER\nKept the books in Ledgerline"],
+    ["an earlier time right below", "Gullwing Ferries\nEarlier work\nKept the books in Ledgerline"],
+    ["a firm twice in the paper", "Tern Council\n- Mended the clock\n\nGullwing Ferries\n- Kept the log\n\nTern Council\n- Kept the books in Ledgerline"],
+    ["a firm with dates twice in the paper", "Tern Council\nClerk, 2012 - 2016\n- Mended the clock\n\nGullwing Ferries\n- Kept the log\n\nTern Council\n- Kept the books in Ledgerline"],
+  ])("gives no employer to another job's duties: %s", (_, paper, name = "Gullwing Ferries") => {
+    expect(anywhere(paper, { kind: "employer", name })).toBe(false);
+  });
+
   it("reads bullets under a job that is a bullet", () => {
     const paper = "• Gullwing Ferries (2009–2012)\n   – Kept the log\n   – Kept the books in Ledgerline\n• Moorhen Press (2012–2016)\n   – Mended the print queue";
     expect(anywhere(paper, GULLWING)).toBe(true);
@@ -244,7 +273,12 @@ describe("whether a name is named", () => {
     expect(anywhere(under(heading, "- Moved the tables to Ledgerlines."), GULLWING)).toBe(false);
   });
 
+  it("is not stopped by another line that names the same product", () => {
+    expect(on("Gullwing Ferries, 2009 - 2012\n- Learned Ledgerline.\n- Kept the timetables in Ledgerline.", "timetables", GULLWING)).toBe(true);
+  });
+
   it("does not take a bare name below a job as used there", () => {
+    expect(anywhere("Gullwing Ferries\nLedgerline\n- Kept the log at Gullwing Ferries", GULLWING)).toBe(false);
     expect(anywhere(under("Gullwing Ferries, 2009 - 2012", "- Ledgerline"), GULLWING)).toBe(false);
     expect(anywhere(under("Gullwing Ferries, 2009 - 2012", "Ledgerline Systems"), GULLWING)).toBe(false);
     expect(anywhere(under("Gullwing Ferries, 2009 - 2012", "- Introduced Ledgerline"), GULLWING)).toBe(true);
@@ -274,6 +308,15 @@ describe("whether a name is named", () => {
     expect(anywhere(line, { ...to, credentialId: "TI-999" })).toBe(false);
   });
 
+  it("reads very long and odd lines in good time", () => {
+    const start = performance.now();
+    for (const line of ["- ".repeat(50_000) + "x", "1 ".repeat(50_000), " ".repeat(100_000) + "x", "2009 - ".repeat(15_000)]) {
+      expect(endsNamed([line, line, "Kept Ledgerline tidy.", line], 1, 3, tie(GULLWING))).toBe(false);
+      headingInto([line, line], 2);
+    }
+    expect(performance.now() - start).toBeLessThan(15_000);
+  });
+
   it("answers no to lines that are not there", () => {
     expect(endsNamed([], 1, 1, tie(GULLWING))).toBe(false);
     expect(endsNamed(["Gullwing Ferries"], 5, 9, tie(GULLWING))).toBe(false);
@@ -299,11 +342,18 @@ const LAYOUTS: Array<{ name: string; paper: string; employer: boolean; role: boo
   { name: "LinkedIn", employer: true, role: true, paper: "Systems developer\nGullwing Ferries · Full-time\nApr 2009 - Aug 2012 · 3 yrs 5 mos\nLeeds, England\nMoved the timetables to Ledgerline.\n\nSenior developer\nMoorhen Press · Full-time\nSep 2012 - Feb 2016 · 3 yrs 6 mos\nLeeds, England\nMended the print queue.\n\nSkills\nLedgerline · SQL" },
   { name: "jobs in a table, dates first", employer: true, role: true, paper: "2009 – 2012 | Systems developer, Gullwing Ferries\n- Moved the timetables to Ledgerline\n2012 – 2016 | Senior developer, Moorhen Press\n- Mended the print queue\nSkills\nLedgerline, SQL" },
   { name: "an environment line", employer: true, role: true, paper: "Systems developer, Gullwing Ferries, 2009 - 2012\n- Kept the harbour log\nEnvironment: Ledgerline, Postbox\n\nSenior developer, Moorhen Press, 2012 - 2016\n- Mended the print queue\nEnvironment: SQL" },
+  { name: "two titles at one employer", employer: true, role: true, paper: "Gullwing Ferries\nLead developer, 2011 - 2012\n- Kept the harbour log\nSystems developer, 2009 - 2011\n- Moved the timetables to Ledgerline\n\nMoorhen Press\nSenior developer, 2012 - 2016\n- Mended the print queue" },
+  { name: "three titles, empty lines, undated under a dated employer", employer: true, role: true, paper: "Experience\n\nGullwing Ferries, 2005 - 2012\n\nLead developer\n- Kept the harbour log\n\nSystems developer\n- Moved the timetables to Ledgerline\n\nTrainee developer\n- Answered the phone\n\nMoorhen Press, 2012 - 2016\n\nSenior developer\n- Mended the print queue\n\nSkills\nLedgerline, SQL" },
+  { name: "the town on a line of its own", employer: true, role: true, paper: "Gullwing Ferries\nLeeds\nSystems developer\n2009 - 2012\n- Moved the timetables to Ledgerline\n\nMoorhen Press\nLeeds\nSenior developer\n2012 - 2016\n- Mended the print queue" },
+  { name: "town and contract below the dates", employer: true, role: true, paper: "Systems developer\nGullwing Ferries\n2009 - 2012\nFull-time\nNew Leeds\n- Moved the timetables to Ledgerline\nSenior developer\nMoorhen Press\n2012 - 2016\nContract, remote\n- Mended the print queue\nSkills\nLedgerline" },
+  { name: "LinkedIn with only a town", employer: true, role: true, paper: "Systems developer\nGullwing Ferries · Full-time\nApr 2009 - Aug 2012 · 3 yrs 5 mos\nLeeds\nMoved the timetables to Ledgerline.\n\nSenior developer\nMoorhen Press · Full-time\nSep 2012 - Feb 2016 · 3 yrs 6 mos\nMilton Keynes\nMended the print queue.\n\nSkills\nLedgerline · SQL" },
+  { name: "LinkedIn with two titles at one employer", employer: true, role: true, paper: "Gullwing Ferries\n3 yrs 5 mos\nLead developer\nJan 2011 - Aug 2012 · 1 yr 8 mos\nLeeds, England\nKept the harbour log.\nSystems developer\nApr 2009 - Dec 2010 · 1 yr 9 mos\nLeeds, England\nMoved the timetables to Ledgerline.\n\nMoorhen Press\nSenior developer\nSep 2012 - Feb 2016 · 3 yrs 6 mos\nMended the print queue." },
+  { name: "the owner's name at the top of each page", employer: true, role: true, paper: "Marlo Quill\n\nSystems developer, Gullwing Ferries, 2009 - 2012\n- Kept the harbour log\n\nMarlo Quill\n- Moved the timetables to Ledgerline\n\nSenior developer, Moorhen Press, 2012 - 2016\n- Mended the print queue" },
+  { name: "a name and an address at the top of each page", employer: true, role: true, paper: "Marlo Quill | 1\nmarlo at the harbour\n\nSystems developer, Gullwing Ferries, 2009 - 2012\n- Kept the harbour log\n\nMarlo Quill | 2\nmarlo at the harbour\n\n- Moved the timetables to Ledgerline\n\nSenior developer, Moorhen Press, 2012 - 2016\n- Mended the print queue" },
+  { name: "a footer with a page number", employer: true, role: true, paper: "Systems developer, Gullwing Ferries, 2009 - 2012\n- Kept the harbour log\nResume of Marlo Quill - page 1 of 2\n\n- Moved the timetables to Ledgerline\n\nSenior developer, Moorhen Press, 2012 - 2016\n- Mended the print queue\nResume of Marlo Quill - page 2 of 2" },
   // These get no: which job is meant is not sure from the lines alone.
-  { name: "two titles at one employer", employer: false, role: false, paper: "Gullwing Ferries\nLead developer, 2011 - 2012\n- Kept the harbour log\nSystems developer, 2009 - 2011\n- Moved the timetables to Ledgerline\n\nMoorhen Press\nSenior developer, 2012 - 2016\n- Mended the print queue" },
-  { name: "the town on a line of its own", employer: false, role: false, paper: "Gullwing Ferries\nLeeds\nSystems developer\n2009 - 2012\n- Moved the timetables to Ledgerline\n\nMoorhen Press\nLeeds\nSenior developer\n2012 - 2016\n- Mended the print queue" },
   { name: "a web table, one cell on each line", employer: false, role: false, paper: "Gullwing Ferries\nSystems developer\nLedgerline\nMoorhen Press\nSenior developer\nSQL" },
-  { name: "the owner's name at the top of each page", employer: false, role: false, paper: "Systems developer, Gullwing Ferries, 2009 - 2012\n- Kept the harbour log\n\nMarlo Quill\n- Moved the timetables to Ledgerline\n\nSenior developer, Moorhen Press, 2012 - 2016\n- Mended the print queue" },
+  { name: "a name in the middle that is no running line", employer: false, role: false, paper: "Systems developer, Gullwing Ferries, 2009 - 2012\n- Kept the harbour log\n\nMarlo Quill\n- Moved the timetables to Ledgerline\n\nSenior developer, Moorhen Press, 2012 - 2016\n- Mended the print queue" },
   { name: "a label under the last job only", employer: false, role: false, paper: "Senior developer, Moorhen Press, 2012 - 2016\n- Mended the print queue\n\nSystems developer, Gullwing Ferries, 2009 - 2012\n- Kept the harbour log\nTechnologies: Ledgerline, SQL" },
 ];
 

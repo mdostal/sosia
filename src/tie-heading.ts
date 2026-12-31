@@ -112,7 +112,17 @@ const JOINING = list("of and the for in at de van la to with on by a an und der"
 const IN_JOB = /^(?:(?:key|main|my) )?(?:responsibilities|duties|tasks)$|^(?:(?:key|main|selected) )?(?:achievements|accomplishments|highlights|results):$/i;
 /** "Environment: Ledgerline" is said of one job, never of a whole paper. */
 const JOB_LABEL = /^(?:environment|built with|reporting to|reports to|team|team size|industry):/i;
-const PLACE = /^\p{Lu}[\p{L} .'-]*(?:, \p{Lu}[\p{L} .'-]*){1,2}$|^\p{Lu}.* area$/iu;
+/** A kind of contract, on a line of its own or beside the town. */
+const CONTRACT = /^(?:full[- ]?time|part[- ]?time|permanent|contract|temporary|fixed[- ]term|seasonal|internship|apprenticeship|freelance|self-employed|remote|hybrid|on-?site)$/i;
+/** A town by its form: "Leeds", "Leeds, England", "New Leeds", "Leeds area". Two other capital words may be a firm. */
+const TOWN = /^(?:(?:new|san|santa|los|las|saint|st\.?|greater|north|south|east|west|port|fort|mount|great|bad|la|le|el|den|the) )?\p{Lu}[\p{L}'-]*(?:, \p{Lu}[\p{L} .'-]*){0,2}$|^\p{Lu}[^,]* area(?:,|$)/iu;
+/** Words of a title that begins something else, not of a line about the job above it. */
+const NEW_START = /^(?:earlier|previous|other|further|more|also|before|later)\b|\b(?:work|jobs|roles|things|times|years|activities)$/i;
+/** A title that has no employer, or not the one above. */
+const OWN_ACCOUNT = /\b(?:freelancer?|self-employed|independent|volunteer|voluntary|own)\b/i;
+/** The page number at an end of a running line. */
+const PAGE_NUMBER = /^(?:page\s*)?\d{1,3}(?:\s*(?:of|\/)\s*\d{1,3})?\s*[-–—|·,:]?\s+(?=\p{L})|[\s|·,:–—-]*(?:\bpage\s*|\bp\.\s*)?\b\d{1,3}(?:\s*(?:of|\/)\s*\d{1,3})?$/iu;
+const SAYS_PAGE = /\b(?:page|p\.)\s*\d{1,3}\b|\b\d{1,3}\s*(?:of|\/)\s*\d{1,3}\s*$/i;
 const NOT_USED = /\b(?:never|not|without|no)(?:\s+[\p{L}]+){0,2}\s+$/iu;
 /** A sentence about another place: "Used it at Tern Council." */
 const ELSEWHERE = /\b(?:at|for|with)\s+(?:the\s+)?\p{Lu}/u;
@@ -184,23 +194,77 @@ function shapeOf(line: string, names: readonly string[] = []): Shape {
   return isNamed ? head : { is: "body" };
 }
 
-/** A paper with its lines read. Every line number is from 1. */
+/** The lines of one heading, top first. `own`: its firm, when a line that is no town or contract has it. */
+interface Block { lines: number[]; above: number; own: boolean; parted: boolean }
+/** A heading over a line, and the employer line over that heading when the title does not say its firm itself. */
+interface Heading { lines: number[]; employer: number[] }
+
+/** A paper with its lines read. Every line number is from 1. `known`: names of employers and roles in it. */
 class Paper {
   readonly lines: readonly string[];
-  constructor(lines: readonly string[]) {
+  readonly known: readonly string[];
+  /** Lines that stand on every page, without their page number, as far as the top and the end of the paper tell. */
+  private readonly running: ReadonlySet<string>;
+  constructor(lines: readonly string[], known: readonly string[] = []) {
     this.lines = lines;
+    this.known = known;
+    this.running = this.runningLines();
+  }
+
+  private readonly pageless = (line: string): string => line.trim().replace(PAGE_NUMBER, "").trim().toLowerCase();
+  private isKnown(line: string): boolean {
+    return this.known.some((name) => placesOf(line, "employer", name, "word").length > 0);
+  }
+  /** How often a line stands in the paper, page number aside. */
+  private times(bare: string): number {
+    return this.lines.filter((line) => line.length < bare.length + 40 && line.toLowerCase().includes(bare) && this.pageless(clean(line)) === bare).length;
+  }
+  private repeats(at: number): boolean {
+    const line = this.line(at);
+    return line.length <= 160 && this.pageless(line) !== "" && this.times(this.pageless(line)) >= 2;
+  }
+  /** The first line of a paper is the top of its first page, the last one the foot of its last. */
+  private runningLines(): Set<string> {
+    const found = new Set<string>();
+    const full = (at: number, step: 1 | -1): number => { while (at >= 1 && at <= this.lines.length && shapeOf(this.line(at)).is === "blank") at += step; return at; };
+    const take = (at: number, below = false): boolean => {
+      const line = this.line(at);
+      if (!this.repeats(at)) return false;
+      const bare = this.pageless(line);
+      const shape = shapeOf(line);
+      if (BULLET.test(line) || !(shape.is === "head" ? !shape.date : below && shape.is === "body") || this.isKnown(line)) return false;
+      found.add(bare);
+      return true;
+    };
+    const top = full(1, 1);
+    // A firm may be first too: then its job follows.
+    const next = shapeOf(this.line(top + 1));
+    const after = shapeOf(this.line(full(top + 1, 1)));
+    const job = BULLET.test(this.line(top + 1)) || (next.is === "body" && !this.repeats(top + 1)) || (after.is === "head" && after.date && !after.other)
+      || (next.is === "head" && next.role && !next.other);
+    if (!job && take(top)) for (let at = top + 1; at < top + 3 && take(at, true); at++);
+    take(full(this.lines.length, -1));
+    return found;
+  }
+  private isRunning(at: number): boolean {
+    const line = this.line(at);
+    if (line.length > 160 || BULLET.test(line)) return false;
+    const bare = this.pageless(line);
+    if (!bare) return false;
+    return this.running.has(bare) || (SAYS_PAGE.test(line) && !this.isKnown(line) && this.repeats(at));
   }
   line(at: number): string {
     return clean(this.lines[at - 1] ?? "");
   }
   empty(at: number): boolean {
-    return shapeOf(this.line(at)).is === "blank";
+    return shapeOf(this.line(at)).is === "blank" || this.isRunning(at);
   }
 
   /** What the line is, also from the lines around it. `asked`: it is the passage itself, which may stand alone on its page. */
-  shape(at: number, names?: readonly string[], asked = false): Shape {
+  shape(at: number, asked = false): Shape {
     const line = this.line(at);
-    const shape = shapeOf(line, names);
+    if (this.isRunning(at)) return { is: "blank" };
+    const shape = shapeOf(line, this.known);
     if (shape.is === "blank" || shape.is === "end") return shape;
     const { text, bullet } = sayingOf(line);
     // "Skills: Ledgerline, SQL": under every job in some papers, once for all of them in others.
@@ -250,40 +314,35 @@ class Paper {
     return this.lines.some((line, i) => line.toLowerCase().includes(start) && sayingOf(clean(line)).text.toLowerCase().startsWith(`${start}:`) && meets(i + 1, -1, HEADING_REACH) && meets(i + 1, 1, 3));
   }
 
-  /** Whether a line is the town below a LinkedIn job: under dates with their length ("3 yrs 5 mos"), and a title and a firm over those. */
-  private townUnder(at: number, known: readonly string[]): boolean {
-    const { text } = sayingOf(this.line(at));
-    if (!PLACE.test(text) || this.line(at - 1).search(LENGTH) < 0 || known.some((name) => placesOf(text, "employer", name, "word").length > 0)) return false;
-    const has = { date: false, role: false, other: false };
-    let i = at - 1;
-    for (; i >= 1; i--) {
-      const shape = this.shape(i, known);
-      if (shape.is !== "head") break;
-      if (i === at - 1 && !shape.date) return false;
-      if ((shape.date && has.date) || (shape.role && has.role) || (shape.other && has.other)) return false;
-      has.date ||= shape.date;
-      has.role ||= shape.role;
-      has.other ||= shape.other;
-    }
-    return has.date && has.role && has.other;
+  /**
+   * A short line in a heading that says something about the job and is not its
+   * firm: a town, a contract, what the firm does. "sure" when it cannot well be
+   * a firm, "maybe" for a single word; null for any other line.
+   */
+  private aside(at: number): "sure" | "maybe" | null {
+    const { text, bullet } = sayingOf(this.line(at));
+    const shape = this.shape(at);
+    if (bullet || shape.is !== "head" || shape.date || shape.role || /:$/.test(text) || NEW_START.test(text) || this.isKnown(text)) return null;
+    const segments = segmentsOf(text);
+    if (segments.every((part) => CONTRACT.test(part))) return "sure";
+    const words = wordsOf(text);
+    if (LEGAL.test(words.at(-1)!) || FIRM.has(words.at(-1)!.toLowerCase())) return null;
+    const above = this.line(at - 1);
+    const capitals = (line: string): boolean => /\p{Lu}/u.test(line) && !/\p{Ll}/u.test(line);
+    // One word in capitals is a title, unless the whole heading is set so.
+    if (capitals(text) && !capitals(above.replace(DATES, ""))) return null;
+    // LinkedIn puts the town below the dates and their length.
+    if (above.search(LENGTH) >= 0 && this.shape(at - 1).is === "head" && segments.length <= 3 && words.length <= 5) return "sure";
+    const place = segments.filter((part) => !CONTRACT.test(part)).join(", ");
+    if (TOWN.test(place)) return place.includes(",") || place.includes(" ") ? "sure" : "maybe";
+    return /^\p{Lu}\p{Ll}+ \p{Ll}+$/u.test(text) ? "sure" : null;
   }
 
-  /** The lines of the heading over a line, top first, or null. `known`: names that end the reach when a line on the way has them and the heading has not. */
-  headingOver(at: number, known: readonly string[]): number[] | null {
-    const passed: number[] = [];
-    let bottom = Math.min(at, this.lines.length + 1) - 1;
-    for (; bottom >= 1 && at - bottom <= HEADING_REACH; bottom--) {
-      const shape = this.shape(bottom, known);
-      if (shape.is === "end") return null;
-      if (shape.is === "head") break;
-      if (shape.is === "body") passed.push(bottom);
-    }
-    if (bottom < 1 || at - bottom > HEADING_REACH) return null;
-
-    // A heading has a date, a title and a firm, each once: a second one is the job above.
-    const has = { date: false, role: false, other: false };
-    const block: number[] = [];
+  /** The heading that ends at line `bottom`. It has a date, a title and a firm, each once: a second one is the job above. */
+  private blockAt(bottom: number): Block {
     const parts = ["date", "role", "other"] as const;
+    const has = { date: false, role: false, other: false };
+    const lines: number[] = [];
     const next = (from: number): number => {
       if (!this.empty(from - 1)) return from - 1;
       // Markdown sets an empty line between a title and the smaller one below it.
@@ -291,21 +350,22 @@ class Paper {
       return upper && lower && (lower[0] !== "#" || lower.length > upper) ? from - 2 : 0;
     };
     let i = bottom;
-    const town = this.townUnder(bottom, known);
-    if (town) i = next(i);
-    for (; i >= 1 && at - i <= HEADING_REACH; i = next(i)) {
-      const shape = this.shape(i, known);
-      if (shape.is !== "head" || parts.some((part) => shape[part] && has[part])) break;
-      for (const part of parts) has[part] ||= shape[part];
-      block.unshift(i);
+    for (; i >= 1 && bottom - i <= HEADING_REACH; i = next(i)) {
+      const shape = this.shape(i);
+      if (shape.is !== "head") break;
+      if (!this.aside(i)) {
+        if (parts.some((part) => shape[part] && has[part])) break;
+        for (const part of parts) has[part] ||= shape[part];
+      }
+      lines.unshift(i);
     }
-    if (town) block.push(bottom);
-    // The firm on top may be the last line of the heading above, when that one has no other firm.
-    const top = this.shape(block[0]!, known);
-    if (block.length > 1 && top.is === "head" && top.other && !top.role && !top.date) {
+    // A firm on top may be the last line of the heading above, when that one has no other firm.
+    const plain = (at: number): boolean => { const shape = this.shape(at); return shape.is === "head" && shape.other && !shape.role && !shape.date; };
+    let firmless = false;
+    if (lines.length > 1 && plain(lines[0]!)) {
       const job = { date: false, role: false };
-      for (; i >= 1; i--) {
-        const above = this.shape(i, known);
+      for (let at = i; at >= 1; at--) {
+        const above = this.shape(at);
         if (above.is !== "head" || above.other || (above.date && job.date) || (above.role && job.role)) {
           if (above.is === "head" && above.other) job.date = job.role = false;
           break;
@@ -313,26 +373,92 @@ class Paper {
         job.date ||= above.date;
         job.role ||= above.role;
       }
-      if (job.date || job.role) block.shift();
+      firmless = job.date || job.role;
+      while (firmless && lines.length > 1 && plain(lines[0]!)) i = lines.shift()!;
     }
+    const own = lines.some((n) => { const shape = this.shape(n); return shape.is === "head" && shape.other && !this.aside(n); });
+    return { lines, above: i, own, parted: firmless };
+  }
+
+  /**
+   * The employer line over a title that names no firm, also with other titles
+   * and their duties between: it holds for each of them until the next one.
+   * Empty when the firm may be another.
+   */
+  private employerOver(title: Block, at: number, passed: number[]): number[] {
+    const heads = (n: number): Shape & { is: "head" } => this.shape(n) as Shape & { is: "head" };
+    const role = title.lines.find((n) => heads(n).role);
+    const text = title.lines.map((n) => this.line(n)).join("\n");
+    if (role === undefined || title.own || title.parted || OWN_ACCOUNT.test(text) || title.lines.some((n) => this.aside(n) === "maybe")) return [];
+    const fits = (firm: number[]): number[] => {
+      const years = (said: string): string[] => [...datesInText(said)].map((date) => date.slice(0, 4)).sort();
+      const [mine, whole] = [years(text), years(firm.map((n) => this.line(n)).join("\n"))];
+      if (!mine.length && !whole.length) return [];
+      const open = /\b(?:present|now|today|current|ongoing|since)\b/i.test(firm.map((n) => this.line(n)).join("\n"));
+      return mine.length && whole.length && (mine[0]! < whole[0]! || (!open && whole.length > 1 && mine.at(-1)! > whole.at(-1)!)) ? [] : firm;
+    };
+    for (let i = title.lines[0]! - 1; i >= 1 && at - i <= HEADING_REACH; i--) {
+      const shape = this.shape(i);
+      if (shape.is === "end") return [];
+      if (shape.is === "body") passed.push(i);
+      if (shape.is !== "head") continue;
+      const block = this.blockAt(i);
+      if (block.parted) return [];
+      const first = block.lines.findIndex((n) => heads(n).role);
+      const over = first < 0 ? block.lines : block.lines.slice(0, first);
+      if (block.lines.slice(over.length).some((n) => heads(n).other && this.aside(n) !== "sure")) return [];
+      if (over.some((n) => heads(n).other)) {
+        // Right below another plain line or a title such as "Clients" it is one of a list.
+        const above = this.shape(over[0]! - 1);
+        const listed = above.is === "head" || (above.is === "end" && !/experience|employment|career|history/i.test(this.line(over[0]! - 1)));
+        return listed ? [] : fits(over);
+      }
+      if (first < 0) return [];
+      i = block.lines[0]!;
+    }
+    return [];
+  }
+
+  /** The heading that reaches a line, or null. A line on the way that has a known name ends the reach when the heading has not. */
+  headingOver(at: number): Heading | null {
+    const passed: number[] = [];
+    let bottom = Math.min(at, this.lines.length + 1) - 1;
+    for (; bottom >= 1 && at - bottom <= HEADING_REACH; bottom--) {
+      const shape = this.shape(bottom);
+      if (shape.is === "end") return null;
+      if (shape.is === "head") break;
+      if (shape.is === "body") passed.push(bottom);
+    }
+    if (bottom < 1 || at - bottom > HEADING_REACH) return null;
+    const block = this.blockAt(bottom);
+    const lines = block.lines.filter((n) => at - n <= HEADING_REACH);
 
     // Jobs that are bullets themselves: another bullet as far to the left is the next one.
-    const last = this.line(block.at(-1)!);
+    const last = this.line(bottom);
     const indent = sayingOf(last).indent;
     if (BULLET.test(last) && passed.some((n) => BULLET.test(this.line(n)) && sayingOf(this.line(n)).indent <= indent)) return null;
 
-    const heading = block.map((n) => sayingOf(this.line(n)).text).join("\n");
+    const between: number[] = [];
+    const employer = this.employerOver(block, at, between);
+    const heading = [...employer, ...lines].map((n) => sayingOf(this.line(n)).text).join("\n");
     const isIn = (text: string, name: string): boolean => placesOf(text, "employer", name, "word").length > 0;
-    return known.some((name) => !isIn(heading, name) && passed.some((n) => isIn(this.line(n), name))) ? null : block;
+    const names = (over: number[]): boolean => this.known.some((name) => !isIn(heading, name) && over.some((n) => isIn(this.line(n), name)));
+    if (names(passed)) return null;
+    return { lines, employer: names(between) ? [] : employer };
+  }
+
+  /** A line of a heading that only tells about the job. */
+  isAside(at: number): boolean {
+    return this.aside(at) !== null;
   }
 }
 
 /** The nearest line above line `at` that is a heading and names one of these employers or roles, when it still reaches; otherwise null. */
 export function headingAbove(lines: string[], at: number, names: readonly string[]): string | null {
-  const paper = new Paper(lines);
-  const block = paper.headingOver(at, names);
-  const line = block?.findLast((n) => names.some((name) => placesOf(sayingOf(paper.line(n)).text, "employer", name, "heading").length > 0));
-  return line === undefined ? null : lines[line - 1]!;
+  const paper = new Paper(lines, names);
+  const over = paper.headingOver(at);
+  const line = over && [...over.employer, ...over.lines].findLast((n) => names.some((name) => placesOf(sayingOf(paper.line(n)).text, "employer", name, "heading").length > 0));
+  return !line ? null : lines[line - 1]!;
 }
 
 /**
@@ -344,10 +470,10 @@ export function headingInto(lines: string[], at: number): string | null {
   const paper = new Paper(lines);
   let first = at;
   while (first <= lines.length && paper.empty(first)) first++;
-  if (first > lines.length || paper.shape(first, [], true).is !== "body") return null;
-  const block = paper.headingOver(first, []);
-  if (!block || !block.some((n) => { const shape = paper.shape(n); return shape.is === "head" && (shape.date || shape.role); })) return null;
-  const heading = block.map((n) => lines[n - 1]!).join("\n");
+  if (first > lines.length || paper.shape(first, true).is !== "body") return null;
+  const over = paper.headingOver(first);
+  if (!over || !over.lines.some((n) => { const shape = paper.shape(n); return shape.is === "head" && (shape.date || shape.role); })) return null;
+  const heading = [...over.employer, ...over.lines].map((n) => lines[n - 1]!).join("\n");
   return heading.length <= MAX_CARRIED ? heading : null;
 }
 
@@ -359,7 +485,6 @@ export function headingInto(lines: string[], at: number): string | null {
  * a line that names one ends a heading's reach.
  */
 export function endsNamed(lines: string[], from: number, to: number, tie: Tie, others: readonly string[] = []): boolean {
-  const paper = new Paper(lines);
   type Name = { kind: CareerNodeKind; name: string; near: boolean };
   const employer = (name: string | undefined, near: boolean): Name[] => (name ? [{ kind: "employer", name, near }] : []);
   const far = tie.to;
@@ -368,6 +493,9 @@ export function endsNamed(lines: string[], from: number, to: number, tie: Tie, o
     { kind: far.kind, name: far.name, near: false }, ...employer(far.employer, false), ...employer(far.issuer, false),
     ...(far.credentialId ? [{ kind: "certification" as const, name: far.credentialId, near: false }] : []),
   ];
+  // A skill is no job: a line that names it on the way ends nothing.
+  const jobs = names.filter((one) => !one.near || !["skill", "concept", "methodology"].includes(one.kind));
+  const paper = new Paper(lines, [...jobs.map((one) => one.name), ...others]);
   const strict = ({ kind, near }: Name): "heading" | "firm" | "thing" => (kind === "role" ? "heading" : near ? "thing" : "firm");
   /** The start on this text is the tie's, when the tie has one. */
   const starts = (text: string): boolean => {
@@ -414,23 +542,28 @@ export function endsNamed(lines: string[], from: number, to: number, tie: Tie, o
     if (together(text)) return true;
 
     // Under a heading. A bare name, a row of a table and another job's line are not under it.
-    if (CELLS.test(line.trim()) || paper.shape(at, names.map((one) => one.name), true).is !== "body") continue;
+    if (CELLS.test(line.trim()) || paper.shape(at, true).is !== "body") continue;
     const own = sayingOf(line);
     const said = GAP.test(line.slice(own.indent)) ? own.text : text;
     if (own.bullet && !wordsOf(said).some((word) => /^\p{Ll}/u.test(word) && !JOINING.has(word)) && !DID.test(wordsOf(said)[0] ?? "")) continue;
     const missing = names.filter((one) => !placesOf(said, one.kind, one.name, strict(one)).length);
     if (!missing.length) continue;
-    const block = paper.headingOver(at, [...missing.map((one) => one.name), ...others]);
+    const over = paper.headingOver(at);
+    if (!over) continue;
+    const block = [...over.employer, ...over.lines];
     // "Systems developer" under the owner's own name is a headline: a title alone is a job only with its dates.
-    if (far.kind === "role" && !far.employer && block && !block.some((n) => { const shape = paper.shape(n); return shape.is === "head" && shape.date; })) continue;
-    if (!block || block.some((n) => Math.abs(sayingOf(paper.line(n)).indent - own.indent) > 8)) continue;
-    const heads = block.map((n) => sayingOf(paper.line(n)).text);
+    if (far.kind === "role" && !far.employer && !block.some((n) => { const shape = paper.shape(n); return shape.is === "head" && shape.date; })) continue;
+    if (block.some((n) => Math.abs(sayingOf(paper.line(n)).indent - own.indent) > 8)) continue;
+    const textOf = (n: number): string => sayingOf(paper.line(n)).text;
+    const heads = block.map(textOf);
     // Neither end is in the passage: the heading has to say both on one line.
     if (missing.length === names.length) {
       if (heads.some(together)) return true;
       continue;
     }
-    if (missing.every((one) => heads.some((head) => placesOf(head, one.kind, one.name, "heading").length > 0)) && starts(heads.join("\n"))) return true;
+    const title = over.lines.map(textOf).join("\n");
+    // A title's own dates count before those of its employer.
+    if (missing.every((one) => block.some((n) => !(one.near && paper.isAside(n)) && placesOf(textOf(n), one.kind, one.name, "heading").length > 0)) && starts(datesInText(title).size ? title : heads.join("\n"))) return true;
   }
   return false;
 }
