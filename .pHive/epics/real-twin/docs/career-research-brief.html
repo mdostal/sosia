@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Research brief: the career in the twin</title>
+  <style>*, *::before, *::after { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.65;
+    color: #1a1a1a;
+    background: #f3f4f6;
+    margin: 0;
+    padding: 0;
+  }
+  .page-wrap {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 2rem;
+    display: flex;
+    gap: 2rem;
+    align-items: flex-start;
+  }
+  .content {
+    flex: 1;
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #e5e5e5;
+    border-radius: 6px;
+    padding: 2.5rem 3rem;
+  }
+  h1, h2, h3, h4 { margin-top: 2rem; margin-bottom: 0.5rem; font-weight: 600; }
+  h1 { font-size: 1.75rem; border-bottom: 2px solid #e5e5e5; padding-bottom: 0.5rem; }
+  h2 { font-size: 1.35rem; border-bottom: 1px solid #f0f0f0; padding-bottom: 0.25rem; }
+  p { margin: 0.75rem 0; }
+  pre {
+    background: #f6f6f6;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+    padding: 1rem;
+    overflow-x: auto;
+    font-size: 0.875em;
+  }
+  code { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 0.875em; background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  blockquote { border-left: 3px solid #ccc; margin: 1rem 0; padding: 0.5rem 1rem; color: #555; }
+  ul, ol { padding-left: 1.5rem; }
+  li { margin: 0.25rem 0; }
+  figure {
+    margin: 1.5rem 0;
+    padding: 1rem;
+    border: 1px dashed #ccc;
+    border-radius: 4px;
+    background: #f9f9f9;
+    text-align: center;
+  }
+  figure img { max-width: 100%; height: auto; border-radius: 3px; }
+  figure figcaption { font-size: 0.85em; color: #666; margin-top: 0.5rem; }
+  figure[data-placeholder]::before {
+    content: attr(data-placeholder);
+    display: block;
+    font-style: italic;
+    color: #888;
+    padding: 2rem;
+  }
+  .mermaid { margin: 1.5rem 0; }
+  hr { border: none; border-top: 1px solid #e5e5e5; margin: 2rem 0; }
+  a { color: #0066cc; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #ddd; padding: 0.5rem 0.75rem; text-align: left; }
+  th { background: #f5f5f5; font-weight: 600; }
+
+  /* ── Story cards ─────────────────────────────────────────── */
+  .story-card {
+    border: 1px solid #e0e7ef;
+    border-radius: 8px;
+    padding: 1.25rem 1.5rem 1rem;
+    margin: 1.5rem 0;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.07);
+  }
+  .story-card > h2:first-child { margin-top: 0; }
+  .complexity-low    { border-left: 4px solid #10b981; }
+  .complexity-medium { border-left: 4px solid #f59e0b; }
+  .complexity-high   { border-left: 4px solid #ef4444; }
+
+  /* ── Status badges ───────────────────────────────────────── */
+  .badge {
+    display: inline-block;
+    font-size: 0.7em;
+    font-weight: 700;
+    padding: 0.2em 0.65em;
+    border-radius: 12px;
+    vertical-align: middle;
+    margin-left: 0.6rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .badge-pending     { background: #fef3c7; color: #92400e; }
+  .badge-in-progress { background: #dbeafe; color: #1e40af; }
+  .badge-done        { background: #d1fae5; color: #065f46; }
+  .badge-blocked     { background: #fee2e2; color: #991b1b; }
+  .badge-todo        { background: #f3f4f6; color: #374151; }
+
+  /* ── Collapsible details ─────────────────────────────────── */
+  details {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    margin: 0.75rem 0;
+    overflow: hidden;
+  }
+  details > summary {
+    padding: 0.55rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: #f9fafb;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::before {
+    content: 'B6';
+    font-size: 0.6em;
+    transition: transform 0.15s;
+    flex-shrink: 0;
+    color: #9ca3af;
+  }
+  details[open] > summary::before { transform: rotate(90deg); }
+  details[open] > summary { border-bottom: 1px solid #e5e7eb; }
+  .details-body { padding: 0.75rem 1rem; }
+
+  /* ── Sticky TOC ──────────────────────────────────────────── */
+  .toc-nav {
+    position: sticky;
+    top: 1rem;
+    width: 210px;
+    flex-shrink: 0;
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 1rem;
+    font-size: 0.82em;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    line-height: 1.45;
+  }
+  .toc-nav h4 {
+    margin: 0 0 0.6rem;
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: #6b7280;
+  }
+  .toc-nav ol { padding-left: 1rem; margin: 0; list-style: none; padding-left: 0; }
+  .toc-nav li { margin: 0.25rem 0; }
+  .toc-nav li.toc-h3 { padding-left: 0.9rem; }
+  .toc-nav a { color: #374151; text-decoration: none; }
+  .toc-nav a:hover { color: #0066cc; text-decoration: underline; }
+
+  /* ── Syntax highlight ────────────────────────────────────── */
+  .hl-k { color: #7c3aed; font-weight: 600; }
+  .hl-s { color: #059669; }
+  .hl-c { color: #9ca3af; font-style: italic; }
+  .hl-n { color: #d97706; }
+
+  /* ── Dark mode ───────────────────────────────────────────── */
+  @media (prefers-color-scheme: dark) {
+    body { color: #e5e7eb; background: #0f172a; }
+    .content { background: #1e293b; border-color: #334155; }
+    h1 { border-bottom-color: #334155; }
+    h2 { border-bottom-color: #263045; }
+    pre { background: #0f172a; border-color: #334155; }
+    code { background: #334155; color: #e2e8f0; }
+    blockquote { border-color: #4b5563; color: #9ca3af; }
+    th { background: #334155; }
+    th, td { border-color: #4b5563; }
+    figure { border-color: #4b5563; background: #0f172a; }
+    figure figcaption { color: #9ca3af; }
+    a { color: #60a5fa; }
+    hr { border-color: #334155; }
+    .story-card { background: #1e293b; border-color: #334155; box-shadow: none; }
+    .toc-nav { background: #0f172a; border-color: #334155; }
+    .toc-nav h4 { color: #9ca3af; }
+    .toc-nav a { color: #d1d5db; }
+    .toc-nav a:hover { color: #60a5fa; }
+    details { border-color: #334155; }
+    details > summary { background: #0f172a; }
+    details[open] > summary { border-color: #334155; }
+    .badge-pending     { background: #451a03; color: #fde68a; }
+    .badge-in-progress { background: #1e3a5f; color: #93c5fd; }
+    .badge-done        { background: #064e3b; color: #6ee7b7; }
+    .badge-blocked     { background: #450a0a; color: #fca5a5; }
+    .badge-todo        { background: #1e293b; color: #9ca3af; }
+    .hl-k { color: #a78bfa; }
+    .hl-s { color: #34d399; }
+    .hl-c { color: #6b7280; }
+    .hl-n { color: #fbbf24; }
+  }
+
+  /* ── Print ───────────────────────────────────────────────── */
+  @media print {
+    body { background: #fff; color: #000; }
+    .page-wrap { display: block; padding: 0; max-width: 100%; }
+    .toc-nav { display: none; }
+    .content { border: none; box-shadow: none; border-radius: 0; padding: 0.5rem 0; }
+    .story-card { box-shadow: none; break-inside: avoid; border: 1px solid #ccc; }
+    details > :not(summary) { display: block !important; }
+    details { border: none; }
+    details > summary { background: none; border: none; cursor: default; }
+    details > summary::before { display: none; }
+    a { color: #000; text-decoration: underline; }
+    pre { white-space: pre-wrap; word-break: break-word; }
+  }</style>
+  
+</head>
+<body>
+  <div class="page-wrap">
+    <nav class="toc-nav"><h4>Contents</h4><ol><li><a href="#summary">Summary</a></li><li><a href="#key-files-and-surfaces">Key files and surfaces</a></li><li><a href="#patterns-and-conventions">Patterns and conventions</a></li><li><a href="#constraints">Constraints</a></li><li><a href="#risks">Risks</a></li><li><a href="#open-questions">Open questions</a></li><li><a href="#recommendation">Recommendation</a></li><li><a href="#inconsistency-risk-signals">inconsistency_risk_signals</a></li><li><a href="#confidence">Confidence</a></li></ol></nav>
+    <div class="content">
+      <h1 id="research-brief-the-career-in-the-twin">Research brief: the career in the twin</h1>
+<p>31 December 2026. It digests <a href="career-findings-data.md">career-findings-data</a>, <a href="career-findings-screens.md">career-findings-screens</a> and <a href="career-findings-layers.md">career-findings-layers</a> for the points O1-O16 in <a href="career-request.md">career-request</a>. It adds no research. The earlier <a href="research-brief.md">research-brief</a> covers the earlier round.</p>
+<section class="story-card"><h2 id="summary">Summary</h2>
+<p>We looked at why a twin with the owner's papers in it does not show their career, and at what layers and voice need to set up by themselves. The main finding: the relations are not there. An accepted role or project has no edge to its employer, no path writes a skill-to-work edge, and the reader never asks which work a technology was used in. So the timeline places skills where they were talked about, and Record cannot show a job with its parts. Search by meaning is built but nothing sets it up, its sync fails against today's Mnemosyne, and no trained voice can be served.</p>
+</section><section class="story-card"><h2 id="key-files-and-surfaces">Key files and surfaces</h2>
+<p>Reading and deciding:</p>
+<ul>
+<li><code>src/material/suggest.ts</code>: the prompt, the answer parser, <code>asWritten</code>, the passage check, the read mark.</li>
+<li><code>src/record.ts</code>: <code>ChangeSchema</code>, <code>suggestIn</code>, <code>fingerprint</code>, <code>acceptOne</code>, <code>acceptLineIn</code>, <code>takeBack</code>, <code>sayNoToFact</code>, <code>addOwnFact</code> (no caller).</li>
+<li><code>src/suggestion-identity.ts</code>, <code>src/suggestion-refusals.ts</code>: matching and refusals.</li>
+<li><code>src/career-cards.ts</code>: employer cards and <code>identityOf</code>, the distinct-source rule. Kinds: employer, role, project, outcome.</li>
+<li><code>src/forget-twin.ts</code>: knows edge targets and removed edges.</li>
+<li><code>src/material/read-all.ts</code>: bulk reading, started from the CLI only.</li>
+<li><code>src/material/linkedin.ts</code>: reads a position as &quot;Title at Company&quot; with no employer.</li>
+<li><code>src/material/page.ts</code>: one typed <code>https</code> page, HTML or text, no PDF by address.</li>
+</ul>
+<p>Showing:</p>
+<ul>
+<li><code>src/owner.ts</code>: <code>listFacts</code>, <code>employersOf</code> (edges only), <code>openSource</code>, <code>practiceSpan</code> inputs.</li>
+<li><code>src/connections.ts</code>: <code>gather</code> and <code>themes</code>. A moment from a document has no date.</li>
+<li><code>src/graph/schema.ts</code>, <code>src/graph/life.ts</code>: kinds, relations, and the rt-21 rule that a job title never counts.</li>
+<li><code>web/src/screens/Timeline.tsx</code>, <code>Record.tsx</code>, <code>Waiting.tsx</code>, <code>web/src/parts/SourcePanel.tsx</code>. No screen calls <code>/api/career-cards</code>.</li>
+<li><code>src/demo.ts</code>: the made-up twin. It is too small to judge the screens.</li>
+</ul>
+<p>Layers and voice:</p>
+<ul>
+<li><code>src/meaning.ts</code>: the adapter to a Mnemosyne instance.</li>
+<li><code>src/twin.ts</code>, <code>src/draft/claims.ts</code>: <code>find</code> has no document kind.</li>
+<li><code>src/model/chat.ts</code>: the chat's <code>find</code> uses words only for API-key and Ollama models. <code>checkClaims</code> checks links, not facts.</li>
+<li><code>src/backup.ts</code>: the list of what a backup leaves out.</li>
+<li><code>desktop/src/lib.rs</code>, <code>src/app/parent.ts</code>: process life. Nothing reaches a grandchild.</li>
+<li><code>src/material/speech-setup.ts</code>: the pattern for a checked download.</li>
+<li><code>training/voice.py</code>: trains a PEFT adapter. Nothing serves it.</li>
+</ul>
+</section><section class="story-card"><h2 id="patterns-and-conventions">Patterns and conventions</h2>
+<ul>
+<li>Every write is a suggestion, then a yes, a no, an undo or a forget, all in <code>src/record.ts</code> and <code>src/forget-twin.ts</code>. A new kind of claim must pass through each.</li>
+<li>A suggestion rests on a passage that code finds word for word in the source.</li>
+<li>Evidence can hang on an edge (<code>target</code> <code>edge:&lt;id&gt;</code>). The graph already has <code>uses_skill</code>, <code>practiced_in</code>, <code>part_of</code>, <code>client_of</code>, <code>role_at</code>, <code>learned_in</code>, <code>evidenced_by</code>. One edge per pair and relation.</li>
+<li>A source is its contents, not its file (<code>identityOf</code>). Only certificates and the GigRadar feed gather several sources into one suggestion row.</li>
+<li>A format change adds a step in <code>src/upgrade.ts</code>, works on a copy and keeps a snapshot.</li>
+<li>Downloads carry a pinned SHA-256, show progress and land in <code>tools/</code>, outside backups.</li>
+</ul>
+</section><section class="story-card"><h2 id="constraints">Constraints</h2>
+<ul>
+<li>Nothing becomes true without the owner's yes. Automatic acceptance is not that yes (PANT-4792).</li>
+<li>Unknown is never &quot;no&quot;. A held piece stays held.</li>
+<li>No agent opens a real twin. The repo is public: made-up data only.</li>
+<li><code>src/graph/</code> is shared with GigRadar until the switch.</li>
+<li>A job title never counts as proof or as years of a skill (rt-21).</li>
+<li>Layers: offline, Linux and Mac, no terminal, no fixed port, no NVIDIA packages, nothing to type.</li>
+<li>What ships is MIT, ISC, BSD or Apache-2.0. <code>scripts/check-licences</code> does not read vendored binaries or models.</li>
+<li>Format 9 is taken by PANT-4792. Today's format is 8.</li>
+<li>A backup stores a file as one blob of at most 1 GB, so no base model goes in <code>SOSIA_HOME</code>.</li>
+<li>A mirror writes nothing. Reading and accepting need an own twin.</li>
+</ul>
+</section><section class="story-card"><h2 id="risks">Risks</h2>
+<p>| Severity | Risk | | --- | --- | | High | The new relation is dropped in silence: the schema is strict, identity and refusals do not see it, and a certificate's skill link is made only if the skill is already on file | | High | A second reading hides new relations behind an earlier yes, or asks everything twice | | High | Edited copies of one resume count as two sources, so they seem to agree | | High | PANT-4792 covers career-card lines only, so skills, certificates, clients, education and relations would all keep waiting (against O10) | | High | An orphan child process stays after a crash and blocks the next start | | High | Forgotten words stay in the index's write-ahead file; only deleting the folder is sure | | High | A voice rewrite changes a fact and keeps the link, and today's check passes it | | Medium | A technology and the heading that names its job land in different parts of a long document; 30 suggestions a part may cut relations off | | Medium | Names match by exact key only: one firm or product under two spellings splits; two under one name merge | | Medium | A LinkedIn role does not match the same role from a resume | | Medium | First indexing takes minutes to an hour, and one save can outlast the 2 s timeout | | Medium | The bundled model is English only. Speed on a Mac and rewrite speed on a CPU are not measured | | Medium | The Mnemosyne features needed are on its <code>dev</code> branch only, in no release |</p>
+</section><section class="story-card"><h2 id="open-questions">Open questions</h2>
+<ul>
+<li>What a full LinkedIn export's other tables hold for this owner, and whether the owner's website renders without scripts. No twin and no page was opened.</li>
+<li>Whether a twin switched from a mirror already carries employer edges from GigRadar.</li>
+<li>Which languages a twin holds, and how many searchable pieces.</li>
+<li>Whether Mnemosyne cuts a release, or Sosia pins a commit.</li>
+<li>Whether a voice trained on the newly cleared writing exists on disk.</li>
+<li>Signing extra binaries on a Mac, Mac unpacked sizes, Windows.</li>
+</ul>
+<p>The design questions and their recommended answers are in <a href="career-design-discussion.md">career-design-discussion</a>.</p>
+</section><section class="story-card"><h2 id="recommendation">Recommendation</h2>
+<p>The writer's synthesis: make the relation a claim of its own, carry it through every step a fact goes through, and derive the timeline and &quot;everything under it&quot; from those edges. Then set up the layers, and give the voice its shortest road beside them.</p>
+</section><section class="story-card"><h2 id="inconsistency-risk-signals">inconsistency_risk_signals<span class="badge badge-done">done</span></h2>
+<p>Merged from the three findings files. D = data, S = screens, L = layers, with the number there. Repeats are joined.</p>
+<p><strong>The same word means several things</strong></p>
+<ol>
+<li>&quot;Source&quot;: a place a fact is written, an evidence row, a whole file that can be forgotten, a kind for sides, a distinct content (D5, S3). One source for resume variants, or for a website and its resume PDF, is unsettled.</li>
+<li>&quot;Confirmed&quot; or &quot;yes&quot;: node state, evidence <code>owner_confirmed</code>, <code>owner_yes</code>, suggestion <code>yes</code>, GigRadar's &quot;you said yes&quot;, and now automatic (D6, S6).</li>
+<li>&quot;Card&quot;: voice card, career card, judging hand, GigRadar card (D7, S4). &quot;Moment&quot;: a talk, or dated work (D7).</li>
+<li>&quot;Work&quot;: a side, a skill's life mark, a voice's reader, &quot;without dates&quot;, employment (S5).</li>
+<li>&quot;Not yet&quot;, &quot;not proven yet&quot;, &quot;Not on file&quot;; automatic is none of them (S7). Four names for &quot;undated&quot; (S8).</li>
+<li>&quot;Mnemosyne&quot;: the service on this computer, Sosia's own instance, the notes program (L1). &quot;Levels&quot;, &quot;layers&quot; and &quot;graph&quot; each name several things (L6, L8).</li>
+<li>&quot;Voice&quot;: a trained add-on, a tone score, a side's tone rules, the two voices on a card, speech tools (L10).</li>
+</ol>
+<p><strong>Two places disagree</strong></p>
+<ol>
+<li>A fact's employer is an attribute in matching and an edge on screen; ARCHITECTURE says matching uses edges, and accept makes none (D1).</li>
+<li><code>uses_skill</code> and <code>practiced_in</code> mean one thing, and readers treat them differently (D2).</li>
+<li>rt-21 says a job's dates never count for a skill; the request places a skill in the time of the job (D3).</li>
+<li>&quot;Several sources agree, taken in&quot; beside &quot;nothing becomes true without the owner's yes&quot; (D6).</li>
+<li>O10 covers everything; PANT-4792 covers career-card lines; rt-18 starts one-source lines unticked while level <code>wide</code> takes some (D8, S16).</li>
+<li>PANT-4793 says auto accept is off at first; PANT-4792 and O12 say on (S1).</li>
+<li>The drawing's brief says &quot;proposed&quot;; the request says approved (S2).</li>
+<li>A skill's years &quot;come from what was done&quot; reads as built; with no edges it is empty (D9).</li>
+<li>A web page the owner calls their website is kept as <code>document</code> (proof 1), not <code>site</code> (proof 3) (D11).</li>
+<li>A source opens under its row (drawing), in a side panel (app), from the right (motion) (S10).</li>
+<li>O5 asks for hover that explains; hover alone fails touch and keyboard; the drawing says press (S14). Targets are 24 px in the drawing and 44 elsewhere (S13).</li>
+<li>Ribbons are &quot;recordings and files&quot; and the year span includes talk dates, while talk-only claims must be quieter (S11).</li>
+<li>One row per employer needs one spelling per employer; <code>/api/facts</code> does not group spellings (S12).</li>
+<li>&quot;Project&quot;: repo-only ones are trayed, other undated ones have no place, freelance shows clients (S9). A certificate version has no field (S15).</li>
+<li>The request assumed Python to freeze; Mnemosyne is Node (L2). Sosia says &quot;local&quot; means embedder <code>none</code> or Ollama; Mnemosyne says loopback (L5).</li>
+<li>ARCHITECTURE says search by meaning is built; sync fails today, nothing sets it up, most chats skip it (L3). Its set-up makes a fixed-port service (L4).</li>
+<li>&quot;The index can be deleted and rebuilt&quot; and &quot;holds short entries&quot;, against full text copies that <code>forget</code> must remove (L7). README says held things never go; that holds at send time only (L15).</li>
+<li>The voice design calls Mnemosyne in the app optional; O9 wants it by itself (L9).</li>
+<li>O14 says &quot;writing already cleared&quot;; <code>own</code> means before ChatGPT or typed in Sosia, plus <code>ask</code> pieces the owner said yes to (L11). O14 says &quot;replies&quot;; the voice design reaches chat only after a training screen (L12).</li>
+<li>The speech set-up to copy has manual steps on Intel Macs; layers may have none (L16).</li>
+</ol>
+<p><strong>Records that lag</strong></p>
+<ol>
+<li>Story and epic statuses lag behind what is built; rt-24 and rt-26 to rt-28 are missing from <code>epic.yaml</code> or <code>stories/</code>; ARCHITECTURE and code differ on the career-card paging word (D4, L13, L14). CONTEXT.md repeats two paragraphs (D10). CLAUDE.md differs between checkouts; plan from the branch's (D12).</li>
+</ol>
+</section><section class="story-card"><h2 id="confidence">Confidence</h2>
+<p>High for the data paths and for sizes and behaviour on Linux. Medium for matching risks: read, not tested. Low for speed (the machine was loaded) and for anything on a Mac. The test suite was not run.</p></section>
+    </div>
+  </div>
+</body>
+</html>

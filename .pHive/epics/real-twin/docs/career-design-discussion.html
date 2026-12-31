@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Design discussion: the career is in the twin</title>
+  <style>*, *::before, *::after { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.65;
+    color: #1a1a1a;
+    background: #f3f4f6;
+    margin: 0;
+    padding: 0;
+  }
+  .page-wrap {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 2rem;
+    display: flex;
+    gap: 2rem;
+    align-items: flex-start;
+  }
+  .content {
+    flex: 1;
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #e5e5e5;
+    border-radius: 6px;
+    padding: 2.5rem 3rem;
+  }
+  h1, h2, h3, h4 { margin-top: 2rem; margin-bottom: 0.5rem; font-weight: 600; }
+  h1 { font-size: 1.75rem; border-bottom: 2px solid #e5e5e5; padding-bottom: 0.5rem; }
+  h2 { font-size: 1.35rem; border-bottom: 1px solid #f0f0f0; padding-bottom: 0.25rem; }
+  p { margin: 0.75rem 0; }
+  pre {
+    background: #f6f6f6;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+    padding: 1rem;
+    overflow-x: auto;
+    font-size: 0.875em;
+  }
+  code { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 0.875em; background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  blockquote { border-left: 3px solid #ccc; margin: 1rem 0; padding: 0.5rem 1rem; color: #555; }
+  ul, ol { padding-left: 1.5rem; }
+  li { margin: 0.25rem 0; }
+  figure {
+    margin: 1.5rem 0;
+    padding: 1rem;
+    border: 1px dashed #ccc;
+    border-radius: 4px;
+    background: #f9f9f9;
+    text-align: center;
+  }
+  figure img { max-width: 100%; height: auto; border-radius: 3px; }
+  figure figcaption { font-size: 0.85em; color: #666; margin-top: 0.5rem; }
+  figure[data-placeholder]::before {
+    content: attr(data-placeholder);
+    display: block;
+    font-style: italic;
+    color: #888;
+    padding: 2rem;
+  }
+  .mermaid { margin: 1.5rem 0; }
+  hr { border: none; border-top: 1px solid #e5e5e5; margin: 2rem 0; }
+  a { color: #0066cc; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #ddd; padding: 0.5rem 0.75rem; text-align: left; }
+  th { background: #f5f5f5; font-weight: 600; }
+
+  /* ── Story cards ─────────────────────────────────────────── */
+  .story-card {
+    border: 1px solid #e0e7ef;
+    border-radius: 8px;
+    padding: 1.25rem 1.5rem 1rem;
+    margin: 1.5rem 0;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.07);
+  }
+  .story-card > h2:first-child { margin-top: 0; }
+  .complexity-low    { border-left: 4px solid #10b981; }
+  .complexity-medium { border-left: 4px solid #f59e0b; }
+  .complexity-high   { border-left: 4px solid #ef4444; }
+
+  /* ── Status badges ───────────────────────────────────────── */
+  .badge {
+    display: inline-block;
+    font-size: 0.7em;
+    font-weight: 700;
+    padding: 0.2em 0.65em;
+    border-radius: 12px;
+    vertical-align: middle;
+    margin-left: 0.6rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .badge-pending     { background: #fef3c7; color: #92400e; }
+  .badge-in-progress { background: #dbeafe; color: #1e40af; }
+  .badge-done        { background: #d1fae5; color: #065f46; }
+  .badge-blocked     { background: #fee2e2; color: #991b1b; }
+  .badge-todo        { background: #f3f4f6; color: #374151; }
+
+  /* ── Collapsible details ─────────────────────────────────── */
+  details {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    margin: 0.75rem 0;
+    overflow: hidden;
+  }
+  details > summary {
+    padding: 0.55rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: #f9fafb;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::before {
+    content: 'B6';
+    font-size: 0.6em;
+    transition: transform 0.15s;
+    flex-shrink: 0;
+    color: #9ca3af;
+  }
+  details[open] > summary::before { transform: rotate(90deg); }
+  details[open] > summary { border-bottom: 1px solid #e5e7eb; }
+  .details-body { padding: 0.75rem 1rem; }
+
+  /* ── Sticky TOC ──────────────────────────────────────────── */
+  .toc-nav {
+    position: sticky;
+    top: 1rem;
+    width: 210px;
+    flex-shrink: 0;
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 1rem;
+    font-size: 0.82em;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    line-height: 1.45;
+  }
+  .toc-nav h4 {
+    margin: 0 0 0.6rem;
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: #6b7280;
+  }
+  .toc-nav ol { padding-left: 1rem; margin: 0; list-style: none; padding-left: 0; }
+  .toc-nav li { margin: 0.25rem 0; }
+  .toc-nav li.toc-h3 { padding-left: 0.9rem; }
+  .toc-nav a { color: #374151; text-decoration: none; }
+  .toc-nav a:hover { color: #0066cc; text-decoration: underline; }
+
+  /* ── Syntax highlight ────────────────────────────────────── */
+  .hl-k { color: #7c3aed; font-weight: 600; }
+  .hl-s { color: #059669; }
+  .hl-c { color: #9ca3af; font-style: italic; }
+  .hl-n { color: #d97706; }
+
+  /* ── Dark mode ───────────────────────────────────────────── */
+  @media (prefers-color-scheme: dark) {
+    body { color: #e5e7eb; background: #0f172a; }
+    .content { background: #1e293b; border-color: #334155; }
+    h1 { border-bottom-color: #334155; }
+    h2 { border-bottom-color: #263045; }
+    pre { background: #0f172a; border-color: #334155; }
+    code { background: #334155; color: #e2e8f0; }
+    blockquote { border-color: #4b5563; color: #9ca3af; }
+    th { background: #334155; }
+    th, td { border-color: #4b5563; }
+    figure { border-color: #4b5563; background: #0f172a; }
+    figure figcaption { color: #9ca3af; }
+    a { color: #60a5fa; }
+    hr { border-color: #334155; }
+    .story-card { background: #1e293b; border-color: #334155; box-shadow: none; }
+    .toc-nav { background: #0f172a; border-color: #334155; }
+    .toc-nav h4 { color: #9ca3af; }
+    .toc-nav a { color: #d1d5db; }
+    .toc-nav a:hover { color: #60a5fa; }
+    details { border-color: #334155; }
+    details > summary { background: #0f172a; }
+    details[open] > summary { border-color: #334155; }
+    .badge-pending     { background: #451a03; color: #fde68a; }
+    .badge-in-progress { background: #1e3a5f; color: #93c5fd; }
+    .badge-done        { background: #064e3b; color: #6ee7b7; }
+    .badge-blocked     { background: #450a0a; color: #fca5a5; }
+    .badge-todo        { background: #1e293b; color: #9ca3af; }
+    .hl-k { color: #a78bfa; }
+    .hl-s { color: #34d399; }
+    .hl-c { color: #6b7280; }
+    .hl-n { color: #fbbf24; }
+  }
+
+  /* ── Print ───────────────────────────────────────────────── */
+  @media print {
+    body { background: #fff; color: #000; }
+    .page-wrap { display: block; padding: 0; max-width: 100%; }
+    .toc-nav { display: none; }
+    .content { border: none; box-shadow: none; border-radius: 0; padding: 0.5rem 0; }
+    .story-card { box-shadow: none; break-inside: avoid; border: 1px solid #ccc; }
+    details > :not(summary) { display: block !important; }
+    details { border: none; }
+    details > summary { background: none; border: none; cursor: default; }
+    details > summary::before { display: none; }
+    a { color: #000; text-decoration: underline; }
+    pre { white-space: pre-wrap; word-break: break-word; }
+  }</style>
+  
+</head>
+<body>
+  <div class="page-wrap">
+    <nav class="toc-nav"><h4>Contents</h4><ol><li><a href="#1-what-are-we-doing">1. What Are We Doing?</a></li><li><a href="#2-what-i-found">2. What I Found</a></li><li><a href="#3-my-proposed-approach">3. My Proposed Approach</a></li><li class="toc-h3"><a href="#slice-1-the-career-is-in-it">Slice 1: the career is in it</a></li><li class="toc-h3"><a href="#slice-2-timeline-and-record">Slice 2: timeline and Record</a></li><li class="toc-h3"><a href="#slice-3-layers-by-themselves">Slice 3: layers by themselves</a></li><li class="toc-h3"><a href="#the-voice-alongside-d13">The voice, alongside (D13)</a></li><li class="toc-h3"><a href="#upgrade-of-existing-twins">Upgrade of existing twins</a></li><li class="toc-h3"><a href="#what-each-release-lets-the-owner-see">What each release lets the owner see</a></li><li class="toc-h3"><a href="#the-owners-points">The owner's points</a></li><li><a href="#4-what-could-go-wrong">4. What Could Go Wrong</a></li><li><a href="#5-dependencies-and-constraints">5. Dependencies and Constraints</a></li><li><a href="#6-open-questions">6. Open Questions</a></li><li><a href="#7-verification-strategy">7. Verification Strategy</a></li><li><a href="#8-scale-assessment">8. Scale Assessment</a></li><li><a href="#not-done">Not done</a></li></ol></nav>
+    <div class="content">
+      <h1 id="design-discussion-the-career-is-in-the-twin">Design discussion: the career is in the twin</h1>
+<p>31 December 2026. It extends the epic <code>real-twin</code>. From <a href="career-request.md">career-request</a> (O1-O16, D1-D14: settled, not reopened here) and <a href="career-research-brief.md">career-research-brief</a>. The earlier <a href="design-discussion.md">design-discussion</a> stands. Not yet grilled or reviewed.</p>
+<section class="story-card"><h2 id="1-what-are-we-doing">1. What Are We Doing?</h2>
+<p><strong>Goal:</strong> the owner opens the app and sees their career, from the first job to now, with what was under each job and where that is written. They do not click yes a thousand times, and nothing is made up.</p>
+<p>Three slices, each a release, and the voice alongside. Slice 1 puts the career into the twin. Slice 2 shows it on the timeline and in Record. Slice 3 sets up files, search and index by itself. The voice words chat replies with the owner's own model, while their Claude still does the thinking.</p>
+</section><section class="story-card"><h2 id="2-what-i-found">2. What I Found</h2>
+<p>The twin is not short of papers. It is short of relations. An accepted role or project keeps its employer as an attribute (<code>suggestionEmployer</code>, <code>src/record.ts</code>), but screens read edges only (<code>employersOf</code>, <code>src/owner.ts</code>). No suggestion, reading, LinkedIn or feed path writes a skill-to-work edge. The reading prompt never asks where a technology was used, the schema is strict, and <code>asWritten</code> keeps an employer only for role, project and outcome (<code>src/material/suggest.ts</code>).</p>
+<p>A moment from a document has no date (<code>src/connections.ts</code>), so skills sit on the timeline where they were talked about. A LinkedIn position arrives as &quot;Title at Company&quot; with no employer (<code>src/material/linkedin.ts</code>), so it does not meet the same role from a resume.</p>
+<p>On the screen side the drawing covers the timeline, trays, certificates, Home and Settings. It does not draw hover explanations, skills over years, a job opened into its parts, conflicts, the automatic log or empty jobs (findings-screens, part 3). No screen calls <code>/api/career-cards</code>.</p>
+<p>Mnemosyne is Node with its own SQLite store and runs inside the package with one native module. It has no embedder and no parent watch. A trained adapter exists as a shape only: nothing converts or serves it.</p>
+</section><section class="story-card"><h2 id="3-my-proposed-approach">3. My Proposed Approach</h2>
+<details open><summary id="slice-1-the-career-is-in-it">Slice 1: the career is in it</summary><div class="details-body">
+<p><strong>A relation is its own claim.</strong> I add one change to <code>ChangeSchema</code> in <code>src/record.ts</code>, at the end of the union, because <code>KeptChangeSchema</code> picks options by position:</p>
+<pre><code>{ do: &quot;link&quot;, rel: &quot;used&quot; | &quot;under&quot; | &quot;backs&quot;,
+  kind, name, employer?,                  // the near end
+  to: { kind, name, employer?, from? } }  // the far end, by name, not by id</code></pre>
+<p><code>used</code> is a skill at a role, project, client or employer. <code>under</code> is a project under a client or employer, or a client under an employer. <code>backs</code> is a certificate and the skill or work it belongs to. A field on the fact would be cheaper, but then &quot;X at job A&quot; and &quot;X at job B&quot; share one fingerprint, a yes to X hides the relation, and a no to the relation is a no to X. As its own claim it has its own yes, no, undo and sources.</p>
+<p>In the graph each has one direction: work <code>uses_skill</code> skill; <code>part_of</code> and <code>client_of</code> for <code>under</code>; skill <code>evidenced_by</code> certificate and certificate <code>learned_in</code> work for <code>backs</code>. Readers accept the older <code>practiced_in</code> too. No change to the graph's tables.</p>
+<p><strong>How the model says it.</strong> <code>readingPrompt</code> asks, for each technology, client, project and certificate, which work it belongs to, with the passage. For example, a made-up resume line: &quot;At Bramblewick Cycles, built the order tool in Ruby.&quot; <code>readAnswer</code> parses it, <code>FromDocument</code> allows it, and <code>asWritten</code> drops an end the document does not name. <code>findPassage</code> checks the words. In addition, code requires the far end to be named in the passage or in the heading above it, not just anywhere in the document. <code>partsOf</code> repeats the last heading at the top of the next part, and links get their own cap beside <code>MAX_PER_PART</code>, so facts do not crowd them out. If no heading or sentence says where, there is no link.</p>
+<p><strong>Carried through, step by step:</strong></p>
+<ul>
+<li><strong>Suggestion.</strong> <code>suggestIn</code> gathers equal links from several documents into one row with <code>sources</code>, as certificates do now. <code>fingerprint</code>, <code>changeKey</code>, <code>suggestionIdentity</code>, <code>sameSuggestionIdentity</code>, <code>factChoices</code> and <code>askedBefore</code> get a link branch keyed on rel and both ends. <code>changeKey</code> is used to find nodes, so no caller may treat a link as a fact.</li>
+<li><strong>Waiting for an end.</strong> A link names its ends. If one is not on file yet, the row waits and says what for. Each accept tries the waiting links again. A certificate's <code>skills</code> become <code>backs</code> links, so they are no longer lost when the skill is not on file yet.</li>
+<li><strong>Card.</strong> <code>groupLines</code>, <code>slotsOf</code>, <code>shown</code> and <code>answerCard</code> in <code>src/career-cards.ts</code> take links as lines under their role or project: &quot;Ruby, used here, 3 sources&quot;. <code>CardLine</code> and <code>acceptLineIn</code> accept them. Owner wording for Waiting is in <code>src/owner.ts</code>.</li>
+<li><strong>Yes.</strong> A new <code>acceptLink</code> beside <code>acceptOne</code> resolves both ends, calls <code>linkCareerNodes</code> and <code>addCareerEvidence({ edgeId })</code>, and <code>holdEvidence</code> for held sources. It does not confirm the ends.</li>
+<li><strong>Automatic.</strong> PANT-4792's rounds take a link as &quot;a line with a key, its suggestions and its distinct sources&quot;. The edge stays <code>proposed</code>, with the mark in the log. Never <code>owner_confirmed</code>.</li>
+<li><strong>Undo.</strong> <code>Undo</code> records the edge id, the edge row before, and the evidence added. <code>takeBack</code> gets a link branch. Its &quot;a later yes changed this&quot; guard looks at both ends, so taking back a role does not leave an edge to nothing. <code>waitAgain</code> is unchanged.</li>
+<li><strong>No.</strong> <code>recordRefusal</code>, <code>reach</code> and <code>refusedAcross</code> (<code>src/suggestion-refusals.ts</code>) cover that pair across all sources, and neither end. A no to the skill or the job covers its links. A new <code>sayNoToLink</code> closes an edge already on file.</li>
+<li><strong>Forget.</strong> <code>src/forget-twin.ts</code> already removes edges emptied of evidence. It must also handle link rows in <code>retainedSuggestions</code> (they keep <code>nodeId</code> today), drop an edge's yes when its owner evidence goes, and leave no name of a forgotten end in a waiting link.</li>
+<li><strong>Re-reading.</strong> The <code>read-by-model:</code> mark gains the reading's version (D6). <code>wasRead</code> and <code>readAll</code> offer papers read by an older one. Links have new fingerprints and pass; facts said before are <code>seen</code>, so nothing doubles and earlier yes and no rows stay.</li>
+</ul>
+<p><code>open</code> and <code>prove</code> on evidence that hangs on an edge are not verified, and <code>find_index</code> handles <code>node:</code> targets only. The first story must test both.</p>
+<p><strong>One line of agreement, per kind.</strong> &quot;Sources&quot; always means distinct sources.</p>
+<p>| Kind | Sources agree when they name | Automatic <code>careful</code> also needs | | --- | --- | --- | | employer | the same firm, by record spellings | no other condition | | role | employer and title, starts compatible | known employer, no date conflict | | project, outcome | name and employer (or client) | known employer or client | | client | name, and employer where given | no date conflict | | skill on file | the same skill | nothing against it | | used, under, backs | the same pair of ends | both ends on file or in the same round | | certificate | <code>sameCertificate</code>: giver, number, date compatible | a named giver | | education | school and course | no date conflict |</p>
+<p>PANT-4792 words <code>careful</code> as &quot;a known employer&quot;. Certificates, skills and education have none, so the widening story (D3) replaces it with the last column.</p>
+<p><strong>Counting distinct sources (D4).</strong> Today <code>identityOf</code> in <code>career-cards.ts</code> joins same text, same page address, GigRadar copies and all LinkedIn. It moves into one function, <code>distinctSources</code>, used by cards, auto and the screens. It adds near-identical: two documents whose five-word runs are mostly contained in one another are one source. I propose 80% containment of the shorter in the longer and tune it on made-up resumes. It errs toward one source.</p>
+<p><strong>Conflicts (O11)</strong> are a denial against backing, two dates that cannot both hold, or one stay with two titles. Auto never takes them. One function lists them with both sides, their passages and links; they show on the card line, in the source panel, on Home under &quot;What is missing&quot;, and at <code>GET /api/conflicts</code>.</p>
+<p><strong>Other sources (O7).</strong> LinkedIn positions become title and employer (D5); this also covers the volunteering rows of pull request 208. <code>Projects.csv</code> is read, which 208 does not do. The website: the owner adds page addresses or files; a PDF by address is allowed; the owner can mark a page as their website. The reader gets the page address as context. Near-identical counting applies to the site and its resume PDF. What the owner said: notes and typed interview answers go through the same link reading, then the owner's own turns in recordings, with those passages only.</p>
+<p><strong>Certificates (O3, O4).</strong> A <code>version</code> attribute, written only when the source says it. &quot;No certificate paper on file&quot; when no source is the certificate itself; the reading flags that, and the words never say there is none. The owner can type one in (<code>addOwnFact</code> gets a route). Vendor grouping is by giver name. A vendor's database product is a skill <code>used</code> on the later work; a client programme or contract is a client, project or role tied by <code>under</code>.</p>
+<p><strong>In the window (D7, D9, D14).</strong> A route over <code>readAll</code> to start, watch and stop the reading, resumable. The demo gets a rich made-up career behind a flag.</p>
+</div></details><details open><summary id="slice-2-timeline-and-record">Slice 2: timeline and Record</summary><div class="details-body">
+<p><strong>Spans are derived on read, never stored.</strong> A new <code>src/spans.ts</code> walks <code>uses_skill</code> and <code>practiced_in</code> from a skill to its work and returns <code>{ from, to, end, via, basis, confirmed }</code>. Basis is <code>work</code> (dates on a project), <code>job</code> (&quot;from your time at …&quot;), or <code>own word</code>. A role or project with dates gives them. An employer with one stay gives that stay; with several, and no role named, the skill is listed under the employer and not drawn. A project with no date inside a dated job is drawn quiet, &quot;some time at …&quot;, over the job's years. A certificate date is a point, not use.</p>
+<p>Spans never write <code>validFrom</code>, <code>lastPracticedAt</code>, years, level or freshness, and <code>practiceSpan</code> stays as rt-21 left it. Talk moments from <code>gather</code> stay a separate, quieter lane: &quot;came up in talks&quot;. A skill with only those is never drawn as used. Ties that still wait are drawn with the drawing's &quot;? Not yet&quot; mark, so the career shows before every line is settled.</p>
+<p><strong>Everything under it.</strong> One function, <code>under(db, factId)</code> in <code>src/under.ts</code>, answers <code>GET /api/under/&lt;id&gt;</code> for the owner only. It returns the fact, its dates and how sure; <code>parts</code> grouped as employer, roles, clients, projects, results, technologies, certificates and education; <code>sources</code>, distinct, with counts and links; and <code>conflicts</code>. From a job it walks down. From a skill it walks back to works, spans and certificates. From a project: client, employer, role, technologies, results. From a client: employer, projects, technologies. From a certificate: giver, skills backed, work tied, and others from the same giver. Held pieces show as a count; withdrawn links do not show.</p>
+<p>The other edge readers get the new edges too: the map (<code>connections</code>), <code>resumeFacts</code> and <code>bears</code> (<code>src/twin.ts</code>), <code>skills.ts</code>, sides and the interviewer. Each needs a look and a test. The public copy and neighbours stay as they are.</p>
+<p><strong>Screens.</strong> Build the approved drawing (O15), after <code>/plugin-hive:design</code> draws what it lacks (D8): hover and focus that explain (also by press), skill rows over the years, a job opened, Record views for jobs, projects, technologies and certificates, conflicts, the one-source list, empty places, and which sources are in. Movements go into <code>motion.yaml</code> first. Ariadne passes light and dark, phone and wide. PANT-4793 draws the automatic log.</p>
+</div></details><details open><summary id="slice-3-layers-by-themselves">Slice 3: layers by themselves</summary><div class="details-body">
+<p>Documents become passages first (D12): a <code>document</code> kind in <code>find</code>, <code>#line=</code> links, <code>LINKS</code> in <code>src/draft/claims.ts</code>, and a rule for which documents may be searched (not commit rows, not other people's words, not held). Then Sosia runs its own instance (D10, D11): the bundled Node starts a pinned Mnemosyne on port 0, with a <code>llama-server</code> and one small model. The instance folder is a cache, left out of backups and restores, deleted and rebuilt after a forget. A small wrapper watches the parent, and a start clears an orphan it can prove is its own. <code>meaning-sent.json</code> is keyed by instance, not address. Saves send <code>status</code> and <code>source_ref</code>, in small batches with a long timeout, in the background with progress. <code>localEmbedder</code> accepts a loopback server only when Sosia started it. The chat's <code>find</code> uses meaning on every engine. Settings shows the layers as on, building or off, with why.</p>
+</div></details><details open><summary id="the-voice-alongside-d13">The voice, alongside (D13)</summary><div class="details-body">
+<p>The training script converts its adapter to GGUF. The owner adds that file in Settings. The base model is a checked download with progress, kept outside <code>SOSIA_HOME</code>. <code>llama-server</code> serves it; <code>src/voice/rewrite.ts</code> rewrites per paragraph, takes links out and puts them back by code, keeps &quot;not on file&quot; word for word, and runs both checks of <code>voice-training</code>. A failed paragraph stays plain, and plain text is one press away. It learns only from <code>own</code> writing; writing since ChatGPT stays out unless typed in Sosia or cleared by the owner, and held pieces and other people's words stay out. Training stays outside the app and never starves other GPU work. The owner judges by blind cards. It ships only when forgetting a source turns the voice off.</p>
+</div></details><details open><summary id="upgrade-of-existing-twins">Upgrade of existing twins</summary><div class="details-body">
+<p>PANT-4792 takes format 9. This takes format 10, because an older Sosia cannot parse a <code>link</code> row and must refuse the twin. The step gives every accepted role, project and outcome its employer edge from the employer it already names (D1), and copies the passages that named it onto the edge, so forgetting that paper removes the edge. An employer named but not on file is made as a fact without a yes. Matching then reads edges, and stops reading the attribute. LinkedIn roles are re-read from the stored export document, only where title and company match its row exactly. The step declares its row counts. Skills, certificates and clients accepted earlier get ties from the second reading only, because nothing on file says where they belong.</p>
+</div></details><details open><summary id="what-each-release-lets-the-owner-see">What each release lets the owner see</summary><div class="details-body">
+<ul>
+<li><strong>Slice 1:</strong> press &quot;read my papers&quot;, watch it, stop it. Jobs show their employer and dates. Technologies and certificates wait under their job or are taken in, marked. The timeline still looks as today.</li>
+<li><strong>Slice 2:</strong> the drawing. Each job opens to what was under it, skills sit in the years of the work, conflicts are questions with both sides.</li>
+<li><strong>Slice 3:</strong> search finds document passages and finds by meaning, with nothing to install.</li>
+<li><strong>Voice:</strong> replies in their own words, with plain text one press away.</li>
+</ul>
+</div></details><details open><summary id="the-owners-points">The owner's points</summary><div class="details-body">
+<p>| Point | Approach | Slice | | --- | --- | --- | | O1 timeline from the beginning | links, then spans; talks apart | 1, 2 | | O2 platform at two early jobs | one <code>used</code> link per job, two spans | 1, 2 | | O3 certificates | giver, version, date, &quot;no paper on file&quot;, typed entry | 1, 2 | | O4 later vendor work | <code>used</code> and <code>under</code> to the work; grouped by giver | 1, 2 | | O5 timeline look and touch | drawing, added hover and motion, Ariadne | 2 | | O6 Record useful | <code>under</code> and Record views | 2 | | O7 unused sources | LinkedIn rest and projects, website pages and PDF, what they said | 1 | | O8 true knowledge base | a passage behind every fact and link | 1, 3 | | O9 own Mnemosyne with levels | passages, instance, index; graph stays in <code>twin.db</code> | 3 | | O10 no thousand clicks | grouped lines; auto widened to all kinds | 1 | | O11 conflicts called out | one list, both sides with sources | 1, 2 | | O12 auto on, can be off | rt-27, rt-28 | 1 | | O13 log, undo, rate, train | rt-27, rt-28, links included | 1 | | O14 own voice | add-on by file, serve, rewrite, check | alongside | | O15 the UI | the drawing, plus its missing parts | 2 | | O16 import before testing | slice 1; see question 2 | 1, 2 |</p>
+</div></details></section><section class="story-card"><h2 id="4-what-could-go-wrong">4. What Could Go Wrong</h2>
+<p><strong>The careful level may take in little of what matters.</strong> A relation is often written in one paper only, and counting resume variants as one makes that more likely. Then the links wait, and &quot;not 1000 clicks&quot; rests on the card's per-job yes. Drawing waiting ties keeps the timeline full, but it must not read as settled. I do not know the share; <code>lookAuto</code> on the rich made-up career is a weak guide.</p>
+<p><strong>The reader may tie a technology to the wrong job.</strong> A heading does not mean everything below it happened there. A skills list at the end of a resume ties to nothing and must stay untied. Two sources of the same author can agree on the same mistake, and auto then takes it.</p>
+<p><strong>Names split and merge.</strong> One firm under two names makes two rows, and nothing lets the owner say &quot;these are one&quot; short of renaming. A product under three names is three skills. &quot;Migration&quot; at one employer merges across clients, because client is not part of identity.</p>
+<p><strong>Some reader is missed.</strong> A new change kind and new edges reach many places. A <code>switch</code> without a link branch, or a reader that counts an edge as proof, is a quiet bug.</p>
+<p><strong>The layers are the heaviest install risk.</strong> Extra native binaries, Mac signing not tried, an unreleased Mnemosyne, an English-only model, and a first index of up to an hour. <strong>The voice</strong> may change meaning in ways the checks miss, and its speed on a CPU is not measured.</p>
+<p><strong>Releases out of step.</strong> Auto accept is on by default in rt-27, but its screen is rt-28.</p>
+</section><section class="story-card"><h2 id="5-dependencies-and-constraints">5. Dependencies and Constraints<span class="badge badge-in-progress">in-progress</span></h2>
+<ul>
+<li><strong>PANT-4781, pull request 208 (rt-26):</strong> open. It changes <code>linkedin.ts</code> and the LinkedIn source identity. Merge first.</li>
+<li><strong>Pull request 210:</strong> open. It changes <code>career-cards.ts</code>, <code>record.ts</code> and adds <code>sourceHeld</code>. Cards and auto build on it.</li>
+<li><strong>PANT-4792 (rt-27):</strong> in progress, format 9, rounds, log, undo, rating. It starts from 210. A story after it widens it to links and the other kinds.</li>
+<li><strong>PANT-4793 (rt-28):</strong> backlog. Its &quot;off at first&quot; is outdated (D3).</li>
+<li><strong>Stories to extend, not double:</strong> rt-05, rt-12, rt-16, rt-18, rt-19, rt-25, PANT-4635 (width). The voice reuses <code>voice-training</code> vt-13 and vt-14.</li>
+<li><strong>Rules:</strong> nothing true without a yes; unknown is never no; held stays held; family health, legal and tax never go in; logos are not redrawn; made-up data only; <code>src/graph/</code> fixed in both places; a mirror writes nothing, so slice 1 needs an own twin.</li>
+</ul>
+</section><section class="story-card"><h2 id="6-open-questions">6. Open Questions</h2>
+<p>Work starts on the recommended answers.</p>
+<ol>
+<li><strong>Does auto run before its screen exists?</strong> <em>No. rt-28's switch, log and undo ship with slice 1; until then nothing starts a round in the app.</em></li>
+<li><strong>Does slice 1 alone make O16 true?</strong> <em>No. The data is in but the timeline looks as before. Tell the owner to judge after slice 2.</em></li>
+<li><strong>D1 says no accepted skill or client without an edge. What about a hobby, a freelance client or a skill no paper places?</strong> <em>The rule holds where a source or the record says where it belongs. The rest is listed as &quot;not tied to any work&quot;, with a way to tie it.</em></li>
+<li><strong>May a waiting tie be drawn on the timeline?</strong> <em>Yes, with &quot;? Not yet&quot;.</em></li>
+<li><strong>Does a card's yes for a job take its technologies too?</strong> <em>Yes for ticked lines, each shown and each to untick.</em></li>
+<li><strong>Does an undated project borrow its job's years?</strong> <em>Only as the quiet &quot;some time at …&quot;.</em></li>
+<li><strong>Vendor as its own kind?</strong> <em>No. Group by giver and name. A new kind rebuilds a table shared with GigRadar.</em></li>
+<li><strong>May the owner say two names are one?</strong> <em>Yes: an alias for employers and skills, small story in slice 2.</em></li>
+<li><strong>Which model for documents that are not English?</strong> <em>Ship the small English one, measure, and say so in Settings; word search still works.</em></li>
+<li><strong>Which text does chat keep after a rewrite?</strong> <em>Both; the next turn is fed the plain one.</em></li>
+</ol>
+</section><section class="story-card"><h2 id="7-verification-strategy">7. Verification Strategy</h2>
+<p>Tests use made-up people and firms. Each slice passes <code>scripts/verify</code> and <code>scripts/check-public</code>.</p>
+<ul>
+<li><strong>Links:</strong> a table test walks one link through suggest, card, yes, auto, undo, no, forget and re-read, and compares every table with the start. Two jobs with one skill stay two. A link before its job waits, then lands.</li>
+<li><strong>Agreement:</strong> resume variants count one; two independent papers count two; each exclusion of PANT-4792 for links.</li>
+<li><strong>Truth:</strong> a heading that does not govern a line makes no link; a span never changes years, level or freshness.</li>
+<li><strong>Upgrade:</strong> format 8 and 9 to 10, every old yes unchanged, forgetting a paper removes the edges it proved.</li>
+<li><strong><code>under</code>:</strong> from each kind on the rich demo; held and withdrawn never show.</li>
+<li><strong>Screens:</strong> Playwright at 390 and 1440, light and dark, keyboard and reader; Ariadne contrast and motion; <code>design-review</code> and <code>visual-qa</code>.</li>
+<li><strong>Layers:</strong> a real instance in a test, not a fake server; kill the parent and find no process; forget, then search the folder's bytes for the word; package weight and a clean start offline on Linux and a Mac.</li>
+<li><strong>Voice:</strong> rewrites built to break facts must all fall back to plain.</li>
+</ul>
+</section><section class="story-card"><h2 id="8-scale-assessment">8. Scale Assessment</h2>
+<p><strong>Large.</strong> About 40 source and screen files in slices 1 and 2 (my estimate), plus packaging for slice 3 and a new serving path for the voice. It changes what a twin can hold (format 10), crosses reading, deciding, forgetting, screens, packaging and process life, and depends on two open pull requests and two tickets. It needs a structured outline and horizontal and vertical plans before stories. Slice 1 should start with one thin path: one <code>link</code> from a made-up paper to a card, a yes, an undo and a forget, then widen.</p>
+<p>Unknowns that could move the size: how often careful agreement happens, how well a model ties technologies to work, Mac packaging, and rewrite speed.</p>
+<p>SCOPE_CLASS: single-epic</p>
+</section><section class="story-card"><h2 id="not-done">Not done</h2>
+<ul>
+<li>No code, no test run, no real twin opened. No claim here about what a real twin contains beyond the request's shapes.</li>
+<li>Not verified: <code>open</code> and <code>prove</code> on edge evidence; the 80% containment figure; speed and signing on a Mac; Windows.</li>
+<li>Not designed: the missing screens (D8), a training screen, training on a Mac, crawling a website by its links, merging two facts.</li>
+<li>Not run: grill, the collaborative review this skill asks for in full mode, stories, <code>epic.yaml</code> changes.</li>
+</ul></section>
+    </div>
+  </div>
+</body>
+</html>
