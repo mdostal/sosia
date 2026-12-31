@@ -16,8 +16,8 @@ import { themes, type Moment } from "./connections.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { isSlideMark, slideNumbers } from "./material/slides.ts";
-import { LINKEDIN_TEXT, OTHER_PEOPLE_LINKEDIN_PARTS } from "./material/linkedin.ts";
-import { documentCopyOf, documentPageUrl, documentSourceIdentity } from "./material/text-identity.ts";
+import { LINKEDIN_TEXT } from "./material/linkedin.ts";
+import { documentCopyOf, documentPageUrl, documentSourceIdentity, ownDocumentText } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
@@ -193,7 +193,10 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices, side?: Sid
       }
       const kind: PublicKind | undefined = !versions && LINKEDIN_TEXT.test(row.text) ? "linkedin" : markOf(choices, row.id, versions);
       if (!kind) continue;
-      const source = { link, kind, name: row.name, nodes: new Set<number>(), text: row.text };
+      const text = ownDocumentText(row.text);
+      // An export holding only other people's words shows nothing of the owner's, and takes no export's place.
+      if (kind === "linkedin" && !text) continue;
+      const source = { link, kind, name: row.name, nodes: new Set<number>(), text };
       byDocument.set(row.id, source);
       if (kind === "linkedin") {
         // Oldest first: each export takes the place of the one before.
@@ -370,14 +373,10 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
       if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash)) continue;
       const key = documentSourceIdentity(db, row.hash, row.text);
       if (!key) continue;
-      const lines = row.text.split("\n");
+      const lines = ownDocumentText(row.text).split("\n");
       // "Slide 2" and "Speaker notes:" are Sosia's words, not the owner's.
       const slides = slideNumbers(row.name, lines);
-      let otherPeople = false;
       for (let i = 0; i < lines.length; i += 1) {
-        const section = /^LinkedIn export: (.+\.csv)$/.exec(lines[i]!);
-        if (section) otherPeople = OTHER_PEOPLE_LINKEDIN_PARTS.has(section[1] as never);
-        if (otherPeople) continue;
         const link = `sosia:document/${row.id}#${slides ? `slide=${slides[i]}` : `line=${i + 1}`}`;
         if (lines[i]!.trim() && !(slides && isSlideMark(lines[i]!)) && ok(link)) yield { key, link, text: lines[i]! };
       }

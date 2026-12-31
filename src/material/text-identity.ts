@@ -21,6 +21,23 @@ export const LINKEDIN_PARTS = [
 /** Matches any LinkedIn export section header in a kept document. */
 export const LINKEDIN_TEXT = new RegExp(`^LinkedIn export: (${LINKEDIN_PARTS.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`, "m");
 
+/** Parts whose text is other people's words: never the owner's own writing, never in voice training. They are kept last. */
+export const OTHER_PEOPLE_LINKEDIN_PARTS: ReadonlySet<string> = new Set<(typeof LINKEDIN_PARTS)[number]>(["Recommendations_Received.csv", "Endorsement_Received_Info.csv"]);
+export const OTHER_PEOPLE_MARKER = "Other people's words (not the owner's own writing).";
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const OTHER_PEOPLE_START = new RegExp(`^LinkedIn export: (?:${[...OTHER_PEOPLE_LINKEDIN_PARTS].map(literal).join("|")})\n${literal(OTHER_PEOPLE_MARKER)}$`, "m");
+
+/**
+ * A kept document without other people's words. The LinkedIn reader keeps those
+ * parts after all of the owner's, so the text is cut where the first of them
+ * starts, and nothing inside their words is read as a heading that ends them.
+ * What is left starts at line 1, so line numbers stay true.
+ */
+export function ownDocumentText(text: string): string {
+  const at = text.search(OTHER_PEOPLE_START);
+  return at < 0 ? text : text.slice(0, at).trimEnd();
+}
+
 /** Different originals with the same words count as one source, preserving case. */
 export function documentTextIdentity(text: string): string | null {
   const normalized = text.normalize("NFC").replace(/\s+/g, " ").trim();

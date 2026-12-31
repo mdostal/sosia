@@ -9,7 +9,7 @@ import { ForgottenError } from "./choices.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { readIntake, realOrResolved, SEEN_FILE, within } from "./intake.ts";
 import { BusyError } from "./lock.ts";
-import { addLinkedIn, addLinkedInLoose, hasLinkedInHeaders, isLinkedInExport, LINKEDIN_UNKNOWN_HEADERS, linkedInPartFor, readLinkedIn, readLinkedInLoose, type AddedLinkedIn, type LinkedInRead } from "./material/linkedin.ts";
+import { addLinkedIn, addLinkedInLoose, hasLinkedInHeaders, isLinkedInExport, LINKEDIN_UNKNOWN_HEADERS, linkedInPartFor, LINKEDIN_READER, readLinkedIn, readLinkedInLoose, UnknownHeadersError, type AddedLinkedIn, type LinkedInRead } from "./material/linkedin.ts";
 import { parseNote, type ParsedNote } from "./material/notes.ts";
 import { MAX_FILE_BYTES, readFile, ReadError, type Read } from "./material/read.ts";
 import { privateJson } from "./material/sound-worker.ts";
@@ -67,7 +67,7 @@ export interface LoadReport {
   };
 }
 
-type Seen = Record<string, { size: number; mtimeMs: number; mode?: number; ctimeMs?: number; archived?: boolean; failed?: string }>;
+type Seen = Record<string, { size: number; mtimeMs: number; mode?: number; ctimeMs?: number; archived?: boolean; failed?: string; linkedin?: number }>;
 
 const TEXT_TYPES = new Set([".txt", ".md", ".text"]);
 const SLIDE_TYPES = new Set([".pptx", ".odp"]);
@@ -382,7 +382,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
 
   const fate = new Map<DiscoveredFile, Fate>();
   /** Reasons that say nothing about the owner's wish, only that Sosia can make nothing of the file. */
-  const UNREAD_WHYS = new Set<string>([...Object.values(NO_WORDS), LINKEDIN_UNKNOWN_HEADERS]);
+  const UNREAD_WHYS = new Set<string>(Object.values(NO_WORDS));
   /** Every file is put in one place once, and what became of it decides about its copies. */
   const put = (bucket: Bucket, item: DiscoveredFile, kind: string, why?: string, date?: string): void => {
     if (fate.has(item)) throw new Error("A file was counted twice in this load");
@@ -416,14 +416,16 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
   const turn: Record<Role, number> = { corrections: 0, originals: 1, copies: 2 };
   regularItems.sort((a, b) => turn[a.root.role] - turn[b.root.role]);
 
+  const readAsLinkedIn = (item: DiscoveredFile): boolean => item.kind === "linkedin" || item.kind === "zip";
   const remember = (items: ReadonlyArray<{ item: DiscoveredFile; stat: fs.Stats }>): void => {
     if (look) return;
-    for (const { item, stat } of items) seen[keyOf(item.full)] = { size: stat.size, mtimeMs: stat.mtimeMs };
+    for (const { item, stat } of items) seen[keyOf(item.full)] = { size: stat.size, mtimeMs: stat.mtimeMs, ...(readAsLinkedIn(item) ? { linkedin: LINKEDIN_READER } : {}) };
     writeSeen(home, seen);
   };
   const loadedBefore = (item: DiscoveredFile, stat: fs.Stats): boolean => {
     const before = seen[keyOf(item.full)];
-    return !!before && before.size === stat.size && before.mtimeMs === stat.mtimeMs && !before.failed;
+    // Only a LinkedIn export is remembered from a zip; one read by an older reader is read again.
+    return !!before && before.size === stat.size && before.mtimeMs === stat.mtimeMs && !before.failed && (!readAsLinkedIn(item) || before.linkedin === LINKEDIN_READER);
   };
   const sizeOf = (stat: fs.Stats): void => {
     if (stat.size > MAX_FILE_BYTES) throw new ReadError(`This file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
@@ -448,7 +450,9 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       else all(cameIn);
     } catch (error) {
       if (error instanceof MirrorError) throw error;
-      for (const { item } of items) couldNot(item, "linkedin", error);
+      // Turned down for its headers is left out, copies and all: its columns may be private ones.
+      if (error instanceof UnknownHeadersError) all(leftOut, LINKEDIN_UNKNOWN_HEADERS);
+      else for (const { item } of items) couldNot(item, "linkedin", error);
     }
   };
 

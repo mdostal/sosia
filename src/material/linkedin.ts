@@ -1,26 +1,28 @@
 import { certificateKey } from "../certificates.ts";
-// A LinkedIn export (story ap-22). LinkedIn gives its members a zip of their
-// data. Code alone, no model, reads five parts of it: roles (Positions.csv),
-// skills (Skills.csv), education (Education.csv), publications
-// (Publications.csv) and certificates (Certifications.csv), and suggests each from its line. Every other part stays
-// packed and is never read: messages, contacts and invitations are other
-// people's. The zip itself is never kept, because it holds them; what is kept
-// is one document made of the five parts, word for word except the certificate-number column, so each suggestion
-// opens at its line. A newer export suggests only what is new.
+// A LinkedIn export (stories ap-22 and rt-26). LinkedIn gives its members a zip
+// of their data. Code alone, no model, reads the parts named in LINKEDIN_PARTS
+// and suggests from their lines; recommendations and endorsements are other
+// people's words and suggest nothing. Every other part stays packed and is never
+// read: messages, contacts and invitations are other people's. The zip itself is
+// never kept, because it holds them; what is kept is one document made of the
+// parts, word for word except the certificate-number column and the private
+// columns of Profile.csv, so each suggestion opens at its line. A newer export
+// suggests only what is new.
 import { readWrittenDate } from "../graph/dates.ts";
 import { comparePartialDates } from "../graph/store.ts";
 import { careerNodeKey } from "../graph/index.ts";
 import { addDocumentIn, fileName, listSuggestions, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
 import { MAX_FILE_BYTES, ReadError, tidy, unzip, zipNames } from "./read.ts";
-import { LINKEDIN_PARTS, LINKEDIN_TEXT } from "./text-identity.ts";
+import { LINKEDIN_PARTS, LINKEDIN_TEXT, OTHER_PEOPLE_LINKEDIN_PARTS, OTHER_PEOPLE_MARKER } from "./text-identity.ts";
 
-export { LINKEDIN_PARTS, LINKEDIN_TEXT };
+export { LINKEDIN_PARTS, LINKEDIN_TEXT, OTHER_PEOPLE_MARKER };
 type Part = (typeof LINKEDIN_PARTS)[number];
 
-/** Parts whose text is other people's words: never the owner's own writing, never in voice training. */
-export const OTHER_PEOPLE_LINKEDIN_PARTS: ReadonlySet<Part> = new Set(["Recommendations_Received.csv", "Endorsement_Received_Info.csv"]);
-export const OTHER_PEOPLE_MARKER = "Other people's words (not the owner's own writing).";
 export const LINKEDIN_UNKNOWN_HEADERS = "unknown headers (not the LinkedIn export format)";
+/** An export none of whose tables has the headers LinkedIn writes. */
+export class UnknownHeadersError extends ReadError {}
+/** Raise it when the reader covers more of an export, so that a zip or a file seen before is read again. */
+export const LINKEDIN_READER = 2;
 
 /** Only these columns of Profile.csv are kept; private fields are never stored anywhere. */
 const PROFILE_ALLOWED = new Set(["headline", "summary", "industry", "websites"]);
@@ -127,7 +129,9 @@ function csvRows(text: string): CsvRow[] {
 export function linkedInDate(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const trimmed = value.trim();
-  const read = readWrittenDate(trimmed) ?? (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(trimmed) ? readWrittenDate(trimmed.slice(0, 10)) : null);
+  // A day with a time of day, as LinkedIn writes some of them. An impossible time makes the whole value unreadable.
+  const timed = /^(\d{4}-\d{2}-\d{2})[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?: ?(?:UTC|Z|[+-]\d{2}:?\d{2}))?$/.exec(trimmed);
+  const read = readWrittenDate(timed ? timed[1] : trimmed);
   return read && "at" in read ? read.at : undefined;
 }
 
@@ -218,8 +222,20 @@ function matchesHeader(part: Part, columns: readonly string[]): boolean {
   }
 }
 
+/**
+ * The header row, or -1. Only the first row that holds anything can be it, or
+ * the first after the "Notes:" block LinkedIn puts above some tables. A data row
+ * is never taken for a header, whatever it says.
+ */
 function findHeaderRow(part: Part, rows: readonly CsvRow[]): number {
-  return rows.findIndex((row) => matchesHeader(part, row.fields.map((f) => f.trim().toLowerCase())));
+  const blank = (row: CsvRow): boolean => row.fields.every((field) => !field.trim());
+  const filledFrom = (from: number): number => rows.findIndex((row, i) => i >= from && !blank(row));
+  let at = filledFrom(0);
+  if (at >= 0 && rows[at]!.fields[0]!.trim().toLowerCase() === "notes:") {
+    const end = rows.findIndex((row, i) => i > at && blank(row));
+    at = end < 0 ? -1 : filledFrom(end);
+  }
+  return at >= 0 && matchesHeader(part, rows[at]!.fields.map((f) => f.trim().toLowerCase())) ? at : -1;
 }
 
 function csvCell(value: string): string {
@@ -283,12 +299,12 @@ function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
       items.push({ part, line: offset + row.line, to: offset + row.to, passage, change });
     }
   }
-  if (!parts.length) throw new ReadError(`This is not a LinkedIn export: ${LINKEDIN_UNKNOWN_HEADERS}.`);
+  if (!parts.length) throw new UnknownHeadersError(`This is not a LinkedIn export: ${LINKEDIN_UNKNOWN_HEADERS}.`);
   return { parts, text: out.join("\n"), items };
 }
 
 /**
- * Reads a LinkedIn export. Only the five parts are unpacked; the rest of the
+ * Reads a LinkedIn export. Only the parts in LINKEDIN_PARTS are unpacked; the rest of the
  * zip is not read. Throws a ReadError when the zip has none of them.
  */
 export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
@@ -311,7 +327,7 @@ export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
   return readLinkedInParts(unpacked);
 }
 
-/** Matches a loose CSV filename to one of the five LinkedIn export parts, or null. */
+/** Matches a loose CSV filename to one of the LinkedIn export parts, or null. */
 export function linkedInPartFor(name: string): Part | null {
   const base = baseName(name).toLowerCase();
   return LINKEDIN_PARTS.find((one) => one.toLowerCase() === base) ?? null;
@@ -380,7 +396,7 @@ function storeLinkedInRead(home: string, name: string, read: LinkedInRead, opts:
 }
 
 /**
- * Adds a LinkedIn export: keeps the five parts as one document (never the
+ * Adds a LinkedIn export: keeps its parts as one document (never the
  * zip) and suggests each role, skill, education, publication and certificate from its
  * line. What an earlier export suggested, whatever the owner said, is not
  * suggested again. Nothing here makes a fact.
