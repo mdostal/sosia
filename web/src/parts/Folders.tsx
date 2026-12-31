@@ -184,7 +184,7 @@ export function Folders({ onRead, ended }: { onRead: () => void; ended: (error: 
                 <li key={`a${i}`} className="f">
                   <b>{one.name}</b>
                   <span>{one.as === "mail" ? "Mail you sent" : one.as === "recording" ? "Recording" : "Document"}</span>
-                  <span>{one.held ? <Mark tone="held">{heldSays(one.held)}</Mark> : one.as === "recording" ? <Mark tone="ok">Searchable</Mark> : one.added ? "Added" : "Already here"}</span>
+                  <span>{one.note === "pictures only" ? <Mark tone="ask">Pictures only; file kept</Mark> : one.note === "no text" ? <Mark tone="ask">No readable text; file kept</Mark> : one.held ? <Mark tone="held">{heldSays(one.held)}</Mark> : one.as === "recording" ? <Mark tone="ok">Searchable</Mark> : one.added ? "Added" : "Already here"}</span>
                 </li>
               ))}
               {report.failed.map((one, i) => (

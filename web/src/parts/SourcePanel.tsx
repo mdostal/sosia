@@ -159,7 +159,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         {found.name && <h3>{found.name}</h3>}
         {found.date && <p className="soft">Added {day(found.date)}</p>}
         {found.note ? (
-          <p>The file is kept, but Sosia found no text in it.</p>
+          <p>{found.note === "pictures only" ? "The file is kept. It holds pictures only; Sosia cannot read their words yet." : "The file is kept, but Sosia found no text in it."}</p>
         ) : (
           <ol className="doc-at" aria-label="Where it is written">
             {found.lines.map((line) => (
