@@ -223,13 +223,26 @@ function interviewTurn(db: DatabaseSync, source: string): { recording: number; t
 /** Words only; spaces and line breaks do not count. */
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** The twin as a writer() has it open between two writes. */
+interface Connection { db?: DatabaseSync; file?: string; version?: number; untouched?: boolean }
+
+/**
+ * Several writes, one after the other, for what is read once and used in all of them. Each is a write() of its own, and
+ * the lock is free in between. `untouched`: nobody else changed the twin since the write before, so what was read then
+ * still holds, but for what that write did itself. Never keep it longer than the call it was made for.
+ */
+export function writer(home: string): { write<T>(work: (db: DatabaseSync, untouched: boolean) => T): T; close(): void } {
+  const on: Connection = {};
+  return { write: (work) => write(home, (db) => work(db, on.untouched === true), { on }), close: () => { if (on.db?.isOpen) on.db.close(); } };
+}
+
 /**
  * Runs one write. Refused while a restore is stopped half way, on anything
  * that is not a twin of this format, and on a mirror. Takes the lock, so a
  * restore, backup or import that runs makes it wait: the caller gets a
  * BusyError and nothing was written.
  */
-export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lockHeld?: boolean } = {}): T {
+export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lockHeld?: boolean; on?: Connection } = {}): T {
   const stopped = (): void => {
     const left = unfinishedRestores(home);
     if (left.length) throw new Error(`A restore was stopped before it finished; nothing was written. ${left[0]!.say}`);
@@ -240,22 +253,34 @@ export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lo
   const release = opts.lockHeld ? () => {} : takeLock(home, "record");
   try {
     stopped();
-    const file = twinDbPath(home);
+    const file = twinDbPath(home), { on } = opts;
+    if (on) {
+      // A restore puts another file in its place: one that was open before it is not the twin any more.
+      const { dev, ino } = fs.statSync(file, { bigint: true }), print = `${dev}:${ino}`;
+      if (on.file !== print) { on.db?.close(); delete on.db; delete on.version; on.file = print; }
+    }
     // A reader can hold the file for a moment: wait for it, then say what is running, never "database is locked".
-    const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+    const db = on?.db ?? new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+    if (on) on.db = db;
     try {
       return busyAsBusyError(home, () => {
         db.exec("PRAGMA foreign_keys = ON");
         assertTwin(db, file);
         if (getMeta(db, "mode") !== "own") throw new MirrorError();
         db.exec("BEGIN IMMEDIATE");
+        if (on) {
+          // Changes when another connection wrote, never for what this one wrote.
+          const { data_version: version } = db.prepare("PRAGMA data_version").get() as { data_version: number };
+          on.untouched = on.version === version;
+          on.version = version;
+        }
         const result = work(db);
         db.exec("COMMIT");
         return result;
       });
     } finally {
       if (db.isTransaction) db.exec("ROLLBACK");
-      db.close();
+      if (!on) db.close();
     }
   } finally {
     release();

@@ -1,0 +1,14 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/career-cards.ts
+  - src/owner.ts
+  - src/record.ts
+  - src/material/suggest.ts
+  - src/interview/session.ts
+  - docs/ARCHITECTURE.md
+notes: |-
+  groupLines reads once and settle corrects it. writer() in record.ts keeps one connection for the lines of one answer, since only
+  a connection can tell what others wrote (PRAGMA data_version); it opens the twin again when another file is in its place.
+  Names of documents are read once per page or card (sourceNames): that was a third of the time of the cards.

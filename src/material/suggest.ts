@@ -18,7 +18,7 @@ import { comparePartialDates } from "../graph/store.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin, setMeta } from "../home.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
-import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggestIn, type Change, write } from "../record.ts";
+import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggestIn, suggestionBatch, type Change, write } from "../record.ts";
 import { dateAmong, datesInText } from "./dates-in-text.ts";
 import { placeOf } from "./slides.ts";
 import { ownDocumentText } from "./text-identity.ts";
@@ -328,7 +328,7 @@ export async function readDocument(home: string, document: number, reader: Model
   // All in one step with the look whether the document is still there: nothing of a forgotten one is written, and a stop leaves all or nothing.
   write(home, (twin) => {
     if (!isThere(twin)) throw gone();
-    const before = suggestedBeforeIn(twin, base);
+    const before = suggestedBeforeIn(twin, base), batch = suggestionBatch(twin);
     for (const { item, i } of order) {
       const print = fingerprint({ source: base, change: item.change });
       if (before.has(print)) {
@@ -338,7 +338,7 @@ export async function readDocument(home: string, document: number, reader: Model
       before.add(print);
       const { at, place } = placeOf(row.name, lines, item.from, item.to);
       const s: Suggested = { source: `${base}${at}`, change: item.change, passage: item.passage, place };
-      const said = suggestIn(twin, s, opts.now ? { now: opts.now } : {});
+      const said = suggestIn(twin, s, { batch, ...(opts.now ? { now: opts.now } : {}) });
       if (said === "added") kept.push({ i, s });
       else if (said === "seen") outcome.repeats++;
       else outcome.dropped++;
