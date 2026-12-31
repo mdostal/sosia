@@ -130,7 +130,7 @@ export function waitingGroups(db: DatabaseSync): Group[] {
     group.ids.push(row.id);
     group.changes.push({ id: row.id, change: c });
     if ((c.do === "level" || c.do === "test") && !group.suggested.includes(c.level)) group.suggested.push(c.level);
-    if (!group.names.includes(group.name)) group.names.push(group.name);
+    for (const name of [group.name, c.name]) if (!group.names.includes(name)) group.names.push(name);
     if (group.passages.length < 3) group.passages.push({ source: row.from, passage: row.passage });
   }
   return [...groups]
@@ -223,9 +223,11 @@ function valueOf(piece: string, asks: Asks): Value | "unsure" | null {
 /** Reads the answer against the talk's questions: what it settles and what it leaves. */
 function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group, Value>; unsure: Set<Group> } {
   const asks = groups[0]?.asks ?? "level";
+  // A spelling that another question has too ("Kiln rebuild" at two employers) does not say which one is meant.
+  const shared = (group: Group, name: string): boolean => name !== group.name && groups.some((other) => other !== group && other.names.some((one) => fold(one).trim() === fold(name).trim()));
   // Longest names first, each masked once found, so "Java" is not found inside "Java EE".
   const spelled = groups
-    .flatMap((group) => group.names.map((name) => ({ group, name: fold(name).trim() })))
+    .flatMap((group) => group.names.filter((name) => !shared(group, name)).map((name) => ({ group, name: fold(name).trim() })))
     .filter((item) => item.name)
     .sort((a, b) => b.name.length - a.name.length);
   const got = new Map<Group, Value>();
