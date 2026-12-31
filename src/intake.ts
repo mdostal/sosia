@@ -46,6 +46,7 @@ export interface Taken {
   held: string | null;
   /** What became of mail as writing; null for anything else. */
   state: WritingState | null;
+  note?: "no text" | "pictures only" | null;
 }
 export interface SyncReport {
   added: Taken[];
@@ -68,7 +69,7 @@ export interface SyncReport {
 const MAIL_SOURCE = "intake-mail";
 const TEXT_TYPES = new Set([".txt", ".md", ".text"]);
 const CAPTIONS = new Set([".vtt", ".srt"]);
-const DOCUMENT_TYPES = new Set([".pdf", ".docx"]);
+const DOCUMENT_TYPES = new Set([".pdf", ".docx", ".doc", ".odt", ".rtf", ".html", ".htm"]);
 
 /** A folder as the lists keep it: whole, without a trailing separator. */
 function wholePath(folder: string): string {
@@ -232,7 +233,7 @@ export async function syncIntake(home: string, opts: { now?: string } = {}): Pro
       }
       const as = kind === "text" ? (isTranscript(bytes) ? "transcript" : "document") : kind;
       const added = await addFile(home, { name, bytes, as, ...(as === "transcript" ? { date: stat.mtime.toISOString() } : {}) }, { now });
-      report.added.push({ name, as: added.as, link: added.link, id: added.id, added: added.added, held: added.as === "recording" ? added.held : null, state: null });
+      report.added.push({ name, as: added.as, link: added.link, id: added.id, added: added.added, held: added.as === "recording" ? added.held : null, state: null, ...(added.as === "document" && added.note ? { note: added.note } : {}) });
     } catch (error) {
       if (error instanceof MirrorError) throw error;
       report.failed.push({ name, why: whyNot(error) });
