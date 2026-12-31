@@ -279,7 +279,7 @@ async function main(): Promise<unknown> {
   if (command === "update") return update(home, rest[0]);
   if (command === "intake") return intake(home, rest[0], rest[1], values.kind);
   if (command === "load") {
-    if (rest.length === 0) throw new Error(usageFor("load"));
+    if (!rest.length && !values.copies && !values.corrections) throw new Error(usageFor("load"));
     const controller = new AbortController();
     const interrupt = () => { process.exitCode = 130; controller.abort(); };
     const terminate = () => { process.exitCode = 143; controller.abort(); };
