@@ -7,8 +7,9 @@
 // says beside its query why it does not.
 import type { DatabaseSync } from "node:sqlite";
 
+import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { backsDirectly, type CareerEvidenceStance } from "./graph/schema.ts";
-import { GONE, sourceHolds } from "./recording-hold.ts";
+import { sourceHolds } from "./recording-hold.ts";
 
 export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits";
 export interface Stated {
@@ -34,7 +35,6 @@ export const fromGigradar = (db: DatabaseSync): boolean =>
 interface NodeRow { id: number; node: number; confirmation: string; gone: string | null }
 interface EdgeRow { id: number; a: number; b: number; confirmation: string; gone: string | null; live: number }
 interface Rest { id: number; source: string; stance: CareerEvidenceStance | null }
-interface HeldWritten { recording_id: number | null; reason: string }
 interface Yes { auto: boolean; nodeId: number; sources: string[] }
 
 const once = <T>(make: () => T): (() => T) => {
@@ -89,26 +89,9 @@ interface SharedContext {
 
 function sharedContext(db: DatabaseSync): SharedContext {
   const source = sourceHolds(db), mirror = fromGigradar(db);
-  const aside = once(() =>
-    hasTable(db, "evidence_set_aside")
-      ? new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map((row) => Number(row.id)))
-      : new Set<number>(),
-  );
-  // Preloaded map removes all per-item `held_evidence` queries.
-  const heldWritten = once(() => {
-    const map = new Map<number, HeldWritten>();
-    if (!hasTable(db, "held_evidence")) return map;
-    for (const row of db.prepare("SELECT evidence_id, recording_id, reason FROM held_evidence").all() as Array<{ evidence_id: number; recording_id: number | null; reason: string }>) {
-      map.set(Number(row.evidence_id), { recording_id: row.recording_id === null ? null : Number(row.recording_id), reason: row.reason });
-    }
-    return map;
-  });
-  const isHeld = (item: Rest): boolean => {
-    if (source(item.source) !== null) return true;
-    const row = heldWritten().get(Number(item.id));
-    if (!row) return false;
-    return row.recording_id === null ? row.reason !== GONE : source(`sosia:recording/${row.recording_id}`) !== null;
-  };
+  const aside = once(() => evidenceSetAside(db));
+  const evHolds = once(() => evidenceHolds(db, source));
+  const isHeld = (item: Rest): boolean => evHolds()(item) !== null;
   const yeses = once(() => readYeses(db));
   const autoTargets = once(() =>
     hasTable(db, "auto_accepts") && hasColumn(db, "auto_accepts", "target")

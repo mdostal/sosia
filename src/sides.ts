@@ -127,7 +127,7 @@ function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
       if (!row) return false;
       if (evidence({ id, source: row.source }) !== null) return true;
       if (row.target.startsWith("edge:")) {
-        aside ??= new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map((r) => Number(r.id)));
+        aside ??= evidenceSetAside(db);
         edgeShows ??= edgesShown(db, "owner");
         return aside.has(id) || !edgeShows(Number(row.target.slice(5)));
       }

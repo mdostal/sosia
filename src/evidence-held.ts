@@ -1,0 +1,109 @@
+// Low-level evidence hold checks shared by `src/held.ts` and `src/state.ts`,
+// kept free of `src/state.ts` so both modules stay acyclic in ESM.
+import type { DatabaseSync } from "node:sqlite";
+
+import { DOCUMENT_SOURCE } from "./paper-held.ts";
+import { GONE, type Holds, sourceHolds } from "./recording-hold.ts";
+
+export const ITS_RECORDING = "its recording is held";
+export const ORIGINAL_GONE = "its original cannot be found";
+export const ITS_PAPER = "its paper is held";
+const EVIDENCE_LINK = /^sosia:evidence\/(\d+)$/;
+
+const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
+
+/** The original evidence link a copy came from, following `piece_copy` once; unchanged when there is no row or no table. */
+export function originalOf(db: DatabaseSync, link: string): string {
+  const match = EVIDENCE_LINK.exec(link.trim());
+  if (!match || !hasTable(db, "piece_copy")) return link;
+  const row = db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?").get(Number(match[1])) as { original_id: number } | undefined;
+  return row ? `sosia:evidence/${Number(row.original_id)}` : link;
+}
+
+/** Evidence ids set aside by the owner's yes, together with every copy of them. */
+export function evidenceSetAside(db: DatabaseSync): Set<number> {
+  if (!hasTable(db, "evidence_set_aside")) return new Set();
+  const aside = new Set((db.prepare("SELECT evidence_id FROM evidence_set_aside").all() as Array<{ evidence_id: number }>).map((row) => Number(row.evidence_id)));
+  if (aside.size && hasTable(db, "piece_copy")) {
+    for (const row of db.prepare("SELECT copy_id FROM piece_copy WHERE original_id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...aside])) as Array<{ copy_id: number }>) {
+      aside.add(Number(row.copy_id));
+    }
+  }
+  return aside;
+}
+
+export type EvidencePiece = { id: number; source: string };
+/** Why a piece of evidence is held, or null when it may be shown. For one read or one transaction, as `sourceHolds`. */
+export type EvidenceHolds = (item: EvidencePiece) => string | null;
+
+export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)): EvidenceHolds {
+  let stored: Map<number, { recording_id: number | null; reason: string; source: string | null }> | undefined;
+  const loadStored = () => {
+    const map = new Map<number, { recording_id: number | null; reason: string; source: string | null }>();
+    if (!hasTable(db, "held_evidence")) return map;
+    for (const row of db.prepare("SELECT * FROM held_evidence").all() as Array<{ evidence_id: number; recording_id: number | null; reason: string; source?: string | null }>) {
+      map.set(Number(row.evidence_id), {
+        recording_id: row.recording_id === null ? null : Number(row.recording_id),
+        reason: row.reason,
+        source: row.source ?? null,
+      });
+    }
+    return map;
+  };
+  // Bulk-load `piece_copy` once per read instead of issuing per-row lookups across thousands of evidence pieces.
+  let copies: Map<number, EvidencePiece | null> | undefined;
+  const loadCopies = () => {
+    const map = new Map<number, EvidencePiece | null>();
+    if (!hasTable(db, "piece_copy")) return map;
+    for (const row of db.prepare(
+      "SELECT pc.copy_id, pc.original_id, e.id AS orig_id, e.source AS orig_source FROM piece_copy pc LEFT JOIN career_evidence e ON e.id = pc.original_id",
+    ).all() as Array<{ copy_id: number; original_id: number; orig_id: number | null; orig_source: string | null }>) {
+      const copyId = Number(row.copy_id);
+      if (copyId === Number(row.original_id)) continue;
+      map.set(copyId, row.orig_id === null ? null : { id: Number(row.orig_id), source: row.orig_source! });
+    }
+    return map;
+  };
+  const check = ({ id, source }: EvidencePiece): string | null => {
+    const own = holds(source);
+    if (own !== null) return own === GONE ? GONE : DOCUMENT_SOURCE.test(source) ? ITS_PAPER : ITS_RECORDING;
+    const row = (stored ??= loadStored()).get(Number(id));
+    // A twin on its way up from format 1 has no source yet.
+    if (row?.source) return holds(row.source) === null ? null : row.reason;
+    // What was stored about its own source is answered above, as it is now. A quote waits as long as what it quotes.
+    if (!row || (row.recording_id === null ? row.reason === GONE || row.reason === ORIGINAL_GONE : holds(`sosia:recording/${row.recording_id}`) === null)) return null;
+    return row.reason;
+  };
+  return (item) => {
+    const map = (copies ??= loadCopies());
+    if (map.size > 0) {
+      const original = map.get(Number(item.id));
+      if (original !== undefined) {
+        if (original === null) return ORIGINAL_GONE;
+        const held = check(original);
+        if (held !== null) return held;
+      }
+    }
+    return check(item);
+  };
+}
+
+/** Why this evidence is held, or null when it may be shown. For more than one, ask `evidenceHolds` once. */
+export function evidenceHold(db: DatabaseSync, evidenceId: number): string | null {
+  const row = db.prepare("SELECT id, source FROM career_evidence WHERE id = ?").get(evidenceId) as EvidencePiece | undefined;
+  return row ? evidenceHolds(db)(row) : null;
+}
+
+/** The ids of all evidence that is held now. */
+export function heldEvidence(db: DatabaseSync, holds: EvidenceHolds = evidenceHolds(db)): Set<number> {
+  const held = new Set<number>();
+  for (const row of db.prepare("SELECT id, source FROM career_evidence").iterate() as Iterable<EvidencePiece>) if (holds(row) !== null) held.add(Number(row.id));
+  return held;
+}
+
+/** Drops held evidence from a list. */
+export const shown = <T extends EvidencePiece>(db: DatabaseSync, items: readonly T[], holds: EvidenceHolds = evidenceHolds(db)): T[] => items.filter((item) => holds(item) === null);
+
+/** The reason written on an edge, unless every piece of its evidence waits: the reason came from there too. An edge without evidence keeps it. */
+export const reasonShown = (reason: string | null, evidence: readonly EvidencePiece[], holds: EvidenceHolds): string | null =>
+  evidence.length && evidence.every((item) => holds(item) !== null) ? null : reason;

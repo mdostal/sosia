@@ -11,7 +11,7 @@ import { datesDisagree } from "./conflicts.ts";
 import { type FactDates, readWrittenDate } from "./graph/dates.ts";
 import { careerNodeKey, datesOfRow, severalEmployers } from "./graph/index.ts";
 import type { CareerNodeKind } from "./graph/schema.ts";
-import { evidenceHolds } from "./held.ts";
+import { evidenceHolds, evidenceSetAside } from "./held.ts";
 import { type Holds, sourceHolds } from "./recording-hold.ts";
 import { counted, edgeStates, type PieceState, type Stated, statesFor } from "./state.ts";
 import { firstDay, lastDay, startsMeet } from "./suggestion-identity.ts";
@@ -940,12 +940,12 @@ function readEvidence(
   wantedEdges: ReadonlySet<number>,
 ): (edge: number) => EvidencePiece[] {
   const read = once(() => {
-    const waits = evidenceHolds(db, holds), all = new Map<number, EvidencePiece[]>();
+    const waits = evidenceHolds(db, holds), aside = evidenceSetAside(db), all = new Map<number, EvidencePiece[]>();
     for (const piece of db.prepare(
-      "SELECT id, target, source, source_kind AS kind FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;' AND stance IS NOT 'denies' AND id NOT IN (SELECT evidence_id FROM evidence_set_aside) ORDER BY id",
+      "SELECT id, target, source, source_kind AS kind FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;' AND stance IS NOT 'denies' ORDER BY id",
     ).all() as Array<{ id: number; target: string; source: string; kind: string }>) {
       const edgeId = Number(piece.target.slice(5));
-      if (!wantedEdges.has(edgeId) || INTERNAL_SOURCE.test(piece.source) || waits(piece) !== null) continue;
+      if (!wantedEdges.has(edgeId) || aside.has(Number(piece.id)) || INTERNAL_SOURCE.test(piece.source) || waits(piece) !== null) continue;
       push(all, edgeId, {
         source: piece.source,
         linkedin: piece.kind === "linkedin",

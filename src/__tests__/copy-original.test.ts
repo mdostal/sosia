@@ -20,10 +20,13 @@ import { snapshotOf } from "../interview/session.ts";
 import { forModel } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { listWaiting } from "../owner.ts";
+import { holdPaper, releasePaper } from "../paper-hold.ts";
 import { planCopy } from "../public-copy.ts";
 import { addDocument, addTranscript, holdRecording, nameSpeaker, releaseRecording } from "../record.ts";
-import { chooseSide, letCross, sideLimit, sideOf } from "../sides.ts";
+import { chooseSide, heldBack, letCross, sideLimit, sideOf } from "../sides.ts";
 import { skillsFor } from "../skills.ts";
+import { spans } from "../spans.ts";
+import { edgeStates, edgesShown, statesFor } from "../state.ts";
 import { refusalIndex } from "../suggestion-refusals.ts";
 import { find, open, prove, standing } from "../twin.ts";
 
@@ -545,6 +548,101 @@ describe("format-10 held_evidence.source on copies", () => {
     withBoth((db) => {
       expect(evidenceHold(db, pair2.original.id)).toBeNull();
       expect(evidenceHold(db, pair2.copy.id)).toBeNull();
+    });
+  });
+});
+
+describe("cross-feature interactions: state, spans, sides, and paper holds on copies", () => {
+  it("treats a copy of dynamically held paper evidence or missing original as held in statesFor, edgeStates, edgesShown, and spans", () => {
+    const doc = addDocument(home, { name: "ledger-notes.txt", text: "Used Ledgerline on the harbour timetable." }, at);
+    const freeDoc = addDocument(home, { name: "public-notes.txt", text: "Public summary note." }, at);
+
+    const { edgeId, copyId, origId } = withBoth((db) => {
+      const skill = upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "proposed" }, { db, now: NOW });
+      const role = upsertCareerNode({ kind: "role", name: "Systems developer", validFrom: "2019", validTo: "2022", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const edge = linkCareerNodes({ fromId: skill.id, toId: role.id, relation: "uses_skill", confirmationState: "proposed" }, { db, now: NOW });
+      const orig = addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${doc.link}#line=1`, passage: "Used Ledgerline on the harbour timetable." }, { db, now: NOW });
+      // Copy on the edge has a free own source, but points to orig via piece_copy.
+      const copy = addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: "Copied harbour timetable note." }, { db, now: NOW });
+      db.prepare("INSERT INTO piece_copy (copy_id, original_id) VALUES (?, ?)").run(copy.id, orig.id);
+      return { edgeId: edge.id, copyId: copy.id, origId: orig.id };
+    });
+
+    // Hold the paper dynamically (no held_evidence row for copyId).
+    holdPaper(home, doc.id);
+    withBoth((db) => {
+      expect(statesFor(db)({ edgeId }).state).toBe("held");
+      expect(edgeStates(db).get(edgeId)?.state).toBe("held");
+      expect(edgesShown(db, "owner")(edgeId)).toBe(false);
+      expect(spans(db).spans).toEqual([]);
+      expect(spans(db).held).toBe(1);
+    });
+
+    // Release the paper -> edge waits again.
+    releasePaper(home, doc.id);
+    withBoth((db) => {
+      expect(statesFor(db)({ edgeId }).state).toBe("waits");
+      expect(edgeStates(db).get(edgeId)?.state).toBe("waits");
+      expect(edgesShown(db, "owner")(edgeId)).toBe(true);
+      expect(spans(db).spans).toHaveLength(1);
+    });
+
+    // Delete original row -> orphaned copy is held (ORIGINAL_GONE), never free.
+    withBoth((db) => {
+      db.prepare("DELETE FROM career_evidence WHERE id = ?").run(origId);
+      expect(statesFor(db)({ edgeId }).state).toBe("held");
+      expect(edgeStates(db).get(edgeId)?.state).toBe("held");
+      expect(edgesShown(db, "owner")(edgeId)).toBe(false);
+      expect(spans(db).spans).toEqual([]);
+      expect(copyId).toBeGreaterThan(0);
+    });
+  });
+
+  it("hides copies of set-aside edge evidence across state, spans, and sides", () => {
+    const freeDoc = addDocument(home, { name: "free-notes.txt", text: "Used Ledgerline at Gullwing Ferries." }, at);
+    const secondDoc = addDocument(home, { name: "second-notes.txt", text: "Second free note about Ledgerline." }, at);
+
+    withBoth((db) => {
+      const skill = upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const role = upsertCareerNode({ kind: "role", name: "Systems developer", validFrom: "2019", validTo: "2022", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const edge = linkCareerNodes({ fromId: skill.id, toId: role.id, relation: "uses_skill", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const orig = addCareerEvidence({ nodeId: role.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: "Original set-aside note." }, { db, now: NOW });
+      const copy = addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: "Copied set-aside note." }, { db, now: NOW });
+      db.prepare("INSERT INTO piece_copy (copy_id, original_id) VALUES (?, ?)").run(copy.id, orig.id);
+      // Set aside ONLY the original.
+      db.prepare("INSERT INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, 1, ?)").run(orig.id, NOW);
+
+      // spans(): copy of set-aside evidence must not be counted in sources or surfaced as paper.
+      const s1 = spans(db).spans.find((one) => one.edge === edge.id);
+      expect(s1).toMatchObject({ sources: 0, paper: null });
+
+      // sides.ts heldBack(): copy of set-aside edge evidence must be redacted even when the confirmed edge itself shows.
+      const redacted = heldBack(db)(`sosia:evidence/${copy.id}`, { skill: false, sources: ["document"], print: "p", title: "Copied set-aside note.", text: "secret" });
+      expect(redacted.title).toBe("Held until you let it in");
+      expect(redacted.text).toBe("");
+
+      // On an unconfirmed edge resting solely on the set-aside copy, state.ts treats the edge as held.
+      const skill2 = upsertCareerNode({ kind: "skill", name: "HarbourSQL", confirmationState: "proposed" }, { db, now: NOW });
+      const edge2 = linkCareerNodes({ fromId: skill2.id, toId: role.id, relation: "uses_skill", confirmationState: "proposed" }, { db, now: NOW });
+      const copy2 = addCareerEvidence({ edgeId: edge2.id }, { sourceKind: "document", source: `${secondDoc.link}#line=1`, passage: "Unconfirmed copy." }, { db, now: NOW });
+      db.prepare("INSERT INTO piece_copy (copy_id, original_id) VALUES (?, ?)").run(copy2.id, orig.id);
+      expect(statesFor(db)({ edgeId: edge2.id }).state).toBe("held");
+      expect(edgeStates(db).get(edge2.id)?.state).toBe("held");
+    });
+  });
+
+  it("does not keep an edge stuck held in state.ts when format-10 held_evidence.source points to a free paper", () => {
+    const freeDoc = addDocument(home, { name: "free-paper.txt", text: "Free paper words." }, at);
+    withBoth((db) => {
+      const skill = upsertCareerNode({ kind: "skill", name: "Ledgerline", confirmationState: "proposed" }, { db, now: NOW });
+      const role = upsertCareerNode({ kind: "role", name: "Systems developer", validFrom: "2019", validTo: "2022", confirmationState: "owner_confirmed" }, { db, now: NOW });
+      const edge = linkCareerNodes({ fromId: skill.id, toId: role.id, relation: "uses_skill", confirmationState: "proposed" }, { db, now: NOW });
+      const ev = addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${freeDoc.link}#line=1`, passage: "Free paper words." }, { db, now: NOW });
+      db.prepare("INSERT INTO held_evidence (evidence_id, recording_id, reason, source) VALUES (?, NULL, ?, ?)").run(ev.id, "it quotes a held paper", freeDoc.link);
+
+      expect(statesFor(db)({ edgeId: edge.id }).state).toBe("waits");
+      expect(edgeStates(db).get(edge.id)?.state).toBe("waits");
+      expect(edgesShown(db, "owner")(edge.id)).toBe(true);
     });
   });
 });
