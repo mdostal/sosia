@@ -27,13 +27,19 @@ const CLI = path.resolve(import.meta.dirname, "..", "cli.ts");
 const cli = (...args: string[]): string =>
   execFileSync(process.execPath, [CLI, ...args], { encoding: "utf8", env: { ...process.env, SOSIA_HOME: path.join(dir, "not-this-one"), XDG_DATA_HOME: path.join(dir, "data") } });
 
-/** Every row of every table, in a stable order. */
+/** All demo records, excluding only the per-install identity, in stable order. */
 function records(file: string): Record<string, unknown[]> {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'find_index_%' ORDER BY name").all() as Array<{ name: string }>).map((row) => row.name);
     const order = (table: string) => (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ cid: number }>).map((c) => c.cid + 1).join(", ");
-    return Object.fromEntries(tables.map((table) => [table, db.prepare(`SELECT * FROM "${table}" ORDER BY ${order(table)}`).all()]));
+    return Object.fromEntries(tables.map((table) => {
+      const rows = db.prepare(`SELECT * FROM "${table}" ORDER BY ${order(table)}`).all();
+      if (table !== "twin_meta") return [table, rows];
+      const identity = rows.find(row => row.key === "twin_id");
+      if (identity) expect(identity.value).toMatch(/^[a-f0-9]{32}$/);
+      return [table, rows.filter(row => row.key !== "twin_id")];
+    }));
   } finally {
     db.close();
   }
