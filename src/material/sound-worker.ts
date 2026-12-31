@@ -273,14 +273,14 @@ export function speechTools(home: string) {
   const missing = [
     ...(!ffprobe || !ffmpeg ? ["FFmpeg (includes the sound reader)"] : []),
     ...(!whisper ? ["whisper.cpp (the local speech reader)"] : []),
-    ...(!hasModel ? ["a local speech model at " + toolsModel] : []),
+    ...(!hasModel ? ["a local speech model at " + legacyModel] : []),
   ];
   if (missing.length) {
     const setup = process.platform === "darwin" ? "On macOS, install FFmpeg and whisper.cpp with Homebrew: brew install ffmpeg whisper-cpp."
       : process.platform === "win32" ? "On Windows, install FFmpeg with winget install Gyan.FFmpeg, and unpack the Windows whisper.cpp release into the tools folder."
       : "On Linux, install FFmpeg with your system's package manager (apt install ffmpeg, dnf install ffmpeg, or pacman -S ffmpeg), and unpack a compatible whisper.cpp release into the tools folder.";
     throw new SoundError("Waiting for: " + missing.join("; ") + ". " + setup
-      + " Local tool folder: " + path.join(home, "tools") + "." + (hasModel ? "" : " Get a GGML .bin speech model from whisper.cpp's model page (https://github.com/ggml-org/whisper.cpp/tree/master/models), and save it as " + toolsModel + ".") + " Nothing is downloaded by Sosia.", true);
+      + " Local tool folder: " + path.join(home, "tools") + "." + (hasModel ? "" : " Get a GGML .bin speech model from whisper.cpp's model page (https://github.com/ggml-org/whisper.cpp/tree/master/models), and save it as " + legacyModel + ".") + " Nothing is downloaded by Sosia.", true);
   }
   return { ffprobe: ffprobe!, ffmpeg: ffmpeg!, whisper: whisper!, model };
 }
