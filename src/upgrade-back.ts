@@ -20,7 +20,7 @@ import { UpgradeError } from "./upgrade.ts";
 import { writeUpgradeHeld } from "./upgrade-held.ts";
 
 /** The Sosia to install for a twin of each format: the last one that wrote it, or for 1 to 3, 6, 7 and 9, which no release wrote, the first that reads it. */
-export const LAST_VERSION: Readonly<Record<number, string>> = { 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0", 9: "0.14.0" };
+export const LAST_VERSION: Readonly<Record<number, string>> = { 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0", 9: "0.14.0", 10: "0.14.0" };
 
 export interface BackReport {
   /** The format the twin has after going back. */

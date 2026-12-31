@@ -2,8 +2,9 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { careerNodeKey } from './graph/index.ts';
 import { datesOf, readWrittenDate } from './graph/dates.ts';
-import { certificateKey, sameCertificate, type CertificateIdentity } from './certificates.ts';
+import { certificateKey, certificateNameKey, sameCertificate, type CertificateIdentity } from './certificates.ts';
 import type { Change } from './record.ts';
+import { sameTie, type Tie } from './ties.ts';
 export const SCOPED = new Set(['role', 'project', 'outcome']);
 export interface Identity {
     kind: Change['kind'];
@@ -32,6 +33,28 @@ export function suggestionIdentity(change: Change, facts?: FactIdentities): Iden
 }
 export const identityKey = (id: Identity): string => JSON.stringify([id.kind, id.key, id.employer, id.start]);
 export const suggestionKey = (change: Change, facts?: FactIdentities): string => identityKey(suggestionIdentity(change, facts));
+/** The name of what a claim is about, folded as the comparisons below fold it: two claims with another one never say the same. */
+export function namedKey({ kind, name }: Change | Tie, facts: FactIdentities): string {
+    const key = kind === 'certification' ? certificateNameKey(name) : careerNodeKey(kind, name);
+    return `${kind}:${kind === 'employer' ? facts.employerKeys.get(key) ?? key : key}`;
+}
+/** What is claimed of it, the kind of change first. A summary, the dates and the skills of a fact are its wording. */
+const claimed = (change: Change): string => JSON.stringify([change.do, ...(change.do === 'level' ? [change.level] : change.do === 'test' ? [change.level, change.test] : change.do === 'evidence' ? [change.stance] : change.do === 'facet' ? [change.facet, change.value] : [])]);
+/**
+ * Whether two suggestions say the same, for what the owner undid: forgetting asks it (forget-twin.ts), and so must the
+ * rules of a pass. A tie is compared whole, with sameTie; every other claim is about the same thing by
+ * sameSuggestionIdentity, and claims the same of it. That one alone also puts a no beside the fact it denies, which is
+ * what its callers need. One more difference, on purpose: an employer under its other name on file is the same here,
+ * as it is for a tie and for a job there. There it is not, because it decides what a no covers: a no to one spelling
+ * of an employer is no no to the employer. Compare pairs; never group by it.
+ */
+export function saysTheSame(a: Change | Tie, b: Change | Tie, facts: FactIdentities): boolean {
+    if (a.do === 'tie' || b.do === 'tie')
+        return a.do === 'tie' && b.do === 'tie' && sameTie(a, b, facts);
+    if (claimed(a) !== claimed(b))
+        return false;
+    return a.kind === 'employer' ? namedKey(a, facts) === namedKey(b, facts) : sameSuggestionIdentity(a, b, facts);
+}
 export const graphKey = (change: Change): string => { const id = suggestionIdentity(change); return id.employer || id.start ? `scope:${identityKey(id)}` : id.key; };
 export type FactRow = {
     id: number;

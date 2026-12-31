@@ -1,0 +1,15 @@
+step_id: review-fixes
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/home.ts
+  - src/forget-twin.ts
+  - src/suggestion-identity.ts
+  - src/__tests__/format-10.test.ts
+  - docs/ARCHITECTURE.md
+notes: |-
+  The independent review found four things; each has a test that failed first.
+  A recording is named in two ways, and forgetting looked for one of them in what is held. The same gap was in suggestions and in words on a
+  facet, so all of them now ask one question (isGone).
+  saysTheSame stands on sameSuggestionIdentity and adds what is claimed. One difference is kept and tested: an employer under its other name.
+  undone has a row for each suggestion and print. The outline still says that its key is suggestion_id alone.

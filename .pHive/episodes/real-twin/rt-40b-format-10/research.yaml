@@ -1,0 +1,19 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/home.ts
+  - src/upgrade.ts
+  - src/held.ts
+  - src/forget-twin.ts
+  - src/suggestion-identity.ts
+  - src/ties.ts
+notes: |-
+  Step 1 of the upgrade makes held_evidence without the new column and then reads it, so evidenceHolds must take a table without it.
+  A suggestion's and a document's id can be given again (no AUTOINCREMENT), so a row that names one has to go with it.
+  suggestionKey reads only kind and name of a tie: two ties of one skill at two jobs would count as one.
+  Walk of rt-64b and rt-67 through the columns, before any code: every criterion fits. Three need care by those stories. A forgotten line
+  leaves no row in undone, so "forgotten" can only be counted when the press itself carries how many lines it had. The undo of a renamed
+  certificate has to name the suggestion the old name came from, not the name. A waiting suggestion that is regrouped or withdrawn is deleted,
+  and what was undone about it has to be passed on by whoever deletes it.
+  No table (link, row) for find_index: one pass over the index does it (measured in rt-45).
