@@ -677,7 +677,7 @@ export interface AddedRecording {
   name: string;
   addedAt: string;
   held: string | null;
-  speakers: Array<{ name: string; owner: boolean }>;
+  speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;
   released: boolean;
   heldByOwner: boolean;
   onTheMap: string[];

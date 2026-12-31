@@ -43,6 +43,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
   { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
+  { what: "speech.bin and local transcription work", why: "the model and unfinished work belong to this computer" },
   { what: SEEN_FILE, why: "which files in this computer's folders were read already; on another computer the next sync reads them again and adds nothing twice" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
   { what: `${TAILNET_NODE_DIR}/`, why: "private Tailscale identity and keys belong to this computer and never travel in a backup" },
@@ -67,6 +68,7 @@ const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgradin
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
 export function isLeftOut(rel: string): boolean {
+  if (/^(speech\.bin$|\.(pending-sound|speech|decode)-)/.test(rel)) return true;
   if (TOP_LEFT_OUT.has(rel.split("/")[0]!)) return true;
   const base = rel.split("/").pop()!;
   return REBUILT.some((pattern) => pattern.test(base));

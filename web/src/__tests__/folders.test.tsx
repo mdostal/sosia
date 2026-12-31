@@ -89,6 +89,16 @@ describe("the folders Sosia reads", () => {
     expect(calls.find((call) => call.url.pathname === "/api/intake/sync")!.init.method).toBe("POST");
   });
 
+  it("shows what a waiting sound file needs", async () => {
+    fakeServer({
+      "/api/intake": { body: { folders: [{ path: "/made/up/Calls", as: "archive" }], refuse: [] } },
+      "/api/intake/sync": { body: { ...REPORT, failed: [{ name: "kiln.wav", why: "Waiting for a local speech model named speech.bin" }] } },
+    });
+    render(<Folders onRead={() => {}} ended={() => false} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Read now" }));
+    expect((await screen.findByText("kiln.wav")).closest("li")!.textContent).toContain("speech.bin");
+  });
+
   it("says a mirror is not read into", async () => {
     fakeServer({
       "/api/intake": { body: { folders: [{ path: "/made/up/Recordings", as: "any" }], refuse: [] } },

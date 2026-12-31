@@ -31,7 +31,7 @@ export interface AddedRecording {
   /** Why it waits, or null when the owner's turns are searchable. */
   held: string | null;
   /** The speakers in it, and which of them are the owner. */
-  speakers: Array<{ name: string; owner: boolean }>;
+  speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;
   /** The owner said it is not private, or holds it: they can say otherwise. */
   released: boolean;
   heldByOwner: boolean;
@@ -84,10 +84,11 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
   const names = ownerNames(db);
   const recordings = db.prepare("SELECT id, title, metadata, ingested_at FROM episodes WHERE source = 'transcript' ORDER BY ingested_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; title: string; metadata: string; ingested_at: string }>;
   const held = db.prepare("SELECT reason FROM held_recordings WHERE recording_id = ?");
-  const speakers = db.prepare("SELECT speaker FROM passages WHERE recording_id = ? GROUP BY speaker ORDER BY min(seq)");
+  const speakers = db.prepare("SELECT speaker, min(at_seconds) AS at FROM passages WHERE recording_id = ? GROUP BY speaker ORDER BY min(seq)");
   for (const row of recordings) {
     const choices = choicesOf(row.metadata);
-    const own = [...(metadataOf(row.metadata).localMedia === true ? [] : names), ...(choices.ownerSpeakers ?? [])];
+    const media = metadataOf(row.metadata).localMedia === true;
+    const own = [...(media ? [] : names), ...(choices.ownerSpeakers ?? [])];
     const link = `sosia:recording/${row.id}`;
     items.push({
       kind: "recording",
@@ -96,7 +97,7 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
       name: row.title,
       addedAt: row.ingested_at,
       held: (held.get(row.id) as { reason: string } | undefined)?.reason ?? null,
-      speakers: (speakers.all(row.id) as Array<{ speaker: string | null }>).filter((turn) => turn.speaker).map((turn) => ({ name: turn.speaker!, owner: isOwner(turn.speaker!, own) })),
+      speakers: (speakers.all(row.id) as Array<{ speaker: string | null; at: number | null }>).filter((turn) => turn.speaker).map((turn) => ({ name: turn.speaker!, owner: isOwner(turn.speaker!, own), ...(media && turn.at !== null ? { atSeconds: turn.at } : {}) })),
       released: choices.notPrivate === true,
       heldByOwner: choices.heldByOwner === true,
       onTheMap: onTheMap(db, link),

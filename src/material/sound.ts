@@ -42,7 +42,7 @@ async function inspect(file: string, stat: fs.Stats): Promise<Media> {
 function existing(db: DatabaseSync, media: Media): number | undefined {
   const exact = db.prepare("SELECT id FROM episodes WHERE source='transcript' AND external_id=?").get(media.hash);
   if (exact) return Number(exact.id);
-  const rows = db.prepare(`SELECT id, occurred_at, metadata FROM episodes WHERE source IN ('circleback','transcript')
+  const rows = db.prepare(`SELECT id, occurred_at, metadata FROM episodes WHERE source = 'circleback'
     AND abs(julianday(occurred_at)-julianday(?)) <= 1.001/86400`).all(media.date);
   const matches = rows.filter(row => sameCall(String(row.occurred_at), metadataOf(String(row.metadata)).durationSeconds, media));
   return matches.length === 1 ? Number(matches[0]!.id) : undefined;
@@ -75,7 +75,10 @@ async function transcribe(home: string, file: string, media: Media, progress: st
       fs.writeFileSync(progress + ".part", JSON.stringify(state), { mode: 0o600 });
       fs.renameSync(progress + ".part", progress);
     }
-    if (!state.turns.length) throw new ReadError("No speech found in this recording.");
+    if (!state.turns.length) {
+      fs.rmSync(progress, { force: true });
+      throw new ReadError("No speech found in this recording.");
+    }
     return state.turns;
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
@@ -83,7 +86,12 @@ async function transcribe(home: string, file: string, media: Media, progress: st
 }
 
 export async function addSound(home: string, file: string, stat: fs.Stats, archive: boolean, now: string) {
-  const media = await inspect(file, stat);
+  const media = await inspect(file, stat).catch(error => {
+    if (error instanceof ReadError && !fs.existsSync(path.join(home, "speech.bin"))) {
+      throw new ReadError(error.message + " A local whisper.cpp speech model (speech.bin) is also missing.");
+    }
+    throw error;
+  });
   const { hash, date, duration } = media;
   keptOut(home, "recording", [hash, recordingPrint("transcript", hash)]);
   const progress = path.join(home, ".speech-" + hash + ".json");

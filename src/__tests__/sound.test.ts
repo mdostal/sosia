@@ -83,3 +83,12 @@ echo sound > "$out"`);
   expect(fs.readFileSync(path.join(home, "files", String(row.file_path)), "utf8")).toBe("made up");
   expect(db.prepare("SELECT at_seconds FROM passages WHERE recording_id=? ORDER BY seq").all(row.id!)).toEqual([7,12,307,312].map(at_seconds => ({ at_seconds })));
 });
+
+it("keeps private speech held after naming and does not merge a different length", async () => {
+  db.exec(`UPDATE episodes SET occurred_at='2026-06-01T11:00:00Z', metadata='{"durationSeconds":105}' WHERE id=1`);
+  fs.renameSync(path.join(folder, "call.mov"), path.join(folder, "biopsy.mov"));
+  const [one] = (await syncIntake(home)).added;
+  expect(one).toMatchObject({ added: true, held: "may be private" });
+  expect(nameSpeaker(home, one!.id!, "Voice 1")).toMatchObject({ held: "may be private", searchable: 0 });
+  expect((await syncIntake(home)).unchanged).toBe(1);
+});
