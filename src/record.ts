@@ -21,7 +21,7 @@ import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
-import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, linkCareerNodes, invalidateCareerNode, listCareerFacets, removeCareerEdge, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type CareerNodeKind, type FluencyTier, type LifeMark } from "./graph/index.ts";
+import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, invalidateCareerEdge, linkCareerNodes, invalidateCareerNode, listCareerFacets, removeCareerEdge, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type CareerNodeKind, type FluencyTier, type LifeMark } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { evidenceHolds, holdEvidence } from "./held.ts";
@@ -42,9 +42,9 @@ import { followHolds } from "./writing-holds.ts";
 
 import { SCOPED, suggestionBucket, sameSuggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
 
-import { type LineRefusal, refusalIndex, refusedAcross, recordRefusal } from "./suggestion-refusals.ts";
+import { type LineRefusal, refusalIndex, refusedAcross, refusedTie, recordRefusal } from "./suggestion-refusals.ts";
 export { changeKey } from "./suggestion-identity.ts";
-export { refusalIndex, refusedAcross } from "./suggestion-refusals.ts";
+export { refusalIndex, refusedAcross, refusedTie } from "./suggestion-refusals.ts";
 
 const kind = z.enum(CAREER_NODE_KINDS);
 const name = z.string().trim().min(1);
@@ -362,11 +362,6 @@ function passageHolds(db: DatabaseSync, source: string, passage: string, holds?:
   return true;
 }
 
-/** Refusal check for ties (rt-47 implements tie refusals; here always false). */
-function refusedTie(_db: DatabaseSync, _tie: Tie, _refusals: ReturnType<typeof refusalIndex>): boolean {
-  return false;
-}
-
 /** Every line span (1-indexed) where `passage` stands in `text`, apart from spaces and line breaks. */
 function passageSpans(text: string, passage: string): Array<{ from: number; to: number }> {
   const want = squeeze(passage);
@@ -464,7 +459,7 @@ function suggestTie(
   if (!relationOf(tie.kind, tie.to.kind)) return "refused";
   const holds = opts.batch?.holds ?? sourceHolds(db);
   if (holds(source) !== null) return "refused";
-  if (refusedTie(db, tie, refusals)) return "seen";
+  if (refusedTie(tie, refusals)) return "seen";
   if (!passageHolds(db, source, passage, holds)) return "refused";
   if (!tieEndsNamed(db, source, passage, tie)) return "refused";
 
@@ -926,7 +921,7 @@ function reindexEdgeEvidence(db: DatabaseSync, edgeId: number, evidenceIds: read
   const rows = db
     .prepare("SELECT id, source FROM career_evidence WHERE target = ? AND id IN (SELECT value FROM json_each(?))")
     .all(`edge:${edgeId}`, JSON.stringify(evidenceIds)) as Array<{ id: number; source: string }>;
-  const free = rows.filter((item) => holds(item) === null && !paperHeld(db, item.source)).map((item) => item.id);
+  const free = rows.filter((item) => holds(item) === null).map((item) => item.id);
   if (!free.length) return;
   db.prepare(
     "INSERT INTO find_index (text, link, kind) SELECT passage, 'sosia:evidence/' || id, 'evidence' FROM career_evidence WHERE id IN (SELECT value FROM json_each(?))",
@@ -951,7 +946,7 @@ export function acceptTie(
   const rel = relationOf(tie.kind, tie.to.kind);
   if (!rel) throw new DecisionError("decided", "These two kinds have no tie");
   const holds = opts.holds ?? sourceHolds(db);
-  const sources = sourcesOf(row).filter((source) => holds(source.source) === null && !paperHeld(db, source.source));
+  const sources = sourcesOf(row).filter((source) => holds(source.source) === null);
   if (!sources.length) throw new DecisionError("decided", `Suggestion ${row.id} comes from a held source. Let it in first`);
 
   const facts = factIdentities(db);
@@ -1560,6 +1555,29 @@ function sayNoIn(db: DatabaseSync, nodeId: number, now: string): void {
   reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
 }
 
+/**
+ * The owner's no to a tie on file. The edge is withdrawn, not removed:
+ * neither end is touched, its evidence leaves the index, it hides from every
+ * reader, and re-suggesting the same pair from another paper is seen.
+ */
+export function sayNoToTie(home: string, edgeId: number, opts: { now?: string } = {}): void {
+  const now = opts.now ?? new Date().toISOString();
+  write(home, (db) => sayNoToTieIn(db, edgeId, now));
+}
+
+/** sayNoToTie(), inside a write that is running. */
+function sayNoToTieIn(db: DatabaseSync, edgeId: number, now: string): void {
+  const edge = db.prepare("SELECT id, invalidated_at FROM career_edges WHERE id = ?").get(edgeId) as { id: number; invalidated_at: string | null } | undefined;
+  if (!edge) throw new DecisionError("not_found", `No tie ${edgeId}`);
+  if (edge.invalidated_at) throw new DecisionError("decided", `Tie ${edgeId} was said no to already`);
+  invalidateCareerEdge(edge.id, { db, now });
+  const evIds = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`edge:${edge.id}`) as Array<{ id: number }>).map((item) => Number(item.id));
+  if (evIds.length) {
+    const links = evIds.map((id) => `sosia:evidence/${id}`);
+    db.prepare("DELETE FROM find_index WHERE link IN (SELECT value FROM json_each(?))").run(JSON.stringify(links));
+  }
+}
+
 function putBack(db: DatabaseSync, table: string, row: Row): void {
   const columns = Object.keys(row);
   db.prepare(`INSERT INTO ${table} (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`).run(...columns.map((c) => row[c] ?? null));
@@ -1579,14 +1597,14 @@ function takeBackTie(db: DatabaseSync, row: SuggestionRow, undo: Undo & { edge: 
   const dropEv = db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?");
   const dropHeld = db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?");
   const dropOrigin = db.prepare("DELETE FROM piece_origin WHERE piece = ?");
-  const dropCopy = hasPieceCopy ? db.prepare("DELETE FROM piece_copy WHERE copy_id = ?") : null;
+  const dropCopy = hasPieceCopy ? db.prepare("DELETE FROM piece_copy WHERE copy_id = ? OR original_id = ?") : null;
   const dropAside = db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?");
   const dropIndex = db.prepare("DELETE FROM find_index WHERE link = ?");
   for (const evidenceId of edge.added) {
     dropEv.run(evidenceId, target);
     dropHeld.run(evidenceId);
     dropOrigin.run(`sosia:evidence/${evidenceId}`);
-    dropCopy?.run(evidenceId);
+    dropCopy?.run(evidenceId, evidenceId);
     dropAside.run(evidenceId);
     dropIndex.run(`sosia:evidence/${evidenceId}`);
   }
@@ -1625,7 +1643,28 @@ export function takeBack(home: string, id: number): void {
     const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, nodeId, undo.seq) as { id: number } | undefined;
     if (later) throw new DecisionError("decided", `A later yes (suggestion ${later.id}) changed the same fact; take that one back first`);
 
+    // When this fact goes with the take-back (undo.node === null), first take back every accepted tie on it, newest seq first (D35).
+    if (!undo.node && !undo.facet) {
+      const ties = (
+        db
+          .prepare(
+            `SELECT * FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.edge.fromId') = ?
+             UNION
+             SELECT * FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.edge.toId') = ?`,
+          )
+          .all(nodeId, nodeId) as unknown as SuggestionRow[]
+      )
+        .map((tieRow) => ({ row: tieRow, undo: tieRow.undo ? (JSON.parse(tieRow.undo) as Undo) : null }))
+        .filter((item): item is { row: SuggestionRow; undo: Undo & { edge: EdgeUndo } } => Boolean(item.undo?.edge))
+        .sort((a, b) => b.undo.seq - a.undo.seq);
+      for (const tie of ties) {
+        if (tie.undo.forgotten) throw new DecisionError("decided", "Part of a tie on this fact was forgotten; it cannot be restored");
+        takeBackTie(db, tie.row, tie.undo);
+      }
+    }
+
     const target = `node:${nodeId}`;
+    const hasPieceCopy = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'piece_copy'").get());
     const now = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(target) as Array<{ id: number }>).map((item) => item.id);
     // Only what the yes did is undone. Evidence the owner removed since stays removed; nothing is put back.
     const before = new Set((undo.evidence ?? []).map((evidence) => Number(evidence.id)));
@@ -1633,7 +1672,12 @@ export function takeBack(home: string, id: number): void {
     const marked: Marked[] = undo.marked ?? (undo.evidence ?? []).map((evidence) => ({ id: Number(evidence.id), owner_confirmed: Number(evidence.owner_confirmed), stance: (evidence.stance as string | null) ?? null }));
     db.prepare("DELETE FROM evidence_set_aside WHERE suggestion_id = ?").run(id);
     const drop = db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?");
-    for (const evidenceId of added) { drop.run(evidenceId, target); db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${evidenceId}`); }
+    const dropCopy = hasPieceCopy ? db.prepare("DELETE FROM piece_copy WHERE copy_id = ? OR original_id = ?") : null;
+    for (const evidenceId of added) {
+      drop.run(evidenceId, target);
+      db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${evidenceId}`);
+      dropCopy?.run(evidenceId, evidenceId);
+    }
     const unhold = db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?");
     for (const evidenceId of added) unhold.run(evidenceId);
     const unmark = db.prepare("UPDATE career_evidence SET owner_confirmed = ?, stance = ?, source_kind = COALESCE(?, source_kind) WHERE id = ? AND target = ?");
@@ -1654,7 +1698,22 @@ export function takeBack(home: string, id: number): void {
       waitAgain(db, row);
       return;
     }
-    for (const edge of undo.certificateEdges ?? []) db.prepare("DELETE FROM career_edges WHERE id = ? AND to_id = ?").run(edge, nodeId);
+    const dropTargetEvidence = (targetKey: string): void => {
+      const evIds = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(targetKey) as Array<{ id: number }>).map((item) => Number(item.id));
+      for (const evId of evIds) {
+        db.prepare("DELETE FROM career_evidence WHERE id = ?").run(evId);
+        db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?").run(evId);
+        db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${evId}`);
+        dropCopy?.run(evId, evId);
+        db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?").run(evId);
+        db.prepare("DELETE FROM find_index WHERE link = ?").run(`sosia:evidence/${evId}`);
+      }
+    };
+    for (const edge of undo.certificateEdges ?? []) {
+      dropTargetEvidence(`edge:${edge}`);
+      db.prepare("DELETE FROM career_edges WHERE id = ? AND to_id = ?").run(edge, nodeId);
+      db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:edge/${edge}`);
+    }
     takeBackEmployer(db, id, undo);
     db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(nodeId);
     if (undo.yes) putBack(db, "owner_yes", undo.yes);
@@ -1672,6 +1731,12 @@ export function takeBack(home: string, id: number): void {
       const columns = Object.keys(fields);
       db.prepare(`UPDATE career_nodes SET ${columns.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`).run(...columns.map((c) => fields[c] ?? null), restoredId ?? nodeId);
     } else {
+      // Remove evidence of every remaining edge touching this node before DELETE FROM career_nodes cascades career_edges.
+      for (const edge of db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?").all(nodeId, nodeId) as Array<{ id: number }>) {
+        dropTargetEvidence(`edge:${edge.id}`);
+        db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:edge/${edge.id}`);
+      }
+      dropTargetEvidence(target);
       db.prepare("DELETE FROM career_nodes WHERE id = ?").run(nodeId);
       db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:fact/${nodeId}`);
     }

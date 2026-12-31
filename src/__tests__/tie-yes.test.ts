@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { careerCards } from "../career-cards.ts";
 import { addCareerEvidence, invalidateCareerEdge, invalidateCareerNode, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
-import { createTwin, openTwin, twinDbPath } from "../home.ts";
+import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { countWaiting, listEvidence, listWaiting } from "../owner.ts";
 import {
   accept,
@@ -154,7 +154,9 @@ const TIE_2014: Tie = TieSchema.parse({
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-tie-yes-"));
   home = path.join(root, "twin");
-  createTwin(twinDbPath(home), "own").close();
+  const db = createTwin(twinDbPath(home), "own");
+  setMeta(db, "owner_names", JSON.stringify(["Marlo Finch"]));
+  db.close();
 });
 
 afterEach(() => {
@@ -324,7 +326,7 @@ describe("suggesting a tie", () => {
       { now: T0 },
     );
     write(home, (db) => {
-      db.prepare('INSERT INTO paper_holds (document_id, state, "by", reason, looked_at) VALUES (?, \'held\', \'owner\', \'private\', ?)').run(doc.id, T0);
+      db.prepare('INSERT OR REPLACE INTO paper_holds (document_id, state, "by", reason, looked_at) VALUES (?, \'held\', \'owner\', \'private\', ?)').run(doc.id, T0);
     });
     expect(
       suggest(home, { source: `${doc.link}#line=2`, change: TIE_2009, passage: `- Built ${secret} schedules with Ledgerline.` }, { now: T0 }),
@@ -472,13 +474,13 @@ describe("owner yes and exact take back", () => {
 
   it("allows only the owner (not auto) to revive a withdrawn edge, and restores its withdrawn state on take back", () => {
     const { roleId, skillId } = makeCareer();
+    const doc = addDocument(home, { name: "marlo-resume.txt", text: RESUME_TEXT }, { now: T0 });
+    expect(suggest(home, { source: `${doc.link}#line=4`, change: TIE_2009, passage: "- Built fare schedules and ferry logs with Ledgerline." }, { now: T0 })).toBe("added");
     const withdrawnEdgeId = write(home, (db) => {
       const edge = linkCareerNodes({ fromId: roleId, toId: skillId, relation: "uses_skill", confirmationState: "proposed" }, { db, now: T0 });
       invalidateCareerEdge(edge.id, { db, now: T0 });
       return edge.id;
     });
-    const doc = addDocument(home, { name: "marlo-resume.txt", text: RESUME_TEXT }, { now: T0 });
-    expect(suggest(home, { source: `${doc.link}#line=4`, change: TIE_2009, passage: "- Built fare schedules and ferry logs with Ledgerline." }, { now: T0 })).toBe("added");
     const tieId = read((db) => listSuggestions(db, "waiting")[0]!.id);
     const beforeYes = dumpAllTables();
 

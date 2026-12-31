@@ -48,6 +48,8 @@ export interface Plan {
   nodesGone: Array<{ id: number; name: string }>;
   weaker: Array<{ id: number; name: string }>;
   edgesGone: number[];
+  /** Surviving edges that lost their owner evidence and drop back to `proposed`. */
+  weakerEdges: number[];
   versionsGone: number[];
 }
 
@@ -81,6 +83,7 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     nodesGone: [],
     weaker: [],
     edgesGone: [],
+    weakerEdges: [],
     versionsGone: [],
   };
   if (!links.length || !hasTable(db, "career_evidence")) return result;
@@ -88,23 +91,63 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   // The words of the source, line by line and turn by turn, to find evidence that quotes it without naming it.
   // In an interview only the answers are its own words: a question can name what another source says.
   const turnsOf = (row: (typeof episodes)[number]): string[] => parseTranscript(row.body).filter((turn) => row.source !== INTERVIEW || turn.speaker !== ASKER).map((turn) => turn.text);
-  const wholes = [...documents.map((row) => row.text), ...episodes.map((row) => turnsOf(row).join("\n"))].map(squeeze);
-  const units = [...documents.flatMap((row) => row.text.split("\n")), ...episodes.flatMap(turnsOf)]
-    .map(squeeze)
-    .filter((unit) => unit.length >= QUOTE_MIN);
+  const wholeTokens = [...documents.map((row) => row.text), ...episodes.map((row) => turnsOf(row).join("\n"))].map((text) => keyTokens(foldText(text)));
+  const wholes = wholeTokens.map((tokens) => ` ${tokens.join(" ")} `);
+  const wholeBigrams = new Set<string>();
+  const wholeSingleTokens = new Set<string>();
+  for (const tokens of wholeTokens) {
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (tokens[i]!.length + 2 >= QUOTE_MIN) wholeSingleTokens.add(tokens[i]!);
+      if (i + 1 < tokens.length) wholeBigrams.add(`${tokens[i]} ${tokens[i + 1]}`);
+    }
+  }
+  const unitsByBigram = new Map<string, string[]>();
+  const singleTokenUnits = new Set<string>();
+  const seenUnits = new Set<string>();
+  for (const raw of [...documents.flatMap((row) => row.text.split("\n")), ...episodes.flatMap(turnsOf)]) {
+    const tokens = keyTokens(foldText(raw));
+    if (!tokens.length) continue;
+    const unit = ` ${tokens.join(" ")} `;
+    if (unit.length < QUOTE_MIN || seenUnits.has(unit)) continue;
+    seenUnits.add(unit);
+    if (tokens.length === 1) {
+      singleTokenUnits.add(tokens[0]!);
+    } else {
+      const bigram = `${tokens[0]} ${tokens[1]}`;
+      const list = unitsByBigram.get(bigram);
+      if (list) list.push(unit);
+      else unitsByBigram.set(bigram, [unit]);
+    }
+  }
   const quotes = (passage: string): boolean => {
-    const said = squeeze(passage);
-    return units.some((unit) => said.includes(unit)) || (said.length >= QUOTE_MIN && wholes.some((whole) => whole.includes(said)));
+    const tokens = keyTokens(foldText(passage));
+    if (!tokens.length) return false;
+    let said: string | null = null;
+    const full = (): string => (said ??= ` ${tokens.join(" ")} `);
+    if (singleTokenUnits.size > 0) {
+      for (const token of tokens) if (singleTokenUnits.has(token)) return true;
+    }
+    if (unitsByBigram.size > 0 && tokens.length >= 2) {
+      for (let i = 0; i + 1 < tokens.length; i += 1) {
+        const candidates = unitsByBigram.get(`${tokens[i]} ${tokens[i + 1]}`);
+        if (candidates && candidates.some((unit) => full().includes(unit))) return true;
+      }
+    }
+    const text = full();
+    if (text.length < QUOTE_MIN) return false;
+    if (tokens.length === 1) return wholeSingleTokens.has(tokens[0]!) && wholes.some((whole) => whole.includes(text));
+    if (!wholeBigrams.has(`${tokens[0]} ${tokens[1]}`) || !wholeBigrams.has(`${tokens[tokens.length - 2]} ${tokens[tokens.length - 1]}`)) return false;
+    return wholes.some((whole) => whole.includes(text));
   };
 
   if (hasTable(db, "suggestions")) {
     const sourceColumn = hasColumn(db, "suggestions", "sources") ? "sources" : "'[]' AS sources";
     for (const row of db.prepare(`SELECT id, state, from_source, undo, ${sourceColumn} FROM suggestions`).all() as Array<{id:number;state:string;from_source:string;undo:string|null;sources:string}>) {
-      const sources=JSON.parse(row.sources) as Array<{source:string;change?:unknown}>;
-      const gone=(source:string)=>isGone(result,source);
-      if(!gone(row.from_source) && !sources.some(s=>gone(s.source))) continue;
-      const left=sources.filter(s=>!gone(s.source));
-      const undo=row.undo ? JSON.parse(row.undo) : null;
+      const sources = row.sources === "[]" ? [] : (JSON.parse(row.sources) as Array<{ source: string; change?: unknown }>);
+      const gone = (source: string) => isGone(result, source);
+      if (!gone(row.from_source) && !sources.some((s) => gone(s.source))) continue;
+      const left = sources.filter((s) => !gone(s.source));
+      const undo = row.undo ? JSON.parse(row.undo) : null;
       if (row.state === "yes" && left.length && left.every((s) => s.change) && undo?.nodeId) {
         const employerEdges = Array.isArray(undo.employerEdges)
           ? (undo.employerEdges as Array<{ id?: unknown; was?: string | null }>)
@@ -127,7 +170,16 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     }
   }
   const ownerEvidence = new Set(result.suggestions.map((id) => `sosia:suggestion/${id}`));
-  const rows = db.prepare("SELECT id, target, source, passage FROM career_evidence").all() as Array<{ id: number; target: string; source: string; passage: string }>;
+  const hasOwnerConfirmed = hasColumn(db, "career_evidence", "owner_confirmed");
+  const rows = db
+    .prepare(`SELECT id, target, source, passage, source_kind${hasOwnerConfirmed ? ", owner_confirmed" : ""} FROM career_evidence`)
+    .all() as Array<{ id: number; target: string; source: string; passage: string; source_kind: string; owner_confirmed?: number }>;
+  const byTarget = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const list = byTarget.get(row.target);
+    if (list) list.push(row);
+    else byTarget.set(row.target, [row]);
+  }
   const targets = new Set<string>();
   // Evidence that waits because it quotes the source goes with it, also when its own words are too few to tell.
   const quoting = new Set(hasTable(db, "held_evidence") && hasColumn(db, "held_evidence", "source")
@@ -141,7 +193,11 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   }
   // A yes said to a fact itself (PANT-4410) covered the fact as it stood: when any of its evidence goes, that yes goes too.
   const yesToo = (): void => {
-    for (const row of rows) if (targets.has(row.target) && row.target.startsWith("node:") && row.source === `sosia:fact/${row.target.slice("node:".length)}`) result.evidence.add(Number(row.id));
+    for (const target of targets) {
+      if (!target.startsWith("node:")) continue;
+      const selfSource = `sosia:fact/${target.slice("node:".length)}`;
+      for (const row of byTarget.get(target) ?? []) if (row.source === selfSource) result.evidence.add(Number(row.id));
+    }
   };
   // The copies of evidence that goes, go too: without its original nobody could tell who may see one. True when any went.
   const copies = hasTable(db, "piece_copy") ? (db.prepare("SELECT c.copy_id AS id, c.original_id AS original, e.target FROM piece_copy c JOIN career_evidence e ON e.id = c.copy_id").all() as Array<{ id: number; original: number; target: string }>) : [];
@@ -153,10 +209,13 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     }
     return going.length > 0;
   };
-  const left = (target: string): number => rows.filter((row) => row.target === target && !result.evidence.has(Number(row.id))).length;
-  const nodeName = (id: number): string | null => (db.prepare("SELECT name FROM career_nodes WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? null;
+  const left = (target: string): number => (byTarget.get(target) ?? []).filter((row) => !result.evidence.has(Number(row.id))).length;
+  const nodeNameStmt = db.prepare("SELECT name FROM career_nodes WHERE id = ?");
+  const nodeName = (id: number): string | null => (nodeNameStmt.get(id) as { name: string } | undefined)?.name ?? null;
   const edges = new Set<number>();
   const versions = new Set<number>();
+  const nodeEdgesStmt = hasTable(db, "career_edges") ? db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?") : null;
+  const nodeVersionsStmt = hasTable(db, "career_skill_versions") ? db.prepare("SELECT id FROM career_skill_versions WHERE skill_id = ?") : null;
   // Again only when a link that went had copies elsewhere.
   do {
     do yesToo(); while (copiesToo());
@@ -176,15 +235,31 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     }
     // A fact that goes takes its links and versions with it, and what proved them.
     for (const node of result.nodesGone) {
-      if (hasTable(db, "career_edges")) for (const row of db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?").all(node.id, node.id) as Array<{ id: number }>) edges.add(Number(row.id));
-      if (hasTable(db, "career_skill_versions")) for (const row of db.prepare("SELECT id FROM career_skill_versions WHERE skill_id = ?").all(node.id) as Array<{ id: number }>) versions.add(Number(row.id));
+      if (nodeEdgesStmt) for (const row of nodeEdgesStmt.all(node.id, node.id) as Array<{ id: number }>) edges.add(Number(row.id));
+      if (nodeVersionsStmt) for (const row of nodeVersionsStmt.all(node.id) as Array<{ id: number }>) versions.add(Number(row.id));
     }
-    for (const row of rows) {
-      const [what, raw] = row.target.split(":") as [string, string];
-      if ((what === "edge" && edges.has(Number(raw))) || (what === "version" && versions.has(Number(raw)))) result.evidence.add(Number(row.id));
-    }
+    for (const id of edges) for (const row of byTarget.get(`edge:${id}`) ?? []) result.evidence.add(Number(row.id));
+    for (const id of versions) for (const row of byTarget.get(`version:${id}`) ?? []) result.evidence.add(Number(row.id));
   } while (copiesToo());
   result.edgesGone = [...edges];
+  const isOwnerEvidence = (row: (typeof rows)[number]): boolean => row.owner_confirmed === 1 || row.source_kind === "owner";
+  const edgeStateStmt =
+    hasTable(db, "career_edges") && hasColumn(db, "career_edges", "confirmation_state")
+      ? db.prepare("SELECT confirmation_state FROM career_edges WHERE id = ?")
+      : null;
+  const weakerEdges = new Set<number>();
+  for (const target of targets) {
+    if (!target.startsWith("edge:")) continue;
+    const id = Number(target.slice("edge:".length));
+    if (edges.has(id)) continue;
+    const edgeRows = byTarget.get(target) ?? [];
+    const remaining = edgeRows.filter((row) => !result.evidence.has(Number(row.id)));
+    if (!remaining.length || remaining.some(isOwnerEvidence)) continue;
+    const removedOwner = edgeRows.some((row) => result.evidence.has(Number(row.id)) && isOwnerEvidence(row));
+    const edgeRow = edgeStateStmt?.get(id) as { confirmation_state: string } | undefined;
+    if (removedOwner || edgeRow?.confirmation_state === "owner_confirmed") weakerEdges.add(id);
+  }
+  result.weakerEdges = [...weakerEdges];
   result.versionsGone = [...versions];
   const goneNodeIds = new Set(result.nodesGone.map((node) => node.id));
   for (const retained of result.retainedSuggestions) {
@@ -301,13 +376,22 @@ export function apply(db: DatabaseSync, p: Plan): void {
   forgetUndone(db, p);
   forgetInLog(db, p);
   forgetAnswers(db, p);
-  for (const link of goneLinks(p)) ifTable("piece_origin", "DELETE FROM piece_origin WHERE piece = ?", link);
+  const allGoneLinks = goneLinks(p);
+  if (allGoneLinks.length && hasTable(db, "piece_origin")) {
+    const dropOrigin = db.prepare("DELETE FROM piece_origin WHERE piece = ?");
+    for (const link of allGoneLinks) dropOrigin.run(link);
+  }
   const pieces = JSON.stringify([...p.evidence]);
   ifTable("piece_copy", "DELETE FROM piece_copy WHERE copy_id IN (SELECT value FROM json_each(?)) OR original_id IN (SELECT value FROM json_each(?))", pieces, pieces);
-  for (const id of p.evidence) {
-    run("DELETE FROM career_evidence WHERE id = ?", id);
-    ifTable("held_evidence", "DELETE FROM held_evidence WHERE evidence_id = ?", id);
-    ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE evidence_id = ?", id);
+  if (p.evidence.size) {
+    const dropEv = db.prepare("DELETE FROM career_evidence WHERE id = ?");
+    const dropHeld = hasTable(db, "held_evidence") ? db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?") : null;
+    const dropAside = hasTable(db, "evidence_set_aside") ? db.prepare("DELETE FROM evidence_set_aside WHERE evidence_id = ?") : null;
+    for (const id of p.evidence) {
+      dropEv.run(id);
+      dropHeld?.run(id);
+      dropAside?.run(id);
+    }
   }
   // Words on a facet can come from several answers: only the ones from this source go, and the rest stays under its own source.
   if (p.suggestions.length && hasTable(db, "career_facets")) {
@@ -336,12 +420,26 @@ export function apply(db: DatabaseSync, p: Plan): void {
     };
     run("UPDATE suggestions SET from_source=?,what=?,passage=?,place=?,sources=?,undo=? WHERE id=?", first.source, JSON.stringify(first.change), first.passage, first.place, row.sources, JSON.stringify(keptUndo), row.id);
   }
-  for (const id of p.suggestions) {
-    ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE suggestion_id = ?", id);
-    run("DELETE FROM suggestions WHERE id = ?", id);
+  if (p.suggestions.length) {
+    const dropAsideSug = hasTable(db, "evidence_set_aside") ? db.prepare("DELETE FROM evidence_set_aside WHERE suggestion_id = ?") : null;
+    const dropSug = db.prepare("DELETE FROM suggestions WHERE id = ?");
+    for (const id of p.suggestions) {
+      dropAsideSug?.run(id);
+      dropSug.run(id);
+    }
   }
-  for (const id of p.edgesGone) run("DELETE FROM career_edges WHERE id = ?", id);
-  for (const id of p.versionsGone) run("DELETE FROM career_skill_versions WHERE id = ?", id);
+  if (p.edgesGone.length) {
+    const dropEdge = db.prepare("DELETE FROM career_edges WHERE id = ?");
+    for (const id of p.edgesGone) dropEdge.run(id);
+  }
+  if (p.weakerEdges.length && hasTable(db, "career_edges") && hasColumn(db, "career_edges", "confirmation_state")) {
+    const weakenEdge = db.prepare("UPDATE career_edges SET confirmation_state = 'proposed' WHERE id = ? AND confirmation_state = 'owner_confirmed'");
+    for (const id of p.weakerEdges) weakenEdge.run(id);
+  }
+  if (p.versionsGone.length) {
+    const dropVersion = db.prepare("DELETE FROM career_skill_versions WHERE id = ?");
+    for (const id of p.versionsGone) dropVersion.run(id);
+  }
   for (const node of p.nodesGone) {
     ifTable("career_facets", "DELETE FROM career_facets WHERE node_id = ?", node.id);
     ifTable("owner_yes", "DELETE FROM owner_yes WHERE node_id = ?", node.id);
@@ -369,11 +467,19 @@ export function apply(db: DatabaseSync, p: Plan): void {
     for (const { source } of db.prepare("SELECT DISTINCT source FROM career_facets").all() as Array<{ source: string }>) if (isGone(p, source)) run("DELETE FROM career_facets WHERE source = ?", source);
   }
   if (hasTable(db, "find_index")) {
-    const drop = db.prepare("DELETE FROM find_index WHERE link = ?");
-    for (const link of goneLinks(p)) drop.run(link);
-    for (const link of p.links) run("DELETE FROM find_index WHERE substr(link, 1, ?) = ?", link.length + 1, `${link}#`);
-    // Merges the index into one piece, so no word of what was taken out is left in an older one.
-    run("INSERT INTO find_index (find_index) VALUES ('optimize')");
+    // One pass over find_index (D89): avoids scanning the FTS5 table once per link without adding a link table.
+    const gone = new Set(allGoneLinks);
+    const prefixes = p.links.map((link) => `${link}#`);
+    const rowids: number[] = [];
+    for (const row of db.prepare("SELECT rowid, link FROM find_index").all() as Array<{ rowid: number; link: string }>) {
+      if (gone.has(row.link) || prefixes.some((prefix) => row.link.startsWith(prefix))) rowids.push(Number(row.rowid));
+    }
+    if (rowids.length) {
+      const drop = db.prepare("DELETE FROM find_index WHERE rowid = ?");
+      for (const rowid of rowids) drop.run(rowid);
+      // Merges the index into one piece, so no word of what was taken out is left in an older one.
+      run("INSERT INTO find_index (find_index) VALUES ('optimize')");
+    }
   }
 }
 
