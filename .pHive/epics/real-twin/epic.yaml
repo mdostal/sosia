@@ -208,13 +208,13 @@ stories:
   - rt-16-certificates
   - rt-23-the-first-load
   status: done
-- id: rt-26-rest-of-linkedin
+- id: rt-26-linkedin-rest
   title: The rest of a LinkedIn export (PANT-4781)
   complexity: medium
   depends_on: []
   release: a
   increment: V0
-  status: pending
+  status: done
 - id: rt-27a-auto-accept-tables
   title: 'Automatic acceptance: the tables (PANT-4792)'
   complexity: low
@@ -258,7 +258,7 @@ stories:
   title: Release (a)
   complexity: low
   depends_on:
-  - rt-26-rest-of-linkedin
+  - rt-26-linkedin-rest
   release: a
   increment: V0
   status: pending
@@ -635,7 +635,7 @@ stories:
   title: LinkedIn positions, volunteering, projects
   complexity: medium
   depends_on:
-  - rt-26-rest-of-linkedin
+  - rt-26-linkedin-rest
   - rt-41-employer-edges
   release: d
   increment: V9

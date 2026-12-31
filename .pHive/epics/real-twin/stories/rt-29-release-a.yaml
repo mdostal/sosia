@@ -7,7 +7,7 @@ complexity: low
 methodology: tdd
 repo: sosia
 depends_on:
-- rt-26-rest-of-linkedin
+- rt-26-linkedin-rest
 parallel_allowed: false
 description: |-
   Release (a): what is ready goes out, with no change of format. It waits for pull requests 210 (held sources), 208 (rt-26, the rest of a LinkedIn export), 211 and the fix PANT-4798 (a passed test never lowers a level), which their builders land.

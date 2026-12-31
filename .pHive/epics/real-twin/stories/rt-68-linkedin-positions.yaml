@@ -7,7 +7,7 @@ complexity: medium
 methodology: tdd
 repo: sosia
 depends_on:
-- rt-26-rest-of-linkedin
+- rt-26-linkedin-rest
 - rt-41-employer-edges
 description: |-
   A LinkedIn export says a title and an employer in two columns, and today Sosia glues them into one name: "Systems developer at Gullwing Ferries". Such a job never meets the same job from a resume. This story reads positions and volunteering as a title and an employer, adds the export's projects, and lets an old glued name match the job it means.
