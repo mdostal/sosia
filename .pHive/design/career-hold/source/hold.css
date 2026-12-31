@@ -1,0 +1,21 @@
+/* Holding a paper: a line on Add, the held list, the opened paper. Colours and sizes are the brand's tokens. */
+.nosave{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:0 16px;align-items:center}.nosave p{display:flex;gap:8px;margin:0;color:var(--stopped)}.nosave .ic{margin-top:2px}
+.hold,.acts .lk{white-space:nowrap}.lk.hold{min-width:6.75rem}.btn.hold{min-width:9.25rem}.hold[aria-disabled=true]{color:var(--soft)}.hold[aria-disabled=true]:active{transform:none} /* as wide as the longest of its words, so what stands beside it does not move */
+.acts{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.heldlist .soft.sm{max-width:68ch}
+.f{display:grid;grid-template-columns:.9fr 1.05fr 1.5fr;gap:4px 24px;align-items:center;min-height:56px;padding:5px 0;border-top:1px solid var(--line)}
+.f>b{font:500 var(--text-sm)/1.35 var(--font-heading);overflow-wrap:anywhere}.f>b a{display:inline-block;padding:9px 0;margin:-9px 0}
+.f small{display:block}.f .do{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center}
+.look{max-width:44rem;margin:14px 0 18px}.look progress{display:block;width:100%;height:10px;margin:8px 0;appearance:none;border:1px solid var(--edge);border-radius:99px;overflow:hidden;background:none}
+.look progress::-webkit-progress-bar{background:none}.look progress::-webkit-progress-value{background:var(--twin-text)}.look progress::-moz-progress-bar{background:var(--twin-text)}
+.more{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+@media(max-width:760px){
+.f{grid-template-columns:minmax(0,1fr);gap:2px;padding:10px 0 4px}
+.held-rows .f{grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:8px 0}.held-rows .f>b{grid-column:1}.held-rows .f>.st{grid-column:1}.held-rows .f>.do{grid-column:2;grid-row:1/3;align-self:start}.held-rows .lk.hold{justify-content:flex-end}
+}
+@media(forced-colors:active){.look progress{border-color:CanvasText}.look progress::-webkit-progress-value{background:Highlight}}
+/* A line with the pill is as high as one without, so nothing under it moves when the pill comes. */
+.st .mk,.is .mk{margin:-3px 2px -3px 0;vertical-align:-4px}.st,.is{min-height:1.5rem;line-height:1.5rem}.st small{line-height:1.4}
+/* Large text in a small window: the button goes under the words, so a name is not broken into bits. */
+.heldlist{container-type:inline-size}
+@container (max-width:17rem){.held-rows .f{grid-template-columns:minmax(0,1fr)}.held-rows .f>.do{grid-column:1;grid-row:auto}}

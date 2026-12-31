@@ -251,6 +251,11 @@ moments:
     less_motion: "The same, 120 ms"
     why: "Opened many times in a row, so it must not be something to watch. Closing has no movement."
     build: "Focus stays on the button that opened it. Only the thing just opened gets the class: not the chart, and not what was open already. It never plays again on a redraw, a new window size or on loading (rt-04)."
+    on_holding: >-
+      Also ten more held papers (as one, no stagger), a held paper's words, the way back's report, and its question asked in
+      the page. Here the focus moves: to the first new name, the note above the words, the report's heading, Cancel. What
+      gets the focus is there at once, outside the fade. What was pressed and all above it stay; only Show 10 more goes down,
+      below the new rows (career-hold).
   - id: timeline-pick
     name: "Picking a moment"
     trigger: "Click, Enter or arrow keys on a moment"
@@ -357,6 +362,10 @@ moments:
     less_motion: "The same, 120 ms"
     why: "It says what happened and what is safe. No shaking, no jokes."
     build: "role=alert, a cross and a word. A half that was on its way is taken away: a failure never looks joined."
+    on_holding: >-
+      Also a paper that could not be held or let go: under the button, in its row, and the button's old words are back at once.
+      Also a way back or an Update again that failed: where the running line stood. It says what is unchanged. The first look,
+      running and the closing page have no movement (career-hold).
   - id: controls
     name: "Buttons, links, menu"
     trigger: "Pointing, pressing, focus"
@@ -433,6 +442,11 @@ moments:
     less_motion: "The same, 120 ms"
     why: "Small, and always in one place."
     build: "The place for messages is always on the page. Saved is said politely (status). Not saved is an alert like error: it names the mark, the version and the card, the tick goes back, and Try again stands beside it (rt-04)."
+    on_holding: >-
+      Also after Hold this paper and Let it go: the words beside the paper ("You held it", "Let go. What was found in it is
+      back.") fade in where the old ones stood, whose room is kept. In the line that was pressed only: the same paper in
+      another list, the count and the button's words change at once. The button keeps its place, its size and the focus. The
+      line stays in its list. Not saved is error (career-hold).
   - id: show-all
     name: "Show all of a long message"
     trigger: "Show all, on a voice card"

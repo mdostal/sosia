@@ -1,0 +1,22 @@
+<!-- sheet: Your twin is as it was before the update -->
+<style>
+.sheet{max-width:44rem;margin:0 auto}.sheet main{padding:48px 40px 72px}.top0{display:flex;align-items:center;gap:12px;margin-bottom:40px}
+.sheet h1{width:fit-content;outline-offset:4px}.sheet h1:focus:not(:focus-visible){outline:none}.lead{margin-top:12px;font-size:var(--text-base);line-height:1.4}
+.steps{margin-top:28px;border-top:1px solid var(--line);counter-reset:s}.steps li{counter-increment:s;display:grid;grid-template-columns:2rem minmax(0,1fr);gap:0 10px;padding:14px 0;border-bottom:1px solid var(--line)}.steps li::before{content:counter(s);font:700 var(--text-base)/1.2 var(--font-heading)}.steps small{display:block;margin-top:2px;overflow-wrap:anywhere}
+.again{margin-top:36px}.again .btn{margin-top:14px;min-width:9.25rem}.again .box{margin-top:16px;padding:14px 16px;border-radius:var(--radius-medium);background:var(--stopped-pale);color:var(--stopped)}.box .ic{vertical-align:-4px}.again .run{margin-top:14px}
+@media(max-width:760px){.sheet main{padding:20px 16px 40px}.top0{margin-bottom:28px}}
+</style>
+<main><div class="top0" id="brand"></div><div id="page"></div></main>
+<script>
+// ?state=done|again|again-failed|device
+let step = ask.get("state") ?? "done"; if (!["done", "again", "again-failed", "device"].includes(step)) step = "done";
+const page = document.getElementById("page");
+const again = () => `<h2>If you want the update after all</h2><p>Sosia ${Back.NOW} then updates this twin once more. What you lost by going back does not come back with it.</p>${step === "again-failed" ? `<div class="box" role="alert"><p>${icon("cross")} <b>Sosia could not update your twin.</b> It is as it was before the update, and nothing was changed.</p></div>` : ""}${step === "again" ? '<p class="run" id="run" tabindex="-1">Updating your twin. Keep Sosia open.</p>' : '<button type="button" class="btn" id="again">Update again</button>'}`;
+page.innerHTML = `<h1 tabindex="-1">Your twin is as it was before the update</h1>${step === "device" ? '<p class="lead">What to do now stands on the computer Sosia runs on.</p>' : `<p class="lead">This version of Sosia leaves it alone until you ask for the update.</p>
+<ol class="steps"><li><span><b>Close Sosia.</b></span></li><li><span><b>Install version 0.13.0.</b><small class="soft">You find it at github.com/mdostal/sosia/releases</small></span></li><li><span><b>Open Sosia again.</b><small class="soft">The twin you had until today is kept aside in your twin’s folder.</small></span></li></ol>
+<section class="again" id="more">${again()}</section>`}`;
+page.querySelector("h1").focus({ focusVisible: false }); // the page came by itself, not by a key
+page.addEventListener("click", (e) => { if (e.target.id !== "again") return; step = "again"; document.getElementById("more").innerHTML = again(); document.getElementById("run").focus();
+  setTimeout(() => { if (ask.get("fail")) { step = "again-failed"; document.getElementById("more").innerHTML = again(); document.getElementById("again").focus(); } else location.assign("settings.html"); }, 1500); });
+document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
+</script>
