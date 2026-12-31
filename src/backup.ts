@@ -29,6 +29,7 @@ import { KEYED, MODEL_FILE, readModel } from "./model/config.ts";
 import { voiceFileProblem, voicePath } from "./voice/store.ts";
 import { copyWithoutOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
+import { UPGRADE_HELD_FILE } from "./upgrade-held.ts";
 import { cleanupBackupLeftovers, pinned, RESTORE_NOT_FINISHED, unlinked } from "./backup-leftovers.ts";
 import { assertSoundIdle, cleanSoundScratch } from "./material/sound-worker.ts";
 import { stopSpeechSetup } from "./material/speech-setup.ts";
@@ -47,6 +48,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: "keys from other apps", why: "they belong to this install and stay on this computer" },
   { what: "the owner token", why: "it lets the owner's own chat read everything through sosia mcp; neighbours.db goes in without it, rebuilt so not even its bytes are left, and a restore makes a new one" },
   { what: "automatic-backup.json", why: "the backup folder, schedule and retention history belong to this computer; a restore keeps them here" },
+  { what: UPGRADE_HELD_FILE, why: "it says the owner took an upgrade back on this computer; a twin that is restored is upgraded as any other" },
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
   { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
@@ -67,7 +69,7 @@ export const KEPT: ReadonlyArray<{ what: string; why: string }> = [
 
 const NEIGHBOURS_FILE = path.basename(neighboursPath(""));
 
-const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR]);
+const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", SEEN_FILE, OPENING_SEEN, DEVICES_FILE, TAILNET_NODE_DIR, UPGRADE_HELD_FILE]);
 const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgrading|restoring|stale)-[^/]*$/];
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */

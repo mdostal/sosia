@@ -17,6 +17,7 @@ import { assertTwin, BUSY_WAIT_MS, isBusy, ORIGIN_TABLE, getMeta, setMeta, INTER
 import { indexFacts } from "./import-gigradar.ts";
 import { alive, takeLock } from "./lock.ts";
 import { find, open, prove, status } from "./twin.ts";
+import { releaseUpgradeHeld, upgradeHeld, UpgradeHeldError } from "./upgrade-held.ts";
 
 /** Where an upgrade can be stopped, for tests: once there is room and before the copy, after the copy, after the steps ran, after the check, after the snapshot. */
 export type UpgradeStop = "planned" | "copied" | "upgraded" | "checked" | "snapshot";
@@ -328,12 +329,18 @@ export function twinFormat(home: string): number {
 /**
  * Brings the twin in `home` to this Sosia's format. Returns null when there is
  * nothing to do. Takes the folder's lock, so an import or restore never runs
- * under it.
+ * under it. A twin the owner took back (rt-43) is upgraded only when `asked`.
  */
-export function upgradeTwin(home: string, opts: { now?: Date; freeBytes?: (dir: string) => number; stop?: (step: UpgradeStop, db?: DatabaseSync) => void } = {}): UpgradeReport | null {
+export function upgradeTwin(home: string, opts: { asked?: boolean; now?: Date; freeBytes?: (dir: string) => number; stop?: (step: UpgradeStop, db?: DatabaseSync) => void } = {}): UpgradeReport | null {
   const file = twinDbPath(home);
   if (!fs.existsSync(file)) throw new Error("There is no twin here to upgrade");
-  if (twinFormat(home) >= TWIN_FORMAT) return null;
+  const needed = (): boolean => {
+    const format = twinFormat(home);
+    if (format >= TWIN_FORMAT) return false;
+    if (!opts.asked && upgradeHeld(home, format)) throw new UpgradeHeldError();
+    return true;
+  };
+  if (!needed()) return null;
   const now = opts.now ?? new Date();
   const release = takeLock(home, "upgrade", now);
   const copy = `${file}.upgrading-${process.pid}-${randomBytes(4).toString("hex")}`;
@@ -341,8 +348,8 @@ export function upgradeTwin(home: string, opts: { now?: Date; freeBytes?: (dir: 
   let placed = false;
   let original: ReturnType<typeof takeAlone> | null = null;
   try {
-    // Another start may have upgraded it while this one waited.
-    if (twinFormat(home) >= TWIN_FORMAT) return null;
+    // Another start may have upgraded it, or the owner taken it back, while this one waited.
+    if (!needed()) return null;
     clearStoppedUpgrades(home);
     checkRoom(home, file, opts.freeBytes);
     opts.stop?.("planned");
@@ -420,6 +427,7 @@ export function upgradeTwin(home: string, opts: { now?: Date; freeBytes?: (dir: 
     renameLocked(copy, file);
     placed = true;
     try {
+      releaseUpgradeHeld(home);
       flushFolder(home);
     } catch {
       // The rename is done. After a power cut the folder has the old twin or the new one, each whole.

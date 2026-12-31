@@ -1,0 +1,9 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31T19:38:33Z"
+artifacts:
+  - src/__tests__/upgrade-back.test.ts
+  - src/__tests__/cli-help.test.ts
+  - src/__tests__/first-loaded.test.ts
+notes: |-
+  Each criterion has a test; seen to fail before the modules existed.
