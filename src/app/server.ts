@@ -1316,6 +1316,8 @@ async function notesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
     try {
       return json(res, 200, listNotesFolder(opts.home, input.data.folder));
     } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (error instanceof MirrorError || error instanceof BusyError) throw decisionError(error);
       if (error instanceof NotesError) return fail(res, 400, "bad_request", error.message);
       return fail(res, 400, "bad_request", "That notes folder could not be opened.");
     }

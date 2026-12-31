@@ -269,8 +269,14 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   const change = NewKeptChangeSchema.parse(s.change);
   const passage = s.passage.trim();
   if (!passage || !s.source.trim()) return "refused";
-  if (change.kind === "certification" && change.do !== "fact" && changeKey(change, db) === null) return "refused";
   const refusals = opts.batch?.refusals ?? refusalIndex(db);
+  if (change.kind === "certification" && change.do !== "fact" && changeKey(change, db, refusals.facts) === null) {
+    const hasWaitingCert = change.do === "evidence" && (
+      opts.batch?.certificates.get(certificateNameKey(change.name)) ??
+      (db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.kind') = 'certification'").all() as unknown as SuggestionRow[])
+    ).some((row) => row.state === "waiting" && sameSuggestionIdentity(change, KeptChangeSchema.parse(JSON.parse(row.what)), refusals.facts));
+    if (!hasWaitingCert) return "refused";
+  }
   if (refusedAcross(db, change, refusals, s.source.trim())) return "seen";
   if (change.do === "facet" && !interviewTurn(db, s.source)) return "refused";
   const turn = RECORDING_TURN.exec(s.source.trim());

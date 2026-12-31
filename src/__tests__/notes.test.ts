@@ -395,4 +395,111 @@ describe("notes adapter (rt-20)", () => {
       await server.close();
     }
   });
+
+  it("refuses listNotesFolder and POST /api/notes/list on a mirror upfront with 409 mirror (Round 2 Finding 1)", async () => {
+    const mirrorHome = twin("mirror");
+    const folder = path.join(root, "mirror-notes");
+    put(path.join(folder, "a.md"), "# Secret Note\n\nSkill: Pottery\n");
+
+    expect(() => listNotesFolder(mirrorHome, folder)).toThrow(MirrorError);
+
+    const session = new Session();
+    const server = await startServer({ home: mirrorHome, session });
+    try {
+      const origin = `http://127.0.0.1:${server.port}`;
+      const traded = await call(server.port, {
+        method: "POST",
+        path: "/api/start",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ code: session.pageCode }),
+      });
+      const key = traded.json.key as string;
+      const listed = await call(server.port, {
+        method: "POST",
+        path: "/api/notes/list",
+        headers: { origin, authorization: `Bearer ${key}`, "content-type": "application/json" },
+        body: JSON.stringify({ folder }),
+      });
+      expect(listed.status).toBe(409);
+      expect(listed.json.error.code).toBe("mirror");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("keeps waiting certificate corrections and matches accents/punctuation via suggestion-identity (Round 2 Finding 2)", () => {
+    const home = twin();
+    const folder = path.join(root, "r2-f2");
+    put(path.join(folder, "cert.md"), "# Cert\n\nCertificate: Kiln Safety Certified (2024)\n");
+    put(path.join(folder, "cert-corr.md"), "# Cert Correction\n\nCorrects: Certificate: Kiln Safety Certified — expired\n");
+    put(path.join(folder, "orig.md"), "# Skills\n\nSkill: Café latte art\nSkill: Glaze, high-fire\n");
+    put(path.join(folder, "corr.md"), "# Skill Corrections\n\nCorrects: Cafe latte art — never learned it\nCorrects: Glaze high fire — only read about it\n");
+
+    const listed = listNotesFolder(home, folder);
+    const outcome = readTickedNotes(home, { folder, notes: listed.notes.map((n) => n.id) }, { now: NOW });
+    expect(outcome.suggested).toBe(6);
+
+    const waiting = read(home, (db) => listWaiting(db).items);
+    const certFact = waiting.find((w) => w.change?.kind === "certification" && w.change.do === "fact")!;
+    const certDeny = waiting.find((w) => w.change?.kind === "certification" && w.change.do === "evidence" && w.change.stance === "denies")!;
+    expect(certFact).toBeDefined();
+    expect(certDeny).toBeDefined();
+    expect(certDeny.against).toContainEqual(expect.objectContaining({ link: certFact.link, suggestion: certFact.id, stance: "affirms" }));
+    expect(certFact.against).toContainEqual(expect.objectContaining({ link: certDeny.link, suggestion: certDeny.id, stance: "denies" }));
+
+    for (const [origName, corrName] of [["Café latte art", "Cafe latte art"], ["Glaze, high-fire", "Glaze high fire"]]) {
+      const orig = waiting.find((w) => w.change?.do === "fact" && w.change.name === origName)!;
+      const corr = waiting.find((w) => w.change?.do === "evidence" && w.change.name === corrName)!;
+      expect(orig, origName).toBeDefined();
+      expect(corr, corrName).toBeDefined();
+      expect(corr.against).toContainEqual(expect.objectContaining({ link: orig.link, suggestion: orig.id, stance: "affirms" }));
+    }
+  });
+
+  it("surfaces skipped line reasons in readTickedNotes (Round 2 Finding 3)", () => {
+    const home = twin();
+    const folder = path.join(root, "r2-f3");
+    put(
+      path.join(folder, "bad-lines.md"),
+      ["# Bad lines", "", "Role: Lead Potter at Cedar Kilns (2025-13-45)", `Skill: ${"X".repeat(205)}`, "Skill: GoodSkill"].join("\n"),
+    );
+    const listed = listNotesFolder(home, folder);
+    const outcome = readTickedNotes(home, { folder, notes: [listed.notes[0]!.id] }, { now: NOW });
+    expect(outcome.suggested).toBe(1);
+    expect(outcome.skipped).toHaveLength(2);
+    expect(outcome.skipped.map((s) => s.reason)).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/date/i),
+        expect.stringMatching(/too long/i),
+      ]),
+    );
+  });
+
+  it("handles nested 4-backtick code fences, frontmatter+body corrections, unchanged origin, and invalid UTF-8 (Round 2 Findings 4, 5, 6, 7)", () => {
+    const home = twin();
+    const folder = path.join(root, "r2-f4567");
+
+    // Finding 4: 4-backtick fence containing 3-backtick fence.
+    const nested = parseNote("# Real Heading\n\n````markdown\n```yaml\nSkill: FakeInside4Tick\n```\n````\nSkill: RealAfter4Tick");
+    expect(nested.items.map((i) => i.change.name)).toEqual(["RealAfter4Tick"]);
+
+    // Finding 5: frontmatter corrects kept beside a different body correction.
+    const both = parseNote("---\ntitle: Two corrections\ncorrects: Skill: FrontmatterTarget\n---\n# Two corrections\nCorrects: Skill: BodyTarget — different one");
+    expect(both.items.map((i) => i.change.name)).toEqual(["BodyTarget", "FrontmatterTarget"]);
+
+    // Finding 6: re-reading unchanged note with different program does not overwrite document piece_origin.
+    put(path.join(folder, "a.md"), "# Note A\n\nSkill: Glaze chemistry\n");
+    const idA = listNotesFolder(home, folder).notes[0]!.id;
+    const first = readTickedNotes(home, { folder, notes: [idA], program: "mnemosyne" }, { now: NOW });
+    const docLink = first.read[0]!.link;
+    readTickedNotes(home, { folder, notes: [idA], program: "other-app" }, { now: NOW });
+    const origin = read(home, (db) => db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(docLink) as { program: string } | undefined);
+    expect(origin).toEqual({ program: "mnemosyne" });
+
+    // Finding 7: invalid UTF-8 .md file is skipped, not decoded as \uFFFD.
+    fs.writeFileSync(path.join(folder, "bad-utf8.md"), Buffer.from([0x23, 0x20, 0xff, 0xfe, 0x0a]));
+    const listed = listNotesFolder(home, folder);
+    expect(listed.notes.some((n) => n.title.includes("\uFFFD"))).toBe(false);
+    expect(listed.notes).toHaveLength(1);
+  });
 });

@@ -32,7 +32,7 @@ describe("notes from other programs (rt-20)", () => {
           body: {
             program: "atelier-notes",
             read: [{ id: "opaque-id-1", title: "Cedar Kilns role", link: "sosia:document/1", documentId: 1, added: true, suggested: 2, seen: 0 }],
-            skipped: [],
+            skipped: [{ id: "opaque-id-1", title: "Cedar Kilns role", reason: "Skipped a line with a date that could not be read." }],
             suggested: 2,
             seen: 0,
           },
@@ -62,6 +62,7 @@ describe("notes from other programs (rt-20)", () => {
     await user.click(readyBtn);
 
     expect(await screen.findByText(/2 suggestions wait for your yes/i)).toBeTruthy();
+    expect(screen.getByText("Skipped a line with a date that could not be read.")).toBeTruthy();
     expect(readBody).toEqual({ folder: "/made-up/notes", notes: ["opaque-id-1"], program: "atelier-notes" });
     expect(onRead).toHaveBeenCalledTimes(1);
   });

@@ -16,6 +16,7 @@ import { comparePartialDates } from "../graph/store.ts";
 import { getMeta, openTwin } from "../home.ts";
 import { readIntake } from "../intake.ts";
 import { ChangeSchema, fileName, keptOut, listSuggestions, MirrorError, noteProgram, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
+import { factIdentities, sameSuggestionIdentity, type FactIdentities } from "../suggestion-identity.ts";
 import { MAX_FILE_BYTES, tidy } from "./read.ts";
 
 export const DEFAULT_NOTES_PROGRAM = "mnemosyne";
@@ -131,7 +132,16 @@ function isDirOrAncestorRefused(dir: string, refused: ReadonlySet<string>): bool
   }
 }
 
-/** Opens a regular file without following symlinks and verifies it is still the same inode. */
+function assertOwnTwin(home: string): void {
+  const db = openTwin(home);
+  try {
+    if (getMeta(db, "mode") !== "own") throw new MirrorError();
+  } finally {
+    db.close();
+  }
+}
+
+/** Opens a regular file without following symlinks, checks dev:ino, and decodes strict UTF-8. */
 function readFileNoFollow(filePath: string, expected: fs.Stats): { text: string; mtime: Date } | null {
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
   let fd: number | null = null;
@@ -140,7 +150,13 @@ function readFileNoFollow(filePath: string, expected: fs.Stats): { text: string;
     const stat = fs.fstatSync(fd);
     if (!stat.isFile() || stat.dev !== expected.dev || stat.ino !== expected.ino) return null;
     if (stat.size > MAX_FILE_BYTES) return null;
-    const raw = fs.readFileSync(fd, "utf8");
+    const bytes = fs.readFileSync(fd);
+    let raw: string;
+    try {
+      raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      return null;
+    }
     if (raw.includes("\u0000")) return null;
     return { text: tidy(raw), mtime: stat.mtime };
   } catch {
@@ -154,6 +170,30 @@ function readFileNoFollow(filePath: string, expected: fs.Stats): { text: string;
       }
     }
   }
+}
+
+interface CodeFence {
+  char: "`" | "~";
+  len: number;
+}
+
+/**
+ * Shared fenced code-block tracker for both `titleOf` and `parseNote`.
+ * A fence closes only on a line of the same character, at least as long,
+ * with nothing after it.
+ */
+function nextFence(trimmed: string, fence: CodeFence | null): { fence: CodeFence | null; isFenceLine: boolean } {
+  if (!fence) {
+    const open = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (!open) return { fence: null, isFenceLine: false };
+    const ch = open[1]![0] as "`" | "~";
+    // CommonMark: backtick info strings cannot contain backticks.
+    if (ch === "`" && trimmed.slice(open[1]!.length).includes("`")) return { fence: null, isFenceLine: false };
+    return { fence: { char: ch, len: open[1]!.length }, isFenceLine: true };
+  }
+  const close = new RegExp(`^${fence.char}{${fence.len},}\\s*$`);
+  if (close.test(trimmed)) return { fence: null, isFenceLine: true };
+  return { fence, isFenceLine: false };
 }
 
 // ---- Frontmatter & Markdown parsing ----
@@ -213,16 +253,12 @@ function titleOf(text: string, fm: Frontmatter, filePath: string): string {
   const fmTitle = fm.fields.get("title")?.value;
   if (fmTitle) return fmTitle;
   const lines = text.split("\n");
-  let fence: string | null = null;
+  let fence: CodeFence | null = null;
   for (let i = fm.bodyStartLine - 1; i < lines.length; i++) {
     const trimmed = lines[i]!.trim();
-    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
-    if (fenceMatch) {
-      if (!fence) fence = fenceMatch[1]![0]!;
-      else if (trimmed.startsWith(fence.repeat(3))) fence = null;
-      continue;
-    }
-    if (fence) continue;
+    const step = nextFence(trimmed, fence);
+    fence = step.fence;
+    if (step.isFenceLine || fence) continue;
     const heading = /^#\s+(.+)$/.exec(trimmed);
     if (heading?.[1]?.trim()) return heading[1].trim();
   }
@@ -321,6 +357,7 @@ function walkNotes(home: string, folder: string, opts: { refuse?: readonly strin
  * Refused folders leave no trace.
  */
 export function listNotesFolder(home: string, folder: string, opts: { refuse?: readonly string[] } = {}): NotesFolderList {
+  assertOwnTwin(home);
   const walked = walkNotes(home, folder, opts);
   return { notes: walked.map(({ id, title, date }) => ({ id, title, date })) };
 }
@@ -448,17 +485,13 @@ export function parseNote(text: string): ParsedNote {
   const unresolvedCorrections: UnresolvedCorrection[] = [];
   const skipped: string[] = [];
 
-  let fence: string | null = null;
+  let fence: CodeFence | null = null;
   for (let i = fm.bodyStartLine - 1; i < lines.length; i++) {
     const rawLine = lines[i]!;
     const trimmed = rawLine.trim();
-    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
-    if (fenceMatch) {
-      if (!fence) fence = fenceMatch[1]![0]!;
-      else if (trimmed.startsWith(fence.repeat(3))) fence = null;
-      continue;
-    }
-    if (fence) continue;
+    const step = nextFence(trimmed, fence);
+    fence = step.fence;
+    if (step.isFenceLine || fence) continue;
 
     const lineNo = i + 1;
     const stripped = trimmed
@@ -510,24 +543,35 @@ export function parseNote(text: string): ParsedNote {
     }
   }
 
-  // Frontmatter `corrects:` anchors directly to the `corrects:` line itself.
+  // Frontmatter `corrects:` anchors directly to the `corrects:` line itself,
+  // and is kept beside any different body correction (only deduplicated if identical).
   const fmCorrects = fm.fields.get("corrects");
-  if (fmCorrects && !items.some((item) => item.change.do === "evidence" && item.change.stance === "denies") && unresolvedCorrections.length === 0) {
+  if (fmCorrects) {
     const target = parseCorrectionTarget(fmCorrects.value);
     if (target && "kind" in target) {
-      items.push({
-        line: fmCorrects.line,
-        to: fmCorrects.line,
-        passage: fmCorrects.rawLine.trim(),
-        change: { do: "evidence", kind: target.kind, name: target.name, stance: "denies" },
-      });
+      const targetKey = careerNodeKey(target.kind, target.name);
+      const alreadyInBody = items.some(
+        (item) => item.change.do === "evidence" && item.change.stance === "denies" && item.change.kind === target.kind && careerNodeKey(item.change.kind, item.change.name) === targetKey,
+      );
+      if (!alreadyInBody) {
+        items.push({
+          line: fmCorrects.line,
+          to: fmCorrects.line,
+          passage: fmCorrects.rawLine.trim(),
+          change: { do: "evidence", kind: target.kind, name: target.name, stance: "denies" },
+        });
+      }
     } else if (target && "untypedName" in target) {
-      unresolvedCorrections.push({
-        line: fmCorrects.line,
-        to: fmCorrects.line,
-        passage: fmCorrects.rawLine.trim(),
-        name: target.untypedName,
-      });
+      const norm = careerNodeKey("skill", target.untypedName);
+      const alreadyInBody = unresolvedCorrections.some((u) => careerNodeKey("skill", u.name) === norm);
+      if (!alreadyInBody) {
+        unresolvedCorrections.push({
+          line: fmCorrects.line,
+          to: fmCorrects.line,
+          passage: fmCorrects.rawLine.trim(),
+          name: target.untypedName,
+        });
+      }
     } else {
       skipped.push("Skipped a frontmatter correction that could not be read.");
     }
@@ -548,22 +592,25 @@ const sameAs = (change: Change, passage: string): string =>
 
 /**
  * Resolves an untyped correction against existing facts, waiting suggestions,
- * and facts in the current batch. Only succeeds when exactly one kind matches;
- * never falls back to "skill".
+ * and facts in the current batch using `sameSuggestionIdentity` from
+ * `src/suggestion-identity.ts` (no second matcher). Only succeeds when exactly
+ * one kind matches; never falls back to "skill".
  */
 function resolveUntypedCorrection(
   name: string,
-  knownKindsByKey: ReadonlyMap<string, ReadonlySet<CareerNodeKind>>,
+  candidates: readonly Change[],
+  facts: FactIdentities,
 ): CareerNodeKind | null {
   const matches = new Set<CareerNodeKind>();
-  const probeNames = [name];
   const atMatch = /^(.+?)\s+at\s+(.+)$/i.exec(name);
-  if (atMatch?.[1]?.trim()) probeNames.push(atMatch[1].trim());
+  const roleName = atMatch?.[1]?.trim();
 
-  for (const probe of probeNames) {
-    const normalized = probe.toLowerCase().replace(/\s+/g, " ").trim();
-    const kinds = knownKindsByKey.get(normalized);
-    if (kinds) for (const k of kinds) matches.add(k);
+  for (const candidate of candidates) {
+    const probeName = candidate.kind === "role" && roleName ? roleName : name;
+    const probe: Change = { do: "evidence", kind: candidate.kind, name: probeName, stance: "denies" };
+    if (sameSuggestionIdentity(probe, candidate, facts)) {
+      matches.add(candidate.kind);
+    }
   }
   return matches.size === 1 ? [...matches][0]! : null;
 }
@@ -579,12 +626,7 @@ export function readTickedNotes(
   opts: { now?: string } = {},
 ): ReadNotesOutcome {
   // Reject mirrors upfront before touching the filesystem.
-  const checkDb = openTwin(home);
-  try {
-    if (getMeta(checkDb, "mode") !== "own") throw new MirrorError();
-  } finally {
-    checkDb.close();
-  }
+  assertOwnTwin(home);
 
   const program = input.program?.trim() || DEFAULT_NOTES_PROGRAM;
   const walked = walkNotes(home, input.folder, { refuse: input.refuse });
@@ -625,31 +667,35 @@ export function readTickedNotes(
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {
     const batch = suggestionBatch(db);
+    const facts = factIdentities(db);
     const before = new Set(
       listSuggestions(db).flatMap((s) =>
         (s.sources ?? [{ passage: s.passage, change: s.change }]).map((source) => sameAs(source.change ?? s.change, source.passage)),
       ),
     );
 
-    // Build name -> kinds index from existing facts, waiting suggestions, and this batch.
-    const kindsByName = new Map<string, Set<CareerNodeKind>>();
-    const addKind = (name: string, kind: CareerNodeKind) => {
-      const key = name.toLowerCase().replace(/\s+/g, " ").trim();
-      const set = kindsByName.get(key) ?? new Set<CareerNodeKind>();
-      set.add(kind);
-      kindsByName.set(key, set);
-    };
+    // Collect candidate Changes from existing facts, waiting suggestions, and this batch
+    // so untyped corrections match through `sameSuggestionIdentity` (accents, punctuation, employers).
+    const candidates: Change[] = [];
     for (const node of db.prepare("SELECT kind, name FROM career_nodes WHERE invalidated_at IS NULL").all() as Array<{ kind: string; name: string }>) {
-      if ((CAREER_NODE_KINDS as readonly string[]).includes(node.kind)) addKind(node.name, node.kind as CareerNodeKind);
+      if ((CAREER_NODE_KINDS as readonly string[]).includes(node.kind)) {
+        candidates.push({ do: "fact", kind: node.kind as CareerNodeKind, name: node.name });
+      }
     }
-    for (const s of listSuggestions(db)) addKind(s.change.name, s.change.kind);
+    for (const s of listSuggestions(db)) candidates.push(s.change);
     for (const entry of valid) {
-      for (const item of entry.parsed.items) addKind(item.change.name, item.change.kind);
+      for (const item of entry.parsed.items) candidates.push(item.change);
     }
 
-    const read: AddedNote[] = [];
-    let totalSuggested = 0;
-    let totalSeen = 0;
+    const prepared: Array<{
+      note: WalkedNote;
+      docLink: string;
+      documentId: number;
+      added: boolean;
+      items: NoteItem[];
+      suggested: number;
+      seen: number;
+    }> = [];
 
     for (const { note, hash, parsed } of valid) {
       const docName = fileName(note.name);
@@ -658,11 +704,18 @@ export function readTickedNotes(
         .run(docName, hash, null, note.text, now);
       const { id: documentId } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
       const docLink = `sosia:document/${documentId}`;
-      noteProgram(db, docLink, program);
+      // Never overwrite an existing document's origin when re-reading an unchanged note.
+      if (Number(inserted.changes) > 0 || !db.prepare("SELECT 1 FROM piece_origin WHERE piece = ?").get(docLink)) {
+        noteProgram(db, docLink, program);
+      }
+
+      for (const reason of parsed.skipped) {
+        skipped.push({ id: note.id, title: note.title, reason });
+      }
 
       const items = [...parsed.items];
       for (const unresolved of parsed.unresolvedCorrections) {
-        const resolvedKind = resolveUntypedCorrection(unresolved.name, kindsByName);
+        const resolvedKind = resolveUntypedCorrection(unresolved.name, candidates, facts);
         if (resolvedKind) {
           const atMatch = resolvedKind === "role" ? /^(.+?)\s+at\s+(.+)$/i.exec(unresolved.name) : null;
           const name = atMatch?.[1]?.trim() || unresolved.name;
@@ -677,42 +730,58 @@ export function readTickedNotes(
         }
       }
 
-      let suggested = 0;
-      let seen = 0;
-      for (const item of items) {
-        const print = sameAs(item.change, item.passage);
-        if (before.has(print)) {
-          seen += 1;
-          continue;
-        }
-        before.add(print);
-        const said = suggestIn(
-          db,
-          {
-            source: `${docLink}#line=${item.line}`,
-            change: item.change,
-            passage: item.passage,
-            place: item.to > item.line ? `lines ${item.line}-${item.to}` : `line ${item.line}`,
-            program,
-          },
-          { now, batch },
-        );
-        if (said === "added") suggested += 1;
-        else if (said === "seen") seen += 1;
-      }
-
-      totalSuggested += suggested;
-      totalSeen += seen;
-      read.push({
-        id: note.id,
-        title: note.title,
-        link: docLink,
-        documentId,
-        added: Number(inserted.changes) > 0,
-        suggested,
-        seen,
-      });
+      prepared.push({ note, docLink, documentId, added: Number(inserted.changes) > 0, items, suggested: 0, seen: 0 });
     }
+
+    // Suggest facts before evidence/corrections so corrections in the same batch
+    // always see waiting facts and certificates regardless of note order.
+    let totalSuggested = 0;
+    let totalSeen = 0;
+    for (const pass of ["fact", "other"] as const) {
+      for (const entry of prepared) {
+        for (const item of entry.items) {
+          const isFact = item.change.do === "fact";
+          if ((pass === "fact") !== isFact) continue;
+          const print = sameAs(item.change, item.passage);
+          if (before.has(print)) {
+            entry.seen += 1;
+            totalSeen += 1;
+            continue;
+          }
+          before.add(print);
+          const said = suggestIn(
+            db,
+            {
+              source: `${entry.docLink}#line=${item.line}`,
+              change: item.change,
+              passage: item.passage,
+              place: item.to > item.line ? `lines ${item.line}-${item.to}` : `line ${item.line}`,
+              program,
+            },
+            { now, batch },
+          );
+          if (said === "added") {
+            entry.suggested += 1;
+            totalSuggested += 1;
+          } else if (said === "seen") {
+            entry.seen += 1;
+            totalSeen += 1;
+          } else if (said === "refused") {
+            skipped.push({ id: entry.note.id, title: entry.note.title, reason: "Could not match this correction to a piece on file or waiting." });
+          }
+        }
+      }
+    }
+
+    const read: AddedNote[] = prepared.map(({ note, docLink, documentId, added, suggested, seen }) => ({
+      id: note.id,
+      title: note.title,
+      link: docLink,
+      documentId,
+      added,
+      suggested,
+      seen,
+    }));
 
     return { program, read, skipped, suggested: totalSuggested, seen: totalSeen };
   });

@@ -116,18 +116,29 @@ export function NotesFolder({ onRead, ended }: { onRead: () => void; ended: (err
       )}
 
       {outcome && (
-        <p role="status">
-          {plural(outcome.read.length, "note")} read.{" "}
-          {outcome.suggested > 0 ? (
-            <>
-              {plural(outcome.suggested, "suggestion waits", "suggestions wait")} for your yes. <a href="#/waiting">See what waits</a>
-            </>
-          ) : (
-            "Nothing new to suggest."
+        <>
+          <p role="status">
+            {plural(outcome.read.length, "note")} read.{" "}
+            {outcome.suggested > 0 ? (
+              <>
+                {plural(outcome.suggested, "suggestion waits", "suggestions wait")} for your yes. <a href="#/waiting">See what waits</a>
+              </>
+            ) : (
+              "Nothing new to suggest."
+            )}
+            {outcome.seen > 0 ? ` ${plural(outcome.seen, "thing was", "things were")} suggested before.` : ""}
+          </p>
+          {outcome.skipped.length > 0 && (
+            <ul className="added" aria-label="Skipped items">
+              {outcome.skipped.map((item, i) => (
+                <li key={`${item.id}-${i}`} className="f">
+                  <b>{item.title}</b>
+                  <span className="soft">{item.reason}</span>
+                </li>
+              ))}
+            </ul>
           )}
-          {outcome.seen > 0 ? ` ${plural(outcome.seen, "thing was", "things were")} suggested before.` : ""}
-          {outcome.skipped.length > 0 ? ` ${plural(outcome.skipped.length, "note")} skipped.` : ""}
-        </p>
+        </>
       )}
     </section>
   );
