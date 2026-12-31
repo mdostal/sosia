@@ -3,7 +3,7 @@
 // A held piece shows its reason; a held recording's words come only when the owner asks.
 // Who may see it, and its side, are the owner's choices, made right here.
 // Everything in it is record text, shown as text.
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side, type WhatGoes } from "../api.ts";
 import { openHref, recordingHref } from "../route.ts";
@@ -23,8 +23,11 @@ const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 /** about: the piece that was pressed. Then the title and the lines under it are the words of its explanation box, and not only "Source". */
 export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = false, onClose, onSessionEnded, onForgotten, onChanged }: { link: string; about?: Piece; canAnswer?: boolean; fromBar?: boolean; onForgotten?: () => void; onChanged?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const restoreInert = useRef<(() => void) | null>(null);
   const phone = usePhone();
+  const isDialog = phone && (fromBar || Boolean(about));
 
   useEffect(() => {
     let live = true;
@@ -49,7 +52,47 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = 
   const [marks, setMarks] = useState(0);
   const confirmation = useRef<HTMLParagraphElement>(null);
   useEffect(() => heading.current?.focus(), [link]);
+  useEffect(() => {
+    if (isDialog) heading.current?.focus();
+  }, [isDialog]);
   useEffect(() => confirmation.current?.focus(), [loaded.state]);
+
+  // Brief B §4 / B4: up to 760 px the panel fills the screen as a modal dialog and the rest of the page is inert.
+  useEffect(() => {
+    if (!isDialog) return;
+    const node = panel.current;
+    if (!node) return;
+    const madeInert: HTMLElement[] = [];
+    let cur: HTMLElement | null = node;
+    while (cur && cur !== document.body) {
+      const parent: HTMLElement | null = cur.parentElement;
+      if (!parent) break;
+      for (const child of Array.from(parent.children)) {
+        if (child !== cur && child instanceof HTMLElement && !child.inert && !child.hasAttribute("inert")) {
+          child.inert = true;
+          child.setAttribute("inert", "");
+          madeInert.push(child);
+        }
+      }
+      cur = parent;
+    }
+    const restore = () => {
+      for (const el of madeInert) {
+        el.inert = false;
+        el.removeAttribute("inert");
+      }
+      madeInert.length = 0;
+      if (restoreInert.current === restore) restoreInert.current = null;
+    };
+    restoreInert.current = restore;
+    return restore;
+  }, [isDialog]);
+
+  const closePanel = useCallback(() => {
+    // Restore inert synchronously before onClose so the parent can return focus to the opener immediately.
+    restoreInert.current?.();
+    onClose();
+  }, [onClose]);
 
   const forgotten = (goes: WhatGoes) => {
     // A late response must refresh the record without replacing a different source.
@@ -58,13 +101,13 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = 
   };
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && onClose(); // one press closes one thing: the box over it goes first
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && closePanel(); // one press closes one thing: the box over it goes first
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [closePanel]);
 
   return (
-    <aside className="source mo-source" role={phone && fromBar ? "dialog" : undefined} aria-modal={phone && fromBar ? true : undefined} aria-label="Source">
+    <aside ref={panel} className="source mo-source" role={isDialog ? "dialog" : undefined} aria-modal={isDialog ? true : undefined} aria-label="Source">
       <div className="source-head">
         {about ? (
           <ExplainHead piece={about} canAnswer={canAnswer} ref={heading} />
@@ -73,7 +116,7 @@ export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = 
             Source
           </h2>
         )}
-        <button type="button" className="btn mo-press" onClick={onClose}>
+        <button type="button" className="btn mo-press" onClick={closePanel}>
           Close
         </button>
       </div>

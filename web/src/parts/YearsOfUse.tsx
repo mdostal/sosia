@@ -426,14 +426,17 @@ interface YearsOfUseProps {
   mirror: boolean;
   openId: string | null;
   onOpen: (req: OpenBarRequest) => void;
+  onCloseOpen?: (returnFocus?: HTMLElement | null) => void;
   onRetry: () => Promise<boolean>;
   onSessionEnded: () => void;
 }
 
-export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpen, onRetry, onSessionEnded }: YearsOfUseProps) {
+export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpen, onCloseOpen, onRetry, onSessionEnded }: YearsOfUseProps) {
   const groupRef = useRef<HTMLElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const allBtnRef = useRef<HTMLButtonElement>(null);
+  const undrawnToggleRef = useRef<HTMLButtonElement>(null);
+  const axisRef = useRef<HTMLDivElement>(null);
   const plotSampleRef = useRef<HTMLDivElement>(null);
 
   const [allOpen, setAllOpen] = useState(false);
@@ -533,8 +536,15 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
     [onSessionEnded],
   );
 
+  const undrawnIds = useMemo(() => {
+    const ids = new Set<string>();
+    undrawnItems.forEach((item, index) => ids.add(undrawnKey(item, index)));
+    return ids;
+  }, [undrawnItems]);
+
   const toggleUndrawn = () => {
     if (undrawnOpen) {
+      if (openId && undrawnIds.has(openId)) onCloseOpen?.(undrawnToggleRef.current);
       setUndrawnOpen(false);
       return;
     }
@@ -579,6 +589,26 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
   }, [rows, nowYear, mode, inYearZoom]);
 
   const visibleRows = allOpen ? [...picked.first, ...picked.rest] : picked.first;
+
+  const restIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of picked.rest) {
+      ids.add(skillKey(row));
+      row.spans.forEach((span, index) => ids.add(spanKey(span, index)));
+    }
+    return ids;
+  }, [picked.rest]);
+
+  const closeAll = useCallback(() => {
+    setAllOpen(false);
+    if (openId && restIds.has(openId)) {
+      onCloseOpen?.(allBtnRef.current);
+    } else {
+      allBtnRef.current?.focus();
+    }
+  }, [openId, restIds, onCloseOpen]);
+
+  const explainTop = useCallback(() => Math.max(0, axisRef.current?.getBoundingClientRect().bottom ?? 0), []);
 
   // Map data-explain id -> Piece & metadata for <Explain>.
   const pieceMap = useMemo(() => {
@@ -629,9 +659,20 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
     if (isYearOnly(s.from) && isYearOnly(s.to) && Number(s.to) - Number(s.from) < 2) return false;
     return true;
   };
+  const isProjectSpan = useCallback(
+    (s: Span) => (workKinds ? workKinds.get(s.via) === "project" : s.draw === "filled" && s.state !== "yes"),
+    [workKinds],
+  );
   const hasYes = useMemo(() => allSpansInRows.some((s) => spanSureState(s) === "yes"), [allSpansInRows]);
   const hasFromJob = useMemo(() => allSpansInRows.some((s) => s.draw !== "filled" && hasSolidBody(s)), [allSpansInRows]);
-  const hasProject = useMemo(() => allSpansInRows.some((s) => s.draw === "filled" && hasSolidBody(s)), [allSpansInRows]);
+  const hasFilledProject = useMemo(
+    () => allSpansInRows.some((s) => s.draw === "filled" && hasSolidBody(s) && isProjectSpan(s)),
+    [allSpansInRows, isProjectSpan],
+  );
+  const hasFilledJob = useMemo(
+    () => allSpansInRows.some((s) => s.draw === "filled" && hasSolidBody(s) && !isProjectSpan(s)),
+    [allSpansInRows, isProjectSpan],
+  );
   const hasConflict = useMemo(() => allSpansInRows.some((s) => s.conflict && s.end !== "unknown"), [allSpansInRows]);
   const hasYearOnly = useMemo(
     () => allSpansInRows.some((s) => !s.conflict && s.end !== "unknown" && (isYearOnly(s.from) || (s.end === "known" && isYearOnly(s.to)))),
@@ -661,11 +702,9 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
             What you worked with
           </h2>
         </div>
-        {showWait && (
-          <p role="status" className="yu-wait mo-wait">
-            Opening what you worked with…
-          </p>
-        )}
+        <p role="status" className="yu-wait">
+          {showWait ? <span className="mo-appear">Opening what you worked with…</span> : ""}
+        </p>
       </section>
     );
   }
@@ -755,7 +794,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
               </li>
             </ul>
           )}
-          {mode === "chart" && (hasFromJob || hasProject || hasConflict || hasYearOnly || hasOngoing || hasOpenEnd) && (
+          {mode === "chart" && (hasFromJob || hasFilledProject || hasFilledJob || hasConflict || hasYearOnly || hasOngoing || hasOpenEnd) && (
             <ul className="mk-key bars-key" aria-label="What the bars mean">
               {hasFromJob && (
                 <li>
@@ -763,10 +802,16 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
                   <span>Years of the job you used it in</span>
                 </li>
               )}
-              {hasProject && (
+              {(hasFilledProject || hasFilledJob) && (
                 <li>
                   <i className="thin" aria-hidden="true" />
-                  <span>Dates of a project</span>
+                  <span>
+                    {hasFilledProject && hasFilledJob
+                      ? "Dates of a project, or a job you said yes to"
+                      : hasFilledProject
+                        ? "Dates of a project"
+                        : "Years of a job you said yes to"}
+                  </span>
                 </li>
               )}
               {(hasConflict || hasYearOnly) && (
@@ -805,7 +850,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
             {undrawnCount.toLocaleString("en")} {rows.length > 0 ? "more " : ""}
             {one ? "belongs" : "belong"} to a job whose years are not on file, so {one ? "it is" : "they are"} not drawn.
           </span>{" "}
-          <button type="button" className="lk" aria-expanded={undrawnOpen} aria-controls="yu-names" onClick={toggleUndrawn}>
+          <button type="button" ref={undrawnToggleRef} className="lk" aria-expanded={undrawnOpen} aria-controls="yu-names" onClick={toggleUndrawn}>
             <ArrowIcon />
             {one ? "Show its name" : "Show their names"}
           </button>
@@ -882,8 +927,12 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
           aria-expanded={allOpen}
           aria-controls="yu-rest"
           onClick={() => {
-            setFreshRest(!allOpen);
-            setAllOpen((was) => !was);
+            if (allOpen) {
+              closeAll();
+            } else {
+              setFreshRest(true);
+              setAllOpen(true);
+            }
           }}
         >
           <ArrowIcon />
@@ -896,10 +945,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
               <button
                 type="button"
                 className="lk yu-fewer"
-                onClick={() => {
-                  setAllOpen(false);
-                  allBtnRef.current?.focus();
-                }}
+                onClick={closeAll}
               >
                 Close the list
               </button>
@@ -1076,7 +1122,16 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
 
   return (
     <section ref={groupRef} className={sectionClass} aria-labelledby="yu-h">
-      <a className="yu-skip" href="#tl-came-up">
+      <a
+        className="yu-skip"
+        href="#tl-came-up"
+        onClick={(e) => {
+          e.preventDefault();
+          const target = document.getElementById("tl-came-up");
+          target?.scrollIntoView?.({ block: "start" });
+          target?.focus();
+        }}
+      >
         Skip what you worked with
       </a>
       {renderHeading()}
@@ -1089,7 +1144,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
             })}
           </div>
           {/* Sticky period labels aligned to the chart columns; labels via CSS attr(data-label) keep DOM text unique to the SVG. */}
-          <div className="yu-axis" aria-hidden="true">
+          <div className="yu-axis" ref={axisRef} aria-hidden="true">
             {win.periods.map((p, i) => {
               const showLabel = i % labelStep === 0 && (win.scale !== "days" || i % 2 === 0 || win.periods.length < 20);
               const leftPct = ((p.start - win.start) / spanMs) * 100;
@@ -1110,7 +1165,7 @@ export function YearsOfUse({ loaded, workKinds, mode, win, mirror, openId, onOpe
         </div>
       )}
       {renderUndrawn()}
-      <Explain within={groupRef} piece={pieceById} outline={outlineFor} avoid={avoidFor} openId={openId} canAnswer={false} />
+      <Explain within={groupRef} piece={pieceById} outline={outlineFor} avoid={avoidFor} openId={openId} top={explainTop} canAnswer={false} />
     </section>
   );
 }

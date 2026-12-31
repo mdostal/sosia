@@ -204,3 +204,145 @@ test("reduced motion, 320 px, 1100 px, 200% text, light and dark pass axe with n
   await page.waitForTimeout(100);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+
+test("skip links stay on Timeline and move focus on both wide and phone viewports", async ({ page, serve }) => {
+  const served = await serve("career");
+
+  // Wide: Skip what you worked with -> #tl-came-up, still on Timeline.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openTimeline(page, served);
+  const skipWide = page.locator("a.yu-skip");
+  await skipWide.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your life, and what keeps coming back");
+  await expect(page).toHaveURL(/#\/timeline$/);
+  await expect(page.locator("#tl-came-up")).toBeFocused();
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => Boolean(document.activeElement?.closest("#tl-came-up")))).toBe(true);
+
+  // Phone: Skip to your jobs, year by year -> #tl-years-view, still on Timeline.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openTimeline(page, served);
+  const skipPhone = page.locator("a.to-years");
+  await skipPhone.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your life, and what keeps coming back");
+  await expect(page).toHaveURL(/#\/timeline$/);
+  await expect(page.locator("#tl-years-view")).toBeFocused();
+});
+
+test("sticky .yu-axis keeps focused bars clear (scroll-padding-top) and bounds <Explain> below it", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const group = await openTimeline(page, await serve("career-full"));
+  await group.getByRole("button", { name: "All 34 technologies" }).click();
+  await expect(group.locator("li.row")).toHaveCount(34);
+
+  const scrollPaddingTop = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0);
+  expect(scrollPaddingTop).toBeGreaterThanOrEqual(24);
+
+  // Scroll deep into the 34 rows so .yu-axis is stuck to the top of the viewport.
+  const midRow = group.locator("li.row").nth(20);
+  await midRow.scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, 260));
+  const axisBox = (await group.locator(".yu-axis").boundingBox())!;
+  expect(axisBox.y).toBeLessThanOrEqual(1);
+  expect(axisBox.height).toBeGreaterThanOrEqual(24);
+
+  // Focus a bar right below the sticky axis via keyboard so :focus-visible triggers <Explain>,
+  // and verify <Explain> never overlaps the sticky .yu-axis.
+  const visibleRowIndex = await group.locator("li.row").evaluateAll((els, axisBottom) => {
+    return els.findIndex((el) => {
+      const bar = el.querySelector("button.it.use");
+      if (!bar) return false;
+      const r = bar.getBoundingClientRect();
+      return r.top >= axisBottom && r.top < axisBottom + 60;
+    });
+  }, axisBox.y + axisBox.height);
+  expect(visibleRowIndex).toBeGreaterThan(0);
+
+  const targetRow = group.locator("li.row").nth(visibleRowIndex);
+  const targetBar = targetRow.locator("button.it.use").first();
+  await targetRow.locator(".skill").focus();
+  await page.keyboard.press("Tab");
+  await expect(targetBar).toBeFocused();
+
+  const barBox = (await targetBar.boundingBox())!;
+  const stuckAxis = (await group.locator(".yu-axis").boundingBox())!;
+  expect(barBox.y).toBeGreaterThanOrEqual(stuckAxis.y + stuckAxis.height - 1);
+
+  const explainBox = page.locator(".explain");
+  await expect(explainBox).toBeVisible();
+  const tipRect = (await explainBox.boundingBox())!;
+  expect(tipRect.y).toBeGreaterThanOrEqual(stuckAxis.y + stuckAxis.height - 0.5);
+
+  // Shift+Tab further up past the top of the viewport: focused controls must scroll clear of the sticky axis.
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press("Shift+Tab");
+    const focusedState = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      const axis = document.querySelector(".yu-axis");
+      if (!el || !axis) return null;
+      return {
+        top: el.getBoundingClientRect().top,
+        axisBottom: axis.getBoundingClientRect().bottom,
+        isInRows: Boolean(el.closest(".yu-rows")),
+      };
+    });
+    expect(focusedState?.isInRows).toBe(true);
+    expect(focusedState!.top).toBeGreaterThanOrEqual(focusedState!.axisBottom - 1);
+  }
+});
+
+test("collapsing All closes an orphaned SourcePanel; phone dialog marks background inert so Tab stays inside", async ({ page, serve }) => {
+  // Desktop: open bar inside #yu-rest, then collapse All -> SourcePanel closes and focus goes to All button.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const group = await openTimeline(page, await serve("career-full"));
+  const allBtn = group.getByRole("button", { name: "All 34 technologies" });
+  await allBtn.click();
+  await page.locator("#yu-rest button.it.use").first().click();
+  const panel = page.getByRole("complementary", { name: "Source" });
+  await expect(panel).toBeVisible();
+
+  await allBtn.click();
+  await expect(panel).toBeHidden();
+  await expect(allBtn).toBeFocused();
+
+  // Phone: opening a bar opens a modal dialog and makes background inert.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const phoneGroup = await openTimeline(page, await serve("career"));
+  const phoneBar = phoneGroup.locator("button.role").first();
+  await phoneBar.click();
+
+  const dialog = page.getByRole("dialog", { name: "Source" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute("aria-modal", "true");
+  expect(
+    await page.evaluate(() => {
+      const timeline = document.querySelector<HTMLElement>(".timeline");
+      const nav = document.querySelector<HTMLElement>("nav.bar");
+      return Boolean(timeline?.inert && nav?.inert);
+    }),
+  ).toBe(true);
+
+  // Tab repeatedly: focus must never escape into the background timeline or bottom navigation bar.
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press("Tab");
+    const escaped = await page.evaluate(() => {
+      const el = document.activeElement;
+      return Boolean(el && (el.closest(".timeline") || el.closest("nav.bar") || el.closest("a.skip")));
+    });
+    expect(escaped).toBe(false);
+  }
+
+  // Escape closes dialog, restores background inert, and returns focus to the triggering bar.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(
+    await page.evaluate(() => {
+      const timeline = document.querySelector<HTMLElement>(".timeline");
+      const nav = document.querySelector<HTMLElement>("nav.bar");
+      return Boolean(!timeline?.inert && !nav?.inert);
+    }),
+  ).toBe(true);
+  await expect(phoneBar).toBeFocused();
+});

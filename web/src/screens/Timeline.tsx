@@ -320,6 +320,12 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
     opener.current = null;
     openerId.current = null;
   }, []);
+  const closeBar = useCallback((returnTo?: HTMLElement | null) => {
+    setOpen(null);
+    opener.current = null;
+    openerId.current = null;
+    if (returnTo?.isConnected) returnTo.focus();
+  }, []);
   const openSource = (link: string, from: HTMLElement) => {
     opener.current = from;
     openerId.current = null;
@@ -366,6 +372,7 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
             onShow={(link) => setShown((list) => (list.includes(link) ? list : [...list, link]))}
             onOpen={openSource}
             onOpenBar={openBar}
+            onCloseBar={closeBar}
             onRetrySpans={retrySpans}
             onSessionEnded={onSessionEnded}
           />
@@ -396,12 +403,13 @@ interface DrawnProps {
   onShow: (link: string) => void;
   onOpen: (link: string, from: HTMLElement) => void;
   onOpenBar: (req: OpenBarRequest) => void;
+  onCloseBar: (returnTo?: HTMLElement | null) => void;
   onRetrySpans: () => Promise<boolean>;
   onSessionEnded: () => void;
 }
 
 function Drawn(props: DrawnProps) {
-  const { themes, did, spansLoaded, isTied, mirror, openId, shown, scale, zoom, focus, theme, picked, onScale, onFocus, onTheme, onPick, onShow, onOpen, onOpenBar, onRetrySpans, onSessionEnded } = props;
+  const { themes, did, spansLoaded, isTied, mirror, openId, shown, scale, zoom, focus, theme, picked, onScale, onFocus, onTheme, onPick, onShow, onOpen, onOpenBar, onCloseBar, onRetrySpans, onSessionEnded } = props;
   const ribbons = useMemo(() => shown.map((link) => themes.find((t) => t.link === link)).filter((t): t is Theme => t !== undefined), [shown, themes]);
   const { bars, undated: notDrawn } = useMemo(() => barsOf(did), [did]);
 
@@ -464,6 +472,7 @@ function Drawn(props: DrawnProps) {
           onTheme={onTheme}
           onPick={onPick}
           onOpenBar={onOpenBar}
+          onCloseBar={onCloseBar}
           onRetrySpans={onRetrySpans}
           onSessionEnded={onSessionEnded}
         />
@@ -477,6 +486,7 @@ function Drawn(props: DrawnProps) {
             mirror={mirror}
             openId={openId}
             onOpen={onOpenBar}
+            onCloseOpen={onCloseBar}
             onRetry={onRetrySpans}
             onSessionEnded={onSessionEnded}
           />
@@ -515,11 +525,12 @@ interface ChartProps {
   onTheme: (link: string) => void;
   onPick: (p: Pick, date: string | null) => void;
   onOpenBar: (req: OpenBarRequest) => void;
+  onCloseBar: (returnTo?: HTMLElement | null) => void;
   onRetrySpans: () => Promise<boolean>;
   onSessionEnded: () => void;
 }
 
-function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, scale, zoom, theme, picked, onScale, onStep, onTheme, onPick, onOpenBar, onRetrySpans, onSessionEnded }: ChartProps) {
+function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, scale, zoom, theme, picked, onScale, onStep, onTheme, onPick, onOpenBar, onCloseBar, onRetrySpans, onSessionEnded }: ChartProps) {
   const stretch = useRef<SVGGElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   // A phone gets the same years as a list, newest first, as the map does; the chart is one press away.
@@ -677,7 +688,16 @@ function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, sca
       {!wide && (
         <>
           <p className="yu-to-years">
-            <a className="to-years" href="#tl-years-view">
+            <a
+              className="to-years"
+              href="#tl-years-view"
+              onClick={(e) => {
+                e.preventDefault();
+                const target = document.getElementById("tl-years-view");
+                target?.scrollIntoView?.({ block: "start" });
+                target?.focus();
+              }}
+            >
               Skip to your jobs, year by year
             </a>
           </p>
@@ -689,12 +709,13 @@ function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, sca
             mirror={mirror}
             openId={openId}
             onOpen={onOpenBar}
+            onCloseOpen={onCloseBar}
             onRetry={onRetrySpans}
             onSessionEnded={onSessionEnded}
           />
         </>
       )}
-      <div id="tl-years-view">
+      <div id="tl-years-view" tabIndex={-1}>
         <Tabs
           label="Show"
           tabs={[
@@ -728,6 +749,7 @@ function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, sca
           mirror={mirror}
           openId={openId}
           onOpen={onOpenBar}
+          onCloseOpen={onCloseBar}
           onRetry={onRetrySpans}
           onSessionEnded={onSessionEnded}
         />
@@ -761,10 +783,11 @@ function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, sca
               mirror={mirror}
               openId={openId}
               onOpen={onOpenBar}
+              onCloseOpen={onCloseBar}
               onRetry={onRetrySpans}
               onSessionEnded={onSessionEnded}
             />
-            <svg ref={svg} id="tl-came-up" className="tl-chart tl-chart-bottom" viewBox={`0 0 ${W} ${bottomHeight}`}>
+            <svg ref={svg} id="tl-came-up" tabIndex={-1} className="tl-chart tl-chart-bottom" viewBox={`0 0 ${W} ${bottomHeight}`}>
               <defs>
                 <clipPath id="tl-names">
                   <rect x="0" y="0" width={LEFT - 8} height={bottomHeight} />

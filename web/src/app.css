@@ -4034,6 +4034,21 @@ fieldset.seen-it {
 }
 
 /* Sticky year axis and vertical grid lines aligned with the chart columns; labels via attr(data-label) keep DOM text unique to SVG. */
+html:has(.yu-axis) {
+  scroll-padding-top: 36px;
+}
+
+#tl-came-up:focus:not(:focus-visible),
+#tl-years-view:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.know2 .row,
+.know2 .it.use,
+.know2 .nm .skill {
+  scroll-margin-top: 36px;
+}
+
 .yu-grid-wrap {
   position: relative;
 }
@@ -4330,6 +4345,10 @@ fieldset.seen-it {
   margin: 0;
   padding: 4px 0 16px;
   color: var(--soft);
+}
+
+.yu-wait:empty {
+  padding: 0;
 }
 
 .yu .btn[aria-disabled="true"] {

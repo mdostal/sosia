@@ -1,9 +1,10 @@
 // "What you worked with" on today's timeline (rt-50, briefs A and B). All people, firms and products are made up.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Span, SpanRow, SpansAnswer, UndrawnAnswer } from "../api/spans.ts";
+import { YearsOfUse } from "../parts/YearsOfUse.tsx";
 import { Timeline } from "../screens/Timeline.tsx";
 import { fakeServer, fact, STATUS, type Routes } from "./fake-server.ts";
 
@@ -453,5 +454,159 @@ describe("What you worked with (rt-50)", () => {
     const panel = await screen.findByRole("complementary", { name: "Source" });
     expect(within(panel).getByText("You cannot answer here: this twin is a copy.")).toBeTruthy();
     expect(within(panel).queryByText(/Hold the paper/)).toBeNull();
+  });
+
+  it("keeps role=status mounted from the start while loading and populates mo-appear text once at 240 ms without .mo-wait", () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(
+        <YearsOfUse
+          loaded={{ state: "loading" }}
+          mode="chart"
+          win={null}
+          mirror={false}
+          openId={null}
+          onOpen={() => {}}
+          onRetry={async () => true}
+          onSessionEnded={() => {}}
+        />,
+      );
+      const status = screen.getByRole("status");
+      expect(status.textContent).toBe("");
+      expect(status.classList.contains("mo-wait")).toBe(false);
+      expect(container.querySelector(".mo-wait")).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(239);
+      });
+      expect(status.textContent).toBe("");
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      // Same DOM node populated in place with mo-appear (no second 240 ms .mo-wait delay).
+      expect(screen.getByRole("status")).toBe(status);
+      expect(status.textContent).toBe("Opening what you worked with…");
+      expect(status.querySelector(".mo-appear")).toBeTruthy();
+      expect(container.querySelector(".mo-wait")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the user on Timeline and moves focus when activating skip links on wide and phone viewports", async () => {
+    const user = userEvent.setup();
+    history.replaceState(null, "", "/#/timeline");
+    fakeServer(baseRoutes());
+    const { unmount } = render(<Timeline at={null} onSessionEnded={() => {}} />);
+
+    await screen.findByRole("heading", { level: 2, name: "What you worked with" });
+    const skipWide = screen.getByRole("link", { name: "Skip what you worked with" });
+    await user.click(skipWide);
+    expect(location.hash).toBe("#/timeline");
+    expect(document.activeElement).toBe(document.getElementById("tl-came-up"));
+    unmount();
+
+    setPhone();
+    history.replaceState(null, "", "/#/timeline");
+    fakeServer(baseRoutes());
+    render(<Timeline at={null} onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { level: 2, name: "What you worked with" });
+    const skipPhone = screen.getByRole("link", { name: "Skip to your jobs, year by year" });
+    await user.click(skipPhone);
+    expect(location.hash).toBe("#/timeline");
+    expect(document.activeElement).toBe(document.getElementById("tl-years-view"));
+  });
+
+  it("closes an orphaned SourcePanel and returns focus to All when collapsing #yu-rest", async () => {
+    const user = userEvent.setup();
+    const rows: SpanRow[] = Array.from({ length: 15 }, (_, i) =>
+      makeRow(3000 + i, `Tool ${String(i + 1).padStart(2, "0")}`, [
+        makeSpan({
+          from: "2009-04",
+          to: i < 12 ? "2016-02" : "2010-04",
+          work: 201,
+          via: "sosia:fact/201",
+          viaName: "Systems developer",
+          paper: `sosia:document/1#line=4`,
+          suggestion: 4000 + i,
+        }),
+      ]),
+    );
+    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0 }));
+    render(<Timeline at={null} onSessionEnded={() => {}} />);
+
+    const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
+    const group = heading.closest("section")!;
+    const allBtn = within(group).getByRole("button", { name: "All 15 technologies" });
+
+    // Open All, open a bar inside #yu-rest, then collapse via All button.
+    await user.click(allBtn);
+    const rest = document.getElementById("yu-rest")!;
+    const restBar = rest.querySelector<HTMLButtonElement>("button.it.use")!;
+    await user.click(restBar);
+    expect(await screen.findByRole("complementary", { name: "Source" })).toBeTruthy();
+
+    await user.click(allBtn);
+    expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
+    expect(document.activeElement).toBe(allBtn);
+
+    // Re-open All, open a bar inside #yu-rest, then collapse via Close the list.
+    await user.click(allBtn);
+    const restBar2 = document.getElementById("yu-rest")!.querySelector<HTMLButtonElement>("button.it.use")!;
+    await user.click(restBar2);
+    expect(await screen.findByRole("complementary", { name: "Source" })).toBeTruthy();
+
+    await user.click(within(group).getByRole("button", { name: "Close the list" }));
+    expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
+    expect(document.activeElement).toBe(allBtn);
+
+    // Opening a bar in the first 12 and collapsing #yu-rest keeps SourcePanel open.
+    await user.click(allBtn);
+    const firstBar = group.querySelector<HTMLButtonElement>(".yu-rows button.it.use")!;
+    await user.click(firstBar);
+    expect(await screen.findByRole("complementary", { name: "Source" })).toBeTruthy();
+    await user.click(allBtn);
+    expect(screen.queryByRole("complementary", { name: "Source" })).toBeTruthy();
+  });
+
+  it("marks the background inert when SourcePanel opens as a phone dialog and restores on Escape", async () => {
+    const user = userEvent.setup();
+    setPhone();
+    fakeServer(baseRoutes());
+    render(<Timeline at={null} onSessionEnded={() => {}} />);
+
+    const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
+    const group = heading.closest("section")!;
+    const bar = group.querySelector<HTMLButtonElement>("button.role")!;
+    const timeline = document.querySelector<HTMLElement>(".timeline")!;
+
+    await user.click(bar);
+    const dialog = await screen.findByRole("dialog", { name: "Source" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(timeline.inert).toBe(true);
+    expect(timeline.hasAttribute("inert")).toBe(true);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Source" })).toBeNull();
+    expect(timeline.inert).toBe(false);
+    expect(timeline.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(bar);
+  });
+
+  it("does not mislabel confirmed job filled bars as Dates of a project in the bars key", async () => {
+    const rows: SpanRow[] = [
+      makeRow(101, "Ledgerline", [
+        makeSpan({ from: "2009-04", to: "2012-08", work: 201, via: "sosia:fact/201", viaName: "Systems developer", state: "yes", draw: "filled" }),
+      ]),
+    ];
+    fakeServer(baseRoutes({ rows, held: 0, undrawn: 0 }));
+    render(<Timeline at={null} onSessionEnded={() => {}} />);
+
+    const heading = await screen.findByRole("heading", { level: 2, name: "What you worked with" });
+    const group = heading.closest("section")!;
+    const barsKey = within(group).getByRole("list", { name: "What the bars mean" });
+    expect(barsKey.textContent).toContain("Years of a job you said yes to");
+    expect(barsKey.textContent).not.toContain("Dates of a project");
   });
 });
