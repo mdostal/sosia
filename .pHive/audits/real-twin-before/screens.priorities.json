@@ -1,0 +1,24 @@
+{
+ "prioritiesVersion": 1,
+ "target": "sosia",
+ "rules": [
+  {
+   "match": {
+    "route": "/#/settings*"
+   },
+   "weight": 1000
+  },
+  {
+   "match": {
+    "route": "/#/voice*"
+   },
+   "weight": 1000
+  },
+  {
+   "match": {
+    "route": "/#/record*"
+   },
+   "weight": -1000
+  }
+ ]
+}
