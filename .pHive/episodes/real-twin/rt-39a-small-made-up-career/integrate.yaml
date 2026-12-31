@@ -1,0 +1,8 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/demo.ts
+  - src/__tests__/demo-career.test.ts
+  - docs/ARCHITECTURE.md
+notes: Typecheck, the three named test files and check-public pass. The full gate and the independent review come after this step.
