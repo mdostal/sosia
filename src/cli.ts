@@ -13,6 +13,7 @@ import { openTwin, twinDbPath, twinHome } from "./home.ts";
 import { importGigradar, importGigradarHourly } from "./import-gigradar.ts";
 import { readGigradarFeed } from "./material/gigradar-profile.ts";
 import { addFolder, allowFolder, FOLDER_KINDS, type FolderKind, readIntake, refuseFolder, removeFolder, syncIntake } from "./intake.ts";
+import { formatShareableReport, lookLoad, runLoad } from "./load.ts";
 import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
 import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
@@ -57,6 +58,8 @@ sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the o
 sosia intake list | sync   the folders new material is read from, and the ones never read; sync takes what is new in them
 sosia intake add <folder> [--kind any|recordings|archive|documents|mail] | remove <folder>   names a folder to read, or stops reading it
 sosia intake refuse <folder> | allow <folder>   a folder never read, nor anything under it, whatever else is named
+sosia load <folder...> [--look] [--copies <folder>] [--leave-out <name|folder>] [--leave-out-file <file>] [--share]
+                         loads folders into the twin (or --look to see counts without storing); --share prints counts only, no names
 sosia repo list | sync   the repositories the owner's commits are read from; sync suggests the skills their newest commits show
 sosia repo add <folder> [--label <name>] | remove <folder>   names a repository on this computer, and what the twin calls it
 sosia repo me <email> | not-me <email>   says which commit author is the owner, in every repository, or takes it back
@@ -254,7 +257,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, backup: { type: "string" }, gigradar: { type: "string" }, hourly: { type: "boolean" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, backup: { type: "string" }, gigradar: { type: "string" }, hourly: { type: "boolean" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" }, look: { type: "boolean" }, copies: { type: "string", multiple: true }, "leave-out": { type: "string", multiple: true }, "leave-out-file": { type: "string" }, share: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (values.help) return usageFor(command);
   if (command === "demo") {
@@ -276,6 +279,28 @@ async function main(): Promise<unknown> {
   if (command === "app") return (await import("./app/launch.ts")).launch({ home, background: values.background === true });
   if (command === "update") return update(home, rest[0]);
   if (command === "intake") return intake(home, rest[0], rest[1], values.kind);
+  if (command === "load") {
+    if (!rest.length) throw new Error(usageFor("load"));
+    const loadOpts = {
+      folders: rest.map((f) => path.resolve(f)),
+      ...(values.copies?.length ? { copies: values.copies.map((f) => path.resolve(f)) } : {}),
+      ...(values["leave-out"]?.length ? { leaveOut: values["leave-out"] } : {}),
+      ...(values["leave-out-file"] ? { leaveOutFile: path.resolve(values["leave-out-file"]) } : {}),
+    };
+    if (values.look) return lookLoad(home, loadOpts);
+    const controller = new AbortController();
+    const interrupt = () => { process.exitCode = 130; controller.abort(); };
+    const terminate = () => { process.exitCode = 143; controller.abort(); };
+    process.on("SIGINT", interrupt);
+    process.on("SIGTERM", terminate);
+    try {
+      const report = await runLoad(home, { ...loadOpts, signal: controller.signal });
+      return values.share ? formatShareableReport(report) : report;
+    } finally {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", terminate);
+    }
+  }
   if (command === "repo") return repo(home, rest[0], rest[1], values.label);
   if (command === "check") return check(home, values.cases, values.save ?? false);
   if (command === "meaning") return meaning(home, rest[0], rest[1], values["token-file"]);

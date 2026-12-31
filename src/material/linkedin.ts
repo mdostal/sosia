@@ -16,7 +16,8 @@ import { MAX_FILE_BYTES, ReadError, tidy, unzip, zipNames } from "./read.ts";
 
 /** The parts Sosia reads, in the order they are kept. Nothing else in the zip is unpacked. */
 export const LINKEDIN_PARTS = ["Positions.csv", "Skills.csv", "Education.csv", "Publications.csv", "Certifications.csv"] as const;
-type Part = (typeof LINKEDIN_PARTS)[number];
+export type LinkedInPart = (typeof LINKEDIN_PARTS)[number];
+type Part = LinkedInPart;
 
 type FactChange = Extract<Change, { do: "fact" }>;
 
@@ -160,27 +161,19 @@ function changeOf(part: Part, get: (column: string) => string): FactChange | nul
 const HEADER: Record<Part, string> = { "Positions.csv": "title", "Skills.csv": "name", "Education.csv": "school name", "Publications.csv": "name", "Certifications.csv": "name" };
 
 /**
- * Reads a LinkedIn export. Only the five parts are unpacked; the rest of the
- * zip is not read. Throws a ReadError when the zip has none of them.
+ * Reads LinkedIn parts from already-unpacked buffers (from a zip or loose CSV files).
+ * Throws a ReadError when none of the five parts are present.
  */
-export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
-  if (bytes.length > MAX_FILE_BYTES) throw new ReadError(`This file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
-  const found = isZip(bytes) ? partsOf(bytes) : new Map<Part, string>();
+export function readLinkedInParts(found: ReadonlyMap<Part, Uint8Array>): LinkedInRead {
   if (!found.size) throw new ReadError(`This is not a LinkedIn export: it has none of ${LINKEDIN_PARTS.join(", ")}.`);
   const out: string[] = [];
   const items: LinkedInItem[] = [];
   const parts: Part[] = [];
   for (const part of LINKEDIN_PARTS) {
-    const entry = found.get(part);
-    if (!entry) continue;
-    let packed: Buffer | null;
-    try {
-      packed = unzip(bytes, entry);
-    } catch {
-      packed = null;
-    }
-    if (!packed) throw new ReadError(`${part} in this export could not be opened. It may be damaged.`);
-    const decoded = packed.toString("utf8");
+    const packed = found.get(part);
+    if (!packed) continue;
+    if (packed.length > MAX_FILE_BYTES) throw new ReadError(`${part} is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+    const decoded = Buffer.from(packed).toString("utf8");
     const text = part === "Certifications.csv" ? decoded.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n") : tidy(decoded);
     parts.push(part);
     if (out.length) out.push("");
@@ -217,6 +210,30 @@ export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
   return { parts, text: out.join("\n"), items };
 }
 
+/**
+ * Reads a LinkedIn export. Only the five parts are unpacked; the rest of the
+ * zip is not read. Throws a ReadError when the zip has none of them.
+ */
+export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
+  if (bytes.length > MAX_FILE_BYTES) throw new ReadError(`This file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+  const entries = isZip(bytes) ? partsOf(bytes) : new Map<Part, string>();
+  if (!entries.size) throw new ReadError(`This is not a LinkedIn export: it has none of ${LINKEDIN_PARTS.join(", ")}.`);
+  const unpacked = new Map<Part, Uint8Array>();
+  for (const part of LINKEDIN_PARTS) {
+    const entry = entries.get(part);
+    if (!entry) continue;
+    let packed: Buffer | null;
+    try {
+      packed = unzip(bytes, entry);
+    } catch {
+      packed = null;
+    }
+    if (!packed) throw new ReadError(`${part} in this export could not be opened. It may be damaged.`);
+    unpacked.set(part, packed);
+  }
+  return readLinkedInParts(unpacked);
+}
+
 export interface AddedLinkedIn {
   as: "linkedin";
   link: string;
@@ -235,15 +252,7 @@ const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 /** The same thing from the same words: what it is, its key, and the row. The document it came from is left out, so a newer export does not suggest it again. */
 const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name), squeeze(passage)]);
 
-/**
- * Adds a LinkedIn export: keeps the five parts as one document (never the
- * zip) and suggests each role, skill, education, publication and certificate from its
- * line. What an earlier export suggested, whatever the owner said, is not
- * suggested again. Nothing here makes a fact.
- */
-export function addLinkedIn(home: string, input: { name: string; bytes: Uint8Array }, opts: { now?: string } = {}): AddedLinkedIn {
-  const name = fileName(input.name);
-  const read = readLinkedIn(input.bytes);
+function storeLinkedInRead(home: string, name: string, read: LinkedInRead, opts: { now?: string } = {}): AddedLinkedIn {
   const doc = addDocument(home, { name, text: read.text }, opts);
   const db = openTwin(home);
   let before: Set<string>;
@@ -270,4 +279,25 @@ export function addLinkedIn(home: string, input: { name: string; bytes: Uint8Arr
     else if (said === "seen") seen += 1;
   }
   return { as: "linkedin", link: doc.link, id: doc.id, name, added: doc.added, lines: read.text.split("\n").length, suggested, seen };
+}
+
+/**
+ * Adds a LinkedIn export: keeps the five parts as one document (never the
+ * zip) and suggests each role, skill, education, publication and certificate from its
+ * line. What an earlier export suggested, whatever the owner said, is not
+ * suggested again. Nothing here makes a fact.
+ */
+export function addLinkedIn(home: string, input: { name: string; bytes: Uint8Array }, opts: { now?: string } = {}): AddedLinkedIn {
+  const name = fileName(input.name);
+  const read = readLinkedIn(input.bytes);
+  return storeLinkedInRead(home, name, read, opts);
+}
+
+/**
+ * Adds loose LinkedIn CSV files from one folder through the same reader as one export.
+ */
+export function addLinkedInParts(home: string, input: { name: string; parts: ReadonlyMap<Part, Uint8Array> }, opts: { now?: string } = {}): AddedLinkedIn {
+  const name = fileName(input.name);
+  const read = readLinkedInParts(input.parts);
+  return storeLinkedInRead(home, name, read, opts);
 }
