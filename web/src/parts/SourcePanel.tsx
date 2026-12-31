@@ -158,7 +158,7 @@ function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: num
         </span>
       </form>
       {problem && <p role="alert">{problem}</p>}
-      <p role="status" className="soft">
+      <p aria-live="polite" aria-atomic="true" className="soft">
         {said}
       </p>
     </section>
