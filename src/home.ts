@@ -14,8 +14,8 @@ import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: piece origin and backup identity (rt-11). */
-export const TWIN_FORMAT = 7;
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: gathered certificate suggestion sources. 8: piece origin and backup identity (rt-11). */
+export const TWIN_FORMAT = 8;
 export const ORIGIN_TABLE = `CREATE TABLE IF NOT EXISTS piece_origin (piece TEXT PRIMARY KEY, program TEXT NOT NULL, said_yes INTEGER NOT NULL CHECK (said_yes IN (0, 1)));`;
 
 /**
@@ -30,7 +30,7 @@ export const SUGGESTION_TABLES = `
   CREATE TABLE IF NOT EXISTS suggestions (
     id INTEGER PRIMARY KEY, from_source TEXT NOT NULL, what TEXT NOT NULL, passage TEXT NOT NULL, place TEXT,
     fingerprint TEXT NOT NULL UNIQUE, state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'yes', 'no')),
-    undo TEXT, made_at TEXT NOT NULL, decided_at TEXT
+    undo TEXT, made_at TEXT NOT NULL, decided_at TEXT, sources TEXT NOT NULL DEFAULT '[]'
   );
   -- A document the owner brought, kept word for word so a passage taken from it can be checked.
   CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, file TEXT, text TEXT NOT NULL, added_at TEXT NOT NULL, read_note TEXT CHECK (read_note IS NULL OR read_note = 'pictures only'));

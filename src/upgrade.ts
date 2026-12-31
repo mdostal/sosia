@@ -56,6 +56,12 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
     for (const sql of extras) db.exec(sql);
     if (counter) db.prepare("INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES ('career_evidence', ?)").run(Math.max(Number(counter.seq), Number((db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM career_evidence").get() as { n: number }).n)));
   },
+  // 7: all passages gathered into one certificate question.
+  6: (db) => {
+    if (!(db.prepare("PRAGMA table_info(suggestions)").all() as Array<{ name: string }>).some((column) => column.name === "sources")) {
+      db.exec("ALTER TABLE suggestions ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'");
+    }
+  },
   // 5 (so-24): where a career interview stands. Starts empty.
   4: (db) => {
     db.exec(INTERVIEW_TABLES);
@@ -66,8 +72,8 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
       db.exec("ALTER TABLE documents ADD COLUMN read_note TEXT CHECK (read_note IS NULL OR read_note = 'pictures only')");
     }
   },
-  // 7: piece provenance and identity for a checked backup. Ownership is unchanged.
-  6: (db) => {
+  // 8: piece provenance and identity for a checked backup. Ownership is unchanged.
+  7: (db) => {
     db.exec(ORIGIN_TABLE);
     if (!getMeta(db, "twin_id")) setMeta(db, "twin_id", randomBytes(16).toString("hex"));
   },

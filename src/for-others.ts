@@ -19,6 +19,7 @@
 //
 // This is about anybody but the owner. What the owner's own model sees is
 // forModel() in model/for-model.ts, with its side (so-17).
+import { certificateWords, certificateDetails } from "./linked-certificates.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
@@ -246,7 +247,12 @@ function sortHits(db: DatabaseSync, hits: readonly Hit[], limit: SeenLimit): Pic
   const described: Described[] = [];
   for (const hit of hits) {
     const seen = hit.kind === "fact" && SKILL_KINDS.has(hit.title.split(":")[0]!) ? "public" : limit(hit.link);
-    if (seen === "public") passages.push(hitPassage(hit));
+    if (seen === "public") {
+      const passage = hitPassage(hit);
+      const details = hit.kind === "fact" ? certificateDetails(db, Number(pieceOf(hit.link)?.split("/")[1])) : null;
+      if (details) { passage.text += `; ${details.words}`; passage.date = details.date; }
+      passages.push(passage);
+    }
     else if (seen === "described" && !described.some((item) => item.link === pieceOf(hit.link))) described.push(describe(db, hit.link));
   }
   return { passages, described };
@@ -274,6 +280,13 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
       if (seen === "described") return { passages: [], described: [describe(db, result.link)] };
     }
     passages.push({ link: result.link, text: `${node.kind}: ${node.name} (${state})${node.summary && !skill ? `: ${node.summary}` : ""}`, date: node.validFrom, who: "document" });
+    const details = certificateDetails(db, node.id);
+    if (details) passages[0]!.text += `; ${details.words}`;
+    for (const certificate of result.fact.certificates) {
+      const seen = limit(certificate.link);
+      if (seen === "public") passages.push({ link: certificate.link, text: certificateWords(certificate), date: certificate.validFrom, who: "document" });
+      else if (seen === "described") described.push(describe(db, certificate.link));
+    }
     const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];
     const done = new Set<number>();
     for (const item of items) {
