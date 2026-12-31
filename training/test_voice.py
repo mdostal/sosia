@@ -72,6 +72,15 @@ class NewDeck(unittest.TestCase):
                 self.assertEqual(voice.for_audience("  keep  spacing. Thanks " + face + " see you.  ", "work"), "  keep  spacing. Thanks see you.  ")
                 self.assertEqual(voice.for_audience(face, "friends"), face)
         self.assertEqual(voice.for_audience(":) hello", "work"), "hello")
+        for before, after in [
+            ("Hello :)\nNext line", "Hello\nNext line"),
+            ("Hello :)\r\nNext line", "Hello\r\nNext line"),
+            ("Good morning.\n:) See you then.", "Good morning.\nSee you then."),
+            ("Hello\n   :)   \nNext line", "Hello\n\nNext line"),
+            ("Thanks (see you :)).", "Thanks (see you)."),
+            ("Thanks (see you 😊).", "Thanks (see you)."),
+        ]:
+            with self.subTest(before=before): self.assertEqual(voice.for_audience(before, "work"), after)
         self.assertEqual(voice.for_audience("Thanks :) :DD see you.", "work"), "Thanks see you.")
 
     def test_system_exit_is_private_but_keyboard_interrupt_propagates(self):
@@ -99,7 +108,7 @@ def generate(args):
 voice.make_cards = generate
 voice.cards(SimpleNamespace())
 """
-            result = subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parent, capture_output=True, text=True)
+            result = subprocess.run([sys.executable, "-B", "-c", script], cwd=Path(__file__).parent, capture_output=True, text=True)
             self.assertEqual(result.returncode, 1 if fail else 0)
             self.assertNotIn("SYNTHETIC", result.stdout + result.stderr)
             self.assertNotIn("private native", result.stdout + result.stderr)

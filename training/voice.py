@@ -217,13 +217,16 @@ def for_audience(text, audience):
     # Only whitespace touching a removal site may change; all other bytes stay.
     for match in reversed(list(SMILEYS.finditer(text))):
         start, end = match.span()
+        line = text[text.rfind("\n", 0, start) + 1:start]
+        # "(see you :))" ends with the bracket's own ")": that one is not a mouth.
+        if text[start:end].endswith("))") and line.count("(") > line.count(")"): end -= 1
         left, right = start, end
         while left > 0 and text[left - 1] in " \t": left -= 1
         while right < len(text) and text[right] in " \t": right += 1
-        if right == len(text) or (right < len(text) and text[right] in ".,!?"):
+        if right == len(text) or text[right] in ".,!?)\r\n":
             text = text[:left] + text[right:]
-        elif left == 0:
-            text = text[right:]
+        elif left == 0 or text[left - 1] in "\r\n":
+            text = text[:left] + text[right:]
         elif left < start and right > end:
             text = text[:left] + " " + text[right:]
         else:
@@ -299,7 +302,7 @@ def make_cards(a):
     for (w, t), base, x, y in zip(moments, plain, *sides):
         audience = audience_of(w)
         x, y = for_audience(x, audience), for_audience(y, audience)
-        why = "empty" if not x or not y else "too alike" if SequenceMatcher(None, x.split(), y.split()).ratio() > a.alike else "adds a fact" if added(base, x) or added(base, y) else "repeats taught words" if ((runs_of(x) | runs_of(y)) & taught) - runs_of(base) else ""
+        why = "empty" if not x.strip() or not y.strip() else "too alike" if SequenceMatcher(None, x.split(), y.split()).ratio() > a.alike else "adds a fact" if added(base, x) or added(base, y) else "repeats taught words" if ((runs_of(x) | runs_of(y)) & taught) - runs_of(base) else ""
         count[why or "good"] += 1
         if not why: deck.append({"id": f"audience-moment-{a.seed}-{len(deck)}", "audience": audience, "to": w, "about": t, "plain": base, "versions": [{"voice": names[0], "text": x}, {"voice": names[1], "text": y}], "teaches": True})
     (out / f"deck-{'-'.join(names)}.json").write_text(json.dumps(deck))
