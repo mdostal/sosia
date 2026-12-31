@@ -1,0 +1,138 @@
+id: rt-89-llama-server-packed
+epic: real-twin
+title: '`llama-server` and the model in the package'
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on: []
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  The layers must work with nothing installed and nothing fetched later. Pack llama.cpp's llama-server and one small embedding model into the Linux and Mac packages, pinned by checksum, and prove that the packed server starts. Nothing in the app uses them yet.
+
+  What is packed: llama-server from llama.cpp release b13869 (MIT; github.com/ggml-org/llama.cpp/releases): linux-x64 the Vulkan build, darwin-arm64 the Metal build. If the Vulkan build does not start on a machine without a Vulkan library, pack the CPU build instead and say so. The model: bge-small-en-v1.5 as GGUF, 8-bit (MIT, about 37 MB). No NVIDIA package or library. Windows gets neither.
+
+  Parts:
+  - vendor/llama-server.json and vendor/model.json (new): { name, version, licence, source, files: [{ platform: "linux-x64" | "darwin-arm64" | "any", url, sha256, size, archive: boolean }] }.
+  - scripts/vendor.ts (new): readVendor(root); fetchVendor(manifest, platform, cache, download?) which downloads into the cache (SOSIA_VENDOR_CACHE, else desktop/target/vendor), checks size and sha256 before use and unpacks an archive into its own empty folder without following links out of it; stageVendor(root, serverDir, platform) which puts them under <serverDir>/vendor/llama-server/ and vendor/model/ with their licence files and the two manifests.
+  - scripts/package calls stageVendor after stageServer, and its check starts the packed server: --host 127.0.0.1 --port 0 --embedding -m <model> --api-key-file <file made for the run>; read the port from what it prints, ask /health, embed one made-up sentence, stop it. If this build does not take port 0, pick a free port, start, check /health, at most three tries, and record that in ARCHITECTURE.
+  - scripts/package-check.ts: the two vendor folders are expected on Linux and Mac, and checked for what a package must not hold.
+  - scripts/check-licences also reads vendor/*.json and refuses a licence that may not ship.
+  - Mac: sign the two added programs and try the packed app on a Mac, at once. If the server will not run signed ad hoc, do not work around it: report it, because the other road of D10 (fetched once, by itself) is then another story.
+  - Measure both packages before and after and put the figures in the pull request. About 55 MB more download is accepted.
+
+  Do:
+  - research first and pin what the release really ships: asset names, checksums, the model file's source and licence
+  - keep a failed download or a wrong checksum a failed build that says which file
+
+  Do not change:
+  - what `npm pack` takes and the files list of package.json
+  - nothing under src/ except the new test: no code starts the server in the app yet
+  - no network at run time or at first start
+  - scripts/package's existing checks and smoke run
+
+  Run:
+  - npx vitest run src/__tests__/vendor.test.ts src/__tests__/public-check.test.ts
+  - npm run typecheck && npm test
+  - scripts/check-licences
+  - scripts/package (Linux, and on a Mac)
+  - scripts/package-linux (the build on the old base)
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: no other story of this wave writes scripts/, vendor/ or desktop/. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given a manifest and a download function that returns other bytes, when fetched, then it throws naming the file and nothing is staged.
+- Given an archive with an entry that leaves its folder, when unpacked, then it is refused.
+- Given a vendor manifest with licence "GPL-3.0", when scripts/check-licences runs, then it fails naming it.
+- Given a built Linux package, when it is opened, then it holds llama-server, the model and both licence files under server/vendor/, and no NVIDIA library.
+- Given the packed server started by the package check, when it is asked on the port it printed, then /health answers and one sentence comes back as a vector, and no process is left.
+- Given a Linux without a Vulkan library (the build container), when the packed server starts, then it answers.
+- Given a Mac, when the packed app's server starts llama-server, then it runs; if it cannot, the pull request says exactly what macOS said and stays draft.
+- Given the two packages, when weighed before and after, then the figures are in the pull request.
+steps:
+- id: research
+  description: Read scripts/package, scripts/package-check.ts, scripts/check-licences, scripts/public-check.ts (checkLicences), desktop/tauri.conf.json, desktop/Entitlements.plist and section 2.4 of career-findings-layers.md. Read llama.cpp's release b13869 assets and the server's flags; verify port 0 by trying it.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/vendor.test.ts for fetch, checksum, unpack, stage and licence, with a fake download. No test downloads anything.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write the manifests and scripts/vendor.ts; wire them into the package scripts and check-licences.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Security review: checksums checked before unpack, no path out of the folder, the server bound to 127.0.0.1 with a key, nothing fetched at run time. Check the built package by hand.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary, the weights, the port answer and the Mac answer.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: scripts/package
+    purpose: builds, checks and smoke-runs the packages
+  - path: scripts/package-check.ts
+    purpose: stageServer and what a package may hold
+  - path: scripts/public-check.ts
+    purpose: 'checkLicences: which licences ship'
+  - path: desktop/Entitlements.plist
+    purpose: why the bundle needs its entitlements
+  - path: .pHive/epics/real-twin/docs/career-findings-layers.md
+    purpose: sizes and models measured
+files_to_modify:
+- file: vendor/llama-server.json
+  change: new
+- file: vendor/model.json
+  change: new
+- file: scripts/vendor.ts
+  change: new
+- file: scripts/package
+  change: stage and start the vendor parts
+- file: scripts/package-check.ts
+  change: expect and check them
+- file: scripts/check-licences
+  change: read vendor/*.json
+- file: desktop/Entitlements.plist
+  change: only if the Mac try needs it
+- file: CONTRIBUTING.md
+  change: what a release build now fetches
+- file: src/__tests__/vendor.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "What ships beside the app"; no other paragraph changed
+code_examples:
+- from: scripts/package
+  snippet: |-
+    const staged = stageServer({ root, out: desktop, node: process.execPath, triple });
+    console.log(`staged ${staged.files.length} server files and Node for ${triple}`);
+- from: scripts/check-licences
+  snippet: const problems = checkLicences(JSON.parse(fs.readFileSync("package-lock.json", "utf8")));
+design_decisions:
+- 'The layers ship inside the app: llama-server built for the processor (Vulkan and Metal where they are there) and one small embedding model with a licence that fits MIT; about 55 MB more is accepted, nothing is fetched at first start, and weight is measured before merge (D10).'
+- The first layers story checks that the server takes port 0 and says which port it got, and tries Mac signing at once (D39).
+- MIT in the open, unsigned builds, no NVIDIA packages, nothing for the user to install.
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "What ships beside the app" and the fetch step in CONTRIBUTING.md.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+- concern: supply-chain
+  action: Every fetched file is pinned by size and SHA-256 and checked before it is unpacked or run; licences are checked by scripts/check-licences.
+risks:
+- 'No agent machine is a Mac: without one, the Mac criterion cannot be met and the story stays open.'
+- A release asset can be removed upstream; the build then fails with the file named.
+- Port 0 is not verified for llama-server.
+references:
+- path: .pHive/epics/real-twin/docs/career-architect-review.md
+  relevant_excerpt: 'llama-server: whether it takes port 0 and says which it got is not verified; else ask for a free port, start, check /health, try again up to three times. It gets a key from a file.'
+- path: .pHive/epics/real-twin/docs/career-findings-layers.md
+  relevant_excerpt: llama.cpp server b13869 CPU 25 MB download, Vulkan 33 MB; bge-small-en-v1.5 Q8 (MIT) 36.8 MB; about 55 MB compressed in all.

@@ -1,0 +1,118 @@
+id: rt-46a-tie-without-write
+epic: real-twin
+title: The tie, without a write
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  A tie is a new claim: a thing was used at, or belongs to, another thing. This story gives it its shape and its keys as pure code. Nothing reads or writes a database, and nothing imports the new file yet.
+
+  src/ties.ts (new):
+  - const End = z.object({ kind, name, employer: name.optional(), from: date.optional(), issuer: name.optional(), credentialId: name.optional() }).strict()
+  - export const TieSchema = z.object({ do: z.literal("tie"), kind, name, employer: name.optional(), to: End }).strict(); export type Tie.
+    kind, name and date follow the schemas at the top of src/record.ts (define them here: record.ts will import this file, so this file must not import record.ts).
+  - relationOf(near, far): { relation: CareerEdgeRelation; fromNear: boolean } | null, exactly:
+    skill, concept, methodology -> role, project, employer: uses_skill, fromNear false (the edge goes from the work to the skill)
+    skill, concept, methodology -> client: practiced_in, fromNear true
+    client -> employer: client_of, fromNear true
+    project -> client: part_of, fromNear true
+    skill -> certification: evidenced_by, fromNear true
+    every other pair: null. A role, project or outcome has no tie to its employer.
+  - tieKey(tie): string. Words only, no facts, because it goes into the suggestion's fingerprint and must not change when an employer comes on file: a JSON array of near kind, careerNodeKey of the near name, careerNodeKey of the near employer or "", far kind, far key, far employer key or "", far from or "", issuer lower-cased or "", credentialId lower-cased or "".
+  - sameTie(a, b, facts: FactIdentities): boolean. Same kinds and same name keys at both ends; employers compared through facts.employerKeys so two spellings on file are one; a part only one side says (employer, from, issuer, credentialId) never sets them apart; two dates agree when one begins with the other.
+
+  Do:
+  - reuse careerNodeKey (src/graph/store.ts) and readWrittenDate (src/graph/dates.ts)
+  - keep the file free of database calls
+
+  Do not change:
+  - src/record.ts, KeptChangeSchema and every other schema
+  - no endOnFile and no liveEdge (rt-46b)
+  - src/graph/ (no table or relation is added)
+
+  Run:
+  - npx vitest run src/__tests__/ties.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: all files are new apart from the ARCHITECTURE heading. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given {do:"tie",kind:"skill",name:"Ledgerline",to:{kind:"role",name:"Systems developer",employer:"Gullwing Ferries",from:"2009-04"}}, when parsed, then it is accepted.
+- Given the same with a "rel" field, or a "confirmed" field, when parsed, then it is refused.
+- Given every pair of CAREER_NODE_KINDS, when relationOf is asked, then only the pairs listed answer and every other is null.
+- Given skill -> role, when asked, then it is uses_skill with fromNear false; given skill -> client, then practiced_in with fromNear true.
+- Given "Ledgerline" at "Gullwing Ferries Ltd" and at "Gullwing Ferries", when keyed, then the keys are equal.
+- Given two certificates of one name with credential ids A-1 and A-2, when keyed, then the keys differ and sameTie is false.
+- Given one tie that names the employer and one that does not, when compared, then sameTie is true both ways round.
+- Given two roles of one title with from 2009 and from 2014, when compared, then sameTie is false.
+- Given facts where "Gullwing" is an alias of the employer "Gullwing Ferries", when two ties name one each, then sameTie is true.
+steps:
+- id: research
+  description: Read the tie section of the design discussion, the schemas in src/record.ts lines 43 to 82, careerNodeKey, factIdentities in src/suggestion-identity.ts and CAREER_EDGE_RELATIONS in src/graph/schema.ts.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/ties.test.ts: a table over all kind pairs, the schema cases, the key and sameness cases. Build FactIdentities by hand or with factIdentities on a made-up twin, reading only.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/ties.ts.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check the direction of every edge against the comment above CAREER_EDGE_RELATIONS, and that the frozen shape has every field of D71.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/record.ts
+    purpose: the zod schemas this one follows
+  - path: src/graph/schema.ts
+    purpose: kinds, relations and their direction
+  - path: src/graph/store.ts
+    purpose: careerNodeKey (line 66)
+  - path: src/suggestion-identity.ts
+    purpose: FactIdentities, employerKeys
+files_to_modify:
+- file: src/ties.ts
+  change: new
+- file: src/__tests__/ties.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The tie"; no other paragraph changed
+code_examples:
+- from: src/record.ts
+  snippet: |-
+    const kind = z.enum(CAREER_NODE_KINDS);
+    const name = z.string().trim().min(1);
+    const date = z.string().trim().refine((value) => {
+      const read = readWrittenDate(value);
+      return !!read && "at" in read && read.at === value;
+    }, "Must be a valid ISO date such as 2019, 2019-03 or 2019-03-12");
+design_decisions:
+- 'The tie is its own claim with no relation field: the two kinds decide the edge, so a model cannot send a wrong pair; a technology at a client is practiced_in, and the shared graph does not change (D41).'
+- The far end may carry issuer and credentialId, because two certificates of one name are two; a certificate's version stays in its name. Claim shapes are frozen with format 10 (D71).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "The tie" with the table of pairs.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'The shape is frozen at release (b): a field forgotten here is another breaking release.'
+- tieKey is in the fingerprint of every waiting tie; changing it later makes refused ties come back.
+references:
+- path: .pHive/epics/real-twin/docs/career-design-discussion.md
+  relevant_excerpt: 'skill, concept, methodology -> role, project, employer: work uses_skill skill; the same -> client: practiced_in; client -> employer: client_of; project -> client: part_of; skill -> certification: evidenced_by.'

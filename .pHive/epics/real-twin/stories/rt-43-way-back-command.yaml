@@ -1,0 +1,138 @@
+id: rt-43-way-back-command
+epic: real-twin
+title: The way back, by command
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+description: |-
+  An upgrade keeps the old file, but nothing puts it back. Add `sosia upgrade back`: it says what would be lost, and with --yes puts the file from before the last upgrade back. After that, no version of this build upgrades the twin again by itself, until the owner asks.
+
+  src/upgrade-held.ts (new; imports neither home.ts nor upgrade.ts):
+  - interface UpgradeHeld { format: number; at: string; installVersion: string }, kept in <home>/upgrade-held.json, mode 0600.
+  - upgradeHeld(home: string, format: number): UpgradeHeld | null. The mark counts only while the twin has that format, so a mark left by a crash is stale and does nothing.
+  - writeUpgradeHeld(home, held) and releaseUpgradeHeld(home).
+  - export class UpgradeHeldError extends Error, message: "This twin is as it was before the update. This version leaves it alone until you ask for the update: `sosia upgrade`." The server's answer for it (409 gone_back) comes with rt-44.
+
+  src/upgrade.ts: upgradeTwin takes opts.asked?: boolean. After it reads the format, and again under the lock, if upgradeHeld(home, from) and asked is not true it throws UpgradeHeldError, before any copy. After the upgraded file is in place it releases the mark. A stop or a failure leaves the mark as it was. openTwinFile (src/home.ts) passes no asked, so the app, sosia mcp, a timer, a restart and a later version all leave the twin alone; home.ts needs no change.
+
+  src/upgrade-back.ts (new):
+  - export const LAST_VERSION: Readonly<Record<number, string>> = { 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.12.0" }: the Sosia to install for a format. The release story of (a) moves 8 to its own version.
+  - interface BackReport { to: number; snapshot: string; installVersion: string; lost: { yeses: number; added: number; ties: number; automatic: number; holds: number } }
+  - upgradeBack(home, opts: { yes?: boolean; now?: Date; stop?: (step: "copied" | "kept" | "marked") => void }): BackReport.
+
+  Which file: the newest twin.db.before-format-<n>-<stamp> by its stamp. Older ones belong to earlier upgrades. No such file: say so and change nothing.
+  What is lost, counted by comparing today's file with that one: yeses = suggestions with state 'yes' that were not yes there; added = documents (by hash) not there; ties = those yeses with json_extract(what,'$.do') = 'tie'; automatic = those with accepted_by = 'auto'; holds = paper_holds rows with state 'held' (the older Sosia does not know a held paper and may read or show it). A table or column that does not exist counts 0.
+  With yes: take the folder lock; copy the snapshot to a twin.db.restoring-* file; apply every forget to it with keepForgottenOut(db, forgottenIn(home)); check it with assertTwin(olderIsFine) and integrity_check; keep today's file as twin.db.before-back-<stamp> (forget cleans every name that begins twin.db.before-); write the mark; rename the copy over twin.db. Refuse a mirror with MirrorError. Never call openTwin: it upgrades at once.
+
+  src/cli.ts: `sosia upgrade back [--yes]`; without --yes it prints the report and the command to run. Plain `sosia upgrade` is the owner asking: it calls upgradeTwin(home, { asked: true }). Add the help line.
+  src/backup.ts: upgrade-held.json stays out of backups (LEFT_OUT with its reason, and TOP_LEFT_OUT).
+
+  Do:
+  - apply forgets to the copy, never to the snapshot itself
+  - write the mark before the rename, so a crash never leaves a twin that upgrades itself again
+
+  Do not change:
+  - in src/upgrade.ts, nothing but the asked option, the check and the release (rt-40a writes the rest of the file in this wave; the second to merge rebases)
+  - src/home.ts
+  - src/app/server.ts (rt-101 writes it in this wave)
+  - the snapshot files an upgrade made
+  - no route and no screen: that is rt-44
+
+  Run:
+  - npx vitest run src/__tests__/upgrade-back.test.ts src/__tests__/upgrade.test.ts src/__tests__/forget.test.ts src/__tests__/cli-help.test.ts src/__tests__/backup.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: rt-40a also writes src/upgrade.ts, at another place. rt-101 writes src/app/server.ts; this story does not. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given a made-up twin set to format 7 and upgraded, when `sosia upgrade back` runs without --yes, then it reports to = 7 and installVersion "0.8.0" and writes nothing.
+- Given one document added, one suggestion accepted and one paper_holds row held (made by hand in the test) after that upgrade, when it reports, then added, yeses and holds are each 1.
+- Given that twin, when it runs with --yes, then twin.db is format 7, holds what the snapshot held, and today's file is kept as twin.db.before-back-<stamp>.
+- Given a paper forgotten after the upgrade, when the twin goes back, then its words are in no table of twin.db.
+- Given two before-format snapshots, when it goes back, then the newer one by stamp is used.
+- Given a twin that went back, when openTwin is called, when the app starts and when `sosia mcp` starts, then each leaves twin.db byte for byte, and openTwin throws UpgradeHeldError.
+- Given that twin, when `sosia upgrade` runs, then it upgrades, upgrade-held.json is gone and openTwin works.
+- 'Given a stop at marked (after the mark, before the rename) that throws, when openTwin is called, then the twin of today opens: the mark is for the old format.'
+- Given an asked upgrade that stops at any UpgradeStop, then twin.db is unchanged and the mark is still there.
+- Given a mirror, when it runs with --yes, then it is refused and nothing changes.
+- Given no before-format file, when it runs, then it says there is nothing to go back to.
+steps:
+- id: research
+  description: Read src/upgrade.ts, openTwinFile in src/home.ts, takeLock in src/lock.ts, snapshotsIn in src/forget.ts, forgottenIn in src/choices.ts, keepForgottenOut in src/forget-twin.ts, and how src/cli.ts handles upgrade. Check LAST_VERSION against the tags.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/upgrade-back.test.ts from the criteria. Make the older twin from makeDemo: drop piece_origin, delete the twin_id meta row, PRAGMA user_version = 7.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/upgrade-held.ts and src/upgrade-back.ts; make the small changes in upgrade.ts, cli.ts and backup.ts.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Look for every way a held twin could still be upgraded or half replaced. Check that forget from this build refuses a held twin with the same message and changes nothing.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/upgrade.ts
+    purpose: upgradeTwin, and how a snapshot is made and named
+  - path: src/home.ts
+    purpose: 'openTwinFile: the automatic upgrade'
+  - path: src/forget.ts
+    purpose: 'snapshotsIn: which files forget cleans'
+  - path: src/forget-twin.ts
+    purpose: keepForgottenOut
+  - path: src/lock.ts
+    purpose: takeLock, BusyError
+files_to_modify:
+- file: src/upgrade-held.ts
+  change: 'new: the mark and its error'
+- file: src/upgrade-back.ts
+  change: 'new: going back'
+- file: src/upgrade.ts
+  change: asked, the check, releasing the mark
+- file: src/cli.ts
+  change: upgrade back; upgrade asks
+- file: src/backup.ts
+  change: leave the mark out
+- file: src/__tests__/upgrade-back.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The way back after an upgrade"; no other paragraph changed
+code_examples:
+- from: src/cli.ts
+  snippet: |-
+    if (command === "upgrade") {
+      const done = upgradeTwin(home);
+      return done ? { upgraded: true, ...done } : { upgraded: false, format: twinFormat(home) };
+    }
+- from: src/home.ts
+  snippet: '// Written by an older Sosia: upgraded on a copy first (story ap-10). If that fails, the old file is untouched.'
+design_decisions:
+- The way back puts back the file from before the upgrade, says what is lost since, never brings back what was forgotten, and names the release to install (D53).
+- After going back, a mark stops every upgrade, also by the app and sosia mcp, until the owner asks for one; the report lists lost paper holds (D81).
+- The mark holds the format, so a crash between the mark and the rename leaves no stale stop.
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "The way back after an upgrade", and the help line of `sosia upgrade back`.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- An older release does not know the mark, but it does not upgrade past its own format either.
+- 'upgradeTwin is the one gate: a later caller that upgrades another way would pass the mark by.'
+- 'LAST_VERSION must be right: a wrong version sends the owner to a Sosia that cannot read the file.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-43: picks the newest before-format snapshot, applies every kept forget, keeps today''s file as twin.db.before-back-<stamp>, never calls openTwin.'

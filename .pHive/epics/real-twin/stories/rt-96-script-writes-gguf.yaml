@@ -1,0 +1,104 @@
+id: rt-96-script-writes-gguf
+epic: real-twin
+title: The training script writes the GGUF
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  A trained voice is today a folder only the training kit can load. llama-server takes a GGUF add-on. Make training/voice.py write it, with llama.cpp's own converter at a fixed version.
+
+  New command: voice.py gguf --out <folder> [--name <voice>] --converter <folder of a llama.cpp b13869 checkout>.
+  - check_converter(folder): convert_lora_to_gguf.py and convert_hf_to_gguf.py must exist and match the SHA-256 kept in voice.py (CONVERTER = {"tag": "b13869", "files": {name: sha256}}). Take the two sums from the official tag while doing this story. Otherwise stop: nothing is run.
+  - The base is the model already on this computer: the snapshot of MODEL at REVISION, local files only. Nothing is downloaded.
+  - Run the converter with the same Python, HF_HUB_OFFLINE=1, --base <snapshot> --outtype f16 --outfile <temporary file in out>, on <out>/voice-<name>. Then rename to <out>/voice-<name>.gguf. A converter that fails leaves no .gguf.
+  - Write <out>/voice-<name>.gguf.json: { model, revision, converter: tag, sha256, size, teach, kept_back, made_at }, teach and kept_back from scores-<name>.json (null when it is not there). rt-97 reads this file.
+  - Print only the file's name, size and sum. Never a path of the owner's writing, never a word of it; the converter's own output is silenced as cards() does with quiet_generation.
+
+  Do:
+  - confirm the converter's flags against the pinned script before writing the call
+  - write both files with the umask the script already sets
+
+  Do not change:
+  - what prepare, train, drafts and cards do
+  - training stays offline: no code and no model from the internet
+  - nothing under src/ or web/ (the app takes the file in rt-97)
+
+  Run:
+  - python3 -B -m unittest discover training
+  - scripts/verify
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: only this story writes training/. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given a converter folder whose script differs by one byte, when gguf runs, then it stops before running anything and writes nothing.
+- Given a made-up adapter folder and a stand-in converter whose sums are pinned in the test, when gguf runs, then voice-<name>.gguf and voice-<name>.gguf.json exist and the sum in the file matches.
+- Given a stand-in converter that fails half way, when gguf runs, then no .gguf and no .json are left and the message holds no path.
+- Given no adapter folder of that name, when gguf runs, then it says which name is missing and writes nothing.
+- Given scores-<name>.json with 40 taught and 5 kept back, when gguf runs, then the .json says 40 and 5.
+- Given a real trained add-on on the training machine, when converted and loaded by llama-server b13869 beside the base model, then it answers; if the person running cannot do this, the pull request says it was not run.
+steps:
+- id: research
+  description: Read training/voice.py and test_voice.py, section 5 of voice-training's research brief, and the two converter scripts at tag b13869. Do not open any folder of real writing.
+  agent: researcher
+- id: test-spec
+  description: Add tests to training/test_voice.py with a stand-in converter and a made-up adapter folder; no model and no GPU is needed.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add CONVERTER, check_converter and the gguf command to training/voice.py, and the choice "gguf" to the parser.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check that nothing downloads, that output carries counts and sums only, and that a half file never takes the final name.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: training/voice.py
+    purpose: 'the script: MODEL, REVISION, train, quiet_generation, the parser'
+  - path: training/test_voice.py
+    purpose: tests that need no model
+files_to_modify:
+- file: training/voice.py
+  change: the gguf command and the pin
+- file: training/test_voice.py
+  change: its tests
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The voice file"; no other paragraph changed
+code_examples:
+- from: training/voice.py
+  snippet: |-
+    MODEL = "Qwen/Qwen3-4B"
+    REVISION = "1cfa9a7208912126459214e8b04321603b3df60c"
+    ...
+        p = argparse.ArgumentParser(); p.add_argument("do", choices=["prepare", "train", "drafts", "cards"]); p.add_argument("--writing"); p.add_argument("--out", required=True)
+design_decisions:
+- The voice waits for the packed llama-server and for one story that has the training script write the GGUF with the pinned converter; it needs nothing of vt-10 to vt-12 (D61).
+- A converted add-on was served beside the base model on 31 December and kept 97 % of its three-word runs (D61).
+cross_cutting:
+- concern: documentation
+  action: 'A paragraph under "The voice file": the command, the pin, and the .json beside the file.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The converter imports gguf from its checkout and needs torch and transformers; a missing package must be said plainly.
+- The tag b13869 matches the server rt-89 packs; if rt-89 pins another, this pin follows it.
+references:
+- path: .pHive/epics/real-twin/docs/career-design-discussion.md
+  relevant_excerpt: A trained add-on was turned into GGUF by llama.cpp's own converter and served beside the base model. The voice waits for the packed llama-server and a story in which the training script writes the GGUF with the pinned converter.
+- path: .pHive/epics/voice-training/docs/research-brief.md
+  relevant_excerpt: 'peft to GGUF: convert_lora_to_gguf.py in llama.cpp; it needs torch and transformers.'

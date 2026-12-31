@@ -1,0 +1,108 @@
+id: rt-64a-what-is-a-conflict
+epic: real-twin
+title: What is a conflict
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  Only what changes what is seen becomes a question. Write that rule once, as pure functions, for the automatic passes (rt-27b) and the job card's questions (rt-64b). No database, and nothing imports it yet.
+
+  src/conflicts.ts (new):
+  - datesDisagree(dates: readonly string[]): boolean. The dates are the ISO values stored for one end of one stay: 2019, 2019-03 or 2019-03-12. True only when two of them name different years. Other strings are ignored.
+  - sharedDate(dates: readonly string[]): string | null. The finest date they all allow: ["2019","2019-03"] is "2019-03"; ["2019-03","2019-05"] is "2019"; ["2018","2019"] is null; an empty list is null.
+  - interface TitleClaim { title: string; source: string; from?: string; to?: string }
+  - titleRelation(a: TitleClaim, b: TitleClaim): "one_name" | "promotion" | "one_or_two", for two claims about one stay at one employer, in this order:
+    1. the same words after folding (careerNodeKey("role", title)) and after sr=senior, jr=junior, dev=developer, eng=engineer, mgr=manager: one_name
+    2. the same source: promotion
+    3. both say a start, or both say an end, and those are in different years: promotion
+    4. they share a word other than the rank words senior, junior, lead, principal, staff, head, chief: one_name
+    5. else: one_or_two
+  Rules 1 (the short forms) and 4 and 5 are starting values: test them on made-up titles and tune.
+
+  The other rows of the rule (two spellings of an employer, a source that says no, two versions of a certificate) need what is on file and belong to rt-64b.
+
+  Do:
+  - keep the functions free of the database and of the order of their arguments
+
+  Do not change:
+  - src/career-cards.ts and every other existing file under src/
+  - no question, route or screen
+
+  Run:
+  - npx vitest run src/__tests__/conflicts.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: all files are new apart from the ARCHITECTURE heading. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given ["2019","2019-03"], when asked, then datesDisagree is false and sharedDate is "2019-03".
+- Given ["2019-03","2019-05"], then datesDisagree is false and sharedDate is "2019".
+- Given ["2018","2019"], then datesDisagree is true and sharedDate is null.
+- Given "Sr. Developer" and "Senior developer" from two sources, then one_name.
+- Given "Sr. Developer" and "Senior software developer" for one stay from two sources, then one_name.
+- Given "Developer" and "Senior developer" in one source, then promotion.
+- Given "Developer" from 2012 and "Team lead" from 2015 in two sources, then promotion.
+- Given "Workshop manager" and "Evening class teacher" with the same years from two sources, then one_or_two.
+- Given any two claims in either order, then titleRelation answers the same.
+steps:
+- id: research
+  description: Read D30 in the request, part 4 of the UI review, careerNodeKey in src/graph/store.ts and checkedDate in src/graph/life.ts.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/conflicts.test.ts as a table from the criteria, with a few more made-up title pairs.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/conflicts.ts.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Try titles with only rank words, empty titles, and dates that are not ISO: none may throw.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/graph/store.ts
+    purpose: 'careerNodeKey: how titles are folded'
+  - path: src/graph/life.ts
+    purpose: 'checkedDate: what a stored date looks like'
+files_to_modify:
+- file: src/conflicts.ts
+  change: new
+- file: src/__tests__/conflicts.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "What is a conflict"; no other paragraph changed
+code_examples:
+- from: src/graph/store.ts
+  snippet: |-
+    export function careerNodeKey(kind: CareerNodeKind, name: string): string {
+      const key = keyTokens(foldText(name.normalize("NFKC"))).join(" ") || name.trim().toLowerCase();
+design_decisions:
+- 2019 and March 2019 are no conflict; two months of one year are not asked and show as "2019"; two different years are asked (D30).
+- Two titles in one source, or with different dates, are a promotion; two clearly different titles for one stay ask "one job or two?" (D30).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "What is a conflict" with the rows this file decides.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- '"Clearly different" is not defined in the design; the word rule here is a first reading. A wrong one_or_two asks the owner a needless question; a wrong one_name hides one.'
+- Titles in other languages share no words and will be asked; that is the safer side.
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: 'Mar 2019 and 2019: no conflict; Mar 2019 and May 2019: not asked, shown "2019"; 2018 and 2019: asked; "Sr. Developer", "Senior software developer", same stay: names of one job; two clearly different titles, same stay: one job or two?'
