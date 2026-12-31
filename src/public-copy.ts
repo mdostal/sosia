@@ -10,6 +10,7 @@
 // so does one whose words changed since the owner chose. Unnamed clients are
 // put as "a client" in every word that goes. Nothing is written without the
 // owner's yes to the plan as it is now, and nothing is sent anywhere.
+import { certificateDetails } from "./linked-certificates.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -304,8 +305,9 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
         wait({ link, title, words: start(row.summary ?? ""), from: FROM.facts! });
         continue;
       }
-      const words = scrub(row.summary ?? "");
-      found.push({ link, kind: "fact", title, words, date: null, from: FROM.facts!, where: null, skills: [], people: peopleIn([title, words], clientNames.filter((name) => !unnamed.includes(name)), owner, things) });
+      const details = certificateDetails(db, id);
+      const words = scrub([row.summary, details?.words].filter(Boolean).join("; "));
+      found.push({ link, kind: "fact", title, words, date: details?.date ?? null, from: FROM.facts!, where: null, skills: [], people: peopleIn([title, words], clientNames.filter((name) => !unnamed.includes(name)), owner, things) });
     }
   }
   const byLink = new Map(found.map((piece) => [piece.link, piece]));

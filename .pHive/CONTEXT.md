@@ -37,13 +37,16 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Later** — puts a card back further in the deck. It counts for nobody.
 - **Test piece** — writing kept from training (`held_back` in `writing.db`); a test card is one that does not teach. "Held" stays the word for private.
 - **Writing kit / training kit** — the two downloads: one to use a voice, one to make one.
-- **The switch** — the day Sosia owns the records instead of GigRadar.
+- **The switch** — the day Sosia owns the records instead of GigRadar. `switch now --solid` skips the two quiet weeks explicitly, makes and verifies its own backup under the folder lock and checks GigRadar’s collecting capability, and keeps fourteen days to go back.
+- **GigRadar says you confirmed this** — an imported confirmation, kept as provenance rather than the owner’s yes in Sosia. It waits for one confirmation here.
+- **Piece origin** — the program a copied piece came from, retained in format 8 after ownership so its source side still applies.
 - **The app** — the planned download: the owner's own twin with a chat and every record in view.
 - **Chat** — the owner talking to their twin through a model they chose. Kept in `chats.db`, on their computer.
 - **Choices** — what only Sosia knows about a piece: its side and, later, who may see it. Kept in `choices.db`, so an import does not wipe it.
 - **Neighbour** — a program that asks Sosia or gives to it through an adapter: GigRadar, Cardea, Suada.
 - **Feed** — a folder GigRadar writes and Sosia reads. Nothing in it is confirmed. The folder is emptied after the read.
-- **Moment** — one source at one time where something came up. Ten mentions in one call are one moment.
+- **Document** — an original file kept with its extracted lines and links. Add and Intake read PDF, Word (.doc/.docx), OpenDocument, RTF, HTML and text locally. A scan with images and no readable words says **Pictures only**, and stays on file.
+- **Moment** — one source at one time where something came up. Ten mentions in one call are one moment. Different document files with the same extracted words count as one source on the map and in frequent-word suggestions; both originals and their links stay.
 - **Theme** — a skill, subject or project and its moments over the years.
 - **Connection** — two things that belong together, with the reasons why.
 - **Strong** — proof 2 or more, confirmed, and moments in at least 3 sources. A rule, not a score.
@@ -75,3 +78,5 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 
 - [ARCHITECTURE](../docs/ARCHITECTURE.md) — design, neighbours and the move out of GigRadar.
 - [README](../README.md) — use and promises.
+
+- rt-16: Certificates import from LinkedIn and documents as separate owner-approved facts, with giver, number, earned date and expiry. Compatible missing fields and coarse dates merge only an unambiguous certificate identity, gathering sources; conflicting credentials stay distinct. Accepted evidence links show certificate details and count as proof without changing skill freshness. Numbers and their source-passage occurrences stay owner-only. Record has Certificates; Timeline uses earned-date points with the same precision in chart, table and list.

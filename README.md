@@ -41,6 +41,18 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
 
+To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), make a backup, and use the GigRadar installation that advertises continued collecting:
+
+```sh
+node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar /path/to/gigradar
+node src/cli.ts switch back          # names what was written since
+node src/cli.ts switch back --yes    # within fourteen days; keeps those writes in a separate copy
+```
+
+`now` explicitly skips the two quiet weeks. It requires the owner's `--solid` and a successful GigRadar `npm run --silent sosia:capabilities` response. Under the folder lock it creates its own backup immediately before the final import, restores it privately inside the twin folder and verifies every SQLite database plus counts and hashes against the live files. The backup defaults to `backups/`; optional `--backup <destination>` chooses a new output archive. A final import and link checks precede the atomic switch. Imported confirmations become proposals: “GigRadar says you confirmed this” until the owner confirms each fact in Sosia. The older `switch go` keeps its quiet-period checks.
+
+An hourly job should run `node src/cli.ts import gigradar --hourly --db /path/to/gigs.db --owner "Your Name"`. It successfully skips an own twin before accessing GigRadar's database. Normal import still refuses an own twin. This command does not install or update a system scheduler; existing jobs must adopt it separately.
+
 `find` searches by words. To search by meaning too, give Sosia a Mnemosyne instance of its own on this computer. Nothing goes to any other address, and the instance's embedder must run here (none, or Ollama):
 
 ```sh
@@ -108,7 +120,7 @@ To have the window judged the way release judges it, start it with the made-up d
 
 ### Adding documents and recordings
 
-**Add** in the window takes files you drop or choose: PDF, Word (`.docx`) or text, transcripts, and a LinkedIn export. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. A PDF with no text in it, such as a scan, is kept and the window says so. **Paste text** takes a document or a transcript you paste.
+**Add** in the window takes files you drop or choose: PDF, Word (`.doc` and `.docx`), OpenDocument (`.odt`), RTF, saved HTML pages or text, transcripts, and a LinkedIn export. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. Different files with the same extracted words are both kept, but they count as one source on the map and in frequent-word suggestions. A PDF with pictures and no readable words is kept and says **Pictures only**; a blank PDF says **No text**. Old Word body text, headers, footers and textboxes are read; RTF and OpenDocument headers and footers are kept too. No outside program is needed, macros never run, and links in saved pages are never fetched. Locked, damaged, overly large or deeply nested files are refused; older Word variants outside the supported Word 97–2007 format need to be saved as `.docx` or PDF. **Paste text** takes a document or a transcript you paste.
 
 Nothing in a document becomes true on its own. Open it with **Read and mark**, mark a line or a first and last line, and say which skill they show: that is a suggestion, and it waits for your yes in **Waiting** like any other. Once you say yes, its evidence opens the document at that line.
 
@@ -116,7 +128,7 @@ Nothing in a document becomes true on its own. Open it with **Read and mark**, m
 
 A transcript becomes a recording, with the same holds as an import: it is held when it may be private or when no speaker carries your name. When it says "Speaker 1", press **that is me** beside the one who is you, and your words become searchable. **It is not private** releases a recording held for that reason; **Hold it** holds it again, whatever else is true. A mirror refuses all of this: GigRadar owns the twin.
 
-**A LinkedIn export.** LinkedIn lets you download a zip of your data (Settings, Data privacy, Get a copy of your data). Drop that zip on **Add**. Sosia reads only your positions, skills, education and publications from it, and each one waits for your yes in **Waiting**, opening at its line. Messages and contacts are never read: those are other people's. The zip is not kept, only those four parts' lines. A newer export later suggests only what is new.
+**A LinkedIn export.** LinkedIn lets you download a zip of your data (Settings, Data privacy, Get a copy of your data). Drop that zip on **Add**. Sosia reads only your positions, skills, education, publications and certificates from it, and each one waits for your yes in **Waiting**, opening at its line. Messages and contacts are never read: those are other people's. The zip is not kept, only those five parts' lines. A newer export later suggests only what is new. Certificates keep their giver, credential number, earned date and expiry when written. They have their own Certificates tab in Record and points on the timeline; an expired certificate stays earned and never changes skill freshness. A skill shows its linked certificates as proof on file, including giver, earned date and when it ran out. Credential-number fields stay in your own window (Record, SourcePanel and Waiting). On LinkedIn import, only the certificate-number column is replaced with `[kept with the certificate]` before its text is stored; the original number is kept as owner metadata. Other words, including numbers written in ordinary documents or resumes, remain unchanged and follow the normal visibility rules.
 
 **Folders** on the Add screen reads new material from folders you name, so you do not add each file by hand. Name a folder by its whole path and say what it holds (anything, recordings, documents or mail), and name the folders Sosia must never open. **Read now** takes what is new: transcripts become recordings with the same holds, documents are added as above, and mail you sent becomes your own writing. A refused folder is never opened, even inside one you named, and links are not followed. The same from the command line:
 

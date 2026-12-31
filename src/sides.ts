@@ -62,7 +62,7 @@ export interface PieceInfo {
 const printOf = (...parts: Array<string | null>): string => createHash("sha256").update(parts.map((part) => part ?? "").join("\u0000")).digest("hex");
 const clip = (text: string, max = 160): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
 
-/** A mirror holds only what came from GigRadar. A twin that owns its records can no longer tell, so it has no GigRadar source. */
+/** A mirror holds only what came from GigRadar. infoOf also checks each own piece’s retained origin. */
 export const fromGigradar = (db: DatabaseSync): boolean => getMeta(db, "mode") === "mirror";
 
 export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceInfo | null {
@@ -70,8 +70,8 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
   if (!match) return null;
   const [, kind, raw] = match;
   const id = Number(raw);
-  const marked = programMarked(db, piece);
-  const wide: Source[] = mirror || marked === "gigradar" ? ["gigradar"] : [];
+  const imported = mirror || db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar'").get(piece) !== undefined;
+  const wide: Source[] = imported ? ["gigradar"] : [];
   if (kind === "fact") {
     const row = db.prepare("SELECT kind, name, summary FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null } | undefined;
     if (!row) return null;
@@ -189,7 +189,7 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
   const counts = new Map<Source, number>();
   const waitingPieces: SidesView["waitingPieces"] = [];
   let waiting = 0;
-  let total = 0;
+  let gigradarCount = 0;
   const info = new Map<string, PieceInfo | null>();
   const infoFor = (piece: string) => {
     if (!info.has(piece)) info.set(piece, infoOf(db, piece, mirror));
@@ -198,7 +198,7 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
   for (const piece of pieces(db)) {
     const found = infoOf(db, piece, mirror);
     if (!found) continue;
-    total += 1;
+    if (found.sources.includes("gigradar")) gigradarCount += 1;
     const narrow = found.sources.at(-1)!;
     counts.set(narrow, (counts.get(narrow) ?? 0) + 1);
     const answer = resolve(found, pieceSide(choices, piece), bySource);
@@ -206,7 +206,7 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
     waiting += 1;
     if (waitingPieces.length < list) waitingPieces.push({ link: piece, title: found.title, text: found.text, source: SOURCES[narrow] });
   }
-  if (mirror) counts.set("gigradar", total);
+  if (gigradarCount > 0) counts.set("gigradar", gigradarCount);
   const sources = (Object.keys(SOURCES) as Source[]).filter((source) => counts.get(source)).map((source) => ({ source, label: SOURCES[source], side: bySource.get(source) ?? null, count: counts.get(source)! }));
 
   const crossed = crossings(choices);

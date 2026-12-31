@@ -151,7 +151,11 @@ export interface Freshness {
 
 export type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
 
+export interface LinkedCertificate { link: string; name: string; issuer: string | null; validFrom: string | null; validTo: string | null }
 export interface FactRow {
+  certificates?: LinkedCertificate[];
+  /** Present only for a certificate; missing metadata remains unknown. */
+  certificate?: { issuer: string | null; credentialId: string | null };
   link: string;
   kind: string;
   name: string;
@@ -159,6 +163,8 @@ export interface FactRow {
   level: string | null;
   confirmation: string;
   confirmed: boolean;
+  /** Imported confirmation awaiting the owner’s yes in Sosia. */
+  saidByGigradar?: boolean;
   withdrawn: boolean;
   validFrom: string | null;
   validTo: string | null;
@@ -257,7 +263,7 @@ export type Recording =
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** What a yes writes (record.ts ChangeSchema). */
 export type Change =
-  | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string }
+  | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string; issuer?: string; credentialId?: string; skills?: string[] }
   | { do: "level"; kind: string; name: string; level: Level }
   | { do: "test"; kind: string; name: string; level: Level; test: string }
   | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" }
@@ -277,6 +283,7 @@ export interface AgainstRow {
 }
 
 export interface WaitingRow {
+  sources?: Array<{ source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner says yes or no here. "proposal": it came with an import and only waits. */
   type: "suggestion" | "proposal";
@@ -331,7 +338,9 @@ export interface Opened {
   answer?: Answer;
   held?: string | null;
   fact?: {
-    node: { id: number; kind: string; name: string; summary: string | null };
+    certificate?: { issuer: string | null; credentialId: string | null };
+    node: { id: number; kind: string; name: string; summary: string | null; validFrom?: string | null; validTo?: string | null; attributes?: Record<string, unknown> };
+    certificates?: LinkedCertificate[];
     evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;
   };
   evidence?: { source: string; source_kind: string; passage: string } | null;
@@ -665,7 +674,7 @@ export interface AddedDocument {
   id: number;
   name: string;
   addedAt: string;
-  note: "no text" | null;
+  note: "no text" | "pictures only" | null;
   lineCount: number;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
@@ -727,7 +736,7 @@ export interface IntakeLists {
 }
 /** What one "Read now" came to (POST /api/intake/sync). */
 export interface SyncReport {
-  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null }>;
+  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null; note?: "no text" | "pictures only" | null }>;
   unchanged: number;
   refused: number;
   links: number;

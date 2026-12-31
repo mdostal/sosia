@@ -81,8 +81,11 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   };
 
   if (hasTable(db, "suggestions")) {
-    result.suggestions = (db.prepare("SELECT id, from_source FROM suggestions").all() as Array<{ id: number; from_source: string }>)
-      .filter((row) => links.some((link) => startsWith(row.from_source, link)))
+    const sourceColumn = hasColumn(db, "suggestions", "sources") ? "sources" : "'[]' AS sources";
+    result.suggestions = (db.prepare(`SELECT id, from_source, ${sourceColumn} FROM suggestions`).all() as Array<{ id: number; from_source: string; sources: string }>)
+      // Metadata was gathered from these sources together. Drop the combined
+      // question when any is forgotten, rather than retaining its private fields.
+      .filter((row) => [row.from_source, ...(JSON.parse(row.sources) as Array<{ source: string }>).map((item) => item.source)].some((source) => links.some((link) => startsWith(source, link))))
       .map((row) => Number(row.id));
   }
   const ownerEvidence = new Set(result.suggestions.map((id) => `sosia:suggestion/${id}`));
