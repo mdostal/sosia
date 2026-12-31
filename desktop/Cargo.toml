@@ -1,6 +1,6 @@
 [package]
 name = "sosia-desktop"
-version = "0.7.3"
+version = "0.8.0"
 description = "Sosia's desktop shell: sosia app as a child process, its window in a webview"
 license = "MIT"
 edition = "2021"
