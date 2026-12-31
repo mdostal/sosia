@@ -37,9 +37,9 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Later** — puts a card back further in the deck. It counts for nobody.
 - **Test piece** — writing kept from training (`held_back` in `writing.db`); a test card is one that does not teach. "Held" stays the word for private.
 - **Writing kit / training kit** — the two downloads: one to use a voice, one to make one.
-- **The switch** — the day Sosia owns the records instead of GigRadar. `switch now --solid` skips the two quiet weeks explicitly, checks a fresh backup and GigRadar’s collecting capability, and keeps fourteen days to go back.
+- **The switch** — the day Sosia owns the records instead of GigRadar. `switch now --solid` skips the two quiet weeks explicitly, makes and verifies its own backup under the folder lock and checks GigRadar’s collecting capability, and keeps fourteen days to go back.
 - **GigRadar says you confirmed this** — an imported confirmation, kept as provenance rather than the owner’s yes in Sosia. It waits for one confirmation here.
-- **Piece origin** — the program a copied piece came from, retained in format 6 after ownership so its source side still applies.
+- **Piece origin** — the program a copied piece came from, retained in format 8 after ownership so its source side still applies.
 - **The app** — the planned download: the owner's own twin with a chat and every record in view.
 - **Chat** — the owner talking to their twin through a model they chose. Kept in `chats.db`, on their computer.
 - **Choices** — what only Sosia knows about a piece: its side and, later, who may see it. Kept in `choices.db`, so an import does not wipe it.

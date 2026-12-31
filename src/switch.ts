@@ -11,8 +11,8 @@ import { DatabaseSync } from "node:sqlite";
 
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, setMeta, twinDbPath, type TwinMode } from "./home.ts";
 import { buildForSwitch, readForSwitch, type TableMatch } from "./import-gigradar.ts";
-import { checkSwitchBackup } from "./backup.ts";
-import { withLock } from "./lock.ts";
+import { makeVerifiedBackupLocked } from "./backup.ts";
+import { withLock, withLockAsync } from "./lock.ts";
 import { open } from "./twin.ts";
 
 export const WAY_BACK_DAYS = 14;
@@ -183,20 +183,19 @@ export type SwitchNowStage = "imported" | "checked" | "snapshot-created" | "snap
 
 /** The explicitly early switch. All checks and publication share one folder lock. */
 export async function switchNow(input: {
-  home: string; source: string; solid: boolean; backup: string; gigradar: string;
+  home: string; source: string; solid: boolean; backup?: string; gigradar: string;
   now?: Date; stop?: (stage: SwitchNowStage) => void;
 }): Promise<{snapshot: string; wayBackUntil: string; skipped: string}> {
   if (!input.solid) throw new Error("The owner must call Sosia solid (sosia switch now --solid)");
   const now = input.now ?? new Date();
   if (!Number.isFinite(now.getTime())) throw new Error("The switch needs a valid time");
-  return withLock(input.home, "switch", () => {
+  return withLockAsync(input.home, "switch", async () => {
     const current = new DatabaseSync(twinDbPath(input.home), {readOnly: true, timeout: BUSY_WAIT_MS});
     let ownerNames: string[];
     let oldLinks: string[];
     try {
       assertTwin(current, "The twin", {olderIsFine: true});
       if (getMeta(current, "mode") !== "mirror") throw new Error("This twin already owns its records or its mode is unknown");
-      checkSwitchBackup(input.backup, getMeta(current, "twin_id"), now);
       const names: unknown = JSON.parse(getMeta(current, "owner_names") ?? "null");
       if (!Array.isArray(names) || !names.length || !names.every(n => typeof n === "string" && n.trim())) throw new Error("The twin has no owner names for the final import");
       ownerNames = names as string[];
@@ -211,6 +210,7 @@ export async function switchNow(input: {
       const sign: unknown = lines.length === 1 ? JSON.parse(lines[0]!) : null;
       if (!sign || typeof sign !== "object" || Object.keys(sign).sort().join(",") !== "keepsCollecting,version" || (sign as {keepsCollecting?:unknown}).keepsCollecting !== true || (sign as {version?:unknown}).version !== 1) throw new Error("unsupported sign");
     } catch { throw new Error("GigRadar gave no valid version 1 capability sign that it keeps collecting; nothing was changed"); }
+    await makeVerifiedBackupLocked({home: input.home, to: input.backup, now});
     const snapshot = `twin.db.before-switch-${stamp(now)}-${randomBytes(4).toString("hex")}`;
     const snapshotFile = path.join(input.home, snapshot);
     const wayBackUntil = new Date(now.getTime() + QUIET).toISOString();

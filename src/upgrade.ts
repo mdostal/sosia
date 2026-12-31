@@ -21,7 +21,7 @@ import { find, open, prove, status } from "./twin.ts";
 export type UpgradeStop = "copied" | "upgraded" | "checked" | "snapshot";
 
 /** One step per format: takes a twin of format N, in a transaction, to N + 1. */
-export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>> = {
+export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record<string, number> | void>> = {
   // 2 (so-18): which evidence is held, and the owner's yes with its date. A mirror copies the yes, not its date,
   // so owner_yes starts empty; held evidence is worked out again and taken out of search.
   1: (db) => {
@@ -75,7 +75,10 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
   // 8: piece provenance and identity for a checked backup. Ownership is unchanged.
   7: (db) => {
     db.exec(ORIGIN_TABLE);
-    if (!getMeta(db, "twin_id")) setMeta(db, "twin_id", randomBytes(16).toString("hex"));
+    if (!getMeta(db, "twin_id")) {
+      setMeta(db, "twin_id", randomBytes(16).toString("hex"));
+      return {twin_meta: 1};
+    }
   },
 };
 
@@ -150,13 +153,14 @@ export function upgradeTwin(home: string, opts: { now?: Date; stop?: (step: Upgr
     try {
       db.exec("PRAGMA foreign_keys = ON");
       const before = counts(db);
-      if (from < 6 && !getMeta(db, "twin_id")) before.set("twin_meta", (before.get("twin_meta") ?? 0) + 1);
       db.exec("BEGIN IMMEDIATE");
       try {
         for (let format = from; format < TWIN_FORMAT; format++) {
           const step = UPGRADE_STEPS[format];
           if (!step) throw new Error(`This Sosia cannot upgrade a twin of format ${format}`);
-          step(db);
+          // A step declares its intended additions; unexpected changes still fail the count check.
+          const additions = step(db);
+          for (const [table, count] of Object.entries(additions ?? {})) before.set(table, (before.get(table) ?? 0) + count);
         }
         db.exec(`PRAGMA user_version = ${TWIN_FORMAT}`);
         db.exec("COMMIT");

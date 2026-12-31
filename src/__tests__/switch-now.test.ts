@@ -8,8 +8,9 @@ import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { upsertCareerNode, addCareerEvidence, linkCareerNodes, upsertSkillVersion } from '../graph/index.ts';
 import { importGigradar, importGigradarHourly } from '../import-gigradar.ts';
-import { makeBackup, checkSwitchBackup } from '../backup.ts';
-import { openTwin, getMeta, BUSY_WAIT_MS } from '../home.ts';
+import * as backups from '../backup.ts';
+import { makeBackup, checkSwitchBackup, makeVerifiedBackupLocked } from '../backup.ts';
+import { openTwin, getMeta, BUSY_WAIT_MS, TWIN_FORMAT } from '../home.ts';
 import { switchNow, switchBack, switchState } from '../switch.ts';
 import { sayYesToFact } from '../record.ts';
 import { listFacts } from '../owner.ts';
@@ -17,7 +18,8 @@ import { openChoices, addSide, setSourceSide } from '../choices.ts';
 import { sideOf, sidesView, sourcePieces } from '../sides.ts';
 import { othersView, chooseSourceSeen, seenOf } from '../for-others.ts';
 import { addWriting, openWriting } from '../writing.ts';
-import { BusyError } from '../lock.ts';
+import { BusyError, takeLock, lockHolder } from '../lock.ts';
+import { upgradeTwin } from '../upgrade.ts';
 import { forget } from '../forget.ts';
 import { open } from '../twin.ts';
 
@@ -56,6 +58,27 @@ function activeBytes(home: string) {
 }
 
 describe('rt-11 own now', () => {
+  it.each([5,6,7])('review 2: upgrades real format %s without identity through the actual predecessor steps', async (format) => {
+    const f=await fixture();const file=join(f.home,'twin.db');const db=new DatabaseSync(file);
+    db.exec("DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key='twin_id'");
+    if(format<7) db.exec('ALTER TABLE suggestions DROP COLUMN sources');
+    if(format<6) db.exec('ALTER TABLE documents DROP COLUMN read_note');
+    db.exec(`PRAGMA user_version=${format}`);
+    const facts=db.prepare('SELECT * FROM career_nodes ORDER BY id').all(); db.close();
+    const before=readFileSync(file);
+    const result=upgradeTwin(f.home,{now});
+    expect(result).toMatchObject({from:format,to:TWIN_FORMAT});
+    expect(readFileSync(join(f.home,result!.snapshot))).toEqual(before);
+    const upgraded=openTwin(f.home);
+    try {
+      expect(getMeta(upgraded,'twin_id')).toMatch(/^[a-f0-9]{32}$/);
+      expect(upgraded.prepare('SELECT * FROM career_nodes ORDER BY id').all()).toEqual(facts);
+      expect(upgraded.prepare("SELECT 1 FROM pragma_table_info('documents') WHERE name='read_note'").get()).toBeTruthy();
+      expect(upgraded.prepare("SELECT 1 FROM pragma_table_info('suggestions') WHERE name='sources'").get()).toBeTruthy();
+      expect(upgraded.prepare('SELECT count(*) AS n FROM piece_origin').get()).toMatchObject({n:0});
+    } finally {upgraded.close();}
+  });
+
   it('review 1: creates a fresh optional-destination backup including mutations after an old archive', async () => {
     const f = await fixture(); const old = readFileSync(f.backup);
     const source = new DatabaseSync(f.source); upsertCareerNode({kind:'skill',name:'Glazing'},{db:source}); source.close();
@@ -67,7 +90,7 @@ describe('rt-11 own now', () => {
     expect(readFileSync(f.backup)).toEqual(old);
     const archive = new DatabaseSync(destination,{readOnly:true});
     try {
-      for(const [name,query] of [['twin.db',"SELECT count(*) AS n FROM career_nodes WHERE name='Glazing'"],['choices.db','SELECT count(*) AS n FROM forgotten'],['writing.db',"SELECT count(*) AS n FROM writing WHERE source='sosia-chat'"]]) {
+      for(const [name,query] of [['twin.db',"SELECT count(*) AS n FROM career_nodes WHERE name='Glazing'"],['choices.db','SELECT count(*) AS n FROM forgotten'],['writing.db',"SELECT count(*) AS n FROM pieces WHERE source='sosia-chat'"]] as const) {
         const row = archive.prepare('SELECT data FROM files WHERE path=?').get(name)!;
         const extracted = join(f.root,'checked-'+name); writeFileSync(extracted,row.data as Uint8Array);
         const db = new DatabaseSync(extracted,{readOnly:true});
@@ -94,12 +117,53 @@ describe('rt-11 own now', () => {
     expect(activeBytes(f.home)).toEqual(bytes);
   });
 
+  it.each(['changed bytes','SQLite row content','added file','removed file'])('review 1: locked verification refuses live %s drift without relying on mtime', async (change) => {
+    const f=await fixture();const note=join(f.home,'owner-note.txt');writeFileSync(note,'before');
+    const originalTime=fs.statSync(note).mtime;const release=takeLock(f.home,'switch',now);
+    try {
+      await expect(makeVerifiedBackupLocked({home:f.home,to:join(f.root,'drift.sosia'),now,midway:()=>{
+        expect(lockHolder(f.home)?.what).toBe('switch');
+        if(change==='changed bytes') {writeFileSync(note,'after!');fs.utimesSync(note,originalTime,originalTime);}
+        if(change==='SQLite row content') {const db=new DatabaseSync(join(f.home,'twin.db'));db.prepare('UPDATE career_nodes SET name=? WHERE id=?').run('Glazing',f.skill);db.close();}
+        if(change==='added file') writeFileSync(join(f.home,'new-note.txt'),'new');
+        if(change==='removed file') rmSync(note);
+      }})).rejects.toThrow(/backup|changed|match|drift|file|count/i);
+      expect(lockHolder(f.home)?.what).toBe('switch');
+      expect(state(f.home).mode).toBe('mirror');
+    } finally {release();}
+  });
+
+  it('review 1: the verified helper requires the existing switch lock', async () => {
+    const f=await fixture();
+    await expect(makeVerifiedBackupLocked({home:f.home,to:join(f.root,'unlocked.sosia'),now})).rejects.toThrow(/lock|switch/i);
+  });
+
+  it('review 1: switch refuses a failed fresh verification under its lock before final import', async () => {
+    const f=await fixture();const bytes=activeBytes(f.home);
+    const source=new DatabaseSync(f.source);upsertCareerNode({kind:'skill',name:'Unimported glazing'},{db:source});source.close();
+    const checked=vi.spyOn(backups,'makeVerifiedBackupLocked').mockImplementation(async input=>{
+      expect(input.home).toBe(f.home);expect(lockHolder(f.home)?.what).toBe('switch');
+      throw new Error('backup live hashes do not match');
+    });
+    try {await expect(switchNow({...f,solid:true,now})).rejects.toThrow('backup live hashes do not match');expect(checked).toHaveBeenCalledOnce();}
+    finally {checked.mockRestore();}
+    expect(activeBytes(f.home)).toEqual(bytes);
+  });
+
+  it('review 1: backup refusal leaves every active database byte unchanged', async () => {
+    const f=await fixture(); writeFileSync(join(f.home,'choices.db'),Buffer.from('SQLite format 3\0CORRUPT LIVE SIDECAR'));
+    const bytes=activeBytes(f.home);
+    await expect(switchNow({...f,backup:join(f.root,'refused.sosia'),solid:true,now})).rejects.toThrow();
+    expect(activeBytes(f.home)).toEqual(bytes);
+  });
+
   it('review 1: verification scratch stays private inside home', async () => {
     const f=await fixture();const db=openTwin(f.home);const id=getMeta(db,'twin_id');db.close();
-    const calls:string[]=[];const original=fs.mkdtempSync;
-    const spy=vi.spyOn(fs,'mkdtempSync').mockImplementation(((prefix:string,...rest:unknown[])=>{calls.push(String(prefix));return original(prefix,...rest as []);}) as typeof fs.mkdtempSync);
+    const calls:string[]=[];const modes:number[]=[];const original=fs.mkdtempSync;
+    const spy=vi.spyOn(fs,'mkdtempSync').mockImplementation(((prefix:string,...rest:unknown[])=>{calls.push(String(prefix));const result=original(prefix,...rest as []);modes.push(fs.statSync(result).mode & 0o777);return result;}) as typeof fs.mkdtempSync);
     try {checkSwitchBackup(f.backup,id,now,f.home);} finally {spy.mockRestore();}
     expect(calls.length).toBeGreaterThan(0);
+    expect(modes.every(mode=>mode===0o700)).toBe(true);
     for(const directory of calls) expect(directory.startsWith(f.home+'/'),directory).toBe(true);
   });
 
@@ -136,7 +200,7 @@ describe('rt-11 own now', () => {
   it('review 4: an owner reconfirmation after the switch is a real named write', async () => {
     const f = await fixture(); await switchNow({...f,solid:true,now});
     sayYesToFact(f.home,f.skill,{now:now.toISOString()});
-    expect(switchBack({home:f.home,now}).writtenSince).toEqual([`sosia:fact/${f.skill}`]);
+    expect(switchBack({home:f.home,now}).writtenSince.sort()).toEqual(['sosia:evidence/2',`sosia:fact/${f.skill}`].sort());
   });
 
   it('review 5: a held SQLite reader waits then reports BusyError without changing active bytes', async () => {
@@ -243,11 +307,11 @@ describe('rt-11 own now', () => {
     finally {kept.close();}
   });
 
-  it('opening a format five twin migrates to six and keeps a readable format five copy', async () => {
+  it('opening a format five twin migrates to the current format and keeps a readable format five copy', async () => {
     const f = await fixture(); let db = new DatabaseSync(join(f.home,'twin.db'));
     db.exec("DROP TABLE IF EXISTS piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version=5"); db.close();
     db = openTwin(f.home);
-    try {expect(db.prepare('PRAGMA user_version').get()).toMatchObject({user_version:6});}
+    try {expect(db.prepare('PRAGMA user_version').get()).toMatchObject({user_version:TWIN_FORMAT});}
     finally {db.close();}
     const copy = readdirSync(f.home).find(name => name.startsWith('twin.db.before-format-5-'));
     expect(copy).toBeTruthy();

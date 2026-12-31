@@ -58,7 +58,7 @@ sosia backup [--to <file>]   writes the whole folder but the model key, the owne
 sosia restore <file> [--replace]   puts a backup back, on this computer or another; --replace keeps the twin there aside, whole
 sosia switch [state]     whether the twin owns its records, and until when the way back is open
 sosia switch check --db <gigs.db>   compares every count and link with GigRadar and reads its two quiet weeks; changes nothing
-sosia switch now --db <gigs.db> --solid --backup <file> --gigradar <directory>   become own now, skipping two quiet weeks; fourteen days to go back
+sosia switch now --db <gigs.db> --solid [--backup <destination>] --gigradar <directory>   become own now, skipping two quiet weeks; fourteen days to go back
 sosia switch go --db <gigs.db> --solid   the twin owns its records from now on; only when the owner calls Sosia solid and the check passes
 sosia switch back [--yes]   within two weeks: names everything written since the switch; --yes keeps it aside and GigRadar owns again
 sosia upgrade            upgrades a twin from an older Sosia: a copy is upgraded and checked, the old one is kept as a snapshot
@@ -214,7 +214,7 @@ function switchCommand(home: string, action = "state", db: string | undefined, s
   if (action === "back") return switchBack({ home, yes });
   if (!db) throw new Error(USAGE);
   if (action === "now") {
-    if (!backup || !gigradar) throw new Error("Name a fresh --backup and the --gigradar program directory");
+    if (!gigradar) throw new Error("Name the --gigradar program directory; --backup optionally names the new backup destination");
     return switchNow({home, source: db, solid, backup, gigradar});
   }
   if (action === "go") return switchOver({ home, source: db, solid });
