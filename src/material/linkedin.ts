@@ -188,7 +188,8 @@ export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
     const offset = out.length;
 
     const rows = csvRows(text);
-    const header = rows.findIndex((row) => row.fields.some((f) => f.trim().toLowerCase() === HEADER[part]));
+    let header = rows.findIndex((row) => row.fields.some((f) => f.trim().toLowerCase() === HEADER[part]));
+    if (header < 0 && part === "Certifications.csv") header = rows.findIndex((row) => row.fields.some((f) => ["license number", "credential id"].includes(f.trim().toLowerCase())));
     if (header < 0) { out.push(...text.split("\n")); continue; }
     const columns = rows[header]!.fields.map((f) => f.trim().toLowerCase());
     // Replace the credential column at ingestion, never by searching arbitrary

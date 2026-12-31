@@ -35,7 +35,7 @@ it('keeps escaped quotes, commas and line counts when the number itself is quote
  expect(got.text.split('\n')[4]).toBe('Forge,Guild,[kept with the certificate]');
 });
 
-const SECRET = 'FIELD-CREDENTIAL-9981';
+const SECRET = 'field-credential-9981';
 it('keeps a LinkedIn number only in owner metadata across program doors, index, meaning and public copy', async () => {
  const added=addLinkedIn(home,{name:'export.zip',bytes:makeZip({'Certifications.csv':`Name,Authority,License Number,Started On,Finished On\nKiln Safety Certificate,Ember Guild,${SECRET},2019,2022`})});
  const db=new DatabaseSync(path.join(home,'twin.db'));
@@ -100,4 +100,10 @@ it('omits direct graph credential metadata while leaving ordinary document words
   chooseSourceSeen(choices,'document','public');
   expect(JSON.stringify(forOthers(db,choices,call))).toContain(words);
  } finally {choices.close();db.close();}
+});
+
+it('keeps a recognized credential column private even when the certificate name column is missing', () => {
+ const got=readLinkedIn(makeZip({'Certifications.csv':'Authority,License Number\nGuild,private-field-71'}));
+ expect(got.items).toEqual([]);
+ expect(got.text).toBe('LinkedIn export: Certifications.csv\nAuthority,License Number\nGuild,[kept with the certificate]');
 });
