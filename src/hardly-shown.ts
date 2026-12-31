@@ -15,7 +15,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { themes, type Moment } from "./connections.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { documentCopyOf, documentTextIdentity } from "./material/text-identity.ts";
+import { documentCopyOf, documentSourceIdentity } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
@@ -307,7 +307,7 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
   if (!opts.seen && hasTable(db, "documents")) {
     for (const row of db.prepare("SELECT id, hash, text FROM documents ORDER BY id").iterate() as Iterable<{ id: number; hash: string; text: string }>) {
       if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash)) continue;
-      const key = documentTextIdentity(row.text);
+      const key = documentSourceIdentity(db, row.hash, row.text);
       if (!key) continue;
       const lines = row.text.split("\n");
       for (let i = 0; i < lines.length; i += 1) {

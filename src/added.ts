@@ -7,6 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { getMeta } from "./home.ts";
 import { choicesOf, metadataOf } from "./index-recordings.ts";
+import { documentPageUrl } from "./material/text-identity.ts";
 import { isOwner } from "./recordings.ts";
 
 export interface AddedDocument {
@@ -14,6 +15,8 @@ export interface AddedDocument {
   link: string;
   id: number;
   name: string;
+  /** The address a fetched web page came from, or null/undefined for files. */
+  url?: string | null;
   addedAt: string;
   /** "no text": the file is kept, but nothing could be read out of it. */
   note: "no text" | "pictures only" | null;
@@ -64,16 +67,18 @@ function onTheMap(db: DatabaseSync, link: string): string[] {
 export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { items: Added[] } {
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50), 1), 200);
   const items: Added[] = [];
-  const documents = db.prepare("SELECT id, name, text, added_at, read_note FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; name: string; text: string; read_note: "pictures only" | null; added_at: string }>;
+  const documents = db.prepare("SELECT id, hash, name, text, added_at, read_note FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; hash: string; name: string; text: string; read_note: "pictures only" | null; added_at: string }>;
   const counts = db.prepare("SELECT state, count(*) AS n FROM suggestions WHERE from_source LIKE ? GROUP BY state");
   for (const row of documents) {
     const link = `sosia:document/${row.id}`;
+    const url = documentPageUrl(db, row.hash);
     const by = Object.fromEntries((counts.all(`${link}#%`) as Array<{ state: string; n: number }>).map((count) => [count.state, count.n]));
     items.push({
       kind: "document",
       link,
       id: Number(row.id),
       name: row.name,
+      ...(url ? { url } : {}),
       addedAt: row.added_at,
       note: row.text.trim() ? null : row.read_note ?? "no text",
       lineCount: row.text.trim() ? row.text.split("\n").length : 0,
