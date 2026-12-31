@@ -36,9 +36,12 @@ function read<T>(home: string, work: (db: DatabaseSync) => T): T {
   try { return work(db); } finally { db.close(); }
 }
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
-/** What the record holds, without the random name of a row a yes made for itself. */
+/**
+ * What the record holds, without the random name of a row a yes made for itself. Also without what came after the digests
+ * were taken: who accepted a suggestion (format 9), and the demo's note of where its four edges are from (rt-51).
+ */
 const record = (home: string): string => read(home, (db) => digest(["suggestions", "career_nodes", "career_evidence", "career_edges", "owner_yes", "evidence_set_aside", "piece_origin"].map((table) =>
-  db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all().map((row) => JSON.stringify({ ...row, fingerprint: undefined }).replace(/sosia:owner\/card\/[0-9a-f-]+/g, "sosia:owner/card/x")))));
+  db.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all().filter((row) => !String(row.piece).startsWith("sosia:edge/")).map((row) => JSON.stringify({ ...row, fingerprint: undefined, accepted_by: undefined }).replace(/sosia:owner\/card\/[0-9a-f-]+/g, "sosia:owner/card/x")))));
 /** Every page of Waiting, the way the window asks for them. */
 const pages = (home: string, limit: number) => read(home, (db) => {
   const all = [];

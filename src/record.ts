@@ -268,14 +268,13 @@ export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lo
         assertTwin(db, file);
         if (getMeta(db, "mode") !== "own") throw new MirrorError();
         db.exec("BEGIN IMMEDIATE");
-        if (on) {
-          // Changes when another connection wrote, never for what this one wrote.
-          const { data_version: version } = db.prepare("PRAGMA data_version").get() as { data_version: number };
-          on.untouched = on.version === version;
-          on.version = version;
-        }
+        // Changes when another connection wrote, never for what this one wrote.
+        const version = on && (db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
+        if (on) on.untouched = on.version === version;
         const result = work(db);
         db.exec("COMMIT");
+        // Read under the lock, kept only now: work that stopped half way may not have read what somebody else changed.
+        if (on) on.version = version!;
         return result;
       });
     } finally {
@@ -716,6 +715,7 @@ function moveEmployer(db: DatabaseSync, id: number, change: Extract<Change, { do
   const shown = facts.byId.get(id)?.[0]?.identity.employer;
   if (!none && (!wanted || facts.byId.get(id)?.some((entry) => entry.identity.employer === wanted))) return [];
   const moved: NonNullable<Undo["employerEdges"]> = [];
+  // A write, on every edge there is: `shown` leaves out one that is held.
   for (const edge of db.prepare("SELECT e.id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('part_of', 'role_at') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND 'node:' || e.to_id = ?").all(id, shown ?? null) as Array<{ id: number }>) {
     db.prepare("UPDATE career_edges SET invalidated_at = ?, updated_at = ? WHERE id = ?").run(now, now, edge.id);
     moved.push({ id: edge.id, was: null });

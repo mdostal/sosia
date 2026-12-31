@@ -152,7 +152,8 @@ function readWaiting(db: DatabaseSync, read: Reader, holds: Holds): Waiting[] {
  * after a line was answered, so many lines cost one reading. Good only while nobody else changes the twin (`writer` in
  * record.ts tells): what others wrote, and whether a recording is held, is read here and not again.
  */
-export function groupLines(db: DatabaseSync, read: Reader = reader()) {
+export function groupLines(db: DatabaseSync) {
+  const read = reader();
   const holds = sourceHolds(db), waiting = readWaiting(db, read, holds);
   const keyOf = memo((kind: LineKind) => memo((name: string) => careerNodeKey(kind, name)));
   const made = new Map<string, Made>();
@@ -472,7 +473,7 @@ export interface LineResult {
  */
 export function answerCard(home: string, input: { lines: readonly LineAnswer[] }, opts: { now?: string } = {}): { lines: LineResult[] } {
   if (new Set(input.lines.map((line) => line.key)).size !== input.lines.length) throw new DecisionError("decided", "One line was answered twice");
-  const read = reader(), twin = writer(home);
+  const twin = writer(home);
   let grouped: Grouped | undefined;
   /** The line that was stored since the groups were last right. */
   let stored: { group: string; ids: number[] } | null = null;
@@ -483,7 +484,7 @@ export function answerCard(home: string, input: { lines: readonly LineAnswer[] }
           let found: { group: Group; line: Line } | undefined;
           const result = twin.write((db, untouched) => {
             // Another window or program can hold a recording or answer first, between two lines: then all is read again.
-            if (!grouped || !untouched) grouped = groupLines(db, read);
+            if (!grouped || !untouched) grouped = groupLines(db);
             else if (stored) grouped.settle(stored.group, stored.ids);
             stored = null;
             for (const group of grouped.groups) for (const line of group.lines) if (line.key === answer.key) found ??= { group, line };

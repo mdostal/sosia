@@ -25,6 +25,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
 import type { Passage, SideOf } from "./model/for-model.ts";
 import { fromGigradar, heldBack, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
+import { edgesShown } from "./state.ts";
 import { find, open, PROOF_MEANS, PROOF_OF, prove, skillsWithLevel, status, type Hit, type Proof } from "./twin.ts";
 
 /** Sources that are out on the web already when Sosia first reads them: public until the owner says otherwise. */
@@ -292,7 +293,8 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
       if (seen === "public") passages.push({ link: certificate.link, text: certificateWords(certificate), date: certificate.validFrom, who: "document" });
       else if (seen === "described") described.push(describe(db, certificate.link));
     }
-    const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];
+    const shows = edgesShown(db, "neighbour", (link) => limit(link) !== "private");
+    const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.filter((edge) => shows(edge.id)).flatMap((edge) => edge.evidence)];
     const done = new Set<number>();
     for (const item of items) {
       if (done.has(item.id)) continue;

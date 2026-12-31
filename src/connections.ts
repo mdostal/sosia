@@ -13,6 +13,7 @@ import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelat
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHolds, originOf, reasonShown } from "./held.ts";
 import { sourceHolds } from "./recording-hold.ts";
+import { edgesShown } from "./state.ts";
 import { standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** What a theme is, in the owner's words. Concepts and methodologies are skills; domains, study and courses are subjects. */
@@ -357,8 +358,9 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
     const theme = Number(key.slice(0, key.indexOf("\u0000")));
     sourcesOf.set(theme, (sourcesOf.get(theme) ?? 0) + 1);
   }
-  const onEdge = new Set<number>();
-  for (const row of db.prepare("SELECT from_id, to_id FROM career_edges WHERE invalidated_at IS NULL").iterate() as Iterable<{ from_id: number; to_id: number }>) {
+  const onEdge = new Set<number>(), shows = edgesShown(db, "owner");
+  for (const row of db.prepare("SELECT id, from_id, to_id FROM career_edges WHERE invalidated_at IS NULL").iterate() as Iterable<{ id: number; from_id: number; to_id: number }>) {
+    if (!shows(row.id)) continue;
     onEdge.add(row.from_id);
     onEdge.add(row.to_id);
   }
@@ -458,6 +460,7 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
   for (const edge of edges) {
     if (!nodes.has(edge.from_id) || !nodes.has(edge.to_id) || edge.from_id === edge.to_id) continue;
     if (of !== null && edge.from_id !== of && edge.to_id !== of) continue;
+    if (!shows(edge.id)) continue;
     // Unknown is never "no": an edge without a readable date stays.
     if (until !== null && edge.valid_from && startOf(edge.valid_from) > until) continue;
     const key = keyOf(slot.get(edge.from_id)!, slot.get(edge.to_id)!);

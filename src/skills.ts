@@ -8,6 +8,7 @@ import { proveNode } from "./twin.ts";
 import { evidenceHolds, originOf } from "./held.ts";
 import { openChoices, pieceSeen } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
+import { edgesShown } from "./state.ts";
 import { openTwinOrSay } from "./twin-problem.ts";
 import { openNeighbours, type Neighbour } from "./neighbours.ts";
 import { lifeOf } from "./graph/life.ts";
@@ -62,7 +63,7 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
   };
   const aside = new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map(row => row.id));
   const nodes = listCareerNodes({ current: true }, { db }).filter(n => ["skill", "concept", "methodology"].includes(n.kind));
-  const holds = evidenceHolds(db);
+  const holds = evidenceHolds(db), shows = edgesShown(db, "neighbour", visible);
   for (const node of nodes) {
     const link = `sosia:fact/${node.id}`;
     if (!visible(link)) continue;
@@ -78,7 +79,7 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
     for (const edge of detail.edges) {
       const other = getCareerNode(edge.other.id, { db });
       const otherLink = `sosia:fact/${edge.other.id}`;
-      if (edge.invalidatedAt || !other || other.invalidatedAt || !visible(otherLink)) continue;
+      if (!other || !shows(edge.id)) continue;
       if (!USED.has(edge.relation)) continue;
       said.push(...edge.evidence);
       const kindHow: Record<string, string> = { role: "job", employer: "job", project: "project", coursework: "course", education: "course", certification: "certificate" };
