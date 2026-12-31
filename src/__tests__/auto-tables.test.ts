@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { makeBackup, restoreBackup } from "../backup.ts";
 import { makeDemo } from "../demo.ts";
 import { forget } from "../forget.ts";
 import { openTwin, TWIN_FORMAT, twinDbPath } from "../home.ts";
@@ -36,10 +37,10 @@ function paper(name: string, change: Record<string, unknown> = {}): { doc: numbe
   return { doc: doc.id, link: doc.link, id: read((db) => (db.prepare("SELECT max(id) AS id FROM suggestions").get() as { id: number }).id) };
 }
 /** A line of the log, as a pass will write it. */
-function logged(target: string, suggestions: number[], opts: { state?: "active" | "undone"; made?: boolean } = {}): number {
+function logged(target: string, suggestions: number[], opts: { state?: "active" | "undone"; made?: boolean; added?: number[] } = {}): number {
   return write(home, (db) => {
     const pass = Number(db.prepare("INSERT INTO auto_passes (started_at, level, rule_version, status, pid) VALUES (?, 'careful', '1', 'done', 1)").run(at.now).lastInsertRowid);
-    const id = Number(db.prepare("INSERT INTO auto_accepts (pass_id, line_kind, target, made, sources_count, accepted_at, state) VALUES (?, 'role', ?, ?, 2, ?, ?)").run(pass, target, opts.made ? 1 : 0, at.now, opts.state ?? "active").lastInsertRowid);
+    const id = Number(db.prepare("INSERT INTO auto_accepts (pass_id, line_kind, target, made, added, sources_count, accepted_at, state) VALUES (?, 'role', ?, ?, ?, 2, ?, ?)").run(pass, target, opts.made ? 1 : 0, JSON.stringify(opts.added ?? []), at.now, opts.state ?? "active").lastInsertRowid);
     for (const suggestion of suggestions) db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)").run(id, suggestion);
     db.prepare("INSERT INTO auto_ratings (accept_id, rating, rated_at, updated_at) VALUES (?, 'not_sure', ?, ?)").run(id, at.now, at.now);
     return id;
@@ -91,6 +92,9 @@ describe("format 9", () => {
         expect(columns.filter((name) => /name|employer|passage|key/.test(name)), table).toEqual([]);
       }
       expect(JSON.stringify(db.prepare("EXPLAIN QUERY PLAN SELECT id FROM auto_accepts WHERE target = 'node:1' AND state = 'active'").all())).toMatch(/USING (COVERING )?INDEX/);
+      const page = JSON.stringify(db.prepare("EXPLAIN QUERY PLAN SELECT id FROM auto_accepts WHERE state = 'active' AND id < 9 ORDER BY id DESC LIMIT 50").all());
+      expect(page).toContain("auto_accepts_state");
+      expect(page).not.toContain("TEMP B-TREE");
     });
   });
 });
@@ -147,5 +151,70 @@ describe("forgetting a paper reaches the log", () => {
     expect(log()).toEqual({ accepts: [], suggestions: [], ratings: [] });
     expect(read((db) => db.prepare("PRAGMA foreign_key_check").all())).toEqual([]);
     openTwin(home).close();
+  });
+
+  /** The fact that a yes to a paper made. */
+  const madeBy = (id: number) => read((db) => db.prepare("SELECT json_extract(undo, '$.nodeId') AS fact FROM suggestions WHERE id = ?").get(id) as { fact: number });
+  const evidenceOf = (fact: number, source: string) => read((db) => (db.prepare("SELECT id FROM career_evidence WHERE target = ? AND source = ?").all(`node:${fact}`, source) as Array<{ id: number }>).map((row) => row.id));
+  const added = (file?: string) => read((db) => (db.prepare("SELECT id, added FROM auto_accepts ORDER BY id").all() as Array<{ id: number; added: string }>).map((row) => [row.id, JSON.parse(row.added)]), file);
+
+  it("does not hand a fact on from a line the owner undid, or to one", async () => {
+    const one = paper("one"), two = paper("two", { from: "2011" }), three = paper("three", { from: "2012" });
+    logged("node:9999", [one.id], { made: true, state: "undone" });
+    const active = logged("node:9999", [two.id]);
+    await forget(home, one.link);
+    expect(log().accepts).toEqual([{ id: active, made: 0 }]);
+
+    const maker = logged("node:8888", [two.id], { made: true }), undone = logged("node:8888", [three.id], { state: "undone" }), other = logged("node:7777", [three.id]);
+    await forget(home, two.link);
+    expect(log().accepts).toEqual([{ id: undone, made: 0 }, { id: other, made: 0 }]);
+    expect(maker).toBeLessThan(undone);
+  });
+
+  it("takes forgotten evidence out of every line that stays, in the snapshot and the backup too", async () => {
+    const one = paper("one"), two = paper("two");
+    accept(home, [one.id, two.id], at);
+    const { fact } = madeBy(one.id), [e1, e2] = [evidenceOf(fact, one.link)[0]!, evidenceOf(fact, two.link)[0]!];
+    const both = logged(`node:${fact}`, [one.id, two.id], { made: true, added: [e1, e2] });
+    // This one is not tied to the forgotten paper: only its evidence is.
+    const later = logged(`node:${fact}`, [two.id], { added: [e1] });
+    const undone = logged(`node:${fact}`, [two.id], { state: "undone", added: [e1, e2] });
+    const snapshot = path.join(home, "twin.db.before-format-8-2026-07-01"), saved = path.join(home, "backups", "saved.sosia");
+    fs.copyFileSync(twinDbPath(home), snapshot);
+    await makeBackup({ home, to: saved, now: new Date(at.now) });
+
+    await forget(home, one.link);
+    const restored = path.join(root, "restored");
+    await restoreBackup({ file: saved, home: restored });
+    for (const file of [twinDbPath(home), snapshot, twinDbPath(restored)]) expect(added(file), file).toEqual([[both, [e2]], [later, []], [undone, []]]);
+  });
+
+  it("keeps the owner's undo when the fact goes, as long as something that says the same waits", async () => {
+    const one = paper("one");
+    accept(home, [one.id], at);
+    const waits = paper("two"), { fact } = madeBy(one.id);
+    const taken = logged(`node:${fact}`, [one.id], { state: "undone", made: true });
+    const tied = logged(`node:${fact}`, [waits.id], { state: "undone" });
+    await forget(home, one.link);
+    expect(read((db) => db.prepare("SELECT 1 FROM career_nodes WHERE id = ?").get(fact))).toBeUndefined();
+    expect(log().suggestions).toEqual([[taken, waits.id], [tied, waits.id]]);
+    expect(read((db) => (db.prepare("SELECT DISTINCT state FROM auto_accepts").all() as Array<{ state: string }>).map((row) => row.state))).toEqual(["undone"]);
+  });
+
+  it("gives an undo on to what still waits, not to what the owner answered", async () => {
+    const one = paper("one"), yes = paper("yes"), no = paper("no");
+    logged("node:9999", [one.id], { state: "undone" });
+    accept(home, [yes.id], at);
+    refuse(home, [no.id], at);
+    await forget(home, one.link);
+    expect(log()).toEqual({ accepts: [], suggestions: [], ratings: [] });
+  });
+
+  it("keeps an undo for each thing the line said, though another paper of it stays", async () => {
+    const one = paper("one"), two = paper("two", { from: "2011" }), line = logged("node:9999", [one.id, two.id], { state: "undone" });
+    // Every one that waits: taking the line in again counts its sources.
+    const waits = [paper("three"), paper("four")];
+    await forget(home, one.link);
+    expect(log().suggestions).toEqual([[line, two.id], ...waits.map(({ id }) => [line, id])]);
   });
 });

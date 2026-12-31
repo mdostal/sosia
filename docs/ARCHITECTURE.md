@@ -482,7 +482,9 @@ Four tables in `src/home.ts` (`AUTO_TABLES`). Nothing writes to them yet; rt-27b
 - `auto_accept_suggestions`: the suggestions of a line. A table and not a list in a column, because SQLite can give a deleted suggestion's id to a new one: the link goes with the suggestion.
 - `auto_ratings`: what the owner says of a line.
 
-**It holds ids, never a name or a passage.** Whoever shows the log reads the names from the record at that moment, so a hold hides them and forgetting removes them. Forgetting a source takes its suggestions out of the log, in snapshots and backups too. A line goes with its fact, or with its last suggestion, and its rating goes with it. A line the owner undid is remembered by what its suggestions say: when the last of them is forgotten, another paper that says the same takes its place, else the line goes too.
+**It holds ids, never a name or a passage.** Whoever shows the log reads the names from the record at that moment, so a hold hides them and forgetting removes them. Forgetting a source takes its suggestions out of the log, in snapshots and backups too. Evidence that is forgotten leaves `added` as well; an undone line keeps none. A line in use goes with its fact or with its last suggestion, and its rating goes with it. When it made the fact, that passes to the next line in use for the same fact, never from or to an undone one. A line the owner undid outlives its fact. It is remembered by what its suggestions say: when one is forgotten, all that say the same and still wait take its place; with none left the line goes. Forgetting reads only the lines the source reaches, by index.
+
+**When format 10 comes:** what a suggestion says is compared with `suggestionKey` (`forgetInLog` in `src/forget-twin.ts`, and the rules of a pass in `src/auto-accept.ts`). It is called there without `factIdentities`, so an employer's other spelling counts as another one, and it does not know `do: "tie"`. Format 10 has to change both places together, or an undone line is forgotten by one of them.
 
 ## Backups (ap-10, rt-14)
 

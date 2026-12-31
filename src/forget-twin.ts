@@ -11,6 +11,7 @@ import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
 import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
+import { careerNodeKey } from "./graph/index.ts";
 import { suggestionKey } from "./suggestion-identity.ts";
 
 export const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
@@ -151,30 +152,50 @@ export function losesYes(db: DatabaseSync, p: Plan): Plan["weaker"] {
 }
 
 /**
- * The log of automatic acceptances (rt-27). A line goes with its fact, or with the last suggestion it was
- * taken in from. Runs before the suggestions go.
+ * The log of automatic acceptances (rt-27). Reads only the lines the plan reaches, by their suggestions or by
+ * their fact. Runs first, while the evidence and the suggestions that go are still there.
  */
 function forgetInLog(db: DatabaseSync, p: Plan): void {
   if (!hasTable(db, "auto_accepts")) return;
-  const gone = JSON.stringify(p.suggestions), IN = "IN (SELECT value FROM json_each(?))";
-  const link = db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)");
-  // What the owner undid is remembered by what its suggestions say: another one that says the same takes that over.
-  const said = db.prepare(`SELECT a.id, s.what FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id JOIN suggestions s ON s.id = l.suggestion_id
-    WHERE a.state = 'undone' AND NOT EXISTS (SELECT 1 FROM auto_accept_suggestions o WHERE o.accept_id = a.id AND o.suggestion_id NOT ${IN})`).all(gone) as Array<{ id: number; what: string }>;
-  if (said.length) {
-    const others = new Map<string, number>(), key = (what: string): string => suggestionKey(JSON.parse(what) as Change);
-    for (const row of db.prepare(`SELECT id, what FROM suggestions WHERE id NOT ${IN}`).all(gone) as Array<{ id: number; what: string }>) others.set(key(row.what), row.id);
-    for (const [accept, other] of new Map(said.flatMap((row) => { const other = others.get(key(row.what)); return other === undefined ? [] : [[row.id, other]]; }))) link.run(accept!, other!);
+  const IN = "IN (SELECT value FROM json_each(?))", suggestions = JSON.stringify(p.suggestions), evidence = JSON.stringify([...p.evidence]);
+  const factsGone = new Set([...p.nodesGone.map((node) => `node:${node.id}`), ...p.edgesGone.map((id) => `edge:${id}`)]);
+  const proven = db.prepare(`SELECT DISTINCT target FROM career_evidence WHERE id ${IN}`).all(evidence) as Array<{ target: string }>;
+  const lines = db.prepare(`SELECT id, target, state, added FROM auto_accepts WHERE id IN (SELECT accept_id FROM auto_accept_suggestions WHERE suggestion_id ${IN}) OR target ${IN} ORDER BY id`)
+    .all(suggestions, JSON.stringify([...factsGone, ...proven.map((row) => row.target)])) as Array<{ id: number; target: string; state: "active" | "undone"; added: string }>;
+  if (!lines.length) return;
+
+  // What the owner undid is remembered by what its suggestions say: all that still wait and say the same take over.
+  // Format 10 has to change this key together with the one in the rules of a pass (docs/ARCHITECTURE.md).
+  const undone = new Map<string, number[]>(), names = new Set<string>(), name = (change: Change): string => careerNodeKey(change.kind, change.name);
+  for (const row of db.prepare(`SELECT a.id, s.what FROM auto_accept_suggestions l JOIN auto_accepts a ON a.id = l.accept_id JOIN suggestions s ON s.id = l.suggestion_id WHERE l.suggestion_id ${IN} AND a.state = 'undone'`).all(suggestions) as Array<{ id: number; what: string }>) {
+    const change = JSON.parse(row.what) as Change, key = suggestionKey(change);
+    undone.set(key, [...(undone.get(key) ?? []), row.id]);
+    names.add(name(change));
   }
-  db.prepare(`DELETE FROM auto_accept_suggestions WHERE suggestion_id ${IN}`).run(gone);
-  const targets = JSON.stringify([...p.nodesGone.map((node) => `node:${node.id}`), ...p.edgesGone.map((id) => `edge:${id}`)]);
-  const lines = db.prepare(`SELECT id, target FROM auto_accepts a WHERE target ${IN} OR NOT EXISTS (SELECT 1 FROM auto_accept_suggestions l WHERE l.accept_id = a.id)`).all(targets) as Array<{ id: number; target: string }>;
-  for (const { id, target } of lines) {
-    const { made } = db.prepare("SELECT made FROM auto_accepts WHERE id = ?").get(id) as { made: number };
+  if (undone.size) {
+    const link = db.prepare("INSERT OR IGNORE INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)");
+    for (const row of db.prepare(`SELECT id, what FROM suggestions WHERE state = 'waiting' AND id NOT ${IN}`).all(suggestions) as Array<{ id: number; what: string }>) {
+      const change = JSON.parse(row.what) as Change;
+      // The name first: a twin has tens of thousands of these, and the whole key costs more.
+      if (!names.has(name(change))) continue;
+      for (const line of undone.get(suggestionKey(change)) ?? []) link.run(line, row.id);
+    }
+  }
+  db.prepare(`DELETE FROM auto_accept_suggestions WHERE suggestion_id ${IN}`).run(suggestions);
+
+  const tied = db.prepare("SELECT 1 FROM auto_accept_suggestions WHERE accept_id = ?"), made = db.prepare("SELECT made FROM auto_accepts WHERE id = ?");
+  for (const { id, target, state, added } of lines) {
+    // An undone line no longer rests on its fact, so it outlives it.
+    if (tied.get(id) && (state === "undone" || !factsGone.has(target))) {
+      const left = state === "undone" ? [] : (JSON.parse(added) as number[]).filter((one) => !p.evidence.has(one));
+      db.prepare("UPDATE auto_accepts SET added = ? WHERE id = ?").run(JSON.stringify(left), id);
+      continue;
+    }
+    const maker = state === "active" && (made.get(id) as { made: number }).made;
     for (const table of ["auto_ratings", "auto_accept_suggestions"]) db.prepare(`DELETE FROM ${table} WHERE accept_id = ?`).run(id);
     db.prepare("DELETE FROM auto_accepts WHERE id = ?").run(id);
     // The next line that rests on a fact a pass made is the one that takes it away when it is undone.
-    if (made) db.prepare("UPDATE auto_accepts SET made = 1 WHERE id = (SELECT MIN(id) FROM auto_accepts WHERE target = ? AND state = 'active')").run(target);
+    if (maker) db.prepare("UPDATE auto_accepts SET made = 1 WHERE id = (SELECT MIN(id) FROM auto_accepts WHERE target = ? AND state = 'active')").run(target);
   }
 }
 
@@ -186,6 +207,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   const ifTable = (table: string, sql: string, ...values: Array<string | number>): void => {
     if (hasTable(db, table)) run(sql, ...values);
   };
+  forgetInLog(db, p);
   for (const link of goneLinks(p)) ifTable("piece_origin", "DELETE FROM piece_origin WHERE piece = ?", link);
   for (const id of p.evidence) {
     run("DELETE FROM career_evidence WHERE id = ?", id);
@@ -212,7 +234,6 @@ export function apply(db: DatabaseSync, p: Plan): void {
     // Keep only surviving source context, never a snapshot that could restore forgotten words.
     run("UPDATE suggestions SET from_source=?,what=?,passage=?,place=?,sources=?,undo=? WHERE id=?",first.source,JSON.stringify(first.change),first.passage,first.place,row.sources,JSON.stringify({nodeId:row.nodeId,seq:row.seq,forgotten:true}),row.id);
   }
-  forgetInLog(db, p);
   for (const id of p.suggestions) {
     ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE suggestion_id = ?", id);
     run("DELETE FROM suggestions WHERE id = ?", id);
