@@ -441,7 +441,7 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
                     {arranged(items).map((fact) => (
                       <tr key={fact.link}>
                         <NameCell fact={fact} onOpen={onOpen} />
-                        <td data-label="Certificates">{fact.certificates?.map(c => <p key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</p>) ?? "None on file"}</td>
+                        <td data-label="Certificates">{fact.certificates?.length ? fact.certificates.map(c => <p key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</p>) : "None on file"}</td>
                         <td data-label="Level">{fact.level ? upper(fact.level) : "Not set"}</td>
                         <ProofCell fact={fact} />
                         <td data-label="Last used">{lastUsed(fact)}</td>
