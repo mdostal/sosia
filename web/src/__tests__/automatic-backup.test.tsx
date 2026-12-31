@@ -17,7 +17,7 @@ it("shows the last checked backup and saves an owner-chosen folder", async () =>
   render(<AutomaticBackups onSessionEnded={() => {}} />);
   expect(screen.getByRole("heading", { name: "Automatic backups" })).toBeTruthy();
   expect(await screen.findByText(/Last checked backup:/)).toBeTruthy();
-  expect(screen.getByText(/2026-06-01/)).toBeTruthy();
+  expect(screen.getByText(/June 1, 2026/)).toBeTruthy();
   const folder = screen.getByRole("textbox", { name: "Backup folder" });
   expect((folder as HTMLInputElement).value).toBe("/made-up/backups");
   await userEvent.clear(folder);
@@ -35,7 +35,7 @@ it("shows backup failures while retaining the last successful date", async () =>
   } } });
   render(<AutomaticBackups onSessionEnded={() => {}} />);
   expect((await screen.findByRole("alert")).textContent).toContain("No space left on the backup disk.");
-  expect(screen.getByText(/2026-06-01/)).toBeTruthy();
+  expect(screen.getByText(/June 1, 2026/)).toBeTruthy();
 });
 
 
@@ -47,5 +47,5 @@ it("shows a plain privacy notice without marking a successful backup as failed",
   render(<AutomaticBackups onSessionEnded={() => {}} />);
   expect(await screen.findByText(warning)).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByText(/2026-06-01/)).toBeTruthy();
+  expect(screen.getByText(/June 1, 2026/)).toBeTruthy();
 });

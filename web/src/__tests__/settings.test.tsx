@@ -426,6 +426,7 @@ describe("settings: light and dark (PANT-4406)", () => {
     let theme = start;
     return fakeServer({
       "/api/model": { body: nothing },
+      "/api/backup/automatic": { body: { destination: "/made-up/backups", lastSuccess: null, lastFile: null, error: null, warning: null } },
       "/api/theme": (_url, init): Reply => {
         if (init.method !== "PUT") return { body: { theme } };
         if (refuse) return { status: 400, body: { error: { code: "bad_input", message: "Choose system, light or dark." } } };
