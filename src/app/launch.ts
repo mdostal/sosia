@@ -114,7 +114,7 @@ export async function launch(input: { home: string; background?: boolean; env?: 
   let eof = false;
   let stopOnEof: (() => void) | undefined;
   const ended = () => { eof = true; stopOnEof?.(); };
-  const detachEof = () => { process.stdin.off("end", ended); process.stdin.off("close", ended); };
+  const detachEof = () => { process.stdin.off("end", ended); process.stdin.off("close", ended); if (closeOnEof) process.stdin.pause(); };
   if (closeOnEof) {
     process.stdin.once("end", ended);
     process.stdin.once("close", ended);

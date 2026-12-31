@@ -1564,7 +1564,10 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
     let report: Awaited<ReturnType<typeof restoreBackup>>;
     try {
       letKeyGo();
-      report = await restoreBackup({ file: incoming, home: opts.home, replace: flag.parse(searchParams.get("replace") ?? undefined) ?? false });
+      const replace = flag.parse(searchParams.get("replace") ?? undefined) ?? false;
+      // This app's own reading ends first; what it was reading belongs to the twin that goes aside.
+      if (replace) await stopSound(opts.home);
+      report = await restoreBackup({ file: incoming, home: opts.home, replace });
     } catch (error) {
       throw backupError(error);
     }

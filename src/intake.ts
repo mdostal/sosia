@@ -247,7 +247,7 @@ async function syncFolders(home: string, opts: { now?: string; resume?: boolean;
     try { stat = fs.statSync(dir); } catch {}
     const stamp = stat ? stampOf(stat) : { size: -1, mtimeMs: -1 };
     const before = seen[key];
-    if (!before || JSON.stringify({ ...stamp, failed: "folder" }) !== JSON.stringify(before)) {
+    if (opts.retryFailures || !before || JSON.stringify({ ...stamp, failed: "folder" }) !== JSON.stringify(before)) {
       report.failed.push({ name: path.basename(dir), why: "This folder cannot be read. Check its permissions and try again." });
     }
     seen[key] = { ...stamp, failed: "folder" };
@@ -438,7 +438,10 @@ export function startIntakeRead(home: string, opts: { resume?: boolean; signal?:
   read.done = (async () => {
     try {
       read.report = await syncIntake(home, { ...opts, retryFailures: !opts.resume });
-    } catch (error) { if (!opts.signal?.aborted && !(error instanceof SoundForgotten)) read.error = whyNot(error); }
+    } catch (error) {
+      // Resuming is Sosia's own idea: on a mirror there is nothing to resume, and nothing to tell.
+      if (!opts.signal?.aborted && !(error instanceof SoundForgotten) && !(opts.resume && error instanceof MirrorError)) read.error = whyNot(error);
+    }
     try {
       if (read.fullRequested && !opts.signal?.aborted) {
         // Let the app's waiting forget request finish its synchronous mutation.

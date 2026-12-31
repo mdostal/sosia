@@ -16,7 +16,7 @@ import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
-import { assertSoundIdle, cancelSoundPrints, cleanSoundScratch, dropProgress } from "./material/sound-worker.ts";
+import { assertSoundIdle, cancelSoundPrints, cleanSoundScratch, dropProgress, soundStatus } from "./material/sound-worker.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock, withLock } from "./lock.ts";
@@ -426,8 +426,9 @@ export function whatGoes(home: string, link: string): WhatGoes {
 /** The app joins its own recording work before calling synchronous forget(). */
 export async function prepareSoundForget(home: string, link: string): Promise<void> {
   const target = parse(link);
-  if (target.kind !== "recording") return;
-  const db = openTwin(home);
+  // Nothing is read here: forget() makes its own checks before an older twin is even upgraded.
+  if (target.kind !== "recording" || !soundStatus(home).running) return;
+  const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
   let prints: Set<string>;
   try { prints = new Set(sourceIn(db, target.kind, target.id).prints); }
   finally { db.close(); }
@@ -447,7 +448,7 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
   const left = unfinishedRestores(home);
   if (left.length) throw new Error(`A restore was stopped before it finished; nothing was forgotten. ${left[0]!.say}`);
   // Do not upgrade or forget while an active backup still holds plaintext.
-  withLock(home, "forget", () => { assertSoundIdle(home); cleanupBackupLeftovers(home, { requireIdle: true }); });
+  withLock(home, "forget", () => { assertSoundIdle(home, "own"); cleanupBackupLeftovers(home, { requireIdle: true }); });
   // An older twin is upgraded first, under its own lock, so its snapshot is there to be cleaned too.
   openTwin(home).close();
   const at = opts.now ?? new Date().toISOString();
@@ -455,9 +456,10 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
   try {
     return busyAsBusyError(home, () => {
       // Recheck under the mutation lock: a copy may have started after the upgrade.
-      assertSoundIdle(home);
+      assertSoundIdle(home, "own");
       cleanupBackupLeftovers(home, { requireIdle: true });
       const { goes, work, kind } = survey(home, link);
+      assertSoundIdle(home, new Set(work.prints));
       cleanSoundScratch(home);
       for (const name of fs.readdirSync(home)) {
         const match = /^\.speech-([a-f0-9]{64})\.json$/.exec(name);

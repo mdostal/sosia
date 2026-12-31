@@ -22,11 +22,23 @@ export const unreadableSound = (error: unknown) => ["ENOENT", "EACCES", "EPERM",
 export class SoundForgotten extends SoundError {
   constructor() { super("Recording forgotten."); }
 }
-export function assertSoundIdle(home: string) {
-  try {
-    const raw = JSON.parse(fs.readFileSync(path.join(home, ".sound.lock"), "utf8"));
-    if (alive(raw?.pid)) throw new BusyError(null);
-  } catch (error) { if (error instanceof BusyError) throw error; }
+/**
+ * Refuses while a recording is being read. `unless` is for forgetting: this process's own reading may go on
+ * when it reads something else, since it asks again what is forgotten before it writes. Another process never may.
+ */
+export function assertSoundIdle(home: string, unless?: "own" | ReadonlySet<string>) {
+  let pid: unknown;
+  try { pid = JSON.parse(fs.readFileSync(path.join(home, ".sound.lock"), "utf8"))?.pid; } catch { return; }
+  if (!alive(pid as number)) return;
+  if (pid === process.pid && unless && (unless === "own" || !readingOne(home, unless))) return;
+  throw new BusyError(null);
+}
+/** Whether this process reads one of these recordings now. */
+function readingOne(home: string, prints: ReadonlySet<string>): boolean {
+  // By where the folder really is: a twin opened through a link is the same twin.
+  if (!active?.file || fs.realpathSync(active.home) !== fs.realpathSync(home)) return false;
+  const hash = readPending(pendingSound(home, active.file))?.hash;
+  return !!hash && (prints.has(hash) || prints.has(recordingPrint("transcript", hash)));
 }
 export class SoundChanged extends SoundError {
   constructor() { super("Recording changed. Read again.", true); }
@@ -102,10 +114,7 @@ export async function cancelSoundFile(home: string, file?: string, reason: Error
 }
 // A pending marker identifies the source without reading or retaining its words.
 export async function cancelSoundPrints(home: string, prints: ReadonlySet<string>) {
-  const work = active;
-  if (work?.home !== path.resolve(home) || !work.file) return;
-  const hash = readPending(pendingSound(home, work.file))?.hash;
-  if (hash && (prints.has(hash) || prints.has(recordingPrint("transcript", hash)))) await cancelSoundFile(home, work.file, new SoundForgotten());
+  if (readingOne(home, prints)) await cancelSoundFile(home, active!.file!, new SoundForgotten());
 }
 export function checkSoundStop() { scope.getStore()?.signal.throwIfAborted(); }
 

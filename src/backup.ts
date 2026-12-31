@@ -30,6 +30,7 @@ import { voiceFileProblem, voicePath } from "./voice/store.ts";
 import { copyWithoutOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
 import { cleanupBackupLeftovers, pinned, unlinked } from "./backup-leftovers.ts";
+import { assertSoundIdle, cleanSoundScratch } from "./material/sound-worker.ts";
 
 export const BACKUP_APPLICATION_ID = 0x534f5342; // "SOSB"
 export const BACKUP_FORMAT = 1;
@@ -440,6 +441,8 @@ export async function restoreBackup(input: {
   const base = path.basename(home);
   const staging = path.join(parent, `.${base}.restoring-${rand()}`);
   try {
+    // A recording being read would end up in the restored twin, and its half-written words beside it.
+    assertSoundIdle(home);
     const db = openBackup(path.resolve(input.file));
     if (fs.existsSync(twinDbPath(home)) && !input.replace) {
       db.close();
@@ -528,6 +531,8 @@ export async function restoreBackup(input: {
     }
 
     // The swap: what was there goes aside, what was unpacked comes in. Undone as far as it got if a step fails.
+    assertSoundIdle(home);
+    cleanSoundScratch(home);
     const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR && name !== OPENING_SEEN && name !== "automatic-backup.json" && name !== "speech.bin" && name !== "tools");
     let aside: string | null = null;
     const movedAside: string[] = [];
