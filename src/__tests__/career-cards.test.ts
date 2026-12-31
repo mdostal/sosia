@@ -588,3 +588,92 @@ describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", 
     expect(unplaced[0]!.to.map((d) => d.at)).toEqual(["2018"]);
   });
 });
+
+describe("second review: one question about held recordings, and separate stays", () => {
+  /** A recording in the twin that nobody marked as held: its own title or its missing words hold it. */
+  const recorded = (source: string, externalId: string, title: string, body: string): number => write(home, (db) => Number(db.prepare(
+    "INSERT INTO episodes (source, external_id, title, body, content_hash, occurred_at, ingested_at, updated_at, metadata) VALUES (?, ?, ?, ?, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '{}')",
+  ).run(source, externalId, title, body, `hash-${externalId}`).lastInsertRowid));
+  /** One suggestion that a paper and a recording both say. */
+  const saidByBoth = (second: string): number => {
+    const doc = paper("Potter at Quill Kilns");
+    suggest(home, { change: { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" }, source: `${doc}#line=1`, passage: "Potter at Quill Kilns", program: "gigradar" });
+    return write(home, (db) => {
+      const { id } = db.prepare("SELECT id FROM suggestions ORDER BY id DESC LIMIT 1").get() as { id: number };
+      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify([{ source: `${doc}#line=1`, passage: "Potter at Quill Kilns" }, { source: second, passage: "I was a Potter at Quill Kilns" }]), id);
+      return id;
+    });
+  };
+  const talk = "# Talk\n\n## Transcript\n\n- [0:05] **Robin Vale:** I was a Potter at Quill Kilns.\n";
+  const evidence = (fact: number) => read((db) => (db.prepare("SELECT source FROM career_evidence WHERE target = ? ORDER BY id").all(`node:${fact}`) as Array<{ source: string }>).map((row) => row.source));
+  const unmarked: Array<[string, () => string]> = [
+    ["an unchecked source with a private title", () => `sosia:recording/${recorded("zoom", "z-1", "Therapist session", talk)}#turn=0`],
+    ["a recording without a transcript", () => { recorded("circleback", "cb-empty", "Studio call", ""); return "episode:circleback:cb-empty"; }],
+  ];
+  for (const [what, make] of unmarked) {
+    it(`never takes in ${what}: a card's yes`, () => {
+      const second = make();
+      saidByBoth(second);
+      const shown = line("Quill Kilns", "Potter");
+      expect(shown).toMatchObject({ sources: 1, ticked: false });
+      const { fact } = saved({ key: shown.key, yes: true });
+      expect(evidence(fact!)).not.toContain(second);
+      expect(evidence(fact!).some((source) => source.startsWith("sosia:document/"))).toBe(true);
+    });
+    it(`never takes in ${what}: a yes on Waiting`, () => {
+      const second = make(), id = saidByBoth(second);
+      const [yes] = accept(home, [id], { now: NOW });
+      const fact = Number(yes!.link.split("/")[1]);
+      expect(evidence(fact)).not.toContain(second);
+      expect(evidence(fact).some((source) => source.startsWith("sosia:document/"))).toBe(true);
+    });
+  }
+
+  it("asks again for every line whether a recording is held", () => {
+    const { link } = addTranscript(home, { name: "talk.txt", text: "Marlo Quill: I was a Smith at Quill Kilns for years.\nAda Orr: Good.", date: "2026-01-02" }, { now: NOW }) as { link: string };
+    const id = Number(link.split("/")[1]);
+    role(paper(), "Potter", "Quill Kilns");
+    suggest(home, { source: `${link}#turn=0`, change: { do: "fact", kind: "role", name: "Smith", employer: "Quill Kilns" }, passage: "I was a Smith at Quill Kilns" }, { now: NOW });
+    const potter = line("Quill Kilns", "Potter"), smith = line("Quill Kilns", "Smith");
+    const given: LineAnswer[] = [{ key: potter.key, yes: true }, { key: smith.key, yes: true }];
+    // Somebody holds the recording after the first line was saved: the second answer is looked at twice, first for doubles.
+    let looked = 0;
+    const second = given[1]!;
+    Object.defineProperty(given, 1, { get: () => { if (++looked === 2) holdRecording(home, id); return second; } });
+    const [one, two] = answerCard(home, { lines: given }, { now: NOW }).lines;
+    expect(one).toMatchObject({ state: "saved" });
+    expect(two).toMatchObject({ state: "changed" });
+    expect(read((db) => db.prepare("SELECT count(*) AS n FROM career_nodes WHERE kind = 'role' AND name = 'Smith' AND confirmation_state = 'owner_confirmed'").get())).toEqual({ n: 0 });
+  });
+
+  const orders = <T>(all: readonly T[]): T[][] => (all.length < 2 ? [[...all]] : all.flatMap((one, at) => orders([...all.slice(0, at), ...all.slice(at + 1)]).map((rest) => [one, ...rest])));
+  type Stay = [string, string];
+  const bridged: Array<[string, Stay[], Stay[]]> = [
+    ["shorter than one of them", [["2010", "2012"], ["2014", "2020"]], [["2011", "2015"]]],
+    ["shorter than both", [["2010", "2014"], ["2016", "2020"]], [["2014", "2016"]]],
+    ["longer than both", [["2010", "2012"], ["2016", "2018"]], [["2010", "2018"]]],
+    ["and three stays", [["2008", "2009"], ["2011", "2013"], ["2015", "2017"]], [["2009", "2015"]]],
+  ];
+  for (const [what, apart, between] of bridged) {
+    it(`never joins two stays through a range ${what}, whatever comes first`, () => {
+      for (const order of orders([...apart, ...between])) {
+        home = fresh();
+        for (const [from, to] of order) role(paper(), "Potter", "Quill Kilns", from, to);
+        const found = lines("Quill Kilns", "Potter").map((one) => ({ from: one.from.map((date) => date.at), to: one.to.map((date) => date.at), unplaced: one.unplaced, ticked: one.ticked }));
+        expect(found).toHaveLength(apart.length + between.length);
+        for (const [from, to] of apart) expect(found).toContainEqual({ from: [from], to: [to], unplaced: false, ticked: false });
+        for (const [from, to] of between) expect(found).toContainEqual({ from: [from], to: [to], unplaced: true, ticked: false });
+      }
+    });
+  }
+
+  it("does not let a fact on file that spans two stays join them, and still puts one stay on the fact it fits", () => {
+    const employer = marked("employer", "Quill Kilns");
+    marked("role", "Potter", { employer, from: "2010", to: "2020", source: paper() });
+    role(paper(), "Potter", "Quill Kilns", "2010", "2012"); role(paper(), "Potter", "Quill Kilns", "2015", "2020");
+    expect(lines("Quill Kilns", "Potter").map((one) => [one.fact !== null, one.ids.length]).sort()).toEqual([[false, 1], [false, 1], [true, 0]]);
+    marked("role", "Smith", { employer, from: "2010", to: "2012", source: paper() });
+    role(paper(), "Smith", "Quill Kilns", "2011", "2012"); role(paper(), "Smith", "Quill Kilns", "2010-03", "2012");
+    expect(lines("Quill Kilns", "Smith")).toMatchObject([{ sources: 3, unplaced: false }]);
+  });
+});

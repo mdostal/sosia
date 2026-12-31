@@ -23,13 +23,14 @@ import { joinWords, withoutWords } from "./facet-words.ts";
 import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier, type LifeMark } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS } from "./graph/schema.ts";
-import { holdEvidence, originOf, recordingHold } from "./held.ts";
+import { holdEvidence } from "./held.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
 import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock } from "./lock.ts";
 import { readFile, ReadError, type Read } from "./material/read.ts";
 import { placeOf, slideNumbers } from "./material/slides.ts";
+import { sourceHeld } from "./recording-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import type { Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
@@ -734,8 +735,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const program = (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ?? programOf(row.from_source);
   if (!before && program) noteProgram(db, `sosia:fact/${node.id}`, program);
   for (const source of madeForYes(row) ? [] : sourcesOf(row)) {
-    const origin = originOf(db, { source: source.source, sourceKind: "document" });
-    if (origin.from === "recording that cannot be found" || (origin.from === "recording" && recordingHold(db, Number(origin.link.split("/")[1])) !== null)) continue;
+    // The same question the lists ask: what they hide, a yes does not take in.
+    if (sourceHeld(db, source.source) !== null) continue;
     const evidence = addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, source.source), source: source.source, passage: source.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
     const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
     if (sourceProgram && !evidenceBefore.some(e => Number(e.id) === evidence.id)) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);

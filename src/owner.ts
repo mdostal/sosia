@@ -8,11 +8,11 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
 import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
-import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
+import { evidenceHold, originOf, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
-import { CHECKED_SOURCES, metadataOf } from "./index-recordings.ts";
+import { metadataOf } from "./index-recordings.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, type Change } from "./record.ts";
-import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
+import { EPISODE, ownerNames, recordingHoldOf, recordingOf, type EpisodeRow } from "./recording-hold.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
@@ -261,47 +261,6 @@ export function listEvidence(db: DatabaseSync, opts: Paging & { fact?: number | 
     };
   });
   return page(items, limit, (row) => Number(row.link.split("/")[1]));
-}
-
-interface EpisodeRow {
-  id: number;
-  source: string;
-  title: string;
-  occurred_at: string;
-  body: string;
-  metadata: string;
-}
-const EPISODE = "SELECT id, source, title, occurred_at, body, metadata FROM episodes";
-
-const ownerNames = (db: DatabaseSync): string[] => {
-  try {
-    const names = JSON.parse(getMeta(db, "owner_names") ?? "[]") as unknown;
-    return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
-  } catch {
-    return [];
-  }
-};
-
-/**
- * A recording's turns and why it waits. Recordings the import checked have
- * their passages and their hold stored. Any other source is checked here, on
- * reading, by the same rules, so every source counts and none slips past.
- */
-function recordingOf(db: DatabaseSync, row: EpisodeRow, names: () => string[]): { turns: Array<Turn & { seq: number; own: boolean }>; held: string | null } {
-  const stored = db.prepare("SELECT seq, at_seconds, speaker, text, own FROM passages WHERE recording_id = ? ORDER BY seq").all(row.id) as Array<{
-    seq: number;
-    at_seconds: number | null;
-    speaker: string;
-    text: string;
-    own: number;
-  }>;
-  const checked = (CHECKED_SOURCES as readonly string[]).includes(row.source);
-  if (checked) {
-    return { turns: stored.map((turn) => ({ seq: Number(turn.seq), atSeconds: turn.at_seconds, speaker: turn.speaker, text: turn.text, own: turn.own === 1 })), held: recordingHold(db, row.id) ?? (stored.length ? null : "no transcript") };
-  }
-  const owners = names();
-  const turns = parseTranscript(row.body);
-  return { turns: turns.map((turn, seq) => ({ ...turn, seq, own: isOwner(turn.speaker, owners) })), held: recordingHold(db, row.id) ?? holdReason(row.title, turns, owners) };
 }
 
 const urlOf = (metadata: string): string | null => {
@@ -577,19 +536,6 @@ function againstOf(db: DatabaseSync, id: number, source: string, change: Change,
     rows.push({ link: `sosia:suggestion/${other.id}`, suggestion: other.id, source: held ? null : other.from_source, sourceName: held ? null : sourceNameOf(db, other.from_source), says: held ? null : other.passage, held, stance: denies(other.change) ? "denies" : "affirms" });
   }
   return rows;
-}
-
-export function recordingHoldOf(db: DatabaseSync, id: number): string | null {
-  const recording = hasTable(db, "episodes") ? (db.prepare(`${EPISODE} WHERE id = ?`).get(id) as EpisodeRow | undefined) : undefined;
-  return recording ? recordingOf(db, recording, () => ownerNames(db)).held : null;
-}
-
-/** Whether a source link (recording or Circleback episode) points to a held or missing recording. */
-export function sourceHeld(db: DatabaseSync, source: string): string | null {
-  const origin = originOf(db, { source, sourceKind: "document" });
-  if (origin.from === "recording that cannot be found") return "its recording cannot be found";
-  if (origin.from !== "recording") return null;
-  return recordingHoldOf(db, Number(origin.link.split("/")[1]));
 }
 
 /** Owner window only: certificate numbers never belong to the program door. */
