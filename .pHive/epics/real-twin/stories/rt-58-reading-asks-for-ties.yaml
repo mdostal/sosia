@@ -42,6 +42,8 @@ description: |-
   Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
 
   Side by side: not marked parallel: src/material/suggest.ts is queued 54a, 58, 59, 72. Waits for rt-57, rt-54a, rt-56 and rt-46b.
+
+  Since the plan: headingAbove takes the names of employers on file as `others`, so a known employer always ends the reach of the one above; two more layouts of the table in tie-heading.test.ts come in as rows first, "Employer · Full-time" before all (D88).
 acceptance_criteria:
 - Given the made-up paper marlo-resume.txt and a scripted answer with "Ledgerline" used at both jobs, when it is read, then the facts wait as today, two ties wait and ReadOutcome.ties is 2.
 - Given an answer with a tie whose job stands only above the Skills list, when read, then that tie is dropped and counted as dropped.

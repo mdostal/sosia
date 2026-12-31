@@ -6,8 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { assertTwin, twinDbPath, twinHome } from "../home.ts";
-import { status } from "../twin.ts";
+import { assertTwin, getMeta, twinDbPath, twinHome } from "../home.ts";
 
 async function choose(exe: string, mac: boolean, signal: AbortSignal) {
   const args = mac ? ["-e", 'try\nPOSIX path of (choose folder with prompt "Choose your Sosia twin folder")\non error number -128\nreturn ""\nend try'] : ["--choose-twin"];
@@ -36,8 +35,9 @@ function validate(folder: string, config: string, demo: string) {
     }
     const db = new DatabaseSync(file, { readOnly: true });
     try {
-      assertTwin(db, file);
-      if (!["own", "mirror"].includes(status(db).mode)) throw new Error();
+      assertTwin(db, file, { olderIsFine: true });
+      const mode = getMeta(db, "mode");
+      if (mode !== "own" && mode !== "mirror") throw new Error();
     } finally { db.close(); }
     return home;
   } catch {

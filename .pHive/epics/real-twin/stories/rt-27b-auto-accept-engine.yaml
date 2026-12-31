@@ -56,6 +56,8 @@ description: |-
   This story does not wait for these, so look whether they are on dev: src/__tests__/marker-everywhere.test.ts (rt-45). If one is not, leave it out of your run and your change, and name it in the pull request.
 
   Side by side: src/record.ts, src/career-cards.ts and src/app/server.ts are in use by the stories of release (c). Take turns: this one is built while release (b) is checked and may wait for rt-63 and rt-64b, but comes before rt-66. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+
+  Since the plan: the rules of a pass ask saysTheSame (src/suggestion-identity.ts, rt-40b), as forgetting does: it compares whole ties and knows the other spelling of an employer.
 acceptance_criteria:
 - Given a release build, when `sosia auto run`, `sosia auto on`, `sosia auto undo --all` and POST /api/auto/set, /run and /undo are called, then each answers "Not yet" and no table changed.
 - Given `sosia auto look`, GET /api/auto and `twin_auto_look`, then they answer and write nothing; the setting reads off.
@@ -152,7 +154,6 @@ cross_cutting:
 risks:
 - 212 was built on tables that no longer exist; a merge that looks clean may still write a column by its old name.
 - A twin of the builder that ran 212 may hold the setting "on". The setting is not read while passes are shut.
-- rt-27a's story file on its branch is named rt-27a-auto-tables; epic.yaml says rt-27a-auto-accept-tables. Same story.
 references:
 - path: .pHive/epics/real-twin/docs/career-structured-outline.md
   relevant_excerpt: 'rt-27b: "`setAuto`, `runAuto`, `undoAuto` throw DecisionError(decided, Not yet) unless opts.open === true; only tests pass it."'

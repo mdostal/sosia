@@ -472,7 +472,7 @@ describe("compareContents", () => {
     run(file, `
       INSERT INTO career_nodes (id, kind, key, name, attributes, created_at, updated_at) VALUES
         (9001, 'role', 'k1', 'Frame builder', '{"start":"Mar 2019","end":"Present"}', ${now}, ${now}), (9002, 'employer', 'k2', 'Quill Cycles', '{}', ${now}, ${now}), (9003, 'employer', 'k3', 'Tin Lantern', '{}', ${now}, ${now});
-      INSERT INTO career_edges (from_id, to_id, relation, created_at, updated_at) VALUES (9001, 9002, 'role_at', ${now}, ${now}), (9001, 9003, 'role_at', ${now}, ${now});`);
+      INSERT INTO career_edges (from_id, to_id, relation, confirmation_state, created_at, updated_at) VALUES (9001, 9002, 'role_at', 'owner_confirmed', ${now}, ${now}), (9001, 9003, 'role_at', 'owner_confirmed', ${now}, ${now});`);
     const compare = (change: string): { read: (string | null)[]; check: () => void } => {
       const other = path.join(root, `other-${Math.random()}.db`);
       fs.copyFileSync(file, other);

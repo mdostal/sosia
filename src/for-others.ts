@@ -25,6 +25,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
 import type { Passage, SideOf } from "./model/for-model.ts";
 import { fromGigradar, heldBack, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
+import { edgesShown } from "./state.ts";
 import { find, open, PROOF_MEANS, PROOF_OF, prove, skillsWithLevel, status, type Hit, type Proof } from "./twin.ts";
 
 /** Sources that are out on the web already when Sosia first reads them: public until the owner says otherwise. */
@@ -244,11 +245,29 @@ function hitPassage(hit: Hit): Passage {
   return { link: hit.link, text: hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text, date: hit.date, who };
 }
 
+/** Whether an evidence row targeting `edge:<id>` may be shown to this neighbour. Non-edge evidence passes here. */
+function edgeEvidenceAllowed(db: DatabaseSync, limit: SeenLimit): (evidenceId: number) => boolean {
+  let shows: ((edgeId: number) => boolean) | undefined;
+  const targetOf = db.prepare("SELECT target FROM career_evidence WHERE id = ?");
+  const asideOf = db.prepare("SELECT 1 FROM evidence_set_aside WHERE evidence_id = ?");
+  return (id) => {
+    const row = targetOf.get(id) as { target: string } | undefined;
+    if (!row || !row.target.startsWith("edge:")) return true;
+    if (asideOf.get(id)) return false;
+    return (shows ??= edgesShown(db, "neighbour", (link) => limit(link) !== "private"))(Number(row.target.slice(5)));
+  };
+}
+
 /** Sorts hits by their level: public ones give passages, described ones an entry, private ones nothing. */
 function sortHits(db: DatabaseSync, hits: readonly Hit[], limit: SeenLimit): Pick<OthersAnswer, "passages" | "described"> {
   const passages: Passage[] = [];
   const described: Described[] = [];
+  let edgeAllowed: ((id: number) => boolean) | undefined;
   for (const hit of hits) {
+    if (hit.kind === "evidence") {
+      const id = Number(pieceOf(hit.link)?.split("/")[1]);
+      if (!(edgeAllowed ??= edgeEvidenceAllowed(db, limit))(id)) continue;
+    }
     const allowed = limit(hit.link);
     const seen = allowed !== "private" && hit.kind === "fact" && SKILL_KINDS.has(hit.title.split(":")[0]!) ? "public" : allowed;
     if (seen === "public") {
@@ -292,7 +311,8 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
       if (seen === "public") passages.push({ link: certificate.link, text: certificateWords(certificate), date: certificate.validFrom, who: "document" });
       else if (seen === "described") described.push(describe(db, certificate.link));
     }
-    const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];
+    const shows = edgesShown(db, "neighbour", (link) => limit(link) !== "private");
+    const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.filter((edge) => shows(edge.id)).flatMap((edge) => edge.evidence)];
     const done = new Set<number>();
     for (const item of items) {
       if (done.has(item.id)) continue;
@@ -305,6 +325,10 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
     return { passages, described };
   }
   if ("held" in result && result.held) return none;
+  if ("evidence" in result && result.evidence) {
+    const row = result.evidence as unknown as { id: number; target?: string };
+    if (row.target?.startsWith("edge:") && !edgeEvidenceAllowed(db, limit)(row.id)) return none;
+  }
   const seen = limit(result.link);
   if (seen === "private") return none;
   if (seen === "described") return { passages: [], described: [describe(db, result.link)] };

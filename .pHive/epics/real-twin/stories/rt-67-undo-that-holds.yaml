@@ -46,6 +46,8 @@ description: |-
   Not on dev on 31 December, made by an earlier story: src/__tests__/auto-accept-ties.test.ts (rt-66), src/__tests__/marker-everywhere.test.ts (rt-45), src/auto-accept.ts (rt-27b).
 
   Side by side: src/record.ts and src/career-cards.ts: after rt-66. It is the last of both queues in this release. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+
+  Since the plan: found by rt-40b: a forgotten line leaves no row, so the press itself carries how many lines it had; an owner's yes to a tie clears undone rows by sameTie too, not only by print; withdraw and the regrouping of certificates delete a waiting suggestion, and its undone row goes with it.
 acceptance_criteria:
 - Given a pass took in Ledgerline at Gullwing Ferries, when the owner undoes the line and a pass runs again, then the line keeps waiting; when a new paper says it too, then still.
 - Given an undone line, when the owner takes it in again by its press and a pass runs, then it is taken in and not skipped.

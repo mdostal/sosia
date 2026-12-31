@@ -16,9 +16,11 @@ import { hasColumn, hasTable } from "../forget-twin.ts";
 import { evidenceHolds, facetsShown, recordingHold, shown } from "../held.ts";
 import { getMeta } from "../home.ts";
 import { choicesOf, metadataOf, reindexRecording } from "../index-recordings.ts";
-import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, suggestIn, withdraw, write, type Change, type SuggestionRow, type SuggestionState } from "../record.ts";
+import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, suggestIn, suggestionBatch, withdraw, write, type Change, type SuggestionRow, type SuggestionState } from "../record.ts";
 import { sourceHolds } from "../recording-hold.ts";
 import { looksPrivate, parseTranscript, writeTranscript } from "../recordings.ts";
+import { edgesShown } from "../state.ts";
+import { followHolds } from "../writing-holds.ts";
 import { addWriting, leaveOut, openWriting, SOSIA_INTERVIEW } from "../writing.ts";
 import { chooseFollowUp, probesAsked } from "./follow-up.ts";
 import { ASKER, INTERVIEW, keptInterview, keptInterviews, type Asked, type Kept, type Progress } from "./kept.ts";
@@ -48,11 +50,11 @@ export function snapshotOf(db: DatabaseSync): GraphSnapshot {
   // A yes to words about one side of a thing does not say the whole of it is right (record.ts), so it may still be asked.
   const oneSide = (target: string, source: string): boolean => !confirmed.has(target) && interviews.has(Number(TURN.exec(source)?.[1]));
   const aside = new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map((row) => Number(row.id)));
-  const holds = sourceHolds(db);
+  const holds = sourceHolds(db), shows = edgesShown(db, "owner");
   return {
     nodes: nodes.map((node) => ({ id: node.id, kind: node.kind, name: node.name, summary: node.summary, attributes: node.attributes as Record<string, unknown>, validFrom: node.validFrom, validTo: node.validTo, lengthUnknown: node.datesRead && node.end === "unknown", confirmationState: node.confirmationState, fluencyTier: node.fluencyTier, lastPracticedAt: node.lastPracticedAt })),
     edges: listCareerEdges({ current: true }, { db })
-      .filter((edge) => ids.has(edge.fromId) && ids.has(edge.toId))
+      .filter((edge) => ids.has(edge.fromId) && ids.has(edge.toId) && shows(edge.id))
       .map((edge) => ({ id: edge.id, fromId: edge.fromId, toId: edge.toId, relation: edge.relation, confirmationState: edge.confirmationState })),
     evidence: shown(db, listAllCareerEvidence({ db }), evidenceHolds(db, holds)).filter((item) => !aside.has(item.id)).map((item) => ({ target: item.target, sourceKind: item.sourceKind, passage: item.passage, ownerConfirmed: item.ownerConfirmed && !oneSide(item.target, item.source), stance: item.stance, proposal: isProposalSource(item.source) })),
     facets: nodes.flatMap((node) => {
@@ -219,12 +221,14 @@ function inWriting(home: string, work: (writing: DatabaseSync) => void): void {
 function suggestOwnWords(db: DatabaseSync, kept: Kept, now: string): void {
   if (recordingHold(db, kept.recording) !== null) return;
   const text = db.prepare("SELECT text FROM passages WHERE recording_id = ? AND seq = ?");
+  // Making a batch reads all that waits: it is worth it for more than the one answer just given.
+  const batch = kept.progress.unsuggested.length > 1 ? suggestionBatch(db) : undefined;
   for (const turn of kept.progress.unsuggested) {
     const one = live(kept.progress).find((item) => item.a === turn);
     const said = (text.get(kept.recording, turn) as { text: string } | undefined)?.text;
     if (!one || !said) continue;
     const change = ownChange(db, kept, one, turn, said);
-    if (change) suggestIn(db, { source: turnLink(kept.recording, turn), change, passage: said }, { now });
+    if (change) suggestIn(db, { source: turnLink(kept.recording, turn), change, passage: said }, { now, ...(batch ? { batch } : {}) });
   }
   kept.progress.unsuggested = [];
 }
@@ -316,7 +320,7 @@ export function answerQuestion(home: string, input: { text: string; pasted?: boo
     } else askNext(db, kept, now);
     // Before the twin keeps the answer: when this fails nothing is kept, and answering again writes the same piece.
     const { id } = kept.progress;
-    inWriting(home, (writing) => addWriting(writing, { source: SOSIA_INTERVIEW, id: `${id}/${turn}`, kind: "chat", writtenAt: now.slice(0, 10), title: null, text, thread: id, ...(input.pasted ? { pasted: true } : {}) }));
+    inWriting(home, (writing) => addWriting(writing, { source: SOSIA_INTERVIEW, id: `${id}/${turn}`, kind: "chat", writtenAt: now.slice(0, 10), title: null, text, thread: id, ...(input.pasted ? { pasted: true } : {}), ...(held ? { held: true } : {}) }));
     return { recording: kept.recording, turn, held };
   });
 }
@@ -402,7 +406,7 @@ export function resumeInterview(home: string, opts: { now?: string } = {}): void
  */
 export function takeBackAnswer(home: string, opts: { now?: string } = {}): { turn: number; yes: number[] } {
   const now = opts.now ?? new Date().toISOString();
-  return step(home, now, (db, kept) => {
+  const taken = step(home, now, (db, kept) => {
     const { progress } = kept;
     const last = live(progress).filter((one) => one.a !== null).at(-1);
     if (!last) throw new DecisionError("decided", "There is no answer to take back");
@@ -422,11 +426,15 @@ export function takeBackAnswer(home: string, opts: { now?: string } = {}): { tur
     inWriting(home, (writing) => leaveOut(writing, SOSIA_INTERVIEW, `${progress.id}/${turn}`));
     return { turn, yes };
   });
+  // Taking a private answer back can let the interview go. Only once the twin has kept that do the other answers follow.
+  followHolds(home);
+  return taken;
 }
 
 /** After the owner let a held interview go: the words of the answers given meanwhile are suggested, once and in order. */
 export function catchUp(home: string, recording: number, opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
+  followHolds(home);
   write(home, (db) => {
     const kept = keptInterview(db, recording);
     if (!kept || !kept.progress.unsuggested.length) return;

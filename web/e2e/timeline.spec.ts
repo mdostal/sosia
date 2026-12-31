@@ -48,6 +48,29 @@ test("a moment's words take at most two clicks, by mouse; the keyboard gets ther
   await expect(words(page).getByRole("button", { name: "Open its source" })).toBeVisible();
 });
 
+test("a picked moment's line is drawn down to the words, and stays (mo-pin)", async ({ page, serve }) => {
+  const chart = await openTimeline(page, await serve("demo"));
+  await chart.locator("[data-dot]").first().click();
+  const pin = chart.locator(".mo-pin");
+  // Its clip has an end to draw towards; without one it is hidden for half the time.
+  const [half, end] = await pin.evaluate((el) => {
+    const [a] = el.getAnimations();
+    a!.pause();
+    const at = (ms: number) => ((a!.currentTime = ms), getComputedStyle(el).clipPath);
+    const read = [at(210), at(419)];
+    a!.finish();
+    return read.map((clip) => Number(/([\d.]+)%/.exec(clip)?.[1] ?? 0));
+  });
+  expect(half).toBeGreaterThan(end!);
+  expect(half).toBeLessThan(100);
+  // The line has no width of its own, and the clip must not cut it away.
+  const r = (await pin.boundingBox())!;
+  const clip = { x: Math.floor(r.x - 3), y: Math.ceil(r.y + r.height / 2), width: 8, height: 4 };
+  const seen = await page.screenshot({ clip });
+  await pin.evaluate((el) => (el.style.visibility = "hidden"));
+  expect(seen.equals(await page.screenshot({ clip }))).toBe(false);
+});
+
 test("counts the pieces without a date and lists them", async ({ page, serve }) => {
   await openTimeline(page, await serve("demo"));
   const undated = page.getByRole("button", { name: /have no date|has no date/ });

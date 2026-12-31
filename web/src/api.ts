@@ -25,8 +25,18 @@ export const getKey = (): string | null => storage().getItem(KEY);
 export const dropKey = (): void => storage().removeItem(KEY);
 export const storeSessionKey = (key: string): void => storage().setItem(KEY, key);
 
+/** Told when the server says the owner took the update back (rt-44): the whole window is one page then. */
+let goneBack: (() => void) | null = null;
+export function onGoneBack(tell: () => void): () => void {
+  goneBack = tell;
+  return () => {
+    if (goneBack === tell) goneBack = null;
+  };
+}
+
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
+  if (body?.error?.code === "gone_back") goneBack?.();
   if (!res.ok) throw new ApiError(res.status, body?.error?.code ?? "internal", body?.error?.message ?? "Something went wrong in Sosia.");
   return body as T;
 }

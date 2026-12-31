@@ -217,17 +217,22 @@ const HARDLY_SHOWN =
 function hardlyShownFor(home: string, gate: Gate): ReturnType<typeof asText> {
   const pass = gate("prove");
   if ("error" in pass) return asText(pass);
-  if (!fs.existsSync(choicesPath(home))) openChoices(home).close();
   const db = openTwinOrSay(home);
+  if (!fs.existsSync(choicesPath(home))) openChoices(home).close();
   const choices = openChoices(home, { readOnly: true });
   try {
     let side: SideOf | undefined;
     if (pass.side !== undefined) {
-      if (!getSide(choices, pass.side)) return asText({ error: SIDE_GONE });
+      if (!getSide(choices, pass.side)) {
+        pass.done?.();
+        return asText({ error: SIDE_GONE });
+      }
       side = sideLimit(db, choices, pass.side);
     }
     const clients = unnamedClients(db, choices);
-    return asText(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), ...(side && { side }), words: pass.words, clients, scrub: (text) => scrubText(text, clients) }));
+    const out = asText(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), ...(side && { side }), words: pass.words, clients, scrub: (text) => scrubText(text, clients) }));
+    pass.done?.();
+    return out;
   } finally {
     choices.close();
     db.close();
@@ -248,9 +253,9 @@ type Reply = (OthersAnswer & { tone?: Tone }) | { error: string };
  * only, in its tone. Choices are read per call, so a change counts at once.
  */
 async function answerOthers(home: string, ask: OthersQuestion, sideId?: number): Promise<Reply> {
+  const db = openTwinOrSay(home);
   // No choices yet: make the file, so every piece answers as it was first read.
   if (!fs.existsSync(choicesPath(home))) openChoices(home).close();
-  const db = openTwinOrSay(home);
   const choices = openChoices(home, { readOnly: true });
   try {
     let side: SideOf | undefined;
@@ -289,6 +294,8 @@ interface Pass {
   side?: number;
   /** Whether the caller may read the owner's words: the frequent-word list (ap-29) goes only to such a caller. */
   words: boolean;
+  /** Called once the read succeeded, so a failed or held twin is never logged as answered. */
+  done?: () => void;
 }
 /** What one caller gets of an answer for others: an error instead of anything, or the answer as far as it may see it. */
 type Gate = (read: Read) => { error: string } | Pass;
@@ -299,11 +306,16 @@ async function gated(home: string, gate: Gate, ask: OthersQuestion): Promise<Ret
   const pass = gate(ask.tool);
   if ("error" in pass) return asText(pass);
   const reply = await answerOthers(home, ask, pass.side);
-  if ("error" in reply) return asText(reply);
+  if ("error" in reply) {
+    pass.done?.();
+    return asText(reply);
+  }
   let db: DatabaseSync | undefined;
   try {
     const { tone, ...answer } = reply;
-    return asText({ ...pass.shape(answer, () => (db ??= openTwinOrSay(home))), ...(tone && { tone }) });
+    const out = asText({ ...pass.shape(answer, () => (db ??= openTwinOrSay(home))), ...(tone && { tone }) });
+    pass.done?.();
+    return out;
   } finally {
     db?.close();
   }
@@ -417,11 +429,11 @@ function neighbourGate(home: string, name: string, token: string | undefined, ap
   return (read) => {
     const neighbour = letIn(home, name, token, read, appId);
     if ("error" in neighbour) return neighbour;
-    noteAsked(home, neighbour.id, `${read}: answered`);
     return {
       shape: neighbour.reads.includes("words") ? (answer) => answer : (answer, db) => withoutWords(db(), answer),
       words: neighbour.reads.includes("words"),
       ...(neighbour.side !== null && { side: neighbour.side }),
+      done: () => noteAsked(home, neighbour.id, `${read}: answered`),
     };
   };
 }

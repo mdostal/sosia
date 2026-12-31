@@ -34,6 +34,7 @@ import { type Holds, sourceHeld, sourceHolds } from "./recording-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
+import { followHolds } from "./writing-holds.ts";
 
 import { SCOPED, suggestionBucket, sameSuggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
 
@@ -223,13 +224,26 @@ function interviewTurn(db: DatabaseSync, source: string): { recording: number; t
 /** Words only; spaces and line breaks do not count. */
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** The twin as a writer() has it open between two writes. */
+interface Connection { db?: DatabaseSync; file?: string; version?: number; untouched?: boolean }
+
+/**
+ * Several writes, one after the other, for what is read once and used in all of them. Each is a write() of its own, and
+ * the lock is free in between. `untouched`: nobody else changed the twin since the write before, so what was read then
+ * still holds, but for what that write did itself. Never keep it longer than the call it was made for.
+ */
+export function writer(home: string): { write<T>(work: (db: DatabaseSync, untouched: boolean) => T): T; close(): void } {
+  const on: Connection = {};
+  return { write: (work) => write(home, (db) => work(db, on.untouched === true), { on }), close: () => { if (on.db?.isOpen) on.db.close(); } };
+}
+
 /**
  * Runs one write. Refused while a restore is stopped half way, on anything
  * that is not a twin of this format, and on a mirror. Takes the lock, so a
  * restore, backup or import that runs makes it wait: the caller gets a
  * BusyError and nothing was written.
  */
-export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lockHeld?: boolean } = {}): T {
+export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lockHeld?: boolean; on?: Connection } = {}): T {
   const stopped = (): void => {
     const left = unfinishedRestores(home);
     if (left.length) throw new Error(`A restore was stopped before it finished; nothing was written. ${left[0]!.say}`);
@@ -240,22 +254,33 @@ export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lo
   const release = opts.lockHeld ? () => {} : takeLock(home, "record");
   try {
     stopped();
-    const file = twinDbPath(home);
+    const file = twinDbPath(home), { on } = opts;
+    if (on) {
+      // A restore puts another file in its place: one that was open before it is not the twin any more.
+      const { dev, ino } = fs.statSync(file, { bigint: true }), print = `${dev}:${ino}`;
+      if (on.file !== print) { on.db?.close(); delete on.db; delete on.version; on.file = print; }
+    }
     // A reader can hold the file for a moment: wait for it, then say what is running, never "database is locked".
-    const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+    const db = on?.db ?? new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+    if (on) on.db = db;
     try {
       return busyAsBusyError(home, () => {
         db.exec("PRAGMA foreign_keys = ON");
         assertTwin(db, file);
         if (getMeta(db, "mode") !== "own") throw new MirrorError();
         db.exec("BEGIN IMMEDIATE");
+        // Changes when another connection wrote, never for what this one wrote.
+        const version = on && (db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version;
+        if (on) on.untouched = on.version === version;
         const result = work(db);
         db.exec("COMMIT");
+        // Read under the lock, kept only now: work that stopped half way may not have read what somebody else changed.
+        if (on) on.version = version!;
         return result;
       });
     } finally {
       if (db.isTransaction) db.exec("ROLLBACK");
-      db.close();
+      if (!on) db.close();
     }
   } finally {
     release();
@@ -660,7 +685,7 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
   addCareerEvidence({ nodeId }, { sourceKind: "owner", source: row.from_source, passage: row.passage }, { db, now });
   const after = many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id));
   const undo: Undo = { seq: nextSeq(db), nodeId, node, yes: null, added: after.filter((id) => !had.has(id)), marked: [], setAside: [], change, facet: { had: before && { status: before.status, source: before.source, updatedAt: before.updatedAt } } };
-  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   return { id: row.id, link: `sosia:fact/${nodeId}` };
 }
 
@@ -691,6 +716,7 @@ function moveEmployer(db: DatabaseSync, id: number, change: Extract<Change, { do
   const shown = facts.byId.get(id)?.[0]?.identity.employer;
   if (!none && (!wanted || facts.byId.get(id)?.some((entry) => entry.identity.employer === wanted))) return [];
   const moved: NonNullable<Undo["employerEdges"]> = [];
+  // A write, on every edge there is: `shown` leaves out one that is held.
   for (const edge of db.prepare("SELECT e.id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('part_of', 'role_at') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND 'node:' || e.to_id = ?").all(id, shown ?? null) as Array<{ id: number }>) {
     db.prepare("UPDATE career_edges SET invalidated_at = ?, updated_at = ? WHERE id = ?").run(now, now, edge.id);
     moved.push({ id: edge.id, was: null });
@@ -881,7 +907,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance || later.source_kind !== item.source_kind);
   });
   const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges };
-  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   return { id: row.id, link: `sosia:fact/${node.id}` };
 }
 
@@ -1198,7 +1224,7 @@ function waitAgain(db: DatabaseSync, row: SuggestionRow): void {
     return turn && !db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ?").get(turn.recording, turn.turn);
   });
   if (gone) db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id);
-  else db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?").run(row.id);
+  else db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL, accepted_by = NULL WHERE id = ?").run(row.id);
 }
 
 // ---- Material the owner adds (story ap-09) ----
@@ -1376,10 +1402,12 @@ export function unnameSpeaker(home: string, recording: number | string, speaker:
 
 /** The owner has looked and it is not private: it may be searched, once their voice is named in it. */
 export function releaseRecording(home: string, recording: number | string) {
-  return choose(home, recording, (choices) => {
+  const result = choose(home, recording, (choices) => {
     const { heldByOwner: _drop, ...rest } = choices;
     return { ...rest, notPrivate: true };
   });
+  followHolds(home);
+  return result;
 }
 
 /** The owner holds it again: nothing in it is searched, whatever else is true. */

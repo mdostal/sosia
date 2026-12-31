@@ -19,11 +19,11 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { choicesPath, crossing, crossings, getSide, listSides, openChoices, pieceSide, pieceSides, setCrossing, setPieceSide, sourceSides, ChoiceError, type Side } from "./choices.ts";
 import { lifeOf, shownOn, type LifeMark } from "./graph/life.ts";
-import { getMeta } from "./home.ts";
 import { evidenceHolds, originOf } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
 import { saidFreely, type SuggestionRow } from "./record.ts";
 import { sourceHolds } from "./recording-hold.ts";
+import { edgesShown, fromGigradar } from "./state.ts";
 import type { SideOf } from "./model/for-model.ts";
 
 /** Where pieces come from, from the widest to the narrowest. The narrowest source with a side wins. */
@@ -69,8 +69,8 @@ export interface PieceInfo {
 const printOf = (...parts: Array<string | null>): string => createHash("sha256").update(parts.map((part) => part ?? "").join("\u0000")).digest("hex");
 const clip = (text: string, max = 160): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
 
-/** A mirror holds only what came from GigRadar. infoOf also checks each own piece’s retained origin. */
-export const fromGigradar = (db: DatabaseSync): boolean => getMeta(db, "mode") === "mirror";
+// infoOf also checks each own piece’s retained origin.
+export { fromGigradar };
 
 export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceInfo | null {
   const match = PIECE.exec(piece);
@@ -113,15 +113,25 @@ export function heldBack(db: DatabaseSync): (piece: string, info: PieceInfo) => 
   const held = pieceHeld(db);
   return (piece, info) => (held(piece) ? { ...info, title: "Held until you let it in", text: "" } : info);
 }
-/** Whether evidence, a recording or a suggestion waits. */
+/** Whether evidence, a recording or a suggestion waits (or hangs on a held, denied, or set-aside edge). */
 function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
   const holds = sourceHolds(db), evidence = evidenceHolds(db, holds);
+  const evStmt = db.prepare("SELECT source, target FROM career_evidence WHERE id = ?");
+  let edgeShows: ((edgeId: number) => boolean) | undefined;
+  let aside: Set<number> | undefined;
   return (piece) => {
     const [, kind, raw] = PIECE.exec(piece) ?? [], id = Number(raw);
     if (kind === "recording") return holds(`sosia:recording/${id}`) !== null;
     if (kind === "evidence") {
-      const row = db.prepare("SELECT source FROM career_evidence WHERE id = ?").get(id) as { source: string } | undefined;
-      return row !== undefined && evidence({ id, source: row.source }) !== null;
+      const row = evStmt.get(id) as { source: string; target: string } | undefined;
+      if (!row) return false;
+      if (evidence({ id, source: row.source }) !== null) return true;
+      if (row.target.startsWith("edge:")) {
+        aside ??= new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map((r) => Number(r.id)));
+        edgeShows ??= edgesShown(db, "owner");
+        return aside.has(id) || !edgeShows(Number(row.target.slice(5)));
+      }
+      return false;
     }
     if (kind !== "suggestion") return false;
     const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
@@ -148,6 +158,7 @@ function markedSubjects(db: DatabaseSync, piece: string): Array<{ piece: string;
     const [on, id] = [target.split(":")[0], Number(target.split(":")[1])];
     if (on === "node") ids.push(id);
     if (on === "version") for (const row of db.prepare("SELECT skill_id AS id FROM career_skill_versions WHERE id = ?").all(id) as Array<{ id: number }>) ids.push(Number(row.id));
+    // Every edge, also a held one: this only keeps more from a side, and gives nothing out.
     if (on === "edge") for (const row of db.prepare("SELECT from_id AS id FROM career_edges WHERE id = ? UNION SELECT to_id FROM career_edges WHERE id = ?").all(id, id) as Array<{ id: number }>) ids.push(Number(row.id));
   }
   return ids.flatMap((id) => {

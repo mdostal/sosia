@@ -9,7 +9,10 @@ export interface LinkedCertificate {
   validTo: string | null;
 }
 
-/** Earned proof stays on file after expiry; withdrawn or unaccepted links prove nothing. */
+/**
+ * Earned proof stays on file after expiry; withdrawn or unaccepted links prove nothing. Does not ask `edgesShown`:
+ * only links with the owner's own yes count here, between two facts that are there, and those are never held.
+ */
 export function linkedCertificatesFor(db: DatabaseSync, nodeIds: number[]): Map<number, LinkedCertificate[]> {
   const ids = db.prepare(`SELECT DISTINCT n.id, e.from_id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
     JOIN career_nodes skill ON skill.id = e.from_id

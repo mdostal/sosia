@@ -149,13 +149,15 @@ function writeRecords(db: DatabaseSync, mode: TwinMode): void {
   const at = { db, now: MADE_AT };
   const employer = upsertCareerNode({ kind: "employer", name: "Bramblewick Cycles", validFrom: "2018-03", summary: "A made-up two-person frame shop." }, at);
   const role = upsertCareerNode({ kind: "role", name: "Frame builder and tools developer", validFrom: "2018-03", confirmationState: "owner_confirmed" }, at);
-  linkCareerNodes({ fromId: role.id, toId: employer.id, relation: "role_at" }, at);
+  // As if GigRadar had brought them: an edge of no known program waits, and only the owner sees it.
+  const link = (edge: Parameters<typeof linkCareerNodes>[0]): void => noteProgram(db, `sosia:edge/${linkCareerNodes(edge, at).id}`, "gigradar");
+  link({ fromId: role.id, toId: employer.id, relation: "role_at" });
   const project = upsertCareerNode({ kind: "project", name: "Jig planner", validFrom: "2022-01", summary: "Turns a frame's geometry into jig settings and a cut list." }, at);
-  linkCareerNodes({ fromId: project.id, toId: employer.id, relation: "part_of" }, at);
+  link({ fromId: project.id, toId: employer.id, relation: "part_of" });
   for (const skill of SKILLS) {
     const node = upsertCareerNode({ kind: "skill", ...skill.node, ...(skill.yes ? { confirmationState: "owner_confirmed" as const } : {}) }, at);
     for (const evidence of skill.evidence) addCareerEvidence({ nodeId: node.id }, evidence, at);
-    if (skill.node.name === "TypeScript" || skill.node.name === "SQL") linkCareerNodes({ fromId: project.id, toId: node.id, relation: "uses_skill" }, at);
+    if (skill.node.name === "TypeScript" || skill.node.name === "SQL") link({ fromId: project.id, toId: node.id, relation: "uses_skill" });
     // A mirror copies the yes without its date (ARCHITECTURE.md), so only a twin that owns its records gets one.
     if (skill.yes && mode === "own") sayYes(db, node.id, { now: YES_AT });
     if (skill.withdrawn) invalidateCareerNode(node.id, {}, at);

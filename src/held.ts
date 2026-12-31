@@ -10,6 +10,7 @@ import type { CareerFacetValue } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { EPISODE, episodeIdOf, GONE, type EpisodeRow, type Holds, ownerNames, recordingOf, RECORDING_SOURCE, sourceHolds } from "./recording-hold.ts";
 import { CHECKED_SOURCES } from "./recordings.ts";
+import { edgesShown } from "./state.ts";
 
 export { originOf, recordingHold, type Origin } from "./recording-hold.ts";
 
@@ -64,11 +65,25 @@ type Piece = { id: number; source: string };
 /** Why a piece of evidence is held, or null when it may be shown. For one read or one transaction, as `sourceHolds`. */
 export type EvidenceHolds = (item: Piece) => string | null;
 export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)): EvidenceHolds {
-  const stored = hasTable(db, "held_evidence") ? db.prepare("SELECT recording_id, reason FROM held_evidence WHERE evidence_id = ?") : null;
+  let stored: Map<number, { recording_id: number | null; reason: string; source: string | null }> | undefined;
+  const load = () => {
+    const map = new Map<number, { recording_id: number | null; reason: string; source: string | null }>();
+    if (!hasTable(db, "held_evidence")) return map;
+    for (const row of db.prepare("SELECT * FROM held_evidence").all() as Array<{ evidence_id: number; recording_id: number | null; reason: string; source?: string | null }>) {
+      map.set(Number(row.evidence_id), {
+        recording_id: row.recording_id === null ? null : Number(row.recording_id),
+        reason: row.reason,
+        source: row.source ?? null,
+      });
+    }
+    return map;
+  };
   return ({ id, source }) => {
     const own = holds(source);
     if (own !== null) return own === GONE ? GONE : ITS_RECORDING;
-    const row = stored?.get(id) as { recording_id: number | null; reason: string } | undefined;
+    const row = (stored ??= load()).get(Number(id));
+    // A twin on its way up from format 1 has no source yet.
+    if (row?.source) return holds(row.source) === null ? null : row.reason;
     // What was stored about its own source is answered above, as it is now. A quote waits as long as what it quotes.
     if (!row || (row.recording_id === null ? row.reason === GONE : holds(`sosia:recording/${row.recording_id}`) === null)) return null;
     return row.reason;
@@ -95,10 +110,20 @@ export const shown = <T extends Piece>(db: DatabaseSync, items: readonly T[], ho
 export const reasonShown = (reason: string | null, evidence: readonly Piece[], holds: EvidenceHolds): string | null =>
   evidence.length && evidence.every((item) => holds(item) !== null) ? null : reason;
 
-/** Puts evidence in the index, or takes it out: it is found when it is not held and not of a withdrawn fact. */
+/** Puts evidence in the index, or takes it out: it is found when it is not held, not of a withdrawn fact, and (for edge targets) not on a held/denied edge or set aside. */
 export function indexEvidence(db: DatabaseSync): void {
   const held = heldEvidence(db);
-  const wanted = new Set((db.prepare("SELECT id FROM career_evidence e WHERE NOT EXISTS (SELECT 1 FROM career_nodes n WHERE e.target = 'node:' || n.id AND n.invalidated_at IS NOT NULL)").all() as Array<{ id: number }>).map((row) => Number(row.id)).filter((id) => !held.has(id)));
+  const aside = hasTable(db, "evidence_set_aside")
+    ? new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map((row) => Number(row.id)))
+    : new Set<number>();
+  const shows = edgesShown(db, "owner");
+  const wanted = new Set<number>();
+  for (const row of db.prepare("SELECT id, target FROM career_evidence e WHERE NOT EXISTS (SELECT 1 FROM career_nodes n WHERE e.target = 'node:' || n.id AND n.invalidated_at IS NOT NULL)").all() as Array<{ id: number; target: string }>) {
+    const id = Number(row.id);
+    if (held.has(id)) continue;
+    if (row.target.startsWith("edge:") && (aside.has(id) || !shows(Number(row.target.slice(5))))) continue;
+    wanted.add(id);
+  }
   const extra: string[] = [];
   for (const { link } of db.prepare("SELECT link FROM find_index WHERE kind = 'evidence'").all() as Array<{ link: string }>) if (!wanted.delete(Number(link.split("/")[1]))) extra.push(link);
   // In one pass: a link has no index here, so each one on its own would read the whole table.

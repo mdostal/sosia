@@ -110,6 +110,15 @@ export function recordingHoldOf(db: DatabaseSync, id: number, names: () => strin
   return looksPrivate(row.title) || looksPrivate(row.body) ? "may be private" : null;
 }
 
+/**
+ * Whether what was typed in one of Sosia's interviews rests on something held,
+ * by the interview's own id. An interview that is not in the twin waits too.
+ */
+export function interviewHeld(db: DatabaseSync, interview: string): boolean {
+  const row = db.prepare("SELECT id FROM episodes WHERE source = 'interview' AND external_id = ?").get(interview) as { id: number } | undefined;
+  return !row || recordingHoldOf(db, Number(row.id)) !== null;
+}
+
 /** Why the words of a source wait, or null when they may be shown and stored. */
 export type Holds = (source: string) => string | null;
 

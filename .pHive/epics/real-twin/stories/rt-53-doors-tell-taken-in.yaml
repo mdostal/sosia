@@ -49,6 +49,8 @@ description: |-
   This story does not wait for these, so look whether they are on dev: src/__tests__/marker-everywhere.test.ts (rt-45). If one is not, leave it out of your run and your change, and name it in the pull request.
 
   Side by side: rt-62 and rt-05 may run beside it; none of the files here is theirs. rt-42 and rt-51 changed src/for-others.ts and src/twin.ts before. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+
+  Since the plan: docs/neighbours.md is built on by GigRadar (PANT-4914) and Kuebiko: write the change there before the release it goes out with (D93).
 acceptance_criteria:
 - Given Marlo Quill's tie "Ledgerline, used at Gullwing Ferries" set as taken in by the test, when a resume is asked for Ledgerline, then Gullwing Ferries is not in its work because of that tie.
 - 'Given the same tie, when the model is given the fact, then the line reads "Linked: the employer Gullwing Ferries uses the skill Ledgerline (taken in automatically, not checked)".'

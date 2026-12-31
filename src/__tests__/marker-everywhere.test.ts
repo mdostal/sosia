@@ -10,6 +10,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { listAdded } from "../added.ts";
+import { goOn } from "../app/chats.ts";
 import { makeBackup } from "../backup.ts";
 import { careerCards } from "../career-cards.ts";
 import { doorAnswer } from "../check.ts";
@@ -17,24 +18,27 @@ import { openChoices } from "../choices.ts";
 import { connections, themes } from "../connections.ts";
 import { DEMO_OWNER, makeDemo } from "../demo.ts";
 import { lookInTwin } from "../draft/claims.ts";
-import { askForOthers, chooseSourceSeen, othersView, seenLimit } from "../for-others.ts";
+import { askForOthers, othersView, seenLimit } from "../for-others.ts";
 import { forget, whatGoes } from "../forget.ts";
-import { addCareerEvidence, linkCareerNodes, saveCareerFacet, upsertCareerNode, upsertSkillVersion } from "../graph/index.ts";
+import { addCareerEvidence, getCareerNode, linkCareerNodes, saveCareerFacet, upsertCareerNode, upsertSkillVersion } from "../graph/index.ts";
 import { hardlyShown, othersHardlyShown, readHardlyShown } from "../hardly-shown.ts";
 import { holdEvidence } from "../held.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
+import { readAnswers } from "../interview/read.ts";
 import { answerQuestion, questionsView, snapshotOf, startInterview, viewInterview } from "../interview/session.ts";
 import { searchablePieces } from "../meaning.ts";
 import { forModel } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, openSource, readRecording, waitingLabel } from "../owner.ts";
 import { planCopy } from "../public-copy.ts";
-import { accept, addDocument, addTranscript, holdRecording, nameSpeaker, releaseRecording, write } from "../record.ts";
+import { accept, addDocument, addTranscript, holdRecording, nameSpeaker, noteProgram, releaseRecording, write } from "../record.ts";
 import { sourceHeld } from "../recording-hold.ts";
-import { nextTalk } from "../review.ts";
+import { nextTalk, readBack } from "../review.ts";
 import { pieceSideView, SOURCES, sourcePieces, sidesView, type Source } from "../sides.ts";
 import { skillsFor } from "../skills.ts";
+import { addWriting, openWriting } from "../writing.ts";
 import { bears, find, named, open, prove, resumeFacts } from "../twin.ts";
+import { addEdges, EDGE_DOORS, letAllSee } from "./edge-doors.ts";
 import { read, view, waiting, weaver } from "./interview-fixture.ts";
 
 export const MARKER = "quillfeather";
@@ -53,8 +57,20 @@ const withChoices = (db: DatabaseSync, work: (choices: DatabaseSync) => unknown)
   const choices = openChoices(homeOf(db));
   try { return work(choices); } finally { choices.close(); }
 };
+/** A kept chat in which a model said of every piece what that piece says, with its link. */
+const said = (db: DatabaseSync) => {
+  const words = (db.prepare("SELECT 'sosia:evidence/' || id AS link, passage AS text FROM career_evidence UNION ALL SELECT 'sosia:recording/' || recording_id || '#turn=' || seq, text FROM passages").all() as Array<{ link: string; text: string }>);
+  return { id: "kept", said: words.map(({ link, text }) => ({ by: "model" as const, text: `${link} says ${text}` })), sent: words.map(({ link }) => link) };
+};
+/** What a model is sent to read of an interview's next answer. It never answers, so nothing is written. */
+const sentToRead = (db: DatabaseSync, recording: number): string[] => {
+  const sent: string[] = [];
+  void readAnswers(homeOf(db), recording, { ask: (prompt: string) => { sent.push(prompt); return new Promise(() => {}); } } as unknown as Parameters<typeof readAnswers>[2]);
+  return sent;
+};
 /** What a search is asked: the word itself, and words that stand beside it. */
 const ASKED = [MARKER, "earthenware glaze", "Glazing"];
+const hasEdges = (db: DatabaseSync): boolean => Boolean(db.prepare("SELECT 1 FROM career_nodes WHERE name = 'Ember Works'").get());
 const place = (name: string, says: (db: DatabaseSync) => unknown): [string, (db: DatabaseSync) => string] => [name, (db) => JSON.stringify(says(db)) ?? ""];
 
 /** Every reader that gives out words, and what it gives from the whole twin, as one string. */
@@ -75,6 +91,7 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("listWaiting", (db) => listWaiting(db, { limit: 200 })),
   place("waitingLabel", (db) => all(db, "suggestion").map((link) => waitingLabel(db, Number(link.split("/")[1])))),
   place("nextTalk", (db) => [0, 1, 2].map((skip) => nextTalk(db, { skip }))),
+  place("readBack", (db) => [0, 1, 2].flatMap((skip) => ["all intermediate", "yes to all", "maybe"].map((answer) => readBack(db, answer, { skip })))),
   place("careerCards", (db) => careerCards(db, { limit: 100 })),
   place("listEvidence", (db) => listEvidence(db, { limit: 200 })),
   place("listFacts", (db) => listFacts(db, { limit: 200 })),
@@ -92,6 +109,8 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("viewInterview", (db) => all(db, "recording").map((link) => viewInterview(db, Number(link.split("/")[1])))),
   place("questionsView", (db) => questionsView(db, at)),
   place("snapshotOf", (db) => snapshotOf(db)),
+  place("readAnswers", (db) => all(db, "recording").map((link) => sentToRead(db, Number(link.split("/")[1])))),
+  place("goOn", (db) => goOn(db, said(db)).said),
   // Somebody else: another program, and the copy for the website.
   place("for others", (db) => withChoices(db, (choices) => [...links(db).map((link) => askForOthers(db, choices, { tool: "open", link })), ...ASKED.map((query) => askForOthers(db, choices, { tool: "find", query })), askForOthers(db, choices, { tool: "prove", skill: "Glazing" })])),
   place("othersView", (db) => withChoices(db, (choices) => othersView(db, choices))),
@@ -101,6 +120,8 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
     try { return skillsFor(homeOf(db), addNeighbour(store, { name: `Reader ${Math.random()}`, reads: ["skills"] }).neighbour, {}); } finally { store.close(); }
   }),
   place("the public copy", (db) => planCopy(homeOf(db))),
+  // An edge speaks without a word of its source: by a name, a year or a count. Each of these says the word when it does.
+  ...EDGE_DOORS.map(({ name, tells }) => place(name, (db) => (hasEdges(db) && tells(db) ? MARKER : null))),
 ];
 
 /** Places that give names, links and numbers and no words of a source, today. They are walked, so a field added later is seen. */
@@ -183,6 +204,7 @@ function readFrom(home: string, source: string, recording: number): void {
     addCareerEvidence({ versionId: upsertSkillVersion({ skillId: glazing.id, version: "cone 6" }, on).id }, from, on);
     const carries = linkCareerNodes({ fromId: glazing.id, toId: ceramics.id, relation: "cross_knowledge", rationale: `The ${MARKER} recipe is chemistry` }, on);
     addCareerEvidence({ edgeId: carries.id }, from, on);
+    addEdges(db, { source });
     const here = db.prepare("SELECT body FROM episodes WHERE id = ?").get(recording) as { body: string } | undefined;
     // Who quotes whom is only known when the words are here to compare.
     if (here?.body) addCareerEvidence({ nodeId: potter.id }, { sourceKind: "document", source: "letter", passage: `As told before: ${SAID}, twice.` }, on);
@@ -206,8 +228,7 @@ function readFrom(home: string, source: string, recording: number): void {
     index.run(SAID, `sosia:recording/${recording}#turn=0`, "recording");
   });
   // Every other program may see recordings and documents, so what stays hidden stays hidden because it is held.
-  const choices = openChoices(home);
-  try { for (const source of ["recordings", "document"] as const) chooseSourceSeen(choices, source, "public"); } finally { choices.close(); }
+  letAllSee(home);
 }
 
 let root: string, home: string;
@@ -226,7 +247,7 @@ describe.each(STATES)("a source %s", (_state, make) => {
     expect(showing(home)).toEqual([]);
     free();
     expect(read(home, (db) => [sourceHeld(db, link), sourceHeld(db, name)])).toEqual([null, null]);
-    expect(showing(home)).toEqual(expect.arrayContaining(["readRecording", "open", "listEvidence", "listWaiting"]));
+    expect(showing(home)).toEqual(expect.arrayContaining(["readRecording", "open", "listEvidence", "listWaiting", ...EDGE_DOORS.map(({ name }) => name)]));
   });
 });
 
@@ -250,6 +271,28 @@ describe("the walk itself", () => {
     const { id } = STATES[0]![1](home);
     readFrom(home, `sosia:recording/${id}#turn=0`, id);
     expect(showing(home, [...PLACES, place("a new reader", (db) => db.prepare("SELECT passage FROM career_evidence").all())])).toEqual(["a new reader"]);
+  });
+
+  it("keeps a role's dates when its second employer link rests on any held source, and wipes them when let go", () => {
+    for (const [label, make] of STATES) {
+      const dir = path.join(root, `dates-${Math.random()}`);
+      makeDemo({ home: dir });
+      const { id, free } = make(dir);
+      const roleId = write(dir, (db) => {
+        const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
+        const role = upsertCareerNode({ kind: "role", name: "Glaze Lead", attributes: { start: "Jan 2020", end: "Jun 2022" }, ...yes }, on);
+        const f1 = upsertCareerNode({ kind: "employer", name: "Free Kiln", ...yes }, on);
+        const f2 = upsertCareerNode({ kind: "employer", name: "Held Kiln", ...yes }, on);
+        linkCareerNodes({ fromId: role.id, toId: f1.id, relation: "role_at", ...yes }, on);
+        const second = linkCareerNodes({ fromId: role.id, toId: f2.id, relation: "role_at" }, on);
+        addCareerEvidence({ edgeId: second.id }, { sourceKind: "document", source: `sosia:recording/${id}#turn=0`, passage: SAID }, on);
+        noteProgram(db, `sosia:edge/${second.id}`, "gigradar");
+        return role.id;
+      });
+      expect(read(dir, (db) => getCareerNode(roleId, { db })?.validFrom), label).toBe("2020-01");
+      free();
+      expect(read(dir, (db) => getCareerNode(roleId, { db })?.validFrom), label).toBeNull();
+    }
   });
 });
 
@@ -304,6 +347,23 @@ describe("an interview of the owner's that is held", () => {
     expect(view(home, recording).question).not.toBeNull();
     expect(showing(home)).toEqual([]);
   });
+});
+
+// ---- who the owner wrote to ----
+
+it("gives the name of a reader of the owner's writing to no place", () => {
+  makeDemo({ home });
+  const { id, free } = STATES[0]![1](home);
+  readFrom(home, `sosia:recording/${id}#turn=0`, id);
+  free();
+  const writing = openWriting(home);
+  try {
+    addWriting(writing, { source: "mail", id: "1", kind: "email", writtenAt: "2014-05-02", text: "I fixed the kiln door last night and it closes without a fight now.", readers: ["Ada Orr <ada@example.com>"] });
+    // Everything above gave its word out; from here the word stands only in a reader's name.
+    writing.prepare("UPDATE pieces SET readers = ?").run(JSON.stringify([`The ${MARKER} reader <reader@example.com>`]));
+  } finally { writing.close(); }
+  holdRecording(home, id);
+  expect(showing(home)).toEqual([]);
 });
 
 // ---- how long forgetting takes (limit S7) ----

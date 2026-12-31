@@ -256,8 +256,284 @@ select {
   border-style: dashed;
 }
 
-.mark.held .mark-shape {
-  stroke-dasharray: 2 2;
+/* ---------- how sure: the marks, the box and the line of years (rt-49, career-marks) ---------- */
+/* In rem, so 16 px falls on whole pixels, and it grows with the text. */
+.mk-shape {
+  display: block;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  overflow: visible;
+}
+
+.mk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1.5px solid currentColor;
+  border-radius: var(--radius-full);
+  font: var(--weight-bold) var(--text-xs) / 1.25 var(--font-body);
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+
+.mk:is(.mk-half, .mk-cross, .mk-held) {
+  padding-left: 6px;
+}
+
+.mk.mk-half {
+  background: var(--twin-field);
+  color: var(--twin-text);
+}
+
+.mk.mk-ask {
+  background: var(--you-pale);
+  color: var(--ink);
+}
+
+/* A no is not an error: ink, not the red-brown. */
+.mk.mk-cross {
+  background: var(--lift);
+  color: var(--ink);
+  border-color: var(--edge);
+}
+
+.mk.mk-cross .mk-shape {
+  width: 0.8125rem;
+  height: 0.8125rem;
+}
+
+.mk.mk-held {
+  color: var(--soft);
+  border-style: dashed;
+}
+
+.mk.on-twin:is(.mk-half, .mk-held) {
+  background: none;
+  color: var(--on-twin);
+}
+
+.mk-alone {
+  display: inline-block;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  vertical-align: -0.2em;
+  color: var(--ink);
+}
+
+.mk-alone.mk-half {
+  color: var(--twin-text);
+}
+
+.mk-alone.mk-held {
+  color: var(--soft);
+}
+
+.mk-alone.on-twin {
+  color: var(--on-twin);
+}
+
+.mk-disc {
+  fill: var(--you-pale);
+}
+
+.on-twin .mk-disc {
+  fill: none;
+}
+
+.mk-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 26px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--soft);
+}
+
+.mk-key li {
+  display: flex;
+  gap: 7px;
+  min-width: 0;
+}
+
+.mk-key .mk-alone {
+  margin-top: 0.125em;
+  vertical-align: 0;
+}
+
+.explain {
+  position: absolute;
+  z-index: 20;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(20rem, 100vw - 16px);
+  padding: 10px 14px 11px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+  color: var(--ink);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.14);
+  font: 400 var(--text-xs) / 1.4 var(--font-body);
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+  cursor: default;
+}
+
+.explain p {
+  margin: 0;
+}
+
+.explain .ex-name {
+  margin-bottom: 2px;
+  font: var(--weight-bold) 1.125rem / 1.25 var(--font-heading);
+}
+
+.explain .ex-press {
+  margin-top: 5px;
+  color: var(--soft);
+}
+
+.ex-bridge {
+  position: absolute;
+}
+
+.ex-state,
+.ex-state .mk-alone {
+  display: inline-block;
+  margin-right: 1px;
+}
+
+/* A dot stands only between two parts on one line: each part has room for one at its left, and what starts a line has it cut away. */
+.ex-parts {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: -0.75rem;
+  clip-path: inset(-4px -4px -4px 0.75rem);
+}
+
+.ex-part {
+  position: relative;
+  min-width: 0;
+  padding-left: 0.75rem;
+}
+
+.ex-dot {
+  position: absolute;
+  left: 0;
+  width: 0.75rem;
+  text-align: center;
+}
+
+.ex-head {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.ex-head :is(h2, h3),
+.source-head .ex-head h2 {
+  width: fit-content;
+  margin: 0 0 5px;
+  font: var(--weight-bold) var(--text-base) / 1.25 var(--font-heading);
+}
+
+.ex-head p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.source-head:has(.ex-head) {
+  align-items: flex-start;
+}
+
+.source-head .ex-head + .btn {
+  flex: none;
+}
+
+/* Opened with the keys, the title shows the ring; pressed with the pointer, it does not. */
+.source-head .ex-head h2:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 1px;
+}
+
+/* The job the years come from. An outline, so nothing changes size or place; the focus ring has 3 px and comes first. */
+[data-lit]:not(:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+/* In a drawing it is the shape's own line. It wins over the rule that draws the shape, in every state. */
+svg [data-lit] {
+  stroke: var(--ink) !important;
+  stroke-width: 2 !important;
+}
+
+svg [data-lit]:not(:focus-visible) {
+  outline: none;
+}
+
+.years-line {
+  position: absolute;
+  width: 0;
+  border-left: 2px solid var(--ink);
+  pointer-events: none;
+}
+
+/* A contrast theme has its own colours, also where the app's theme is the other one: lines in CanvasText, open parts in Canvas. */
+@media (forced-colors: active) {
+  .mk,
+  .mk.on-twin:is(.mk-half, .mk-held) {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .mk-alone.mk-alone {
+    color: CanvasText;
+  }
+
+  .mk-disc,
+  .on-twin .mk-disc {
+    fill: Canvas;
+  }
+
+  .explain {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+
+  .explain .ex-press {
+    color: CanvasText;
+  }
+
+  [data-lit]:not(:focus-visible) {
+    outline-color: CanvasText;
+  }
+
+  svg [data-lit] {
+    stroke: CanvasText !important;
+  }
+
+  .years-line {
+    border-color: CanvasText;
+  }
+
+  [data-explain][aria-expanded="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+
+  [data-explain][aria-expanded="true"]:focus-visible {
+    outline-width: 3px;
+    outline-offset: 3px;
+  }
 }
 
 /* ---------- states ---------- */
@@ -3401,4 +3677,174 @@ fieldset.seen-it {
 .draft-words {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* ---------- the way back after an update (rt-44, .pHive/design/career-hold/) ---------- */
+.way h3 {
+  font: var(--weight-bold) var(--text-sm) / 1.3 var(--font-body);
+  margin: 20px 0 var(--space-1);
+}
+
+.way h3:focus {
+  outline-offset: 3px;
+}
+
+.loss,
+.stays,
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.loss {
+  margin: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.loss li {
+  display: grid;
+  grid-template-columns: 2.25rem minmax(0, 1fr);
+  gap: 0 var(--space-3);
+  align-items: baseline;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+}
+
+.loss b {
+  text-align: right;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.loss small {
+  display: block;
+}
+
+.stays li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.stays .mark-shape {
+  margin-top: 5px;
+}
+
+.way-asked,
+.way-runs {
+  margin: var(--space-4) 0;
+  padding: 14px var(--space-4) var(--space-4);
+  border: 2px solid var(--edge);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+}
+
+.way-end {
+  scroll-margin: var(--space-4);
+}
+
+.way .way-asked h3 {
+  margin-top: 0;
+}
+
+.way-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.way-failed {
+  margin: var(--space-4) 0;
+  padding: 14px var(--space-4);
+  border-radius: var(--radius-medium);
+  background: var(--stopped-pale);
+  color: var(--stopped);
+}
+
+.way-failed p {
+  margin: 0;
+}
+
+.way-failed .mark-shape {
+  vertical-align: -3px;
+}
+
+/* The whole window of a twin that went back. */
+.gone-back {
+  max-width: 44rem;
+  margin: 0 auto;
+}
+
+.gone-back main {
+  padding: 48px 40px 72px;
+}
+
+.gone-back .brand {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: 40px;
+}
+
+.gone-back h1 {
+  width: fit-content;
+  font-weight: var(--weight-bold);
+  text-wrap: balance;
+  outline-offset: 4px;
+}
+
+.gone-back h2 {
+  margin-bottom: 0;
+  font-size: var(--text-base);
+  line-height: 1.25;
+}
+
+.gone-back .lead {
+  font-size: var(--text-base);
+  line-height: 1.4;
+}
+
+.steps {
+  margin-top: 28px;
+  border-top: 1px solid var(--line);
+  counter-reset: step;
+  font-variant-numeric: lining-nums;
+}
+
+.steps li {
+  position: relative;
+  padding: 14px 0 14px 42px;
+  border-bottom: 1px solid var(--line);
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  font: var(--weight-bold) var(--text-base) / 1.2 var(--font-heading);
+}
+
+.steps small {
+  display: block;
+  margin-top: 2px;
+}
+
+.gone-back section {
+  margin-top: 36px;
+}
+
+.gone-back .btn {
+  min-width: 9.25rem;
+}
+
+@media (max-width: 760px) {
+  .gone-back main {
+    padding: 20px var(--space-4) 40px;
+  }
+
+  .gone-back .brand {
+    margin-bottom: 28px;
+  }
 }

@@ -14,12 +14,15 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
 import { isLeftOut, LEFT_OUT, makeBackup } from "../backup.ts";
+import { runAutomaticBackup } from "../automatic-backup.ts";
 import { makeDemo } from "../demo.ts";
 import { forget } from "../forget.ts";
 import { openTwin, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { BusyError, takeLock } from "../lock.ts";
-import { accept, addText, listSuggestions, MirrorError, suggestFromLines } from "../record.ts";
-import { LAST_VERSION, upgradeBack } from "../upgrade-back.ts";
+import { addNeighbour, neighboursView, openNeighbours, setNames } from "../neighbours.ts";
+import { accept, acceptLineIn, addText, addTranscript, holdRecording, listSuggestions, MirrorError, refuse, sayNoToFact, sayYesToFact, suggestFromLines } from "../record.ts";
+import { upsertCareerNode } from "../graph/index.ts";
+import { LAST_VERSION, NothingToGoBackError, upgradeBack } from "../upgrade-back.ts";
 import { upgradeHeld, UpgradeHeldError, writeUpgradeHeld } from "../upgrade-held.ts";
 import { twinFormat, upgradeTwin, type UpgradeStop } from "../upgrade.ts";
 
@@ -29,6 +32,7 @@ const UPGRADED = new Date("2026-07-01T10:00:00.000Z");
 const SNAPSHOT = "twin.db.before-format-7-2026-07-01T10-00-00Z";
 const BACK = new Date("2026-07-02T10:00:00.000Z");
 const KEPT = "twin.db.before-back-2026-07-02T10-00-00Z";
+const NOTHING = { yeses: 0, noes: 0, added: 0, recordings: 0, heldRecordings: 0, ties: 0, automatic: 0, holds: 0 };
 const HELD = "This twin is as it was before the update. This version leaves it alone until you ask for the update: `sosia upgrade`.";
 
 let root: string;
@@ -67,7 +71,7 @@ function upgraded(mode: "own" | "mirror" = "own"): void {
   older(mode);
   expect(upgradeTwin(home, { now: UPGRADED })).toMatchObject({ from: 7, snapshot: SNAPSHOT });
 }
-/** After the upgrade: a document, a yes on a line of it, and a paper that is held (its table comes with a later story). */
+/** After the upgrade: a document, a yes on a line of it, and a paper that is held (as the story rt-54a will write it). */
 function lived(): void {
   const added = addText(home, { name: "Raku notes", text: "Raku firing.\nI fire raku in the pit every spring." });
   suggestFromLines(home, { document: added.id, from: 2, change: { do: "fact", kind: "skill", name: "Raku firing" } });
@@ -75,7 +79,7 @@ function lived(): void {
   const waiting = listSuggestions(db, "waiting").find((s) => s.change.name === "Raku firing")!;
   db.close();
   accept(home, [waiting.id]);
-  run(file(), (d) => d.exec("CREATE TABLE paper_holds (hash TEXT PRIMARY KEY, state TEXT NOT NULL); INSERT INTO paper_holds VALUES ('a', 'held'), ('b', 'released');"));
+  run(file(), (d) => d.exec(`INSERT INTO paper_holds (document_id, state, "by", looked_at) SELECT id, CASE id WHEN ${added.id} THEN 'held' ELSE 'free' END, 'owner', '2026-07-01' FROM documents`));
 }
 function wentBack(): void {
   upgraded();
@@ -88,7 +92,7 @@ describe("what going back would lose", () => {
   it("is said by the command without --yes, which writes nothing", () => {
     upgraded();
     const before = folder();
-    expect(cli("upgrade", "back")).toEqual({ wentBack: false, to: 7, snapshot: SNAPSHOT, installVersion: "0.8.0", lost: { yeses: 0, added: 0, ties: 0, automatic: 0, holds: 0 }, toGoBack: "sosia upgrade back --yes" });
+    expect(cli("upgrade", "back")).toEqual({ wentBack: false, to: 7, snapshot: SNAPSHOT, installVersion: "0.8.0", lost: NOTHING, toGoBack: "sosia upgrade back --yes" });
     expect(folder()).toEqual(before);
   });
 
@@ -103,7 +107,7 @@ describe("what going back would lose", () => {
     upgraded();
     lived();
     const before = folder();
-    expect(upgradeBack(home).lost).toEqual({ yeses: 1, added: 1, ties: 0, automatic: 0, holds: 1 });
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, yeses: 1, added: 1, holds: 1 });
     expect(folder()).toEqual(before);
   });
 
@@ -117,15 +121,84 @@ describe("what going back would lose", () => {
     });
     upgradeTwin(home, { now: UPGRADED });
     run(file(), (db) => {
-      db.exec("ALTER TABLE suggestions ADD COLUMN accepted_by TEXT; UPDATE suggestions SET state = 'yes', accepted_by = 'owner' WHERE fingerprint = 'waited'");
+      db.exec("UPDATE suggestions SET state = 'yes', accepted_by = 'owner' WHERE fingerprint = 'waited'");
       yes(db, "tie", '{"do":"tie"}');
       yes(db, "auto", '{"do":"fact"}', true);
     });
-    expect(upgradeBack(home).lost).toEqual({ yeses: 3, added: 0, ties: 1, automatic: 1, holds: 0 });
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, yeses: 3, ties: 1, automatic: 1 });
+  });
+
+  it("counts noes, recordings added and recordings held since, and none from before", () => {
+    makeDemo({ home, mode: "own" });
+    const talk = (name: string, word: string) => addTranscript(home, { name, date: "2026-06-01", text: `Robin: I ${word} the kiln every week.\nAva: How long does it take?` }).id;
+    const note = addText(home, { name: "Pit notes", text: "I fire raku.\nI cast iron.\nI weave baskets." });
+    const asks = (line: number, name: string) => {
+      suggestFromLines(home, { document: note.id, from: line, change: { do: "fact", kind: "skill", name } });
+      const db = openTwin(home);
+      const { id } = listSuggestions(db, "waiting").find((s) => s.change.name === name)!;
+      db.close();
+      return id;
+    };
+    const facts = run(file(), (db) => ["Glaze mixing", "Kiln repair", "Slip casting"].map((name) => upsertCareerNode({ kind: "skill", name }, { db }).id));
+    const [before, held] = [talk("Before", "load"), talk("Held before", "open")];
+    holdRecording(home, held);
+    refuse(home, [asks(1, "Raku")]);
+    const waits = asks(2, "Iron casting");
+    asks(3, "Basket weaving");
+    sayNoToFact(home, facts[0]!);
+    run(file(), (db) => db.exec("DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;"));
+    upgradeTwin(home, { now: UPGRADED });
+    expect(upgradeBack(home).lost).toEqual(NOTHING);
+
+    refuse(home, [waits]);
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, noes: 1 });
+    // A no and a yes to a fact itself are the owner's too.
+    sayNoToFact(home, facts[1]!);
+    sayYesToFact(home, facts[2]!);
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, noes: 2, yeses: 1 });
+    holdRecording(home, before);
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, noes: 2, yeses: 1, heldRecordings: 1 });
+    // A new one is gone whole, held or not: it counts once.
+    holdRecording(home, talk("After", "unload"));
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, noes: 2, yeses: 1, heldRecordings: 1, recordings: 1 });
+  });
+
+  it("counts a direct yes and a later suggestion yes on the same fact as two yeses, and a combined card yes as one", () => {
+    upgraded();
+    const wood = run(file(), (db) => upsertCareerNode({ kind: "skill", name: "Wood firing" }, { db }));
+    sayYesToFact(home, wood.id);
+    expect(upgradeBack(home).lost.yeses).toBe(1);
+    const note = addText(home, { name: "Kiln log", text: "I lead wood firing at advanced level." });
+    suggestFromLines(home, { document: note.id, from: 1, change: { do: "level", kind: "skill", name: "Wood firing", level: "advanced" } });
+    const db = openTwin(home);
+    const levelSug = listSuggestions(db, "waiting").find((s) => s.change.name === "Wood firing")!;
+    db.close();
+    accept(home, [levelSug.id]);
+    expect(upgradeBack(home).lost.yeses).toBe(2);
+
+    // A career-card line yes that confirms a waiting fact in the same answer still counts once.
+    const ash = run(file(), (db) => upsertCareerNode({ kind: "skill", name: "Ash glaze" }, { db }));
+    const note2 = addText(home, { name: "Glaze log", text: "I mix ash glaze for stoneware." });
+    suggestFromLines(home, { document: note2.id, from: 1, change: { do: "fact", kind: "skill", name: "Ash glaze" } });
+    const db2 = openTwin(home);
+    const ashSug = listSuggestions(db2, "waiting").find((s) => s.change.name === "Ash glaze")!;
+    db2.close();
+    run(file(), (d) => acceptLineIn(d, { ids: [ashSug.id], fact: ash.id, change: { do: "fact", kind: "skill", name: "Ash glaze" }, edit: false }, "2026-07-02T09:00:00Z"));
+    expect(upgradeBack(home).lost.yeses).toBe(3);
+  });
+
+  it("does not count paper holds that already existed in the snapshot", () => {
+    makeDemo({ home, mode: "own" });
+    const [before, after, free] = [1, 2, 3].map((n) => addText(home, { name: `Note ${n}`, text: `Kiln entry ${n}.` }).id);
+    run(file(), (d) => d.exec(`INSERT INTO paper_holds (document_id, state, "by", looked_at) VALUES (${before}, 'held', 'owner', '2026-06-01'); DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;`));
+    upgradeTwin(home, { now: UPGRADED });
+    expect(upgradeBack(home).lost.holds).toBe(0);
+    run(file(), (d) => d.exec(`INSERT INTO paper_holds (document_id, state, "by", looked_at) VALUES (${after}, 'held', 'owner', '2026-07-02'), (${free}, 'free', 'owner', '2026-07-02');`));
+    expect(upgradeBack(home).lost.holds).toBe(1);
   });
 
   it("names a version for every format there is", () => {
-    expect(LAST_VERSION).toEqual({ 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0" });
+    expect(LAST_VERSION).toEqual({ 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0", 9: "0.14.0", 10: "0.14.0" });
     expect(LAST_VERSION[TWIN_FORMAT]).toBeDefined();
   });
 });
@@ -216,6 +289,7 @@ describe("going back", () => {
     run(path.join(home, SNAPSHOT), (db) => db.exec("UPDATE twin_meta SET value = 'mirror' WHERE key = 'mode'"));
     const before = folder();
     expect(() => upgradeBack(home, { yes: true })).toThrow(/mirror/);
+    expect(() => upgradeBack(home)).toThrow(NothingToGoBackError);
     expect(folder()).toEqual(before);
   });
 
@@ -283,7 +357,7 @@ describe("stopped on the way back", () => {
 });
 
 describe("a twin that went back", () => {
-  it("is left byte for byte by openTwin, forget and an upgrade nobody asked for", () => {
+  it("is left byte for byte by openTwin, forget and an upgrade nobody asked for", async () => {
     wentBack();
     const before = folder();
     for (const work of [() => openTwin(home), () => forget(home, "sosia:document/1"), () => upgradeTwin(home), () => addText(home, { name: "x", text: "Something new." })]) {
@@ -291,6 +365,13 @@ describe("a twin that went back", () => {
       expect(work).toThrow(HELD);
       expect(folder()).toEqual(before);
     }
+    await expect(makeBackup({ home, to: path.join(root, "nope.sosia") })).rejects.toThrow(UpgradeHeldError);
+    expect(fs.existsSync(path.join(root, "nope.sosia"))).toBe(false);
+    expect(folder()).toEqual(before);
+    const auto = await runAutomaticBackup({ home });
+    expect(auto.lastSuccess).toBeNull();
+    expect(auto.error).toBeNull();
+    expect(folder()).toEqual(before);
   });
 
   it("is left byte for byte when the app starts and is asked", async () => {
@@ -304,7 +385,7 @@ describe("a twin that went back", () => {
       const { key } = (await start.json()) as { key: string };
       const answer = await fetch(`${origin}/api/status`, { headers: { origin, authorization: `Bearer ${key}` } });
       expect(answer.ok).toBe(false);
-      expect(((await answer.json()) as { error: { code: string } }).error.code).not.toBe("no_twin");
+      expect(((await answer.json()) as { error: { code: string } }).error.code).toBe("gone_back");
     } finally {
       await server.close();
     }
@@ -318,12 +399,33 @@ describe("a twin that went back", () => {
     const client = new Client({ name: "made-up", version: "1" });
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp", "--home", home], env: env(), stderr: "pipe" }));
     try {
-      expect((await client.callTool({ name: "twin_status", arguments: {} })).isError).toBe(true);
+      const answer = (await client.callTool({ name: "twin_status", arguments: {} })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(answer.isError).toBe(true);
+      expect(JSON.parse(answer.content[0]!.text)).toMatchObject({ error: HELD });
     } finally {
       await client.close();
     }
     expect(bytes()).toBe(before);
     expect(upgradeHeld(home, 7)).not.toBeNull();
+  });
+
+  it("does not log a neighbour call as answered when the twin is gone back", async () => {
+    upgraded();
+    const db = openNeighbours(home);
+    const made = addNeighbour(db, { name: "Helper", reads: ["status", "find"] });
+    setNames(db, true);
+    db.close();
+    upgradeBack(home, { yes: true, now: BACK });
+    const client = new Client({ name: "Helper", version: "1" });
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp", "--home", home, "--as", "Helper"], env: { ...env(), SOSIA_TOKEN: made.token }, stderr: "pipe" }));
+    try {
+      const answer = (await client.callTool({ name: "twin_find", arguments: { query: "kiln" } })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(answer.isError).toBe(true);
+      expect(JSON.parse(answer.content[0]!.text)).toMatchObject({ error: HELD });
+    } finally {
+      await client.close();
+    }
+    expect(neighboursView(home).neighbours[0]?.lastAnswer).toBeNull();
   });
 
   it("is upgraded by sosia upgrade, which takes the mark away", () => {

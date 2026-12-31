@@ -1,0 +1,7 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31T20:32:26Z"
+artifacts:
+  - src/app/server.ts
+notes: |-
+  Draft pull request to dev; it stands on PR 232. An independent review and the full gate come next.

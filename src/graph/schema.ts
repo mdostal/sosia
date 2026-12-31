@@ -88,6 +88,11 @@ export type CareerEvidenceKind = (typeof CAREER_EVIDENCE_KINDS)[number];
 export const CAREER_EVIDENCE_STANCES = ["affirms", "denies", "transferable", "unclear"] as const;
 export type CareerEvidenceStance = (typeof CAREER_EVIDENCE_STANCES)[number];
 
+/** True when this evidence backs its target as direct experience. */
+export function backsDirectly(evidence: { stance: CareerEvidenceStance | null }): boolean {
+  return evidence.stance === null || evidence.stance === "affirms";
+}
+
 /** What the deep dive asks about. A facet holds the owner's answer, or `skipped` when the owner said it does not apply. */
 export const CAREER_FACETS = [
   "summary",

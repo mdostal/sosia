@@ -13,24 +13,38 @@ import { fsyncDir, fsyncFile } from "./backup.ts";
 import { forgottenIn } from "./choices.ts";
 import { hasColumn, hasTable, keepForgottenOut, pragma } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, getMeta, isBusy, twinDbPath } from "./home.ts";
+import { choicesOf } from "./index-recordings.ts";
 import { alive, takeLock } from "./lock.ts";
 import { renameLocked } from "./private-folder.ts";
 import { MirrorError } from "./record.ts";
 import { UpgradeError } from "./upgrade.ts";
 import { writeUpgradeHeld } from "./upgrade-held.ts";
 
-/** The Sosia to install for a twin of each format: the last one that wrote it, or for 1 to 3, 6 and 7, which no release wrote, the first that reads it. */
-export const LAST_VERSION: Readonly<Record<number, string>> = { 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0" };
+/** The Sosia to install for a twin of each format: the last one that wrote it, or for 1 to 3, 6, 7 and 9, which no release wrote, the first that reads it. */
+export const LAST_VERSION: Readonly<Record<number, string>> = { 1: "0.6.0", 2: "0.6.0", 3: "0.6.0", 4: "0.7.1", 5: "0.7.3", 6: "0.8.0", 7: "0.8.0", 8: "0.13.0", 9: "0.14.0", 10: "0.14.0" };
 
 export interface BackReport {
   /** The format the twin has after going back. */
   to: number;
   snapshot: string;
   installVersion: string;
-  /** What was written since the upgrade. ties and automatic are among the yeses; holds are papers the older Sosia does not know as held. */
-  lost: { yeses: number; added: number; ties: number; automatic: number; holds: number };
+  /**
+   * What was written since the upgrade. ties and automatic are among the yeses; holds are papers the older Sosia does
+   * not know as held. heldRecordings are ones the older file has too, there not held by the owner: they are free again.
+   * What else changed (a mark, a name for a voice, a recording let go) is not counted.
+   */
+  lost: { yeses: number; noes: number; added: number; recordings: number; heldRecordings: number; ties: number; automatic: number; holds: number };
   /** Today's file, once it went back. */
   kept?: string;
+}
+
+/** Nothing to go back to. `olderIsCopy`: there is an older file, from before this twin owned its records. */
+export class NothingToGoBackError extends Error {
+  readonly olderIsCopy: boolean;
+  constructor(message: string, olderIsCopy = false) {
+    super(`${message} Nothing was changed`);
+    this.olderIsCopy = olderIsCopy;
+  }
 }
 
 const SNAPSHOT = /^twin\.db\.before-format-\d+-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ)(-[0-9a-f]+)?$/;
@@ -59,17 +73,67 @@ function column(db: DatabaseSync, table: string, sql: string): Set<string> {
 
 const notIn = (now: Set<string>, then: Set<string>): Set<string> => new Set([...now].filter((value) => !then.has(value)));
 
+/** What one no or yes to a suggestion was about, when it was also said to a fact on file: that is one answer, not two. */
+function factsAnswered(db: DatabaseSync, state: "yes" | "no", decided: Set<string>): Set<string> {
+  if (!decided.size) return new Set();
+  const rows = db.prepare("SELECT fingerprint, undo FROM suggestions WHERE state = ? AND undo IS NOT NULL").all(state) as Array<{ fingerprint: string; undo: string }>;
+  const matched = rows.filter((row) => decided.has(row.fingerprint));
+  if (state === "yes") {
+    const direct = new Map<number, string>(
+      hasTable(db, "career_evidence")
+        ? (db.prepare("SELECT id, target FROM career_evidence WHERE source_kind = 'owner' AND source = 'sosia:fact/' || substr(target, 6)").all() as Array<{ id: number; target: string }>).map((row) => [Number(row.id), row.target])
+        : [],
+    );
+    return new Set(matched.flatMap((row) => {
+      const undo = JSON.parse(row.undo) as { nodeId?: number; added?: number[] };
+      if (undo.nodeId === undefined || !Array.isArray(undo.added)) return [];
+      const target = `node:${undo.nodeId}`;
+      return undo.added.some((id) => direct.get(Number(id)) === target) ? [target] : [];
+    }));
+  }
+  return new Set(matched.flatMap((row) => {
+    const undo = JSON.parse(row.undo) as { refusal?: { target?: string | null; line?: { fact: number | null } } };
+    return [undo.refusal?.target ?? "", `node:${undo.refusal?.line?.fact}`];
+  }));
+}
+
+/** Held papers in a twin, by document hash when present (or row key). Empty when the twin does not know about paper holds. */
+function heldPapers(db: DatabaseSync): Set<string> {
+  if (!hasTable(db, "paper_holds") || !hasColumn(db, "paper_holds", "state")) return new Set();
+  if (hasColumn(db, "paper_holds", "document_id") && hasTable(db, "documents")) {
+    return column(db, "paper_holds", "SELECT COALESCE(d.hash, 'id:' || p.document_id) AS value FROM paper_holds p LEFT JOIN documents d ON d.id = p.document_id WHERE p.state = 'held'");
+  }
+  if (hasColumn(db, "paper_holds", "hash")) return column(db, "paper_holds", "SELECT hash AS value FROM paper_holds WHERE state = 'held'");
+  return column(db, "paper_holds", "SELECT CAST(rowid AS TEXT) AS value FROM paper_holds WHERE state = 'held'");
+}
+
+/** The recordings the owner holds, by the name their program gave them. */
+function heldByOwner(db: DatabaseSync): Set<string> {
+  if (!hasTable(db, "episodes")) return new Set();
+  const rows = db.prepare("SELECT json_array(source, external_id) AS value, metadata FROM episodes WHERE metadata LIKE '%heldByOwner%'").all() as Array<{ value: string; metadata: string }>;
+  return new Set(rows.filter((row) => choicesOf(row.metadata).heldByOwner).map((row) => row.value));
+}
+
 function lostSince(today: DatabaseSync, then: DatabaseSync): BackReport["lost"] {
+  const since = (table: string, sql: string): Set<string> => notIn(column(today, table, sql), column(then, table, sql));
   const YES = "SELECT fingerprint AS value FROM suggestions WHERE state = 'yes'";
-  const HASH = "SELECT hash AS value FROM documents";
-  const yeses = notIn(column(today, "suggestions", YES), column(then, "suggestions", YES));
+  const yeses = since("suggestions", YES);
+  const noes = since("suggestions", "SELECT fingerprint AS value FROM suggestions WHERE state = 'no'");
   const among = (where: string): number => [...column(today, "suggestions", `${YES} AND ${where}`)].filter((value) => yeses.has(value)).length;
+  // A yes or a no the owner gave to a fact on file. A fact another one took the place of was not said no to.
+  const factYeses = notIn(since("career_evidence", "SELECT target AS value FROM career_evidence WHERE source_kind = 'owner' AND source = 'sosia:fact/' || substr(target, 6)"), factsAnswered(today, "yes", yeses));
+  const factNoes = notIn(since("career_nodes", "SELECT 'node:' || id AS value FROM career_nodes WHERE invalidated_at IS NOT NULL AND id NOT IN (SELECT supersedes_id FROM career_nodes WHERE supersedes_id IS NOT NULL)"), factsAnswered(today, "no", noes));
+  const EPISODES = "SELECT json_array(source, external_id) AS value FROM episodes";
+  const recordings = since("episodes", EPISODES);
   return {
-    yeses: yeses.size,
-    added: notIn(column(today, "documents", HASH), column(then, "documents", HASH)).size,
+    yeses: yeses.size + factYeses.size,
+    noes: noes.size + factNoes.size,
+    added: since("documents", "SELECT hash AS value FROM documents").size,
+    recordings: recordings.size,
+    heldRecordings: notIn(notIn(heldByOwner(today), heldByOwner(then)), recordings).size,
     ties: among("json_extract(what, '$.do') = 'tie'"),
     automatic: hasColumn(today, "suggestions", "accepted_by") ? among("accepted_by = 'auto'") : 0,
-    holds: hasTable(today, "paper_holds") && hasColumn(today, "paper_holds", "state") ? Number((today.prepare("SELECT count(*) AS n FROM paper_holds WHERE state = 'held'").get() as { n: number }).n) : 0,
+    holds: notIn(heldPapers(today), heldPapers(then)).size,
   };
 }
 
@@ -78,13 +142,13 @@ function look(home: string, today: DatabaseSync): BackReport {
   assertTwin(today, twinDbPath(home), { olderIsFine: true });
   if (getMeta(today, "mode") === "mirror") throw new MirrorError();
   const snapshot = newestSnapshot(home);
-  if (!snapshot) throw new Error("There is nothing to go back to: no upgrade left an older file here. Nothing was changed");
+  if (!snapshot) throw new NothingToGoBackError("There is nothing to go back to: no upgrade left an older file here.");
   const then = readOnly(path.join(home, snapshot));
   try {
     assertTwin(then, snapshot, { olderIsFine: true });
     const to = pragma(then, "user_version");
-    if (to >= pragma(today, "user_version")) throw new Error("There is nothing to go back to: this twin is as it was before the last upgrade. Nothing was changed");
-    if (getMeta(then, "mode") === "mirror") throw new Error("The file from before the upgrade is a mirror, from before this twin owned its records. Nothing was changed");
+    if (to >= pragma(today, "user_version")) throw new NothingToGoBackError("There is nothing to go back to: this twin is as it was before the last upgrade.");
+    if (getMeta(then, "mode") === "mirror") throw new NothingToGoBackError("The file from before the upgrade is a mirror, from before this twin owned its records.", true);
     const installVersion = LAST_VERSION[to];
     if (!installVersion) throw new Error(`No Sosia is known for a twin of format ${to}. Nothing was changed`);
     return { to, snapshot, installVersion, lost: lostSince(today, then) };

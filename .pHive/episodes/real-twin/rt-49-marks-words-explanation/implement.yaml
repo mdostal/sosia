@@ -1,0 +1,21 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31T20:12:50Z"
+artifacts:
+  - web/src/parts/states.ts
+  - web/src/parts/Marks.tsx
+  - web/src/parts/explain-words.ts
+  - web/src/parts/explain-place.ts
+  - web/src/parts/Explain.tsx
+  - web/src/parts/SourcePanel.tsx
+  - web/src/app.css
+  - web/src/motion.css
+  - .pHive/brand/motion.css
+  - .pHive/CONTEXT.md
+  - docs/ARCHITECTURE.md
+validation:
+  - "The words were compared with the drawing's own code over 347,346 made-up cases and the places over 60,000: no difference, besides the one below."
+decisions:
+  - "A whole skill that is held says only that it is held. The drawing still counted what is in it."
+  - "SourcePanel takes an optional about: the piece whose words are its title. No screen passes it yet."
+  - "Mark (done, stopped, held) keeps its words and its red-brown; only the shape of held changed, as the brief asks. So Waiting and Record show held as the lying pill."

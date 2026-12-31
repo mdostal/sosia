@@ -13,14 +13,17 @@ import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { CAREER_EVIDENCE_KINDS, type CareerNodeKind } from "./graph/schema.ts";
 import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { holdEvidence } from "./held.ts";
-import { assertTwin, BUSY_WAIT_MS, isBusy, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { assertTwin, AUTO_TABLES, BUSY_WAIT_MS, CAREER_TABLES, isBusy, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { indexFacts } from "./import-gigradar.ts";
 import { alive, takeLock } from "./lock.ts";
 import { find, open, prove, status } from "./twin.ts";
-import { releaseUpgradeHeld, upgradeHeld, UpgradeHeldError } from "./upgrade-held.ts";
+import { releaseUpgradeHeld, UPGRADE_HELD_FILE, upgradeHeld, UpgradeHeldError, type UpgradeHeld } from "./upgrade-held.ts";
 
 /** Where an upgrade can be stopped, for tests: once there is room and before the copy, after the copy, after the steps ran, after the check, after the snapshot. */
 export type UpgradeStop = "planned" | "copied" | "upgraded" | "checked" | "snapshot";
+
+/** Every job on file gets the link to its employer, in the same step as format 10. The story rt-41 fills it: until then it adds nothing. */
+const addEmployerEdges = (_db: DatabaseSync): Record<string, number> => ({});
 
 /** One step per format: takes a twin of format N, in a transaction, to N + 1. */
 export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record<string, number> | void>> = {
@@ -81,6 +84,21 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record
       setMeta(db, "twin_id", randomBytes(16).toString("hex"));
       return {twin_meta: 1};
     }
+  },
+  // 9 (rt-27): who accepted a suggestion, and the log of automatic acceptances. Every yes so far is the owner's; the log starts empty.
+  8: (db) => {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('suggestions') WHERE name = 'accepted_by'").get()) {
+      db.exec("ALTER TABLE suggestions ADD COLUMN accepted_by TEXT CHECK (accepted_by IN ('owner', 'auto'))");
+      db.exec("UPDATE suggestions SET accepted_by = 'owner' WHERE state = 'yes'");
+    }
+    db.exec(AUTO_TABLES);
+    db.exec("CREATE INDEX IF NOT EXISTS suggestions_yes ON suggestions(id) WHERE state = 'yes' AND undo IS NOT NULL");
+  },
+  // 10 (rt-40b): copies, holds on papers, undos and answers, all empty, and what held evidence quotes, unknown for old rows.
+  9: (db) => {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('held_evidence') WHERE name = 'source'").get()) db.exec("ALTER TABLE held_evidence ADD COLUMN source TEXT");
+    db.exec(CAREER_TABLES);
+    return addEmployerEdges(db);
   },
 };
 
@@ -323,6 +341,16 @@ export function twinFormat(home: string): number {
     return formatOf(db);
   } finally {
     db.close();
+  }
+}
+
+/** The hold mark when this folder's twin is held before an update; null when there is no twin, no mark, or the mark is for another format. */
+export function twinUpgradeHeld(home: string): UpgradeHeld | null {
+  if (!fs.existsSync(path.join(home, UPGRADE_HELD_FILE)) || !fs.existsSync(twinDbPath(home))) return null;
+  try {
+    return upgradeHeld(home, twinFormat(home));
+  } catch {
+    return null;
   }
 }
 

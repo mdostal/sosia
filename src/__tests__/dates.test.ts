@@ -105,9 +105,9 @@ describe("in the twin", () => {
     const { db } = demo();
     const role = upsertCareerNode({ kind: "role", name: "Consultant", attributes: { start: "Mar 2004", end: "Jun 2009" } }, { db });
     const [first, second] = ["Tidewater Rope", "Pine Street Press"].map((name) => upsertCareerNode({ kind: "employer", name }, { db }));
-    linkCareerNodes({ fromId: role.id, toId: first!.id, relation: "role_at" }, { db });
+    linkCareerNodes({ fromId: role.id, toId: first!.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db });
     expect(factOf(db, role.id, "role")).toMatchObject({ validFrom: "2004-03", validTo: "2009-06", end: "known" });
-    linkCareerNodes({ fromId: role.id, toId: second!.id, relation: "role_at" }, { db });
+    linkCareerNodes({ fromId: role.id, toId: second!.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db });
     expect(factOf(db, role.id, "role")).toMatchObject({ validFrom: null, validTo: null, end: "unknown", datesRead: false });
     invalidateCareerNode(second!.id, {}, { db });
     expect(factOf(db, role.id, "role")).toMatchObject({ validFrom: "2004-03", validTo: "2009-06" });

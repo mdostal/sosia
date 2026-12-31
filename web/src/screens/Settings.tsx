@@ -16,6 +16,7 @@ import { lessMotion, Opening } from "../parts/Opening.tsx";
 import { ApiError, backUp, get, restore, send, type HeimdallHere, type ModelAnswer, type ModelView, type Provider, type SidesView, type TryAnswer, type VoiceStyle } from "../api.ts";
 import { KeyPick } from "../parts/KeyPick.tsx";
 import { Tabs, type Tab } from "../parts/Tabs.tsx";
+import { WayBack } from "../parts/WayBack.tsx";
 import { ToneRules } from "../parts/ToneRules.tsx";
 import { switchTheme, type Theme } from "../theme.ts";
 
@@ -52,7 +53,7 @@ function claudeSays(found: ModelAnswer["here"]["claude"]): string {
   return "Not found on this computer.";
 }
 
-export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
+export function Settings({ onSessionEnded, onGoneBack = () => {} }: { onSessionEnded: () => void; onGoneBack?: () => void }) {
   const [answer, setAnswer] = useState<ModelAnswer | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Picked>(null);
@@ -185,6 +186,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         </p>
       </section>
       <Updates ended={ended} />
+      <WayBack onSessionEnded={onSessionEnded} onGoneBack={onGoneBack} />
       <AutomaticBackups onSessionEnded={onSessionEnded} />
       <BackUp onSessionEnded={onSessionEnded} />
       <OpeningAgain />

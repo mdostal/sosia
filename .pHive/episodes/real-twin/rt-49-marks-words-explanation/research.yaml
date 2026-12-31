@@ -1,0 +1,9 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31T20:03:00Z"
+findings:
+  - "The app and the brand hold the same motion.css, and look.test.ts compares them, so the cure of mo-pin goes into both."
+  - "The drawing outlines the job with a pseudo-element, which needs position: relative and does not work in SVG. The app uses an attribute, data-lit, with an outline in HTML and the shape's own line in SVG."
+  - "The app's content policy and look.test.ts refuse inline styles, so places are set from code."
+  - "Brief A says one source reads 'One source so far' on a page and '1 source so far, waits for your yes' in the box. The story says the head has the same words. The head follows the brief, and takes on='chart' for the other."
+artifacts: []
