@@ -37,6 +37,7 @@ import { prepareSoundForget, forget, ForgetError, ForgottenError, whatGoes } fro
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
+import { UpgradeError, type UpgradeProblem } from "../upgrade.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
@@ -113,7 +114,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | "internal";
+export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | UpgradeProblem | "unreadable" | "internal";
 
 class AppError extends Error {
   readonly status: number;
@@ -152,19 +153,27 @@ function send(res: ServerResponse, status: number, body: string | Buffer, type: 
 const json = (res: ServerResponse, status: number, value: unknown, extra: Record<string, string> = {}) => send(res, status, JSON.stringify(value), "application/json; charset=utf-8", extra);
 const fail = (res: ServerResponse, status: number, code: ErrorCode, message: string) => json(res, status, { error: { code, message } });
 
+const SQLITE_NOTADB = 26;
+/** Why a twin that is there does not open: something runs, or its upgrade stopped. Never "no_twin": the window would offer to make one. */
+function twinProblem(error: unknown): AppError | null {
+  if (error instanceof BusyError) return new AppError(409, "busy", error.message);
+  if (!(error instanceof UpgradeError)) return null;
+  return new AppError(409, error.code, error.code === "not_upgraded" ? "This twin is from an older Sosia and could not be upgraded. It was left as it was; the Sosia that wrote it still reads it." : `${error.message}.`);
+}
+
 /** Opens the twin for one request. Errors carry a code and never the folder's path. */
 function openForRequest(home: string): DatabaseSync {
   if (!fs.existsSync(twinDbPath(home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   try {
     return openTwin(home);
   } catch (error) {
-    if (error instanceof BusyError) throw new AppError(409, "busy", error.message);
+    const known = twinProblem(error);
+    if (known) throw known;
     const message = error instanceof Error ? error.message : "";
-    if (message.includes("failed its check")) throw new AppError(409, "no_twin", "This twin is from an older Sosia and could not be upgraded. It was left as it was; the Sosia that wrote it still reads it.");
-    if (message.includes("of free room")) throw new AppError(409, "no_twin", `This twin is from an older Sosia and was not upgraded. ${message}.`);
     if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
-    if (message.includes("older Sosia")) throw new AppError(409, "no_twin", "This twin was written by an older Sosia. Import it again.");
-    throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
+    if (message.includes("is not a twin") || (error as { errcode?: unknown } | null)?.errcode === SQLITE_NOTADB) throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
+    // Any other fault says nothing about whether there is a twin.
+    throw new AppError(409, "unreadable", "Sosia could not open the twin. It was left as it was. Try again in a moment.");
   }
 }
 
@@ -1102,7 +1111,8 @@ function decisionError(error: unknown): AppError {
   if (error instanceof z.ZodError) return badRequest();
   if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
   if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
-  if (error instanceof BusyError) return new AppError(409, "busy", error.message);
+  const known = twinProblem(error);
+  if (known) return known;
   if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
   if (error instanceof DecisionError) return error.code === "not_found" ? notFound() : new AppError(409, "decided", `${error.message}. Nothing was changed.`);
   if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");
@@ -2440,6 +2450,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     result.catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
+      const known = twinProblem(error);
+      if (known) return fail(res, known.status, known.code, known.message);
       if (isBusy(error)) return fail(res, 409, "busy", new BusyError(null).message);
       // Never the error's own text: it may hold a path or a record.
       fail(res, 500, "internal", "Something went wrong in Sosia.");

@@ -1,6 +1,6 @@
 // Upgrading a twin written by an older Sosia (story ap-10). An own twin is the
 // only copy of its records, so the old file is never changed in place:
-// lock, look for room, copy the file, upgrade the copy, check it (integrity,
+// lock, look for room, take the file for this upgrade alone, copy it, upgrade the copy, check it (integrity,
 // row counts, every old row by content and the four reads), keep the old file
 // as a snapshot, flush both to disk, and only then rename the copy over it. A step that fails, or a crash anywhere, leaves the old twin
 // exactly as it was, and the next start tries again.
@@ -10,12 +10,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 
-import { datesOf } from "./graph/dates.ts";
 import { CAREER_EVIDENCE_KINDS, type CareerNodeKind } from "./graph/schema.ts";
+import { datesOfRow, severalEmployers } from "./graph/store.ts";
 import { holdEvidence } from "./held.ts";
-import { assertTwin, BUSY_WAIT_MS, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { assertTwin, BUSY_WAIT_MS, isBusy, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { indexFacts } from "./import-gigradar.ts";
-import { takeLock } from "./lock.ts";
+import { alive, takeLock } from "./lock.ts";
 import { find, open, prove, status } from "./twin.ts";
 
 /** Where an upgrade can be stopped, for tests: once there is room and before the copy, after the copy, after the steps ran, after the check, after the snapshot. */
@@ -87,6 +87,7 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record
  * Per step (by the format it starts from), the columns of old rows it may
  * change, by table. Anything else that differs fails the check. No step so far
  * changes an old row. A key column cannot be named: it is how a row is found.
+ * A view, trigger or index a step changes or drops is named by itself, with [].
  */
 export const UPGRADE_CHANGES: Readonly<Record<number, Record<string, string[]>>> = {};
 
@@ -101,19 +102,31 @@ const formatOf = (db: DatabaseSync): number => Number((db.prepare("PRAGMA user_v
 const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
 const stamp = (now: Date): string => now.toISOString().replace(/\.\d+Z$/, "Z").replace(/[:]/g, "-");
 
-/** Every table but SQLite's own and the search index, which an upgrade may rebuild. */
+/** The search index and the tables SQLite keeps for it. An upgrade may rebuild it. */
+const FIND_INDEX = ["", "_data", "_idx", "_content", "_docsize", "_config"].map((end) => `'find_index${end}'`).join(", ");
+/** Every table but SQLite's own and the search index. In GLOB, unlike LIKE, _ is only itself. */
 const tablesOf = (db: DatabaseSync): string[] =>
-  (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'find_index%'").all() as Array<{ name: string }>).map(({ name }) => name);
+  (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT IN (${FIND_INDEX})`).all() as Array<{ name: string }>).map(({ name }) => name);
 
 function counts(db: DatabaseSync): Map<string, number> {
   return new Map(tablesOf(db).map((name) => [name, Number((db.prepare(`SELECT count(*) AS n FROM ${quote(name)}`).get() as { n: number }).n)]));
 }
 
-class CheckFailed extends Error {
-  constructor(why: string) {
-    super(`The upgraded copy failed its check (${why}); the twin was not changed`);
+export type UpgradeProblem = "no_room" | "in_use" | "not_upgraded";
+/** Why an upgrade did not happen. The twin is as it was, and the message never holds a row or a path. */
+export class UpgradeError extends Error {
+  readonly code: UpgradeProblem;
+  constructor(code: UpgradeProblem, message: string) {
+    super(message);
+    this.code = code;
   }
 }
+class CheckFailed extends UpgradeError {
+  constructor(why: string) {
+    super("not_upgraded", `The upgraded copy failed its check (${why}); the twin was not changed`);
+  }
+}
+const inUse = () => new UpgradeError("in_use", "Something else has the twin open; close it and try again. Nothing was changed");
 
 /** What the steps from this format on may change, together. */
 function changesFrom(from: number): Record<string, string[]> {
@@ -136,38 +149,36 @@ function freeOnDisk(dir: string): number {
 
 /**
  * Room for the copy, SQLite's journal and what the steps add: three times the
- * twin's file. When the disk cannot say what is free the upgrade goes on; a
+ * twin's file and what still waits in its write-ahead log. When the disk cannot say what is free the upgrade goes on; a
  * disk that turns out to be full stops it later, with the old file untouched.
  */
 export function checkRoom(home: string, file: string, freeBytes: (dir: string) => number = freeOnDisk): void {
-  const needed = fs.statSync(file).size * 3;
+  const needed = (fs.statSync(file).size + (fs.statSync(`${file}-wal`, { throwIfNoEntry: false })?.size ?? 0)) * 3;
   const free = freeBytes(home);
   // Rounded apart, so the two never read the same.
   const mb = (bytes: number, round: (n: number) => number) => `${(round(bytes / 1e5) / 10).toFixed(1)} MB`;
-  if (free < needed) throw new Error(`The upgrade needs ${mb(needed, Math.ceil)} of free room and found ${mb(free, Math.floor)}; nothing was changed`);
+  if (free < needed) throw new UpgradeError("no_room", `The upgrade needs ${mb(needed, Math.ceil)} of free room and found ${mb(free, Math.floor)}; nothing was changed`);
 }
 
 const same = (a: SQLOutputValue | undefined, b: SQLOutputValue | undefined): boolean => a === b || (a instanceof Uint8Array && b instanceof Uint8Array && Buffer.compare(a, b) === 0);
 
-/** What datesOf() asks for. */
-const DATE_COLUMNS = ["kind", "valid_from", "valid_to", "attributes"];
-/** When a fact was true, as the app reads it from these columns. */
-function datesRead([kind, validFrom, validTo, text]: SQLOutputValue[]): string {
-  let attributes: unknown = null;
-  try {
-    attributes = JSON.parse(String(text));
-  } catch {
-    // Unreadable attributes hold no dates, as in src/graph/store.ts.
-  }
+/** What datesOfRow() asks for. */
+const DATE_COLUMNS = ["id", "kind", "valid_from", "valid_to", "attributes"];
+/** When a fact was true, by the same read as the app's. */
+function datesRead([id, kind, validFrom, validTo, attributes]: SQLOutputValue[], several: (id: number) => boolean): string {
   const word = (value: SQLOutputValue | undefined) => (value === null || value === undefined ? null : String(value));
-  const { from, to, end } = datesOf({ kind: kind as CareerNodeKind, validFrom: word(validFrom), validTo: word(validTo), attributes: (attributes ?? {}) as Record<string, unknown> });
+  const { from, to, end } = datesOfRow({ id: Number(id), kind: kind as CareerNodeKind, valid_from: word(validFrom), valid_to: word(validTo), attributes: String(attributes) }, several);
   return JSON.stringify([from, to, end]);
 }
+
+/** Views, triggers and indexes with the words that made them. */
+const madeOf = (db: DatabaseSync): Map<string, string> =>
+  new Map((db.prepare("SELECT type, name, sql FROM sqlite_master WHERE type IN ('view', 'trigger', 'index') AND sql IS NOT NULL").all() as Array<{ type: string; name: string; sql: string }>).map((made) => [`${made.type} ${made.name}`, made.sql]));
 
 /**
  * Every row of `before` is in `after`, with the same value in every column
  * `changed` does not name, and every fact has the same dates. What is new in
- * `after` passes. Both tables are read once, side by side in the order of the
+ * `after` passes. Views, triggers and indexes are there as they were. Both tables are read once, side by side in the order of the
  * key, so nothing is held in memory. Says which table, never what is in it.
  */
 export function compareContents(before: DatabaseSync, after: DatabaseSync, changed: Record<string, string[]>): void {
@@ -177,36 +188,108 @@ export function compareContents(before: DatabaseSync, after: DatabaseSync, chang
     if (!here.has(table)) throw new CheckFailed(`${table} is missing`);
     const old = columnsOf(before, table);
     const now = new Set(columnsOf(after, table).map((column) => column.name));
+    // Also one that may change: changing is not dropping.
+    if (old.some((column) => !now.has(column.name))) throw new CheckFailed(`${table} lost a column`);
     const kept = old.map((column) => column.name).filter((name) => !changed[table]?.includes(name));
-    if (kept.some((name) => !now.has(name))) throw new CheckFailed(`${table} lost a column`);
 
-    // Rows whose key is empty (SQLite allows it) come in the order of their row number, the same in both.
     let key = old.filter((column) => column.pk > 0).sort((a, b) => a.pk - b.pk).map((column) => quote(column.name));
     if (!key.length) key = [["rowid", "_rowid_", "oid"].find((name) => !old.some((column) => column.name.toLowerCase() === name)) ?? "rowid"];
+    // SQLite lets a key be empty, and then it finds no single row: the whole row does.
+    else if (before.prepare(`SELECT 1 FROM ${quote(table)} WHERE ${key.map((name) => `${name} IS NULL`).join(" OR ")} LIMIT 1`).get()) key = [...key, ...kept.map(quote)];
 
     const dated = table === "career_nodes" ? DATE_COLUMNS : [];
-    const rows = (db: DatabaseSync, has: (name: string) => boolean) => {
-      const columns = [...key, ...kept.map(quote), ...dated.map((name) => (has(name) ? quote(name) : "NULL"))];
+    const severalBefore = severalEmployers(before);
+    const severalAfter = severalEmployers(after);
+    const rows = (db: DatabaseSync) => {
+      const columns = [...key, ...kept.map(quote), ...dated.map(quote)];
       const read = db.prepare(`SELECT ${columns.join(", ")} FROM ${quote(table)} ORDER BY ${key.map((name) => `${name} COLLATE BINARY`).join(", ")}`);
       read.setReadBigInts(true); // a number past 2^53 is an error without it
       read.setReturnArrays(true);
       return read.iterate() as unknown as IterableIterator<SQLOutputValue[]>;
     };
-    const others = rows(after, (name) => now.has(name));
+    const others = rows(after);
     const datesAt = key.length + kept.length;
     try {
-      for (const row of rows(before, (name) => old.some((column) => column.name === name))) {
+      for (const row of rows(before)) {
         let other = others.next();
         while (!other.done && !key.every((_, i) => same(row[i], other.value[i]))) other = others.next();
         if (other.done) throw new CheckFailed(`${table} lost a row`);
         const twin = other.value;
         for (let i = key.length; i < datesAt; i++) if (!same(row[i], twin[i])) throw new CheckFailed(`a row of ${table} is not what it was`);
-        if (dated.length && datesRead(row.slice(datesAt)) !== datesRead(twin.slice(datesAt))) throw new CheckFailed(`a row of ${table} has another date`);
+        if (dated.length && datesRead(row.slice(datesAt), severalBefore) !== datesRead(twin.slice(datesAt), severalAfter)) throw new CheckFailed(`a row of ${table} has another date`);
       }
     } finally {
       others.return?.();
     }
   }
+  const now = madeOf(after);
+  for (const [made, sql] of madeOf(before)) {
+    if (now.get(made) !== sql && !(made.slice(made.indexOf(" ") + 1) in changed)) throw new CheckFailed(`the ${made} is not what it was`);
+  }
+}
+
+const LEFT = /^twin\.db\.upgrading-(\d+)-[0-9a-f]+(-journal|-wal|-shm)?$/;
+/**
+ * Removes the copies an upgrade left when it was stopped, of a process that is
+ * gone. An upgrade never waits half way, so one of this process's own number
+ * is from an earlier process that had it.
+ */
+export function clearStoppedUpgrades(home: string): string[] {
+  const left = fs.readdirSync(home, { withFileTypes: true }).filter((entry) => {
+    const pid = Number(LEFT.exec(entry.name)?.[1] ?? NaN);
+    return entry.isFile() && !Number.isNaN(pid) && (pid === process.pid || !alive(pid));
+  });
+  for (const { name } of left) fs.rmSync(path.join(home, name), { force: true });
+  return left.map(({ name }) => name);
+}
+
+/**
+ * The twin's file for this upgrade alone, as SQLite reads it, until `close`.
+ * Leaving WAL mode takes all of its log into the file and removes it; SQLite
+ * does that only when no other connection is open, and else changes nothing.
+ * `hold` takes the lock (again) and stops when anybody wrote since the first
+ * time. It is asked again after every look at the bare file, because closing
+ * a file drops this process's own locks on it (POSIX).
+ */
+function takeAlone(file: string): { db: DatabaseSync; hold: () => void; copyTo: (copy: string) => void } {
+  const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+  let version: unknown;
+  const hold = () => {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    db.exec("BEGIN EXCLUSIVE");
+    const now = Object.values(db.prepare("PRAGMA data_version").get()!)[0];
+    version ??= now;
+    if (now !== version) throw inUse();
+  };
+  const orInUse = <A extends unknown[]>(work: (...args: A) => void) => (...args: A): void => {
+    try {
+      work(...args);
+    } catch (error) {
+      throw isBusy(error) ? inUse() : error;
+    }
+  };
+  try {
+    orInUse(() => {
+      const mode = Object.values(db.prepare("PRAGMA journal_mode = DELETE").get()!)[0];
+      hold();
+      if (mode !== "delete" || fs.existsSync(`${file}-wal`)) throw inUse();
+      fs.rmSync(`${file}-shm`, { force: true });
+    })();
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  return {
+    db,
+    hold: orInUse(hold),
+    // Only a read holds the file meanwhile: Windows lets nobody read past an exclusive lock.
+    copyTo: orInUse((copy: string) => {
+      db.exec("ROLLBACK; BEGIN");
+      db.prepare("SELECT count(*) FROM sqlite_master").get();
+      fs.copyFileSync(file, copy, fs.constants.COPYFILE_EXCL);
+      hold();
+    }),
+  };
 }
 
 /** Its bytes are on the disk, not only on their way. */
@@ -233,7 +316,7 @@ function flushFolder(dir: string): void {
 /** The format of the twin in `home`, after checking it is a twin and not from a newer Sosia. */
 export function twinFormat(home: string): number {
   const file = twinDbPath(home);
-  const db = new DatabaseSync(file, { readOnly: true });
+  const db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
   try {
     assertTwin(db, file, { olderIsFine: true });
     return formatOf(db);
@@ -256,30 +339,25 @@ export function upgradeTwin(home: string, opts: { now?: Date; freeBytes?: (dir: 
   const copy = `${file}.upgrading-${process.pid}-${randomBytes(4).toString("hex")}`;
   let snapshot: string | null = null;
   let placed = false;
+  let original: ReturnType<typeof takeAlone> | null = null;
   try {
     // Another start may have upgraded it while this one waited.
-    const from = twinFormat(home);
-    if (from >= TWIN_FORMAT) return null;
+    if (twinFormat(home) >= TWIN_FORMAT) return null;
+    clearStoppedUpgrades(home);
     checkRoom(home, file, opts.freeBytes);
     opts.stop?.("planned");
 
-    // The copy is taken while a read holds the file still, so it is the twin as it stood at one moment.
-    const source = new DatabaseSync(file);
-    try {
-      source.exec("BEGIN");
-      source.prepare("SELECT count(*) FROM sqlite_master").get();
-      fs.copyFileSync(file, copy, fs.constants.COPYFILE_EXCL);
-    } finally {
-      if (source.isTransaction) source.exec("ROLLBACK");
-      source.close();
-    }
+    // From here to the rename nobody else writes the old file, and what it held is read through SQLite.
+    original = takeAlone(file);
+    const from = formatOf(original.db);
+    const before = counts(original.db);
+    original.copyTo(copy);
     fs.chmodSync(copy, 0o600);
     opts.stop?.("copied");
 
     const db = new DatabaseSync(copy);
     try {
       db.exec("PRAGMA foreign_keys = ON");
-      const before = counts(db);
       db.exec("BEGIN IMMEDIATE");
       try {
         for (let format = from; format < TWIN_FORMAT; format++) {
@@ -301,12 +379,7 @@ export function upgradeTwin(home: string, opts: { now?: Date; freeBytes?: (dir: 
       if (integrity.length !== 1 || Object.values(integrity[0]!)[0] !== "ok") throw new CheckFailed("it is not whole");
       const after = counts(db);
       for (const [table, n] of before) if (after.get(table) !== n) throw new CheckFailed(`${table} had ${n} rows and has ${after.get(table) ?? 0}`);
-      const original = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
-      try {
-        compareContents(original, db, changesFrom(from));
-      } finally {
-        original.close();
-      }
+      compareContents(original.db, db, changesFrom(from));
       // An error of a read may quote the row it broke on, so only the read is named.
       let read = "status";
       try {
@@ -341,12 +414,20 @@ export function upgradeTwin(home: string, opts: { now?: Date; freeBytes?: (dir: 
     flush(snapshot);
     flushFolder(home);
     flush(copy);
+    original.hold();
+    // Windows does not rename over a file that is open.
+    if (process.platform === "win32") original.db.close();
     renameLocked(copy, file);
     placed = true;
+    try {
+      flushFolder(home);
+    } catch {
+      // The rename is done. After a power cut the folder has the old twin or the new one, each whole.
+    }
     return { from, to: TWIN_FORMAT, snapshot: path.basename(snapshot) };
   } finally {
-    fs.rmSync(copy, { force: true });
-    fs.rmSync(`${copy}-journal`, { force: true });
+    if (original?.db.isOpen) original.db.close();
+    for (const end of ["", "-journal", "-wal", "-shm"]) fs.rmSync(`${copy}${end}`, { force: true });
     if (!placed && snapshot) fs.rmSync(snapshot, { force: true });
     release();
   }

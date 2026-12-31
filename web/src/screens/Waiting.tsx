@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { ApiError, get, send, type Accepted, type AgainstRow, type Change, type FactRow, type Level, type Page, type Status, type WaitingRow } from "../api.ts";
+import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { openHref } from "../route.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { FromWebsite } from "../parts/FromWebsite.tsx";
@@ -13,7 +14,7 @@ import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
 import { day, heldSays } from "../parts/Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
+type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; facts: Page<FactRow>; suggestions: Page<WaitingRow> };
 /** What the owner decided here, by suggestion id. A yes keeps the fact it wrote, for the record's link. */
 type Decided = { state: "yes"; fact: string } | { state: "no"; kept?: boolean };
 type Opener = (link: string, button: HTMLButtonElement) => void;
@@ -146,7 +147,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   useEffect(() => {
     let live = true;
     (async () => {
-      const { twin } = await get<{ twin: Status | null }>("/api/status");
+      const { twin } = await getStatus();
       if (!twin) return live && setLoaded({ state: "none" });
       const [facts, suggestions] = await Promise.all([get<Page<FactRow>>("/api/facts", { waiting: 1, limit: LIMIT }), get<Page<WaitingRow>>("/api/waiting", { limit: LIMIT })]);
       if (live) setLoaded({ state: "ready", twin, facts, suggestions });
@@ -155,7 +156,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
       if (error instanceof ApiError && error.code === "newer_format") return setLoaded({ state: "newer" });
       if (error instanceof ApiError && error.code === "no_twin") return setLoaded({ state: "none" });
-      setLoaded({ state: "failed" });
+      setLoaded({ state: "failed", why: whyNotOpen(error) });
     });
     return () => {
       live = false;
@@ -310,7 +311,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       {loaded.state === "newer" && <State kind="newer_format" />}
       {loaded.state === "failed" && (
         <p role="alert" className="mo-appear">
-          Sosia could not read the twin just now. Nothing was changed. Try again in a moment.
+          {loaded.why}
         </p>
       )}
       {loaded.state === "ready" && (

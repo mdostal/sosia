@@ -5,13 +5,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, type FactRow, type Moment, type Opened, type Page, type Status, type Theme } from "../api.ts";
+import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { usePhone } from "../parts/Frame.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
 import { heldSays } from "../parts/Turns.tsx";
 
-type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed" } | { state: "ready"; twin: Status; themes: Theme[]; did: FactRow[] };
+type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; themes: Theme[]; did: FactRow[] };
 type Scale = "years" | "months" | "days";
 const SCALES: Array<{ id: Scale; label: string }> = [
   { id: "years", label: "Years" },
@@ -171,7 +172,7 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
   useEffect(() => {
     let live = true;
     (async () => {
-      const { twin } = await get<{ twin: Status | null }>("/api/status");
+      const { twin } = await getStatus();
       if (!twin) return live && setLoaded({ state: "none" });
       const all = async (kind: string) => {
         const items: FactRow[] = [];
@@ -192,7 +193,7 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
       if (error instanceof ApiError && error.code === "newer_format") return setLoaded({ state: "newer" });
       if (error instanceof ApiError && error.code === "no_twin") return setLoaded({ state: "none" });
-      setLoaded({ state: "failed" });
+      setLoaded({ state: "failed", why: whyNotOpen(error) });
     });
     return () => {
       live = false;
@@ -243,7 +244,7 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
       {loaded.state === "newer" && <State kind="newer_format" />}
       {loaded.state === "failed" && (
         <p role="alert" className="mo-appear">
-          Sosia could not read the twin just now. Nothing was changed. Try again in a moment.
+          {loaded.why}
         </p>
       )}
       {loaded.state === "ready" && (

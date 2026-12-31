@@ -3,6 +3,7 @@
 // a flush to disk. A wrong "all is well" and a false alarm are both tested.
 // Made-up twins only.
 import fs from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
 import { makeDemo } from "../demo.ts";
+import { clearHalfMade } from "../first-run.ts";
+import { getCareerNode } from "../graph/index.ts";
 import { openTwin, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { addText } from "../record.ts";
 import { checkRoom, compareContents, UPGRADE_CHANGES, upgradeTwin, type UpgradeStop } from "../upgrade.ts";
@@ -97,23 +100,182 @@ describe("room for an upgrade", () => {
     expect(() => checkRoom(home, file)).not.toThrow();
   });
 
-  it("is said in the window too, not called a file that is no twin", async () => {
-    formatSeven();
-    vi.spyOn(fs, "statfsSync").mockReturnValue({ ...fs.statfsSync(home), bsize: 512, bavail: 1 } as fs.StatsFs);
+  it("counts what waits in the write-ahead log too", () => {
+    const file = formatSeven();
+    fs.writeFileSync(`${file}-wal`, Buffer.alloc(100_000));
+    const size = fs.statSync(file).size + 100_000;
+    expect(() => checkRoom(home, file, () => size * 3 - 1)).toThrow(/free room/);
+    expect(() => checkRoom(home, file, () => size * 3)).not.toThrow();
+  });
+});
+
+describe("what the window hears when the twin does not open", () => {
+  async function status(): Promise<{ status: number; error: { code: string; message: string } }> {
     const session = new Session();
     const server = await startServer({ home, session });
     try {
       const origin = `http://127.0.0.1:${server.port}`;
       const start = await fetch(`${origin}/api/start`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ code: session.pageCode }) });
       const { key } = (await start.json()) as { key: string };
-      const answer = await fetch(`${origin}/api/find?q=kiln`, { headers: { origin, authorization: `Bearer ${key}` } });
-      expect(answer.status).toBe(409);
-      const { error } = (await answer.json()) as { error: { message: string } };
-      expect(error.message).toMatch(/needs .* MB of free room/);
+      const answer = await fetch(`${origin}/api/status`, { headers: { origin, authorization: `Bearer ${key}` } });
+      const { error } = (await answer.json()) as { error: { code: string; message: string } };
       expect(error.message).not.toContain(root);
+      return { status: answer.status, error };
     } finally {
       await server.close();
     }
+  }
+
+  it("too little room is no_room, with what is needed and found", async () => {
+    formatSeven();
+    vi.spyOn(fs, "statfsSync").mockReturnValue({ ...fs.statfsSync(home), bsize: 512, bavail: 1 } as fs.StatsFs);
+    expect(await status()).toMatchObject({ status: 409, error: { code: "no_room", message: expect.stringMatching(/needs .* MB of free room and found .* MB/) } });
+  });
+
+  it("a twin another program holds is in_use", async () => {
+    const other = new DatabaseSync(formatSeven());
+    other.exec("BEGIN");
+    other.prepare("SELECT count(*) FROM career_nodes").get();
+    try {
+      expect(await status()).toMatchObject({ status: 409, error: { code: "in_use", message: expect.stringContaining("Something else has the twin open; close it and try again") } });
+    } finally {
+      other.close();
+    }
+  });
+
+  it("a failed check is not_upgraded, and any other fault is unreadable: neither says there is no twin", async () => {
+    const file = formatSeven();
+    run(file, "UPDATE career_nodes SET kind = 'skill'; DROP TABLE held_evidence");
+    expect(await status()).toMatchObject({ status: 409, error: { code: "not_upgraded" } });
+    vi.spyOn(fs, "copyFileSync").mockImplementation(() => { throw Object.assign(new Error(`ENOSPC: ${root}`), { code: "ENOSPC" }); });
+    expect(await status()).toMatchObject({ status: 409, error: { code: "unreadable" } });
+  });
+});
+
+/** Every table's rows, as SQLite reads them. */
+function rows(file: string): Record<string, unknown[]> {
+  const db = new DatabaseSync(file);
+  try {
+    const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'find_index%'").all() as Array<{ name: string }>).map((t) => t.name);
+    return Object.fromEntries(names.map((name) => [name, db.prepare(`SELECT * FROM "${name}"`).all().map((row) => ({ ...row }))]));
+  } finally {
+    db.close();
+  }
+}
+const whole = (file: string) => {
+  const db = new DatabaseSync(file);
+  try {
+    return [Object.values(db.prepare("PRAGMA integrity_check").get()!)[0], Object.values(db.prepare("PRAGMA user_version").get()!)[0]];
+  } finally {
+    db.close();
+  }
+};
+const beside = () => fs.readdirSync(home).filter((name) => /-(wal|shm|journal)$|upgrading|before-format|sosia\.lock/.test(name));
+const HELD = /Something else has the twin open; close it and try again/;
+
+describe("a twin with a write-ahead log, or open elsewhere", () => {
+  it("left by a crash, the log is taken in, and nothing of it is beside the new file", () => {
+    const file = formatSeven();
+    // A program killed with its last write only in the log.
+    const child = spawnSync(process.execPath, ["-e", `const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(${JSON.stringify(file)});d.exec("PRAGMA journal_mode=WAL;PRAGMA wal_autocheckpoint=0;UPDATE documents SET name='Kiln log';DELETE FROM career_evidence WHERE id=(SELECT MAX(id) FROM career_evidence);CREATE INDEX made_late ON documents(name)");process.kill(process.pid,"SIGKILL")`]);
+    expect(child.signal).toBe("SIGKILL");
+    expect(fs.statSync(`${file}-wal`).size).toBeGreaterThan(0);
+    const aside = path.join(root, "aside.db");
+    fs.copyFileSync(file, aside);
+    fs.copyFileSync(`${file}-wal`, `${aside}-wal`);
+    const before = rows(aside);
+    let atRename: string[] = [];
+    const done = upgradeTwin(home, { stop: (step) => { if (step === "snapshot") atRename = beside(); } })!;
+    expect(atRename.filter((name) => /^twin\.db-/.test(name))).toEqual([]);
+    expect(beside()).toEqual([done.snapshot]);
+    expect(whole(twinDbPath(home))).toEqual(["ok", TWIN_FORMAT]);
+    for (const [table, had] of Object.entries(before)) if (table !== "twin_meta" && table !== "sqlite_sequence") expect(rows(twinDbPath(home))[table]).toEqual(had);
+    expect(rows(path.join(home, done.snapshot)).documents).toEqual(before.documents);
+  });
+
+  it.each(["WAL", "DELETE"])("in %s mode a reader elsewhere stops it, the twin stays as it was, and it goes once the reader is gone", (mode) => {
+    const file = formatSeven();
+    run(file, `PRAGMA journal_mode = ${mode}`);
+    const reader = new DatabaseSync(file);
+    reader.exec("BEGIN");
+    reader.prepare("SELECT count(*) FROM career_evidence").get();
+    if (mode === "WAL") run(file, "PRAGMA wal_autocheckpoint = 0; DELETE FROM career_evidence WHERE id = (SELECT MAX(id) FROM career_evidence)");
+    const old = fs.readFileSync(file);
+    const before = rows(file);
+    expect(() => upgradeTwin(home)).toThrow(HELD);
+    expect(fs.readFileSync(file)).toEqual(old);
+    expect(rows(file)).toEqual(before);
+    expect(beside().filter((name) => !/^twin\.db-/.test(name))).toEqual([]);
+    reader.close();
+    expect(upgradeTwin(home)).toMatchObject({ from: 7 });
+    expect(whole(file)).toEqual(["ok", TWIN_FORMAT]);
+    expect(rows(file).career_evidence).toEqual(before.career_evidence);
+  });
+
+  it("a writer elsewhere stops it", () => {
+    const writer = new DatabaseSync(formatSeven());
+    writer.exec("BEGIN IMMEDIATE");
+    try {
+      expect(() => upgradeTwin(home)).toThrow(HELD);
+    } finally {
+      writer.close();
+    }
+  });
+
+  it.each<UpgradeStop>(["copied", "upgraded", "checked", "snapshot"])("another program cannot write between %s and the rename", (at) => {
+    const file = formatSeven();
+    let tried: unknown = null;
+    upgradeTwin(home, {
+      stop: (step) => {
+        if (step !== at) return;
+        tried = spawnSync(process.execPath, ["-e", `const {DatabaseSync}=require("node:sqlite");new DatabaseSync(${JSON.stringify(file)}).exec("DELETE FROM documents")`], { encoding: "utf8" }).stderr;
+      },
+    });
+    expect(tried).toMatch(/database is locked/);
+    expect(rows(file).documents).toHaveLength(1);
+  });
+
+  it("a write that slipped in while the file was copied stops it", () => {
+    // Reading a file by its bytes drops this process's own lock on it, so the moment after the copy is looked at again.
+    const file = formatSeven();
+    const copy = fs.copyFileSync;
+    vi.spyOn(fs, "copyFileSync").mockImplementation((from, to, mode) => {
+      copy(from, to, mode);
+      expect(spawnSync(process.execPath, ["-e", `const {DatabaseSync}=require("node:sqlite");new DatabaseSync(${JSON.stringify(file)}).exec("UPDATE documents SET name='Late'")`]).status).toBe(0);
+    });
+    expect(() => upgradeTwin(home)).toThrow(HELD);
+    vi.restoreAllMocks();
+    expect(rows(file).documents).toMatchObject([{ name: "Late" }]);
+    expect(beside()).toEqual([]);
+  });
+});
+
+describe("what a stopped upgrade left", () => {
+  const dead = () => spawnSync(process.execPath, ["-e", "0"]).pid;
+  it("goes before the room is counted, and nothing else goes", () => {
+    formatSeven();
+    const pid = dead();
+    const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"]);
+    try {
+      const gone = ["", "-journal", "-wal", "-shm"].map((end) => `twin.db.upgrading-${pid}-0a1b2c3d${end}`);
+      const stays = [`twin.db.upgrading-${child.pid}-0a1b2c3d`, `twin.db.upgrading-${pid}-0a1b2c3d.txt`, `my-twin.db.upgrading-${pid}-0a1b2c3d`, "twin.db.upgrading-notes", `twin.db.before-format-6-x`];
+      for (const name of [...gone, ...stays]) fs.writeFileSync(path.join(home, name), "made up");
+      fs.mkdirSync(path.join(home, `twin.db.upgrading-${pid}-ffffffff`));
+      let counted: string[] = [];
+      upgradeTwin(home, { freeBytes: () => { counted = fs.readdirSync(home); return Infinity; } });
+      for (const name of gone) expect(counted).not.toContain(name);
+      for (const name of [...stays, `twin.db.upgrading-${pid}-ffffffff`]) expect(fs.readdirSync(home)).toContain(name);
+    } finally {
+      child.kill();
+    }
+  });
+
+  it("goes at the start of the window too, when the twin needs no upgrade any more", () => {
+    makeDemo({ home, mode: "own" });
+    const name = `twin.db.upgrading-${dead()}-0a1b2c3d`;
+    fs.writeFileSync(path.join(home, name), "made up");
+    expect(clearHalfMade(home)).toContain(name);
+    expect(fs.existsSync(path.join(home, name))).toBe(false);
   });
 });
 
@@ -232,12 +394,16 @@ describe("compareContents", () => {
     const empty = "CREATE TABLE k (key TEXT PRIMARY KEY, v TEXT); INSERT INTO k VALUES (NULL, 'a'), (NULL, 'b'), ('c', 'c');";
     expect(pair(empty, "")).not.toThrow();
     expect(pair(empty, "UPDATE k SET v = 'z' WHERE v = 'b'")).toThrow(/\bk\b/);
+    expect(pair(empty, "DELETE FROM k; INSERT INTO k VALUES (NULL, 'new'), ('c', 'c'), (NULL, 'b'), (NULL, 'a')")).not.toThrow();
     expect(pair("CREATE TABLE r (rowid TEXT); INSERT INTO r VALUES ('same'), ('same');", "UPDATE r SET rowid = 'other' WHERE _rowid_ = 2")).toThrow(/\br\b/);
   });
 
   it("fails on a table, a row or a column that is gone", () => {
     expect(pair(FACETS, "DROP TABLE facets")).toThrow(/facets/);
     expect(pair(LOOSE, "ALTER TABLE loose RENAME COLUMN word TO term")).toThrow(/loose/);
+    // Also a column a step may change: changing is not dropping.
+    expect(pair(FACETS, "ALTER TABLE facets DROP COLUMN value", { facets: ["value"] })).toThrow(/facets lost a column/);
+    expect(pair(FACETS, "ALTER TABLE facets RENAME COLUMN value TO worth", { facets: ["value"] })).toThrow(/facets lost a column/);
     expect(pair(FACETS, "DELETE FROM facets WHERE node = 10")).toThrow(/facets/);
   });
 
@@ -250,20 +416,62 @@ describe("compareContents", () => {
   it("leaves the search index and SQLite's own tables alone", () => {
     const index = "CREATE VIRTUAL TABLE find_index USING fts5 (text); INSERT INTO find_index VALUES ('kiln'); CREATE TABLE n (id INTEGER PRIMARY KEY AUTOINCREMENT); INSERT INTO n VALUES (1);";
     expect(pair(index, "DELETE FROM find_index; UPDATE sqlite_sequence SET seq = 9")).not.toThrow();
+    // Names that only look like theirs are the twin's own.
+    for (const name of ["findXindex", "sqliteXown", "find_index_notes"]) expect(pair(`CREATE TABLE ${name} (id INTEGER PRIMARY KEY, v); INSERT INTO ${name} VALUES (1, 'a')`, `UPDATE ${name} SET v = 'b'`)).toThrow(name);
   });
 
-  const NODES = `CREATE TABLE career_nodes (id INTEGER PRIMARY KEY, kind TEXT, valid_from TEXT, valid_to TEXT, attributes TEXT);
-    INSERT INTO career_nodes VALUES (1, 'role', NULL, NULL, '{"start":"Mar 2019","end":"Present"}'), (2, 'skill', NULL, NULL, 'not json');`;
+  it("wants every view, trigger and index back as it was, unless a step names it", () => {
+    const made = `${LOOSE} CREATE VIEW seen AS SELECT word FROM loose; CREATE INDEX by_word ON loose(word); CREATE TRIGGER told AFTER INSERT ON loose BEGIN DELETE FROM loose WHERE word = 'x'; END;`;
+    expect(pair(made, "CREATE INDEX more ON loose(word)")).not.toThrow();
+    for (const [name, kind] of [["seen", "VIEW"], ["by_word", "INDEX"], ["told", "TRIGGER"]] as const) {
+      expect(pair(made, `DROP ${kind} ${name}`)).toThrow(name);
+      expect(pair(made, `DROP ${kind} ${name}`, { [name]: [] })).not.toThrow();
+    }
+    expect(pair(made, "DROP INDEX by_word; CREATE INDEX by_word ON loose(word DESC)")).toThrow(/by_word/);
+  });
+
+  const EDGES = "CREATE TABLE career_edges (id INTEGER PRIMARY KEY, from_id INTEGER, to_id INTEGER, relation TEXT, invalidated_at TEXT);";
+  const NODES = `${EDGES}
+    CREATE TABLE career_nodes (id INTEGER PRIMARY KEY, kind TEXT, valid_from TEXT, valid_to TEXT, attributes TEXT, invalidated_at TEXT);
+    INSERT INTO career_nodes VALUES (1, 'role', NULL, NULL, '{"start":"Mar 2019","end":"Present"}', NULL), (2, 'skill', NULL, NULL, 'not json', NULL);`;
   it("lets a step rewrite a date it names only when the app still reads the same one", () => {
     const named = { career_nodes: ["valid_from", "attributes"] };
     expect(pair(NODES, "UPDATE career_nodes SET valid_from = '2019-03' WHERE id = 1", named)).not.toThrow();
     expect(pair(NODES, "UPDATE career_nodes SET valid_from = '2019-04' WHERE id = 1", named)).toThrow(/career_nodes.*date/);
     expect(pair(NODES, `UPDATE career_nodes SET attributes = '{"start":"Mar 2019"}' WHERE id = 1`, named)).toThrow(/career_nodes.*date/);
   });
+
+  it("reads the dates of a job with two employers as the app does: not from its words", () => {
+    makeDemo({ home, mode: "own" });
+    const file = twinDbPath(home);
+    const now = "'2026-01-01T00:00:00Z'";
+    run(file, `
+      INSERT INTO career_nodes (id, kind, key, name, attributes, created_at, updated_at) VALUES
+        (9001, 'role', 'k1', 'Frame builder', '{"start":"Mar 2019","end":"Present"}', ${now}, ${now}), (9002, 'employer', 'k2', 'Quill Cycles', '{}', ${now}, ${now}), (9003, 'employer', 'k3', 'Tin Lantern', '{}', ${now}, ${now});
+      INSERT INTO career_edges (from_id, to_id, relation, created_at, updated_at) VALUES (9001, 9002, 'role_at', ${now}, ${now}), (9001, 9003, 'role_at', ${now}, ${now});`);
+    const compare = (change: string): { read: (string | null)[]; check: () => void } => {
+      const other = path.join(root, `other-${Math.random()}.db`);
+      fs.copyFileSync(file, other);
+      run(other, change);
+      const db = new DatabaseSync(other);
+      const read = getCareerNode(9001, { db })!;
+      db.close();
+      return { read: [read.validFrom, read.validTo], check: () => {
+        const [before, after] = [new DatabaseSync(file, { readOnly: true }), new DatabaseSync(other, { readOnly: true })];
+        try { compareContents(before, after, { career_nodes: ["valid_from", "attributes"] }); } finally { before.close(); after.close(); }
+      } };
+    };
+    const filled = compare("UPDATE career_nodes SET valid_from = '2019-03' WHERE id = 9001");
+    expect(filled.read).toEqual(["2019-03", null]);
+    expect(filled.check).toThrow(/career_nodes.*date/);
+    const cleared = compare("UPDATE career_nodes SET attributes = '{}' WHERE id = 9001");
+    expect(cleared.read).toEqual([null, null]);
+    expect(cleared.check).not.toThrow();
+  });
 });
 
 describe("a finished upgrade", () => {
-  it("flushed the snapshot, then the folder, then the copy, before the rename", () => {
+  it("flushed the snapshot, then the folder, then the copy, before the rename, and the folder again after it", () => {
     const file = formatSeven();
     const old = fs.statSync(file).ino;
     const events: string[] = [];
@@ -279,7 +487,7 @@ describe("a finished upgrade", () => {
       rename(from, to);
     });
     const done = upgradeTwin(home)!;
-    expect(events).toEqual(process.platform === "win32" ? ["snapshot", "copy", "rename"] : ["snapshot", "folder", "copy", "rename"]);
+    expect(events).toEqual(process.platform === "win32" ? ["snapshot", "copy", "rename"] : ["snapshot", "folder", "copy", "rename", "folder"]);
     expect(fs.statSync(path.join(home, done.snapshot)).ino).toBe(old);
     openTwin(home).close();
   });

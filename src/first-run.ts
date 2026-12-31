@@ -11,6 +11,8 @@ import { DatabaseSync } from "node:sqlite";
 import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
 import { makeDemo } from "./demo.ts";
 import { createTwin, OPENING_SEEN, setMeta, twinDbPath } from "./home.ts";
+import { alive } from "./lock.ts";
+import { clearStoppedUpgrades } from "./upgrade.ts";
 
 /** The longest name first run takes. */
 export const MAX_NAME = 120;
@@ -29,27 +31,17 @@ export function ownerName(raw: unknown): string | null {
 
 const MAKING = /^twin\.db\.making-(\d+)-[0-9a-f]+(-journal|-wal|-shm)?$/;
 
-const alive = (pid: number): boolean => {
-  if (pid === process.pid) return true;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM: it lives, and is somebody else's.
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
 /**
  * Removes what a twin left when it was stopped while being made: the files
- * beside twin.db that createTwin builds in, of a process that is gone. A
+ * beside twin.db that createTwin builds in, of a process that is gone, and
+ * the copies of an upgrade that was stopped (upgrade.ts). A
  * twin that is being made right now, by this process or another, is left.
  * Backup scratch and part files from dead processes or older than a day go too.
  */
 export function clearHalfMade(home: string): string[] {
   if (!fs.existsSync(home)) return [];
   const realHome = fs.realpathSync(home);
-  const removed = [...cleanupBackupLeftovers(realHome).map(file => path.relative(realHome, file)), ...cleanSoundScratch(realHome)];
+  const removed = [...cleanupBackupLeftovers(realHome).map(file => path.relative(realHome, file)), ...cleanSoundScratch(realHome), ...clearStoppedUpgrades(realHome)];
   for (const name of fs.readdirSync(home)) {
     const found = MAKING.exec(name);
     if (!found || alive(Number(found[1]))) continue;
