@@ -236,7 +236,8 @@ function readFrom(home: string, source: string, recording: number | null): void 
     const glazing = upsertCareerNode({ kind: "skill", name: "Glazing", fluencyTier: "proficient", confirmationState: "owner_confirmed" }, on);
     const ceramics = upsertCareerNode({ kind: "domain", name: "Ceramics" }, on);
     const roleAt = linkCareerNodes({ fromId: potter.id, toId: kilns.id, relation: "role_at" }, on);
-    linkCareerNodes({ fromId: potter.id, toId: glazing.id, relation: "uses_skill" }, on);
+    const potterGlazing = linkCareerNodes({ fromId: potter.id, toId: glazing.id, relation: "uses_skill" }, on);
+    addCareerEvidence({ edgeId: potterGlazing.id }, from, on);
     const potterEv = addCareerEvidence({ nodeId: potter.id }, from, on);
     // A copy on the employer edge, pointing to a free document with a short passage: only piece_copy ties it to the held original.
     const copied = addCareerEvidence({ edgeId: roleAt.id }, { sourceKind: "document", source: `${cv}#line=1`, passage: `Copy ${MARKER}` }, on);
@@ -255,6 +256,7 @@ function readFrom(home: string, source: string, recording: number | null): void 
     const waits = (print: string, what: object, sources: object[] = []) => suggest.run(source, JSON.stringify(what), SAID, JSON.stringify(sources), print, NOW);
     waits("job", { do: "fact", kind: "role", name: `${MARKER} smith`, employer: "Quill Kilns" });
     waits("skill", { do: "fact", kind: "skill", name: `${MARKER} firing` });
+    waits("tie", { do: "tie", kind: "skill", name: `${MARKER} glazing`, to: { kind: "role", name: "Potter", employer: "Quill Kilns" } });
     // One that a free source says too, and one that a free source denies.
     const plain = { do: "fact", kind: "skill", name: "Throwing" }, more = { ...plain, summary: `The ${MARKER} way` };
     waits("both", more, [{ source, passage: SAID, place: null, change: more }, { source: `${cv}#line=1`, passage: "Throwing", place: null, change: plain }]);
