@@ -334,3 +334,44 @@ describe("sosia voice cards add", () => {
     expect(fs.existsSync(voicePath(empty))).toBe(false);
   });
 });
+
+// rt-06: the switches are backend data here; the screen belongs to rt-07.
+describe("audience mark endpoint", () => {
+  it("persists marks without finishing a card or exposing voices and test flags", async () => {
+    const where = home("marks", "own", 5);
+    const send = await begin(where);
+    const round = (await send("POST", "/api/voice/round")).json();
+    const card = round.hand[0].card;
+    const result = await send("POST", "/api/voice/fits", { card, half: 0, audience: "work", marked: true });
+    expect(result.status).toBe(200);
+    expect(result.json()).toMatchObject({ fits: { first: ["work"], second: [] } });
+    expect(namesAVoice(result.text)).toBe(false);
+    expect(result.text).not.toMatch(/"test"\s*:/);
+    const next = (await send("GET", "/api/voice/round")).json();
+    expect(next.hand).toHaveLength(round.hand.length);
+    expect(next.hand.find((c: { card: number }) => c.card === card).fits).toEqual({ first: ["work"], second: [] });
+    const store = openVoice(where);
+    try {
+      expect(store.prepare("SELECT card, half, audience, marked FROM fits").all()).toEqual([{ card, half: 0, audience: "work", marked: 1 }]);
+      expect(store.prepare("SELECT * FROM answers").all()).toEqual([]);
+    } finally { store.close(); }
+    const withdrawn = await send("POST", "/api/voice/fits", { card, half: 0, audience: "work", marked: false });
+    expect(withdrawn.json()).toMatchObject({ fits: { first: [], second: [] } });
+  });
+
+  it("validates the whole request and refuses missing cards without writing a mark", async () => {
+    const where = home("bad-marks");
+    const send = await begin(where);
+    const valid = { card: 1, half: 0, audience: "work", marked: true };
+    for (const body of [
+      { ...valid, card: 0 }, { ...valid, card: 1.5 }, { ...valid, card: "1" },
+      { ...valid, half: 2 }, { ...valid, half: null }, { ...valid, half: "0" },
+      { ...valid, audience: "family" }, { ...valid, marked: "false" }, { ...valid, marked: 1 },
+      { card: 1, half: 0, audience: "work" },
+    ]) expect((await send("POST", "/api/voice/fits", body)).status).toBe(400);
+    expect((await send("POST", "/api/voice/fits", { ...valid, card: 99999 })).status).toBe(404);
+    const store = openVoice(where);
+    try { expect(store.prepare("SELECT * FROM fits").all()).toEqual([]); }
+    finally { store.close(); }
+  });
+});

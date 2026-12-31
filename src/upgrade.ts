@@ -60,6 +60,12 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
   4: (db) => {
     db.exec(INTERVIEW_TABLES);
   },
+  // 6 (rt-15): retain what a local reader knows about a picture-only PDF.
+  5: (db) => {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('documents') WHERE name = 'read_note'").get()) {
+      db.exec("ALTER TABLE documents ADD COLUMN read_note TEXT CHECK (read_note IS NULL OR read_note = 'pictures only')");
+    }
+  },
 };
 
 export interface UpgradeReport {
