@@ -86,3 +86,16 @@ The architect's review (`career-architect-review.md`) and the designer's (`caree
 - **D45 (F3, F4)** `opened` returns a tree with state, source numbers and conflict on every line; spans carry the five states and `end: known | ongoing | unknown`.
 - **D46 Open points of the second draft.** (1) The new rows of slice 1 get the explanation box on pointing, focus and press alike; today's older rows get it in slice 2. (2) (3) (4) as recommended there. (5) The owner's own turns in recordings are read in step 8, with the other sources.
 - **D47 Releases inside slice 1.** Nothing waits long on dev: after steps 3, 6 and 9 there is a release, each complete in itself and tested on a copy of an own twin that is made up. "Slice 1" is done with the last one, and the owner is asked to test then.
+
+## Planner's answers after the security and speed review (31 December)
+
+`career-security-review.md` is taken over whole: its items 1 to 8 are design, 9 to 14 and S1 to S8 are acceptance tests with the limits it gives, in the stories it names. Settled on top of it:
+
+- **D48 (item 1) A paper can be held**, by the owner and by what it says. A story of its own before step 4. Code looks for health, legal and tax papers and for other people's papers by their words, not only the file name; when unsure the paper waits for the owner. Before "Read my papers" is pressed the list shows what goes to the owner's Claude and what does not, and the owner can hold more. Held papers are out of reading, ties, cards, spans, search and layers, exactly as held recordings.
+- **D49 (items 2, 4) Two questions, one function each:** `sourceHeld` for a source, `edgeShown` for an edge. Every reader asks them. One marker-word test walks all held states through all places; each story adds its place. The function for sources comes with pull request 210, the test with step 1.
+- **D50 (item 3) A copied piece knows its original.** Format 10 has a small table `piece_copy` (copy, original); who may see it, side, set-aside and held are read from the original, so a later change reaches the copy. A test asks as a neighbour, in the public copy and per side.
+- **D51 (item 5)** The automatic log keeps ids and reads names live. No name is stored in it.
+- **D52 (item 6)** What the owner undid is remembered by what it says and stays out of later passes until they press "Take it in again", which checks everything anew. A pass that stopped is closed at the next start.
+- **D53 (item 7)** The upgrade compares contents, not only counts, checks free space, writes to disk before the rename, and has a tested way back in the app (`sosia upgrade back`, and a button in Settings) that says what is lost and never brings back what was forgotten.
+- **D54 (item 8)** The tie rule is checked by code. Each question to the model has a random fence. A summary never comes in by a pass. A hostile paper is part of the made-up career and must get nothing in, at `careful` and at `wide`.
+- **D55 (S1, S6)** Grouping once per card or pass, and Waiting reading only its page, come before ties are stored (step 4), not only before step 7.
