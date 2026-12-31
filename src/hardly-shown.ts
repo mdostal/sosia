@@ -46,7 +46,7 @@ export interface HardlyShownChoices {
 const EMPTY: HardlyShownChoices = { public: {}, shown: [], refused: [] };
 const DOCUMENT_LINK = /^sosia:document\/(\d+)$/;
 const FACT_LINK = /^sosia:fact\/(\d+)$/;
-const LINKEDIN_TEXT = /^LinkedIn export: (Positions|Skills|Education|Publications)\.csv$/m;
+export const LINKEDIN_TEXT = /^LinkedIn export: (Positions|Skills|Education|Publications)\.csv$/m;
 
 /** A word as the lists keep it: folded, one token. Null when it is not one word. */
 export function wordKey(word: string): string | null {
