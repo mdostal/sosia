@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeOwnTwin } from "../first-run.ts";
 import { forget } from "../forget.ts";
 import { openTwin } from "../home.ts";
+import { refuseFolder } from "../intake.ts";
 import { CORRECTIONS_ORIGIN, loadFolders, type LoadReport } from "../load.ts";
+import { addFile } from "../record.ts";
 
 const temps: string[] = [];
 const tempDir = (prefix: string): string => {
@@ -130,6 +132,65 @@ describe("text copies", () => {
   });
 });
 
+describe("text copies of what is closed", () => {
+  it("stay out when a named folder is refused, wherever the copies stand", async () => {
+    const vault = tree({ "private/tax.txt": "Tax.", "work/plan.md": "Plan." });
+    const exports = tree({ "copies/tax.txt": "Tax, as text.", "copies/plan.txt": "Plan, as text." });
+    const opts = { folders: [path.join(vault, "work"), path.join(vault, "private")], copies: [path.join(exports, "copies")] };
+    const listed = await loadFolders(twin(), { ...opts, leaveOut: [path.join(vault, "private")] });
+    expect(names(listed.cameIn)).toEqual(["plan.md"]);
+    expect(names(listed.sameAs)).toEqual(["plan.txt"]);
+    expect(listed.leftOut).toMatchObject([{ name: "tax.txt", why: "text copy that may belong to a closed folder" }]);
+    const home = twin();
+    refuseFolder(home, path.join(vault, "private"));
+    expect(names((await loadFolders(home, opts)).cameIn)).toEqual(["plan.md"]);
+  });
+
+  it("beside a closed folder: a copy with its original counts as the same, one without stays out", async () => {
+    const root = tree({ "work/plan.md": "Plan.", "private/tax.txt": "Tax.", "text/plan.txt": "Plan, as text.", "text/work/plan.txt": "Plan, as text too.", "text/private/tax.txt": "Tax, as text.", "text/tax.txt": "Tax, as text." });
+    const report = await loadFolders(twin(), { folders: [root], copies: [path.join(root, "text")], leaveOut: [path.join(root, "private")] });
+    expect(names(report.cameIn)).toEqual(["plan.md"]);
+    expect(names(report.sameAs)).toEqual(["plan.txt", "plan.txt"]);
+    expect(names(report.leftOut)).toEqual(["tax.txt", "tax.txt"]);
+    addsUp(report);
+  });
+
+  it("a hidden folder beside them puts no copy in doubt", async () => {
+    const root = tree({ "work/plan.md": "Plan.", ".cache/x.txt": "X.", "text/loose.txt": "A loose page." });
+    const report = await loadFolders(twin(), { folders: [root], copies: [path.join(root, "text")] });
+    expect(names(report.cameIn)).toEqual(["loose.txt", "plan.md"]);
+  });
+
+  it("stay out for a forgotten paper without words", async () => {
+    const root = tree({ "src/scan.html": "<img src='x.png'>", "text/scan.txt": "What the scan says." });
+    const home = twin();
+    const bytes = fs.readFileSync(path.join(root, "src/scan.html"));
+    const added = await addFile(home, { name: "scan.html", bytes });
+    forget(home, added.link);
+    const report = await loadFolders(home, { folders: [path.join(root, "src")], copies: [path.join(root, "text")] });
+    expect(report.cameIn).toEqual([]);
+    expect(names(report.leftOut)).toEqual(["scan.txt"]);
+    expect(documents(home)).toEqual([]);
+  });
+
+  it("look past a file without an ending", async () => {
+    const root = tree({ "src/secret": "?", "src/secret.md": "Secret.", "src/report": "?", "src/report.html": "<p>Report.</p>", "text/secret.txt": "Secret, as text.", "text/report.txt": "Report, as text." });
+    const report = await loadFolders(twin(), { folders: [path.join(root, "src")], copies: [path.join(root, "text")], leaveOut: ["secret.md"] });
+    expect(names(report.cameIn)).toEqual(["report.html"]);
+    expect(names(report.sameAs)).toEqual(["report.txt"]);
+    expect(names(report.leftOut)).toEqual(["report", "secret", "secret.md", "secret.txt"]);
+  });
+
+  it("stay out for what lies behind a link", async () => {
+    const outside = tree({ "tax.txt": "Tax." });
+    const root = tree({ "src/a.md": "A.", "text/linked/tax.txt": "Tax, as text.", "text/a.txt": "A, as text." });
+    fs.symlinkSync(outside, path.join(root, "src/linked"));
+    const report = await loadFolders(twin(), { folders: [path.join(root, "src")], copies: [path.join(root, "text")] });
+    expect(names(report.cameIn)).toEqual(["a.md"]);
+    expect(names(report.leftOut)).toEqual(["linked", "tax.txt"]);
+  });
+});
+
 describe("folders named more than once", () => {
   it("count each file once, in the part of the deepest folder", async () => {
     const home = twin();
@@ -201,6 +262,16 @@ describe("LinkedIn files", () => {
     expect(names(report.cameIn)).toEqual(["Positions.csv"]);
     expect(names(report.couldNotRead)).toEqual(["Skills.csv"]);
     addsUp(report);
+  });
+
+  it("the same export with other spaces is one document, in a look and in the load", async () => {
+    const root = tree({ "one/Skills.csv": "Name\nTypeScript\n", "two/Skills.csv": "Name\n  TypeScript\n" });
+    const home = twin();
+    const looked = await loadFolders(home, { folders: [root], look: true });
+    const report = await loadFolders(home, { folders: [root] });
+    expect(report.counts).toMatchObject({ cameIn: 1, sameAs: 1, waiting: 1 });
+    expect(looked.counts).toMatchObject({ cameIn: 1, sameAs: 1 });
+    expect(documents(home)).toHaveLength(1);
   });
 
   it("two that differ only in case are both read", async () => {
