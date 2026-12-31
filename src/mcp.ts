@@ -24,6 +24,7 @@ import { meaningFor, search } from "./meaning.ts";
 import { choicesPath, getSide, openChoices } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
 import { toneRules, type ToneRules } from "./draft/tone.ts";
+import { certificateNumbers, scrubCertificateNumbers, scrubCertificateText } from "./certificate-privacy.ts";
 import { askForOthers, forOthers, namesUnnamedClient, publicOnly, scrubText, seenLimit, unnamedClients, withoutWords, type OthersAnswer, type OthersAsk } from "./for-others.ts";
 import { isOwnerToken, namesOn, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
@@ -184,7 +185,7 @@ function hardlyShownFor(home: string, gate: Gate): ReturnType<typeof asText> {
       side = sideLimit(db, choices, pass.side);
     }
     const clients = unnamedClients(db, choices);
-    return asText(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), ...(side && { side }), words: pass.words, clients, scrub: (text) => scrubText(text, clients) }));
+    return asText(scrubCertificateNumbers(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), ...(side && { side }), words: pass.words, clients, scrub: (text) => scrubText(text, clients) }), certificateNumbers(db)));
   } finally {
     choices.close();
     db.close();
@@ -218,10 +219,11 @@ async function answerOthers(home: string, ask: OthersQuestion, sideId?: number):
       side = sideLimit(db, choices, sideId);
       tone = { side: chosen.name, tone: chosen.tone, rules: toneRules(chosen.tone) };
     }
-    const toned = (answer: OthersAnswer): Reply => (tone ? { ...answer, tone } : answer);
+    const numbers = certificateNumbers(db);
+    const toned = (answer: OthersAnswer): Reply => scrubCertificateNumbers(tone ? { ...answer, tone } : answer, numbers);
     switch (ask.tool) {
       case "find": {
-        if (namesUnnamedClient(db, choices, ask.query)) return toned({ passages: [], described: [] });
+        if (namesUnnamedClient(db, choices, ask.query) || scrubCertificateText(ask.query, numbers) !== ask.query) return toned({ passages: [], described: [] });
         // Words only: meaning search runs on the owner's Mnemosyne and stays theirs.
         const found = await search(db, ask.query, { ...(ask.kind && { kind: ask.kind }), ...(ask.limit && { limit: ask.limit }) });
         return toned(forOthers(db, choices, { tool: "find", result: found.hits }, side));

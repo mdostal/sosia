@@ -19,6 +19,8 @@
 //
 // This is about anybody but the owner. What the owner's own model sees is
 // forModel() in model/for-model.ts, with its side (so-17).
+import { certificateWords } from "./linked-certificates.ts";
+import { certificateNumbers, scrubCertificateNumbers, scrubCertificateText, certificateDetails } from "./certificate-privacy.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
@@ -246,7 +248,12 @@ function sortHits(db: DatabaseSync, hits: readonly Hit[], limit: SeenLimit): Pic
   const described: Described[] = [];
   for (const hit of hits) {
     const seen = hit.kind === "fact" && SKILL_KINDS.has(hit.title.split(":")[0]!) ? "public" : limit(hit.link);
-    if (seen === "public") passages.push(hitPassage(hit));
+    if (seen === "public") {
+      const passage = hitPassage(hit);
+      const details = hit.kind === "fact" ? certificateDetails(db, Number(pieceOf(hit.link)?.split("/")[1])) : null;
+      if (details) { passage.text += `; ${details.words}`; passage.date = details.date; }
+      passages.push(passage);
+    }
     else if (seen === "described" && !described.some((item) => item.link === pieceOf(hit.link))) described.push(describe(db, hit.link));
   }
   return { passages, described };
@@ -274,6 +281,13 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
       if (seen === "described") return { passages: [], described: [describe(db, result.link)] };
     }
     passages.push({ link: result.link, text: `${node.kind}: ${node.name} (${state})${node.summary && !skill ? `: ${node.summary}` : ""}`, date: node.validFrom, who: "document" });
+    const details = certificateDetails(db, node.id);
+    if (details) passages[0]!.text += `; ${details.words}`;
+    for (const certificate of result.fact.certificates) {
+      const seen = limit(certificate.link);
+      if (seen === "public") passages.push({ link: certificate.link, text: certificateWords(certificate), date: certificate.validFrom, who: "document" });
+      else if (seen === "described") described.push(describe(db, certificate.link));
+    }
     const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];
     const done = new Set<number>();
     for (const item of items) {
@@ -346,7 +360,7 @@ export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersC
       answer = { status: { skills: call.result.skills, skillsWithLevel: call.result.skillsWithLevel }, passages: [], described: [] };
       break;
   }
-  return scrub(answer, unnamedClients(db, choices));
+  return scrubCertificateNumbers(scrub(answer, unnamedClients(db, choices)), certificateNumbers(db));
 }
 
 export type OthersAsk = { tool: "find"; query: string; limit?: number } | { tool: "open"; link: string } | { tool: "prove"; skill: string } | { tool: "status" };
@@ -359,6 +373,9 @@ export function namesUnnamedClient(db: DatabaseSync, choices: DatabaseSync, word
 
 /** Calls the door and answers as somebody else may see it. */
 export function askForOthers(db: DatabaseSync, choices: DatabaseSync, ask: OthersAsk, side?: SideOf): OthersAnswer {
+  const numbers = certificateNumbers(db);
+  const question = ask.tool === "find" ? ask.query : ask.tool === "prove" ? ask.skill : "";
+  if (scrubCertificateText(question, numbers) !== question) return { passages: [], described: [] };
   switch (ask.tool) {
     case "find":
       if (namesUnnamedClient(db, choices, ask.query)) return { passages: [], described: [] };
