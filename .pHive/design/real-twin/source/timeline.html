@@ -1,256 +1,301 @@
 <!-- screen: Timeline | Timeline -->
 <style>
-.say{margin:6px 0 0;font-size:var(--text-base);line-height:1.4;max-width:660px}
-.jump{display:inline-block;padding:2px 0;white-space:nowrap}
-.head{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:flex-end;justify-content:space-between;margin-bottom:14px}
-.ctl{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center}.win{font-weight:700}
-/* the chart: names on the left, years on the right, a gutter for the words after today */
-.tl{--names:236px;--gut:104px;position:relative}
-.axis{position:sticky;top:0;z-index:4;display:grid;grid-template-columns:var(--names) 1fr;background:var(--paper);border-bottom:1.5px solid var(--edge);height:32px;align-items:end}
-.axis .plot{height:30px}.axis b{position:absolute;bottom:4px;transform:translateX(4px);font:400 var(--text-xs)/1.3 var(--font-body);color:var(--soft)}.axis b.now{color:var(--ink);font-weight:700}
-.plot{position:relative;margin-right:var(--gut)}
-.grid{position:absolute;inset:32px var(--gut) 0 var(--names);pointer-events:none}.grid i{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}.grid i.now{width:2px;background:var(--edge)}
-.sect{position:relative;padding:14px 0 4px;font:700 var(--text-sm)/1.4 var(--font-body)}.sect span{background:var(--paper);padding-right:8px}
-.row{position:relative;display:grid;grid-template-columns:var(--names) 1fr;border-bottom:1px solid var(--line);padding:5px 0}
-.nm{padding-right:14px;min-width:0}.nm button,.nm .fix{display:flex;gap:6px;width:100%;min-height:44px;align-items:flex-start;padding:2px 0;border:0;background:none;text-align:left}.nm .fix{padding-left:20px}
-.nm .ic{width:14px;height:14px;margin-top:5px;stroke-width:3}.nm [aria-expanded=true] .ic{transform:rotate(90deg)}
-.nm b{display:block;font:700 1.125rem/1.25 var(--font-heading)}.nm small{display:block;font-weight:400;color:var(--soft);line-height:1.3}
+.say{margin:6px 0 0;font-size:var(--text-base);line-height:1.4;max-width:860px}.jump{padding:2px 0;border:0;background:none;color:var(--twin-text);text-decoration:underline;text-underline-offset:.2em;min-height:24px;line-height:inherit}
+/* one row that never moves: Earlier and Later have their room in Years too */
+.ctl{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center;margin:14px 0 10px;min-height:44px}.step{display:grid;grid-template-columns:auto 140px auto;gap:6px;align-items:center;margin-left:auto}.step b{text-align:center}.step .no{visibility:hidden}
+.tl{--names:264px;--gut:56px;position:relative}
+.axis{position:sticky;top:0;z-index:4;display:grid;grid-template-columns:var(--names) 1fr;background:var(--paper);border-bottom:1.5px solid var(--edge);height:30px}.plot{position:relative;margin-right:var(--gut);min-width:0}
+.axis b{position:absolute;bottom:3px;transform:translateX(4px);font:400 var(--text-xs)/1.3 var(--font-body);color:var(--soft);white-space:nowrap}.axis b.now{color:var(--ink);font-weight:700}
+.grid{position:absolute;inset:30px var(--gut) 0 var(--names);pointer-events:none}.grid i{position:absolute;top:0;bottom:0;width:1px;background:var(--line)}.grid i.now{width:2px;background:var(--edge)}
+.row{position:relative;display:grid;grid-template-columns:var(--names) 1fr;border-bottom:1px solid var(--line);padding:5px 0}.row.src1{display:block;padding:0}
+.nm{padding-right:10px;min-width:0;font-weight:400}.nm button,.nm .fix{display:flex;gap:6px;width:100%;min-height:42px;align-items:flex-start;padding:0;border:0;background:none;text-align:left;scroll-margin-top:40px}.nm .fix{padding-left:20px}
+.nm .ic{width:14px;height:14px;margin-top:4px;stroke-width:3}.nm [aria-expanded=true] .ic{transform:rotate(90deg)}
+.nm b{display:block;font:700 1.125rem/1.25 var(--font-heading)}.nm small{display:block;color:var(--soft);line-height:1.3}
 @media(hover:hover){.nm button:hover b{text-decoration:underline;text-underline-offset:3px}}
-.lanes{position:relative;min-height:44px}
-.it{position:absolute;height:30px;border:0;background:none;padding:0;white-space:nowrap}
-.it .shape{position:absolute;top:1px;height:28px;box-sizing:border-box}
+.lanes{position:relative}
+.ruler{position:absolute;visibility:hidden;left:0;top:0;width:max-content}
+.it{position:absolute;border:0;background:none;padding:0;text-align:left;scroll-margin-top:40px}
+.it .s{position:absolute;top:0}
 .solid{background:var(--lift);border:1.5px solid var(--edge);border-radius:4px}
 .fuzzy{border:1.5px dashed var(--edge);border-radius:4px;background:var(--paper)}
-.goes{border-right:0;border-radius:4px 0 0 4px}.goes::before,.goes::after{content:"";position:absolute;clip-path:polygon(0 0,100% 50%,0 100%)}.goes::before{left:100%;top:-1.5px;width:12px;height:28px;background:var(--edge)}.goes::after{left:calc(100% - .5px);top:.3px;width:10.2px;height:24.4px;background:var(--lift)}
-.open{border:1.5px dashed var(--edge);border-left:4px solid var(--edge);border-right:0;background:linear-gradient(90deg,var(--lift),var(--paper))}
-.it .t{position:absolute;top:1px;line-height:28px;font:500 var(--text-sm)/28px var(--font-heading);z-index:1}
-.it .t i{font:400 var(--text-xs)/28px var(--font-body);color:var(--soft)}
-.it .t.out,.it .t.halo{background:var(--paper);padding:0 4px;border-radius:4px}
-.it .t.under{top:29px}
-.end{position:absolute;top:1px;line-height:28px;font:700 var(--text-xs)/28px var(--font-body);white-space:nowrap}
-@media(hover:hover){.it:hover .solid,.it:hover .open,.it:hover .fuzzy{border-color:var(--ink)}.it:hover .t{text-decoration:underline;text-underline-offset:4px}}
-.it[aria-pressed=true] .solid,.it[aria-pressed=true] .open{border-color:var(--ink);box-shadow:0 0 0 1.5px var(--ink)}.it[aria-pressed=true] .t{font-weight:700}
-.it.pj .shape{top:9px;height:12px}.it.pj .solid{background:var(--edge);border-radius:3px}.it.pj .t{font:400 var(--text-sm)/28px var(--font-body)}
-.it .pt{position:absolute;top:8px;width:13px;height:13px;transform:rotate(45deg);border:2px solid var(--ink);background:var(--ink)}.it .pt.school{transform:none}.it .pt.past{background:var(--paper)}
-.none{position:relative;z-index:1;padding:11px 8px 0;font-size:var(--text-xs);color:var(--soft)}.none span{background:var(--paper);padding:0 4px}
-.key{display:flex;flex-wrap:wrap;gap:4px 26px;margin:12px 0 0;color:var(--soft);font-size:var(--text-xs)}.key span{display:inline-flex;align-items:center;gap:8px}.key .s{position:relative;display:inline-block;width:34px;height:16px}.key .goes::before{width:8px;height:16px}.key .goes::after{width:6.2px;height:12.4px}.key .goes{margin-right:5px}.key .d{width:11px;height:11px;transform:rotate(45deg);border:2px solid var(--ink);background:var(--ink)}.key .d.h{background:none}
-.rib{position:absolute;left:0;top:0;width:100%;height:44px;overflow:visible}.rib path{fill:var(--twin-field);stroke:var(--twin-text);stroke-width:1.25;vector-effect:non-scaling-stroke}
-.dot{position:absolute;top:10px;width:24px;height:24px;margin-left:-12px;border:0;padding:0;background:none}.dot::after{content:"";position:absolute;inset:8px;border-radius:9px;background:var(--ink)}
-/* what is not on the chart: every piece is counted here */
-.off{margin-top:36px}.off>p{margin-top:4px;color:var(--soft)}
-.warn{margin:12px 0 0!important;padding:10px 14px;border-left:4px solid var(--edge);background:var(--lift);color:var(--ink)!important;max-width:86ch}
-.tray{border-top:1.5px solid var(--edge);margin-top:16px}.tray>div{border-bottom:1.5px solid var(--edge)}
-.tray h3 button{display:grid;grid-template-columns:18px auto minmax(0,1fr);gap:4px 12px;align-items:center;width:100%;min-height:56px;padding:8px 4px;border:0;background:none;font:400 var(--text-sm)/1.35 var(--font-body)}
-.tray h3 b{font:700 1.1875rem/1.3 var(--font-heading)}.tray h3 .n{display:inline-block;flex:none;white-space:nowrap;min-width:26px;margin-left:8px;padding:0 7px;border:1.5px solid var(--edge);border-radius:99px;font:700 var(--text-xs)/22px var(--font-body);text-align:center}
-.tray h3 .ic{width:16px;height:16px}.tray [aria-expanded=true] .ic{transform:rotate(90deg)}
-.pieces{padding:0 4px 14px 34px}.pieces li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;gap:4px 24px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
-.pieces b{display:block;font:500 1.125rem/1.3 var(--font-heading)}.pieces small{display:block}.acts{display:flex;gap:8px 18px;align-items:center}
-.repos{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:0 24px;padding:4px 4px 14px 34px}.repos li{border-top:1px solid var(--line)}.repos a{display:flex;justify-content:space-between;gap:12px;min-height:44px;align-items:center}.repos small{color:var(--soft)}
-.blank{max-width:66ch;padding:22px 24px;border:1.5px dashed var(--edge);border-radius:var(--radius-large);margin:8px 0 0}.blank p+p{margin-top:8px}.blank .ctl{margin-top:16px}
-/* the source panel, as it opens today: beside the chart, which redraws for the room that is left */
-.with{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:0 32px}.panel{border-left:1px solid var(--line);padding-left:24px}.panel>div{position:sticky;top:16px}.panel h2{margin-bottom:4px}.panel dl{margin:16px 0}.panel dl div{padding:8px 0;border-top:1px solid var(--line)}.panel dt{font-size:var(--text-xs);color:var(--soft)}
-/* phone: a list, not a chart */
-.ph{display:none}
-@media(max-width:1099px){.wide{display:none!important}.ph{display:block}.say{font-size:var(--text-sm)}.head{display:block;margin-bottom:0}
-.scale{position:sticky;top:0;z-index:4;display:flex;justify-content:space-between;background:var(--paper);padding:12px 0 4px;font-size:var(--text-xs);color:var(--soft);border-bottom:1.5px solid var(--edge)}
-.emh{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px}.em{padding:4px 0 8px;border-bottom:1px solid var(--line)}.em h3{font:700 1.1875rem/1.25 var(--font-heading)}
-.em .strip{position:relative;height:8px;margin:0 0 6px;background:linear-gradient(var(--line),var(--line)) 0 50%/100% 1px no-repeat}
-.em .strip i{position:absolute;top:0;height:8px;background:var(--edge);border-radius:2px;min-width:4px}.em .strip i.go{border-radius:2px 0 0 2px}.em .strip i.go::after{content:"";position:absolute;right:-5px;top:-2px;border:6px solid transparent;border-left-color:var(--edge);border-right:0}.em .strip i.un{width:24px;background:linear-gradient(90deg,var(--edge) 5px,var(--paper) 5px 9px,var(--edge) 9px 12px,var(--paper) 12px 16px,var(--edge) 16px 19px,var(--paper) 19px);border-radius:0}.em .strip i.fz{background:none;border:1.5px dashed var(--edge)}
-.em a.role{display:block;color:var(--ink);text-decoration:none;padding:5px 0;min-height:44px}.em .role b{display:block;font-weight:400;line-height:1.3;text-decoration:underline;text-decoration-color:var(--edge);text-decoration-thickness:1.5px;text-underline-offset:3px}.em .role small{color:var(--soft)}
-.em .more{margin-top:0}.em .more[aria-expanded=true] .ic{transform:rotate(90deg)}.em .more .ic{width:14px;height:14px}
-.em .in{border-left:4px solid var(--line);padding-left:12px}
-.ph h2{margin:28px 0 2px}.em.th{display:grid;grid-template-columns:1fr auto;align-items:center}
-.off{margin-top:28px}.tray h3 button{grid-template-columns:18px minmax(0,1fr)}.tray h3 button>span:last-child{grid-column:2}.tray h3 button>span:first-of-type{display:flex;justify-content:space-between;align-items:center}.jump{display:flex;align-items:center;min-height:44px;padding:0}
-.pieces{padding-left:4px}.pieces li{grid-template-columns:minmax(0,1fr) auto;padding:8px 0}.pieces li>:nth-child(1){grid-column:1}.pieces li>:nth-child(2){grid-column:1}.pieces li>.acts{grid-column:2;grid-row:1/3}.pieces li.two>.acts{grid-column:1/-1;grid-row:auto}.repos{padding-left:4px}
-.blank{padding:18px 16px}
-}
-@media(max-width:1279px){.with{display:block}.panel{border-left:0;border-top:1.5px solid var(--edge);padding:16px 0;margin-top:16px}}
-@media(forced-colors:active){.solid,.pj .solid,.it .pt,.dot::after{background:CanvasText}.solid{background:Canvas}}
+.noL{border-left:0!important;border-top-left-radius:0;border-bottom-left-radius:0}.noR{border-right:0!important;border-top-right-radius:0;border-bottom-right-radius:0}
+.tip{position:absolute;top:0;overflow:visible;fill:var(--lift);stroke:var(--edge);stroke-width:1.5}
+.open{border:1.5px dashed var(--edge);border-left:4px solid var(--edge);border-right:0;background:var(--paper)}
+.thin{background:var(--edge);border-radius:3px}.thin.fuzzy{background:var(--paper)}
+.t{position:absolute;font:500 var(--text-sm)/1.25 var(--font-heading);color:var(--ink)}.t small{font:400 var(--text-xs)/1.25 var(--font-body);color:var(--soft)}.t small{white-space:nowrap}.t .nyet{margin-left:4px}.t.pj{font:400 var(--text-sm)/1.25 var(--font-body)}.t.out{background:var(--paper);padding-right:4px;border-radius:3px}
+.pt{position:absolute;width:12px;height:12px;transform:rotate(45deg);border:2px solid var(--ink);background:var(--ink)}.pt.school{transform:none}.pt.past{background:var(--paper)}
+@media(hover:hover){.it:hover .t{text-decoration:underline;text-underline-offset:3px}}
+/* its source is open under the row: a heavy outline, and the name underlined */
+.it[aria-expanded=true] .solid,.it[aria-expanded=true] .open,.it[aria-expanded=true] .fuzzy{border-color:var(--ink);box-shadow:0 0 0 1.5px var(--ink)}.it[aria-expanded=true] .thin{background:var(--ink)}.it[aria-expanded=true] .tip{stroke:var(--ink);stroke-width:3}.it[aria-expanded=true] .pt{box-shadow:0 0 0 2px var(--paper),0 0 0 4.5px var(--ink)}.it[aria-expanded=true] .t{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:3px}
+.none{position:relative;z-index:1;padding:11px 0 0;font-size:var(--text-xs);color:var(--soft)}.none span{background:var(--paper);padding:0 4px}.none.sub{padding:4px 0}
+h2.sect{position:relative;padding:14px 0 2px;font:700 var(--text-sm)/1.4 var(--font-body)}.sect span{background:var(--paper);padding-right:8px}
+.key{display:flex;flex-wrap:wrap;gap:4px 22px;margin:10px 0 0;color:var(--soft);font-size:var(--text-xs)}.key>span{display:inline-flex;align-items:center;gap:7px}.key i{position:relative;display:inline-block;width:28px;height:14px;box-sizing:border-box}.key i.thin{height:8px}.key i.pt{width:11px;height:11px;margin:0 2px}.key .tip{position:static;width:30px;height:14px}.key i.cross::after{content:"";position:absolute;right:7px;top:-4px;bottom:-4px;width:1px;background:var(--edge)}
+.rib{position:absolute;left:0;top:0;width:100%;height:30px;overflow:visible}.rib path{fill:var(--twin-field);stroke:var(--twin-text);stroke-width:1.25}
+.dot{position:absolute;top:3px;height:24px;border:0;padding:0;background:none;border-radius:12px;scroll-margin-top:40px}.dot i{position:absolute;top:8px;width:8px;height:8px;margin-left:-4px;border-radius:9px;background:var(--ink)}.dot i.on{top:4px;width:16px;height:16px;margin-left:-8px;background:var(--source);border:2.5px solid var(--paper);box-shadow:0 0 0 2px var(--source)}
+/* a source, or Say when, directly under its row */
+.srcbox{position:relative;z-index:3;background:var(--lift);border-left:4px solid var(--ink);padding:12px 18px 14px}@media(max-width:760px){.srcbox{scroll-margin-bottom:74px}}.srcbox h3{font:700 var(--text-base)/1.25 var(--font-heading)}.srcbox h3:focus{outline:none}.srcbox .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.srcbox dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 28px;margin-top:6px}.srcbox dt{font-size:var(--text-xs);color:var(--soft)}
+.srcbox .lk{white-space:normal}.srcbox dd .lk{display:inline-block;min-height:24px}@media(max-width:760px){.srcbox dd .lk{min-height:44px;line-height:44px}}
+.when{display:flex;flex-wrap:wrap;gap:14px 36px;margin-top:8px}.when fieldset{border:0;margin:0;padding:0;min-width:0}.when legend{font-weight:700;padding:0 0 4px}.when label.f{display:inline-block;margin-right:10px;font-size:var(--text-xs);color:var(--soft)}.when input[type=text],.when select{display:block;min-height:44px;padding:0 10px;border:1.5px solid var(--edge);border-radius:var(--radius-medium);background:var(--paper);color:var(--ink);font-size:var(--text-sm)}.when input[type=text]{width:84px}.when .r{display:flex;align-items:center;gap:9px;min-height:44px}.when input[type=radio]{width:20px;height:20px;accent-color:var(--ink)}.when .sub{padding-left:29px}
+.do{display:flex;flex-wrap:wrap;gap:8px 12px;margin-top:14px}
+/* what is on file but not drawn */
+.off{margin-top:30px}.tray{border-top:1.5px solid var(--edge);margin-top:10px}.tray>div{border-bottom:1.5px solid var(--edge)}
+.tray h3 button{display:flex;gap:4px 12px;align-items:center;width:100%;min-height:48px;padding:4px;border:0;background:none;font:400 var(--text-sm)/1.35 var(--font-body)}
+.tray h3 b{font:700 1.125rem/1.3 var(--font-heading)}.tray .n{flex:none;min-width:26px;padding:0 7px;border:1.5px solid var(--edge);border-radius:99px;font:700 var(--text-xs)/22px var(--font-body);text-align:center;white-space:nowrap}.tray h3 .ic{width:15px;height:15px}.tray [aria-expanded=true]>.ic{transform:rotate(90deg)}
+.warn{margin:0 0 10px 34px;padding:8px 14px;border-left:4px solid var(--edge);background:var(--lift);max-width:88ch}
+.pieces{padding:0 4px 12px 34px}.pieces>li{border-top:1px solid var(--line)}.p1{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;gap:4px 24px;align-items:center;padding:5px 0}.p1 b{font:500 1.125rem/1.3 var(--font-heading)}.p1 small{display:block}.acts{display:flex;gap:8px 18px;align-items:center}
+.repos{display:grid;gap:0 24px;padding:0 4px 12px 34px}.repos li{border-top:1px solid var(--line)}.repos li.full{grid-column:1/-1}.repos button{display:flex;justify-content:space-between;gap:12px;width:100%;min-height:44px;align-items:center;padding:0;border:0;background:none}.repos button span{color:var(--source);text-decoration:underline;text-underline-offset:4px}.repos small{color:var(--soft)}
+.blank{max-width:660px;padding:18px 22px;border:1.5px dashed var(--edge);border-radius:var(--radius-large);margin:14px 0 18px}.blank p+p{margin-top:6px}.blank .do{margin-top:14px}
+/* the list on a wide window */
+.lst{width:100%;border-collapse:collapse;margin-bottom:26px}.lst caption{text-align:left;font:700 var(--text-base)/1.3 var(--font-heading);padding:4px 0}.lst th,.lst td{text-align:left;vertical-align:top;padding:6px 16px 6px 0;border-bottom:1px solid var(--line);font-weight:400}.lst thead th{color:var(--soft);font-size:var(--text-xs);padding:4px 16px 4px 0;border-bottom:1.5px solid var(--edge)}.lst th[scope=rowgroup],.lst tbody th[scope=row]{font:700 1.125rem/1.35 var(--font-heading)}.lst .rl{border:0;background:none;padding:0;min-height:24px;text-decoration:underline;text-underline-offset:4px}.lst .full{padding:0}
+/* phone, and every window under 1100: a list of blocks */
+.scale{position:sticky;top:0;z-index:4;display:flex;justify-content:space-between;background:var(--paper);padding:8px 0 3px;font-size:var(--text-xs);color:var(--soft);border-bottom:1.5px solid var(--edge)}
+.em{padding:3px 0 6px;border-bottom:1px solid var(--line)}.emh{display:flex;justify-content:space-between;align-items:center;gap:4px 12px;min-height:44px;flex-wrap:wrap}.em h3{font:700 1.1875rem/1.25 var(--font-heading)}
+.strip{position:relative;margin:0 0 4px;background:linear-gradient(var(--line),var(--line)) 0 6px/100% 1px no-repeat}.strip i{position:absolute;height:12px;min-width:5px}
+.strip .bar1{background:var(--edge);border-radius:2px}.strip svg{position:absolute;overflow:visible;fill:var(--edge)}.strip .open{width:34px}
+.role{display:block;width:100%;border:0;background:none;padding:4px 0;min-height:44px;text-align:left;scroll-margin-top:44px}.role b{display:block;font-weight:400;line-height:1.3;text-decoration:underline;text-decoration-color:var(--edge);text-decoration-thickness:1.5px;text-underline-offset:3px}.role small{display:block;color:var(--soft)}.role small .nyet{color:var(--ink)}.role[aria-expanded=true] b{font-weight:700;text-decoration-color:var(--ink);text-decoration-thickness:3px}
+.more[aria-expanded=true] .ic{transform:rotate(90deg)}.more .ic{width:14px;height:14px}.in{border-left:4px solid var(--line);padding-left:12px}.ph h2{margin:24px 0 2px}.ph .srcbox{margin:2px 0 8px}
+@media(max-width:1099px){.say{font-size:var(--text-sm)}.jump{display:flex;align-items:center;min-height:44px;padding:0}.tray h3 .d{display:none}.tray h3 b{flex:1}.warn{margin-left:0}.pieces,.repos{padding-left:4px}}
+@media(max-width:760px){.p1{grid-template-columns:minmax(0,1fr) auto}.p1>:nth-child(2){grid-column:1}.p1>.acts{grid-column:2;grid-row:1/3}.two .p1>.acts{grid-column:1/-1;grid-row:auto}.srcbox{padding:10px 14px 12px}.srcbox dl{grid-template-columns:1fr}.blank{padding:14px 16px}.when{gap:10px 24px}}
+@media(forced-colors:active){.t:not(.out),.t:not(.out) small{forced-color-adjust:none;color:CanvasText}.grid i.now{background:CanvasText;forced-color-adjust:none}.thin,.strip .bar1,.pt:not(.past),.dot i{background:CanvasText;forced-color-adjust:none}.tip,.strip svg{fill:Canvas;stroke:CanvasText}}
 </style>
 <main><div id="page"></div></main>
 <script>
 // ---- made-up life. The names are the demo twin's (src/demo.ts) and a few more of the same kind.
 const R = (t, from, to, more = {}) => ({ t, from, to, ...more }); // to: a date, "going" or null (not on file)
+const LI = "Your profile on LinkedIn";
 const FULL = {
   jobs: [
-    { name: "Bramblewick Cycles", roles: [R("Frame builder and tools developer", "2018-03", "going")], projects: [R("Jig planner", "2022-01", null), R("Cut list printer", "2024-03", "2024-09"), R("Order book", "2019", "2020-05")] },
+    { name: "Bramblewick Cycles", roles: [R("Frame builder and tools developer", "2018-03", "going")], projects: [R("Jig planner", "2022-01", null, { src: "jig-planner, its first page" }), R("Cut list printer", "2024-03", "2024-09", { src: "Workshop walkthrough, a recording" }), R("Order book", "2019", "2020-05", { src: "order-book-notes.md" })] },
     { name: "Hollowbrook College", roles: [R("Evening class teacher", "2021-01", "going")], projects: [] },
     { name: "Freelance", free: true, roles: [R("Web developer", "2016-04", "2018-02", { clients: [R("Dovecote Ferries", "2016-04", "2016-10"), R("Tansy & Rook", "2017-01", "2017-05"), R("Hobnail Bakery", "2017-06", "2018-02")] })], projects: [] },
     { name: "Larkspur Maps", roles: [R("Software developer", "2012-09", "2014-05"), R("Senior software developer", "2014-06", "2018-02"), R("Interim operations lead for order systems and print automation", "2017-02", "2017-08")], projects: [R("Map tile service", "2013-03", "2015-10"), R("Print orders", "2016-02", "2017-08")] },
     { name: "Thistledown Tools", roles: [R("Workshop manager", "2012-05", null)], projects: [] },
     { name: "Corrigan & Vale Print", roles: [R("Software developer", "2009-03", "2012-08")], projects: [R("Print queue", "2010-04", "2012-07")] },
   ],
-  learned: [
-    { t: "Metalwork diploma, Hollowbrook College", at: "2008", school: true },
-    { t: "Web accessibility, Ostler & Finch", at: "2015-10" },
-    { t: "Wheel truing, Bike Kitchen", at: "2017" },
-    { t: "Brazing level 2, Guild of Small Forges", at: "2019-03", past: "2024-03" },
-    { t: "First aid, Red Lantern", at: "2023-11" },
+  learned: [ // the certificates are the same as in record.html
+    { t: "First aid", by: "Red Lantern Training", at: "2023-11", ends: "Nov 2028", src: "first-aid.pdf, page 1" },
+    { t: "Brazing level 2", by: "Guild of Small Forges", at: "2019-03", past: "2024-03", day: ["14 Mar 2019", "14 Mar 2024"], src: "brazing-certificate.pdf, page 1" },
+    { t: "Wheel truing", by: "Saddler’s Lane Bike Kitchen", at: "2017", wait: true, src: LI },
+    { t: "Web accessibility", by: "Ostler & Finch", at: "2015-10", ends: "Does not run out", src: LI },
+    { t: "Metalwork diploma", by: "Hollowbrook College", at: "2008", school: true, src: LI },
   ],
   themes: [{ t: "TypeScript", at: ["2016-05", "2018-09", "2019-04", "2020-06", "2020-11", "2021-08", "2022-02", "2022-10", "2023-03", "2023-09", "2024-04", "2025-01", "2025-09"] }, { t: "Brazing", at: ["2018-06", "2019-02", "2021-05", "2023-06", "2025-03"] }],
   undated: [
-    { t: "Consultant", who: "Pennywhistle Labs; Ostler & Finch", why: "It belongs to two employers, and its dates may mix two jobs. So Sosia uses none of them.", two: true },
-    { t: "Volunteer mechanic", who: "Saddler’s Lane Bike Kitchen", why: "Nothing on file says when." },
-    { t: "Board treasurer", who: "Copperbeech Allotments", why: "Nothing on file says when." },
-    { t: "Guest lecturer", who: "Employer not on file", why: "Nothing on file says when, or for whom." },
-    { t: "Lathe safety", who: "A certificate; who gave it is not on file", why: "A resume names it without a date." },
+    { t: "Consultant", who: "Pennywhistle Labs; Ostler & Finch", why: "It belongs to two employers, and its dates may mix two jobs. So Sosia uses none of them.", src: LI },
+    { t: "Volunteer mechanic", who: "Saddler’s Lane Bike Kitchen", why: "Nothing on file says when.", src: LI },
+    { t: "Board treasurer", who: "Copperbeech Allotments", why: "Nothing on file says when.", src: LI },
+    { t: "Guest lecturer", who: "Employer not on file", why: "Nothing on file says when, or for whom.", src: LI },
+    { t: "Lathe safety", who: "A certificate; who gave it is not on file", why: "A resume names it without a date.", cert: true, wait: true, src: "old-resume.docx, page 2" },
   ],
-  repos: [["tube-miter-core", "2019 to 2021"], ["jig-planner-cli", "2022 to 2023"], ["print-queue-worker", "2010 to 2012"], ["map-tiles-proxy", "2013 to 2015"], ["orders-sync-api-v2", "from 2020"], ["frame-geometry-wasm", "2023"], ["react-spoke-calc", "2021"], ["eslint-config-bench", "no date"], ["parts-db-migrations", "no date"], ["shop-site-next", "no date"], ["dotfiles", "no date"], ["tmp-cutlist-test-2", "no date"]],
+  repos: [["tube-miter-core", "2019 to 2021"], ["jig-planner-cli", "2022 to 2023"], ["print-queue-worker", "2010 to 2012"], ["map-tiles-proxy", "2013 to 2015"], ["orders-sync-api-v2", "began 2020, end not on file"], ["frame-geometry-wasm", "2023"], ["react-spoke-calc", "2021"], ["eslint-config-bench", "no date"], ["parts-db-migrations", "no date"], ["shop-site-next", "no date"], ["dotfiles", "no date"], ["tmp-cutlist-test-2", "no date"]],
   moments: [["Kubernetes", "I have read about Kubernetes but never ran it."], ["Perl", "Perl scripts for a print shop’s order queue"], ["SQL", "I keep the shop’s orders and parts in SQLite and write the reports by hand."]],
   momentCount: 28,
 };
-const FEW = { jobs: [{ name: "Bramblewick Cycles", roles: [R("Frame builder and tools developer", "2018-03", "going")], projects: [R("Jig planner", "2022-01", null)] }], learned: [], themes: [{ t: "TypeScript", at: ["2025-09"] }], undated: [], repos: [], moments: [["Kubernetes", "I have read about Kubernetes but never ran it."]], momentCount: 3 };
+const FEW = { jobs: [{ name: "Bramblewick Cycles", roles: [R("Frame builder and tools developer", "2018-03", "going")], projects: [R("Jig planner", "2022-01", null)] }], learned: [], themes: [{ t: "TypeScript", at: ["2025-09"] }], undated: [], repos: [], moments: FULL.moments, momentCount: 3 };
 const EMPTY = { jobs: [], learned: [], themes: [], undated: FULL.undated.slice(1, 4), repos: [], moments: FULL.moments, momentCount: 3 };
+const SCHOOL = { ...EMPTY, learned: FULL.learned }; // certificates have dates, no job has
 const more = [["Marrow Lane Press", "Typesetter", "2007-02", "2009-01"], ["Quillfeather Books", "Shop assistant", "2005-09", "2007-01"], ["Tidewater Clocks", "Apprentice clock repairer", "2003-06", "2005-08"], ["Osprey Yard", "Boatyard hand", "2001-05", "2003-05"], ["Fernhollow Radio", "Sound assistant", "2000", "2001-03"], ["Gristmill Theatre", "Stage hand", "1999-01", "1999-11"], ["Applecart Deliveries", "Driver", "1998-02", "1998-12"], ["Nettlebed Farm", "Farm hand", "1997", "1997"]];
 const PJ = ["Ledger", "Stock count", "Name plates", "Price list", "Spare parts", "Autumn issue", "Tool wall", "Route book", "Night shift plan", "Spring catalogue"];
 const MANY = { ...FULL, jobs: [...FULL.jobs, ...more.map(([name, t, from, to]) => ({ name, roles: [R(t, from, to)], projects: [] }))].map((j, i) => ({ ...j, projects: Array.from({ length: i < 12 ? 3 : 2 }, (_, k) => j.projects[k] ?? R(PJ[(i * 3 + k) % 10], j.roles[0].from, j.roles[0].to)) })) };
 
-const state = { data: { few: FEW, empty: EMPTY, many: MANY }[ask.get("state")] ?? FULL, scale: ask.get("scale") ?? "years", year: 2017, month: 1,
-  open: new Set((ask.get("row") ?? "").split(",").filter(Boolean).map(Number)), tray: new Set((ask.get("tray") ?? "").split(",").filter(Boolean)), pick: ask.get("pick"), own: ask.has("own") };
-if (ask.get("state") === "empty") state.tray.add("work");
-
 // ---- dates: as written, never filled in
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const NOW = 2027; // the end of December 2026, in years
-const known = (d) => d.length;                        // 4: only the year
-const from = (d) => (known(d) === 4 ? +d : +d.slice(0, 4) + (+d.slice(5) - 1) / 12);
-const till = (d) => (known(d) === 4 ? +d + 1 : +d.slice(0, 4) + +d.slice(5) / 12);
-const say = (d) => (known(d) === 4 ? d : `${MON[+d.slice(5) - 1]} ${d.slice(0, 4)}`);
-const span = (r) => (r.from === r.to ? `${r.from}, month not on file` : `${say(r.from)}${r.to === "going" ? ", still going" : r.to === null ? ", end not on file" : ` to ${say(r.to)}`}`);
-const jobSpan = (j) => { const first = j.roles.reduce((a, b) => (from(a.from) <= from(b.from) ? a : b)).from; const going = j.roles.some((r) => r.to === "going"), open = j.roles.some((r) => r.to === null);
-  const last = j.roles.filter((r) => r.to && r.to !== "going").sort((a, b) => till(b.to) - till(a.to))[0]?.to; return span({ from: first, to: going ? "going" : open ? null : last }); };
+const yo = (d) => d.length === 4; // only the year
+const from = (d) => (yo(d) ? +d : +d.slice(0, 4) + (+d.slice(5) - 1) / 12);
+const till = (d) => (yo(d) ? +d + 1 : +d.slice(0, 4) + +d.slice(5) / 12);
+const say = (d) => (yo(d) ? d : `${MON[+d.slice(5) - 1]} ${d.slice(0, 4)}`);
+const at1 = (d) => (yo(d) ? `${d}, month not on file` : say(d));
+const span = (r) => (r.to === r.from ? at1(r.from) : `${say(r.from)}${r.to === "going" ? ", still going" : r.to === null ? ", end not on file" : ` to ${say(r.to)}`}`);
+const first = (j) => j.roles.reduce((a, b) => (from(a.from) <= from(b.from) ? a : b)).from;
+const isOn = (j) => j.roles.some((r) => r.to === "going");
+const jobSpan = (j) => { const last = j.roles.filter((r) => r.to && r.to !== "going").sort((a, b) => till(b.to) - till(a.to))[0]?.to; return span({ from: first(j), to: isOn(j) ? "going" : j.roles.some((r) => r.to === null) ? null : last }); };
 const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`;
-const inside = (j) => [...(j.roles.some((r) => r.clients) ? [plural(j.roles.flatMap((r) => r.clients ?? []).length, "client", "clients")] : []), ...(j.projects.length ? [plural(j.projects.length, "project", "projects")] : [])].join(", ");
 const list = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`);
-const words = (r) => r.t + (r.clients ? `, for ${list(r.clients.map((c) => c.t))}` : "");
 
-// ---- the text ruler
-const ruler = document.createElement("canvas").getContext("2d");
-const wide = (text, font) => { ruler.font = font; return Math.ceil(ruler.measureText(text).width) + 4; };
-const F = { role: '500 17px "Alegreya"', small: '400 15px "Alegreya Sans"', pj: '400 17px "Alegreya Sans"', bold: '700 15px "Alegreya Sans"' };
+/** Every piece gets its own id, and the rows their order: still going first, then the newest start. */
+function ready(d) {
+  const jobs = [...d.jobs].sort((a, b) => isOn(b) - isOn(a) || from(first(b)) - from(first(a)));
+  const all = new Map(), put = (id, p) => { const q = { ...p, id }; all.set(id, q); return q; };
+  const out = jobs.map((j, i) => ({ ...j, i, roles: [...j.roles].sort((a, b) => from(b.from) - from(a.from)).map((r, k) => put(`j${i}r${k}`, { kind: "role", who: j.name, src: LI, ...r })),
+    kids: [...j.roles.flatMap((r) => r.clients ?? []).map((c) => ({ ...c, t: `For ${c.t}`, kind: "client" })), ...j.projects.map((p) => ({ ...p, kind: "project" }))].sort((a, b) => from(b.from) - from(a.from)).map((p, k) => put(`j${i}k${k}`, { who: j.name, src: LI, ...p })) }));
+  const themes = d.themes.map((t, i) => ({ ...t, i, ms: t.at.map((at, k) => put(`t${i}m${k}`, { t: t.t, at, kind: "came up", who: "It came up here", src: `a recording, ${say(at)}` })) }));
+  return { ...d, jobs: out, all, themes, learned: d.learned.map((l, k) => put(`l${k}`, { ...l, kind: l.school ? "school" : "certificate", who: l.by })), undated: d.undated.map((u, k) => put(`u${k}`, { ...u, kind: "undated" })),
+    repos: d.repos.map(([t, y], k) => put(`g${k}`, { t, y, kind: "repository", who: "Known only from a repository", src: `code.example/marlo/${t}` })), moments: d.moments.map(([t, q], k) => put(`m${k}`, { t, q, kind: "moment", who: `“${q}”`, src: "interview, 20 May 2026" })) };
+}
+const inside = (j) => { const c = j.kids.filter((k) => k.kind === "client").length, p = j.kids.length - c; return [c && plural(c, "client", "clients"), p && plural(p, "project", "projects")].filter(Boolean).join(", "); };
 
-function frame(W = 852) {
-  const d = state.data, all = [...d.jobs.flatMap((j) => [...j.roles, ...j.projects]).map((r) => from(r.from)), ...d.learned.map((l) => from(l.at))];
-  if (state.scale === "years") { const a = Math.floor(Math.min(...all, 2025)); const n = NOW - a, step = [1, 2, 5].find((s) => (W / n) * s >= 46) ?? 10;
-    return { gut: 104, a, b: NOW, label: `${a} to 2026`, need: 4, ticks: Array.from({ length: n }, (_, i) => ({ at: a + i, text: (a + i) % step === 0 && ((NOW - a - i) * W) / n >= 42 ? String(a + i) : "" })) }; }
-  if (state.scale === "months") return { gut: 24, a: state.year, b: state.year + 1, label: String(state.year), need: 7, ticks: MON.map((m, i) => ({ at: state.year + i / 12, text: m })) };
+const state = { d: ready({ few: FEW, empty: EMPTY, many: MANY, school: SCHOOL }[ask.get("state")] ?? FULL), scale: ask.get("scale") ?? "years", show: ask.get("show") ?? "chart", year: +(ask.get("year") ?? 2017), month: 1,
+  open: new Set(), tray: new Set((ask.get("tray") ?? "").split(",").filter(Boolean)), pick: ask.get("pick"), sayWhen: ask.get("say"), own: ask.has("own"), fresh: null };
+for (const n of (ask.get("row") ?? "").split(",").filter(Boolean)) state.open.add(state.d.jobs.findIndex((j) => j.name.startsWith(n)));
+if (["empty", "school"].includes(ask.get("state"))) state.tray.add("work");
+
+function frame(W) {
+  if (state.scale === "years") { const d = state.d, a = Math.floor(Math.min(2025, ...d.jobs.flatMap((j) => [...j.roles, ...j.kids]).map((r) => from(r.from)), ...d.learned.map((l) => from(l.at)))), n = NOW - a, step = [1, 2, 5].find((s) => (W / n) * s >= 46) ?? 10;
+    return { a, b: NOW, label: `${a} to 2026`, ticks: Array.from({ length: n }, (_, i) => ({ at: a + i, text: (a + i) % step === 0 && ((n - i) * W) / n >= 42 ? String(a + i) : "" })) }; }
+  if (state.scale === "months") return { zoom: "year", a: state.year, b: state.year + 1, label: String(state.year), ticks: MON.map((m, i) => ({ at: state.year + i / 12, text: m })) };
   const a = state.year + state.month / 12, n = new Date(state.year, state.month + 1, 0).getDate();
-  return { gut: 24, a, b: a + 1 / 12, label: `${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][state.month]} ${state.year}`, need: 10, ticks: Array.from({ length: n }, (_, i) => ({ at: a + i / n / 12, text: String(i + 1) })) };
+  return { zoom: "month", a, b: a + 1 / 12, label: `${MONTH[state.month]} ${state.year}`, ticks: Array.from({ length: n }, (_, i) => ({ at: a + i / n / 12, text: W / n > 24 || i % 2 === 0 ? String(i + 1) : "" })) };
 }
+const aria = (it) => it.kind === "certificate" || it.kind === "school" ? `${it.t}, ${it.by}, ${it.kind}, ${at1(it.at)}${it.past ? `, ran out ${say(it.past)}, still earned` : ""}${it.wait ? ", waits for your yes" : ""}` : `${it.label ?? it.t}, ${it.kind === "role" ? "" : `${it.kind}, `}${it.who}, ${span(it)}${it.wait ? ", waits for your yes" : ""}`;
 
-/** Puts pieces on lanes. A name goes in its bar if it fits, else right of it, else left; it is never cut. */
-function lay(items, win, W, kind) {
-  const x = (t) => ((Math.min(Math.max(t, win.a), win.b) - win.a) / (win.b - win.a)) * W, lanes = [], out = [], H = kind === "role" ? 34 : 30, room = W + win.gut - 8;
+let ruler;
+/** The real size of a name in its real style, so wider spacing and larger type are counted. */
+function size(html, cls, max) { ruler.innerHTML = `<span class="t out ${cls}" style="position:static;display:block;width:max-content;${max ? `max-width:${max}px` : ""}">${html}</span>`; const r = ruler.firstChild.getBoundingClientRect(); return { w: Math.ceil(r.width) + 1, h: Math.ceil(r.height) }; }
+
+/** Puts pieces on the chart. A name goes in its bar if it fits; if not, under it, from the bar's left edge. Never cut. */
+function lay(items, win, W, used) {
+  const room = W + 52, x = (t) => ((Math.min(Math.max(t, win.a), win.b) - win.a) / (win.b - win.a)) * W, off = [], ready = [];
   for (const it of items) {
-    const point = "at" in it, f = from(point ? it.at : it.from), unknown = !point && it.to === null, going = it.to === "going";
-    const t = point ? till(it.at) : going ? NOW : unknown ? f : till(it.to);
-    if (!unknown && (t <= win.a || f >= win.b)) continue;
-    if (unknown && (f < win.a || f >= win.b)) { out.push({ off: it }); continue; }
-    const font = kind === "pj" ? F.pj : F.role, text = kind === "role" ? words(it) : it.t;
-    const extra = unknown ? "end not on file" : point && it.past ? `ran out ${say(it.past)}` : "";
-    const yearOnly = (point ? known(it.at) : 0) === 4 || (!point && known(it.from) === 4 && it.from === it.to);
-    const vague = win.need > 4 && yearOnly, note = vague ? `some time in ${point ? it.at : it.from}, month not on file` : "";
-    let x0 = x(f), x1 = Math.max(x(t), x0 + (unknown ? 0 : 5));
-    if (unknown) x1 = x0 + (kind === "role" ? 44 : 30);
-    if (point && !yearOnly) x1 = x0 + 14;
-    if (going && kind === "role") x1 -= 12;
-    const tw = wide(text, font) + (extra || note ? wide(` ${extra || note}`, F.small) + 6 : 0);
-    let where = "in", tx;
-    if (point && !yearOnly) { where = "out"; tx = x1 + 6; if (tx + tw > room) tx = x0 - tw - 8; }
-    else if (kind === "role" && !unknown && x1 - x0 >= tw + 18) tx = Math.min(x0 + 10, x1 - tw);
-    else if (vague) tx = x0 + 10;
-    else { where = "out"; tx = x1 + 6; if (tx + tw > room || (going && kind === "role")) tx = x0 - tw - 10; if (tx < 0) { tx = Math.max(0, Math.min(x0, room - tw)); where = "out under"; } }
-    const l = Math.min(x0, tx) - 4, r = Math.max(x1 + (going ? 100 : 0), tx + tw) + 12;
-    const under = where.endsWith("under"); let lane = lanes.findIndex((z) => !under && !z.under && z.every((q) => r <= q.l || l >= q.r)); if (lane < 0) lane = lanes.push(Object.assign([], { under })) - 1; lanes[lane].push({ l, r });
-    let shape = "";
-    const box = (cls, a, b) => `<span class="shape ${cls}" style="left:${(a - x0).toFixed(1)}px;width:${Math.max(4, b - a).toFixed(1)}px"></span>`;
-    if (point && !yearOnly) shape = `<span class="pt${it.school ? " school" : ""}${it.past ? " past" : ""}" style="left:0"></span>`;
-    else if (point || yearOnly) shape = box("fuzzy", x0, x1);
-    else if (unknown) shape = box("open", x0, x1);
-    else { const s0 = known(it.from) === 4 ? x(+it.from + 1) : x0, s1 = !going && known(it.to) === 4 ? x(+it.to) : x1;
-      if (s0 > x0) shape += box("fuzzy", x0, s0); if (s1 < x1) shape += box("fuzzy", s1, x1); shape += box(`solid${going && kind === "role" ? " goes" : ""}`, s0, s1); }
-    const top = lanes.slice(0, lane).reduce((a, z) => a + H + (z.under ? 26 : 0), 0) + (kind === "role" ? 6 : 2);
-    out.push({ html: `<button type="button" class="it ${kind === "pj" ? "pj" : ""}" data-pick="${esc(it.t)}" aria-pressed="${state.pick === it.t}" aria-label="${esc(aria(it))}" style="left:${x0.toFixed(1)}px;top:${top}px;width:${Math.max(24, x1 - x0).toFixed(1)}px">${shape}<span class="t ${where}" style="left:${(tx - x0).toFixed(1)}px">${esc(text)}${extra || note ? ` <i>${extra || note}</i>` : ""}</span>${going && win.b === NOW ? `<span class="end" style="left:${(x1 - x0 + 18).toFixed(1)}px">still going</span>` : ""}</button>` });
+    const point = "at" in it, role = it.kind === "role", unknown = !point && it.to === null, going = it.to === "going", f = from(point ? it.at : it.from), t = point ? till(it.at) : going ? NOW : unknown ? f + 1 / 12 : till(it.to);
+    if (unknown && f < win.a) { off.push(it); continue; }
+    if (t <= win.a || f >= win.b) continue;
+    const yearOnly = point ? yo(it.at) : yo(it.from) && it.from === it.to, vague = win.zoom && yearOnly;
+    // in a closer view, only the clients of that time
+    const cl = it.clients?.filter((c) => from(c.from) < win.b && till(c.to) > win.a).map((c) => c.t) ?? [], name = it.t + (cl.length ? `, for ${list(cl)}` : "");
+    const cutL = !point && f < win.a, cutR = !point && !unknown && t > win.b;
+    const extra = [vague ? `some time in ${point ? it.at : it.from}, month not on file` : point ? say(it.at) : unknown ? "end not on file" : it.dates ? span(it) : going && cutR ? "still going" : "", it.past ? `ran out ${say(it.past)}` : ""].filter(Boolean).join(", ");
+    const text = `${esc(point ? `${it.t}, ${it.by}` : name)}${extra ? ` <small>${extra}</small>` : ""}${it.wait ? ` ${NYET}` : ""}`;
+    let x0 = x(f), x1 = Math.max(x(t), x0 + 6); if (unknown) x1 = x0 + 44; if (point && !yearOnly) { x0 = x0 - 2; x1 = x0 + 17; }
+    if (cutL) x0 -= 8; if (cutR) x1 += 9;
+    const thin = !role && !point, bh = thin ? 9 : 24, cls = thin ? "pj" : "", n = size(text, cls), ins = !thin && (!point || vague) && !unknown && n.h <= 24 && x1 - x0 - (going ? 14 : 0) >= n.w + 16;
+    let tx, ty, lw = n.w, lh = n.h;
+    if (ins) { tx = x0 + 9; ty = Math.round((24 - n.h) / 2); }
+    else { const beside = point && x1 + 6 + n.w <= room; tx = beside ? x1 + 6 : x0; ty = beside ? Math.max(0, (24 - n.h) / 2) : bh + 1;
+      if (!beside && tx + n.w > room) { const avail = room - x0, max = point ? Math.min(n.w, W) : Math.min(n.w, Math.max(avail - 2, 300)); const m = size(text, cls, max); lw = m.w; lh = m.h; tx = Math.max(0, Math.min(x0, room - lw)); } }
+    const L = Math.min(x0, tx), Rr = Math.max(x1, tx + lw), H = Math.max(bh, ty + lh), rel = (v) => (v - L).toFixed(1);
+    const box = (c, a, b) => `<span class="s ${c}" style="left:${rel(a)}px;width:${Math.max(4, b - a).toFixed(1)}px;height:${bh}px"></span>`;
+    const pt = (px) => { used.add(it.school ? "school" : it.past ? "past" : "cert"); return `<span class="pt${it.school ? " school" : ""}${it.past ? " past" : ""}" style="left:${rel(px)}px;top:6px"></span>`; };
+    let s = "";
+    if (point && !yearOnly) s = pt(x0 + 2);
+    else if (point) { used.add("year"); s = box("fuzzy", x0, x1) + (vague ? "" : pt((x0 + x1) / 2 - 6)); }
+    else if (yearOnly) { used.add("year"); s = box(`fuzzy${thin ? " thin" : ""}`, x0, x1); }
+    else if (unknown) { used.add("open"); s = box("open", x0, x1); if (thin) used.add("thin"); }
+    else {
+      const s0 = yo(it.from) && !cutL ? Math.min(x1, x(+it.from + 1)) : x0, s1 = !going && yo(it.to) && !cutR ? Math.max(s0, x(+it.to)) : x1, tip = going && !cutR && !thin;
+      if (s0 > x0) { used.add("year"); s += box(`fuzzy${thin ? " thin" : ""}`, x0, s0); } if (s1 < x1) { used.add("year"); s += box(`fuzzy${thin ? " thin" : ""}`, s1, x1); }
+      if (tip) { const w = s1 - s0; used.add("going"); s += `<svg class="tip" style="left:${rel(s0)}px" width="${w.toFixed(1)}" height="24" aria-hidden="true"><path d="M4 .75H${(w - 12).toFixed(1)}L${(w - 1).toFixed(1)} 12L${(w - 12).toFixed(1)} 23.25H4Q.75 23.25 .75 20V4Q.75 .75 4 .75Z"/></svg>`; }
+      else { used.add(thin ? "thin" : cutL || cutR ? "goes on" : "ended"); if (thin) used.add(it.kind); s += box(`${thin ? "thin" : "solid"}${cutL ? " noL" : ""}${cutR ? " noR" : ""}`, s0, s1); }
+    }
+    if (it.wait) used.add("wait");
+    ready.push({ it, L, R: Rr, H, html: (y) => `<button type="button" class="it" data-pick="${it.id}" aria-expanded="${state.pick === it.id}" aria-label="${esc(aria({ ...it, label: name }))}" style="left:${L.toFixed(1)}px;top:${y}px;width:${(Rr - L).toFixed(1)}px;height:${H}px">${s}<span class="t ${cls}${ins ? "" : " out"}" style="left:${rel(tx)}px;top:${ty}px;width:${lw}px">${text}</span></button>` });
   }
-  return { html: out.map((o) => o.html ?? "").join(""), off: out.filter((o) => o.off).map((o) => o.off), rows: lanes.length, h: lanes.reduce((a, z) => a + H + (z.under ? 26 : 0), 0) + 8 };
+  const pack = (order) => { const done = []; for (const p of order) { let y = 0; for (;;) { const hit = done.filter((q) => p.L < q.R + 14 && p.R + 14 > q.L && y < q.y + q.p.H + 5 && y + p.H + 5 > q.y); if (!hit.length) break; y = Math.max(...hit.map((q) => q.y + q.p.H + 5)); } done.push({ p, y, L: p.L, R: p.R }); } return { done, h: Math.max(0, ...done.map((q) => q.y + q.p.H)) }; };
+  const one = pack(ready), two = pack([...ready].reverse()), best = two.h < one.h ? two : one;
+  return { html: ready.map((p) => p.html(best.done.find((q) => q.p === p).y)).join(""), h: best.h, off };
 }
-const aria = (it) => ("at" in it ? `${it.t}, ${it.school ? "school" : "certificate"}, ${known(it.at) === 4 ? `${it.at}, month not on file` : say(it.at)}${it.past ? `, ran out ${say(it.past)}, still earned` : ""}` : `${words(it)}${it.who ? `, ${it.who}` : ""}, ${span(it)}`);
 
 function ribbon(th, win, W) {
-  const x = (t) => ((t - win.a) / (win.b - win.a)) * W, n = 60, at = th.at.map((m) => from(m) + 1 / 24), pts = [];
-  for (let i = 0; i <= n; i++) { const t = win.a + ((win.b - win.a) * i) / n; const s = (win.b - win.a) / 26; pts.push([x(t), Math.min(15, 5.5 * at.reduce((a, m) => a + Math.exp(-(((t - m) / s) ** 2)), 0))]); }
-  const d = `M${pts.map(([a, h]) => `${a.toFixed(1)},${(22 - h).toFixed(1)}`).join("L")}L${pts.reverse().map(([a, h]) => `${a.toFixed(1)},${(22 + h).toFixed(1)}`).join("L")}Z`;
-  return `<svg class="rib" aria-hidden="true"><path d="${d}"/></svg>${th.at.filter((m) => from(m) >= win.a && from(m) < win.b).map((m) => `<button type="button" class="dot" style="left:${x(from(m) + 1 / 24).toFixed(1)}px" aria-label="${th.t}, ${say(m)}"></button>`).join("")}`;
+  const x = (t) => ((t - win.a) / (win.b - win.a)) * W, at = th.at.map((m) => from(m) + 1 / 24).filter((m) => m >= win.a && m < win.b), wd = (win.b - win.a) / 40, n = 400, runs = []; let run = null;
+  for (let i = 0; i <= n; i++) { const t = win.a + ((win.b - win.a) * i) / n, h = Math.min(13, 6.5 * at.reduce((a, m) => a + Math.exp(-(((t - m) / wd) ** 2)), 0)); if (h > 0.9) { if (!run) runs.push((run = [])); run.push([x(t), h]); } else run = null; }
+  const d = runs.map((p) => `M${p.map(([a, h]) => `${a.toFixed(1)},${(15 - h).toFixed(1)}`).join("L")}L${[...p].reverse().map(([a, h]) => `${a.toFixed(1)},${(15 + h).toFixed(1)}`).join("L")}Z`).join("");
+  const groups = []; for (const p of th.ms.filter((m) => from(m.at) >= win.a && from(m.at) < win.b)) { const m = p.at, px = x(from(m) + 1 / 24), g = groups.at(-1); if (g && px - g.at(-1).px < 24) g.push({ m, px, id: p.id }); else groups.push([{ m, px, id: p.id }]); }
+  return `<svg class="rib" aria-hidden="true"><path d="${d}"/></svg>${groups.map((g) => { const l = g[0].px - 12, w = g.at(-1).px - g[0].px + 24; return `<button type="button" class="dot" data-dot="${g.map((q) => q.id).join(" ")}" aria-expanded="${g.some((q) => q.id === state.pick)}" style="left:${l.toFixed(1)}px;width:${w.toFixed(1)}px" aria-label="${th.t}, ${g.length === 1 ? say(g[0].m) : `${g.length} moments, ${say(g[0].m)} to ${say(g.at(-1).m)}; the arrows step through them`}">${g.map((q) => `<i${q.id === state.pick ? ' class="on"' : ""} style="left:${(q.px - l).toFixed(1)}px"></i>`).join("")}</button>`; }).join("")}`;
+}
+
+// ---- what opens under a row
+const fade = (id) => (state.fresh === id ? " mo-appear" : "");
+function source(p) {
+  const when = p.kind === "undated" || p.kind === "moment" ? "Not on file" : p.kind === "repository" ? (p.y === "no date" ? "Not on file" : p.y) : "at" in p ? p.day?.[0] ?? at1(p.at) : span(p);
+  const rows = [["at" in p && p.kind !== "came up" ? "Earned" : "When", when], p.past && ["Ran out", `${p.day?.[1] ?? say(p.past)}. It still counts as earned.`], ["Where it is written", `<a class="lk src" href="#">${esc(p.src)}</a>`], ["Your yes", p.wait ? `${NYET} <a class="lk" href="#">Say yes or no</a>` : ["repository", "moment", "came up"].includes(p.kind) ? "Not asked" : "Yes"]].filter(Boolean);
+  return `<section class="srcbox${fade(p.id)}" aria-labelledby="src-h"><div class="hd"><div><h3 id="src-h" tabindex="-1">${esc(p.t)}</h3><p>${esc(p.who)}</p></div><button type="button" class="btn" data-close>Close</button></div><dl>${rows.map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join("")}</dl></section>`;
+}
+function sayWhen(p) {
+  const f = (id) => `<label class="f">Year<input type="text" inputmode="numeric" maxlength="4" id="${id}y"></label><label class="f">Month, if you know it<select id="${id}m"><option>Not known</option>${MONTH.map((m) => `<option>${m}</option>`).join("")}</select></label>`;
+  return `<form class="srcbox${fade(`say${p.id}`)}" aria-labelledby="src-h" onsubmit="return false"><h3 id="src-h" tabindex="-1">When was it? ${esc(p.t)}</h3><p>A year is enough. What you leave open stays “not on file”.</p><div class="when">${p.cert ? `<fieldset><legend>You earned it</legend>${f("a")}</fieldset>` : `<fieldset><legend>It began</legend>${f("a")}</fieldset><fieldset><legend>It ended</legend><label class="r"><input type="radio" name="e" checked>In a year I know</label><div class="sub">${f("b")}</div><label class="r"><input type="radio" name="e">It is still going</label><label class="r"><input type="radio" name="e">I don’t know when it ended</label></fieldset>`}</div><div class="do"><button class="btn yes">Put it on the timeline</button><button type="button" class="btn" data-close>I don’t know when it was</button><button type="button" class="btn" data-close>Cancel</button></div></form>`;
 }
 
 function chart(full) {
-  const d = state.data, gut = frame().gut, W = full - 236 - gut, win = frame(W), px = (t) => ((t - win.a) / (win.b - win.a)) * W;
-  const past = win.b < NOW, quiet = [];
-  const rows = d.jobs.map((j, i) => {
-    const roles = j.roles.map((r) => ({ ...r, who: j.free ? "freelance" : j.name })), a = lay(roles, win, W, "role"), has = inside(j), on = state.open.has(i);
-    if (!a.html && !a.off.length) { quiet.push(j.name); return ""; }
-    const kids = on ? lay([...j.roles.flatMap((r) => r.clients ?? []).map((c) => ({ ...c, t: `For ${c.t}` })), ...j.projects].map((p) => ({ ...p, who: j.name })), win, W, "pj") : null;
-    const name = `<span><b>${esc(j.name)}</b><small>${jobSpan(j)}</small>${has ? `<small>${has}</small>` : ""}</span>`;
-    const none = a.off.length && !a.html ? `<p class="none"><span>${esc(a.off[0].t)} began in ${say(a.off[0].from)}. If it was still going ${win.need === 7 ? "in" : "in"} ${win.label} is not on file.</span></p>` : "";
-    return `<li class="row"><h3 class="nm">${has ? `<button type="button" data-row="${i}" aria-expanded="${on}">${icon("open")}${name}</button>` : `<span class="fix">${name}</span>`}</h3><div class="plot"><div class="lanes" style="height:${Math.max(44, a.h)}px">${a.html}${none}</div>${kids?.html ? `<div class="lanes mo-appear" role="group" aria-label="Inside ${esc(j.name)}" style="min-height:0;height:${kids.h}px">${kids.html}</div>` : ""}</div></li>`;
+  const d = state.d, W = full - 264 - 56, win = frame(W), px = (t) => ((t - win.a) / (win.b - win.a)) * W, used = new Set(), past = win.b < NOW; let quiet = 0, freeQuiet = false;
+  const under = (ids) => (state.pick && ids.includes(state.pick) ? `<li class="row src1">${source(d.all.get(state.pick))}</li>` : "");
+  const note = (it) => `<p class="none${it.kind === "role" ? "" : " sub"}"><span>${esc(it.t)} began in ${say(it.from)}. Whether it was still going in ${win.label} is not on file.</span></p>`;
+  const rows = d.jobs.map((j) => {
+    const a = lay(j.roles.map((r) => ({ ...r, dates: j.roles.length > 1 })), win, W, used), on = state.open.has(j.i), has = inside(j);
+    if (!a.html && !a.off.length) { if (j.free) freeQuiet = true; else quiet++; return ""; }
+    const kids = on ? lay(j.kids, win, W, used) : null, name = `<span><b>${esc(j.name)}</b><small>${jobSpan(j)}${has ? ` · ${has}` : ""}</small></span>`;
+    return `<li class="row"><h3 class="nm">${has ? `<button type="button" data-row="${j.i}" aria-expanded="${on}">${icon("open")}${name}</button>` : `<span class="fix">${name}</span>`}</h3><div class="plot"><div class="lanes" style="margin-top:3px;height:${a.h}px">${a.html}</div>${a.off.map(note).join("")}${kids ? `<div class="${fade(`row${j.i}`)}" role="group" aria-label="Inside ${esc(j.name)}" style="padding:10px 0 4px"><div class="lanes" style="height:${kids.h}px">${kids.html}</div>${kids.off.map(note).join("")}${!kids.html && !kids.off.length ? `<p class="none sub"><span>Nothing inside it in ${win.label}.</span></p>` : ""}</div>` : ""}</div></li>${under([...j.roles, ...j.kids].map((p) => p.id))}`;
   }).join("");
-  const learned = lay(d.learned, win, W, "point");
-  const lrow = learned.html ? `<h2 class="sect"><span>What you learned</span></h2><ul><li class="row"><h3 class="nm"><span class="fix"><span><b>School and certificates</b><small>${plural(d.learned.length, "piece", "pieces")} with a date</small></span></span></h3><div class="plot"><div class="lanes" style="height:${learned.h}px">${learned.html}</div></div></li></ul>` : "";
+  const learned = lay(d.learned, win, W, used);
+  const lrow = learned.html ? `<ul><li class="row" style="${d.jobs.length ? "border-top:1.5px solid var(--edge);margin-top:-1px" : ""}"><h2 class="nm"><span class="fix"><span><b>School and certificates</b></span></span></h2><div class="plot"><div class="lanes" style="margin-top:3px;height:${learned.h}px">${learned.html}</div></div></li>${under(d.learned.map((l) => l.id))}</ul>` : "";
   const themes = d.themes.filter((t) => t.at.some((m) => from(m) >= win.a && from(m) < win.b));
-  const trow = themes.length ? `<h2 class="sect"><span>What came up in your recordings and files</span></h2><ul>${themes.map((t) => `<li class="row"><h3 class="nm"><span class="fix"><span><b>${t.t}</b><small>${plural(t.at.length, "moment", "moments")}</small></span></span></h3><div class="plot"><div class="lanes" style="height:44px">${ribbon(t, win, W)}</div></div></li>`).join("")}</ul>` : "";
-  return `<div class="tl" style="--gut:${gut}px"><div class="grid" aria-hidden="true">${win.ticks.map((t) => `<i style="left:${px(t.at).toFixed(1)}px"></i>`).join("")}${past ? `<i style="left:${W}px"></i>` : `<i class="now" style="left:${W}px"></i>`}</div>
+  const trow = themes.length ? `<h2 class="sect"><span>What came up in your recordings and files</span></h2><ul>${themes.map((t) => `<li class="row" style="padding:2px 0"><h3 class="nm"><span class="fix" style="min-height:30px;align-items:center"><b>${t.t}</b></span></h3><div class="plot"><div class="lanes" style="height:30px">${ribbon(t, win, W)}</div></div></li>${under(t.ms.map((m) => m.id))}`).join("")}</ul>` : "";
+  const KEY = [["ended", '<i class="solid"></i>', "It ended"], ["going", '<svg class="tip" viewBox="0 0 30 14" aria-hidden="true"><path d="M1 1H22L29 7L22 13H1Z"/></svg>', "Still going: a source says so"], ["goes on", '<i class="solid noR cross"></i>', "It goes on outside this view"], ["open", '<i class="open"></i>', "End not on file: it may have ended or not"], ["year", '<i class="fuzzy"></i>', "Some time in that year"], ["thin", '<i class="thin"></i>', [used.has("project") && "Project", used.has("client") && "Client"].filter(Boolean).join(" or ").replace("or Client", "or client") || "Project"], ["school", '<i class="pt school"></i>', "School"], ["cert", '<i class="pt"></i>', "Certificate"], ["past", '<i class="pt past"></i>', "Certificate that ran out"], ["wait", NYET, "It waits for your yes"]];
+  return `<div class="tl"><div class="grid" aria-hidden="true">${win.ticks.map((t) => `<i style="left:${px(t.at).toFixed(1)}px"></i>`).join("")}<i class="${past ? "" : "now"}" style="left:${W}px"></i></div>
 <div class="axis" aria-hidden="true"><span></span><div class="plot">${win.ticks.map((t) => (t.text ? `<b style="left:${px(t.at).toFixed(1)}px">${t.text}</b>` : "")).join("")}${past ? "" : `<b class="now" style="left:${W}px">today</b>`}</div></div>
-<h2 class="sect"><span>Where you worked</span></h2><ul aria-label="Where you worked, newest first">${rows}</ul>${quiet.length ? `<p class="none" style="padding:10px 16px"><span>Nothing on file for ${win.label}: ${list(quiet.map(esc))}.</span></p>` : ""}${lrow}${trow}</div>
-<div class="key" aria-hidden="true">${[["ended", "s solid", "It ended"], ["goes\"", "s solid goes", "Still going: a source says so"], ["shape open", "s open", "The end is not on file: it may have ended or not"], ["shape fuzzy", "s fuzzy", "Only the year is on file"], ["pt\"", "d", "Certificate"], ["pt past", "d h", "Certificate that ran out"]].filter(([mark]) => (mark === "ended" ? /shape solid"/.test(rows) : (rows + lrow).includes(mark))).map(([, c, say]) => `<span><i class="${c}"></i>${say}</span>`).join("")}</div>`;
+${d.jobs.length ? `<h2 class="vh">Where you worked</h2><ul aria-label="Where you worked: still going first, then the newest start">${rows}</ul>` : ""}${quiet || freeQuiet ? `<p class="none" style="padding:7px 16px"><span>${[quiet && plural(quiet, "employer", "employers"), freeQuiet && (quiet ? "freelance" : "Freelance")].filter(Boolean).join(" and ")} not in this view</span></p>` : ""}${lrow}${trow}</div>
+<div class="key" aria-hidden="true">${KEY.filter(([k]) => used.has(k)).map(([, i, t]) => `<span>${i}${t}</span>`).join("")}</div>`;
 }
 
-const summary = (d) => {
-  if (!d.jobs.length) return "";
-  const now = d.jobs.flatMap((j) => j.roles.filter((r) => r.to === "going").map((r) => `${r.t.charAt(0).toLowerCase()}${r.t.slice(1)} at ${j.name}`));
-  const n = d.jobs.filter((j) => !j.free).length, since = Math.floor(Math.min(...d.jobs.flatMap((j) => j.roles).map((r) => from(r.from))));
-  return `<p class="say">${n === 1 ? "One employer" : `${n} employers`} since ${since}${d.jobs.some((j) => j.free) ? ", and a freelance time" : ""}. ${now.length ? `Still going: ${esc(list(now))}.` : ""}${d.undated.length ? ` <a class="jump" href="#off-h">${plural(d.undated.length, "more piece has", "more pieces have")} no date</a>` : ""}</p>`;
-};
-const drawer = (id, name, n, about, body) => `<div><h3><button type="button" data-tray="${id}" aria-expanded="${state.tray.has(id)}">${icon("open")}<span><b>${name}</b><span class="n">${n}</span></span><span class="soft">${about}</span></button></h3>${state.tray.has(id) ? `<div class="mo-appear">${body}</div>` : ""}</div>`;
-function off(d) {
-  const work = d.undated.map((u) => `<li${state.own ? ' class="two"' : ""}><div><b>${esc(u.t)}</b><small class="soft">${esc(u.who)}</small></div><small>${u.why}</small><div class="acts">${state.own ? `<button type="button" class="btn" aria-label="Say when, ${esc(u.t)}">Say when</button>` : ""}<a class="lk src" href="#" aria-label="Open ${esc(u.t)}">Open</a></div></li>`).join("");
-  const moments = d.moments.map(([t, q]) => `<li><div><b>${t}</b></div><small class="serif" style="font-size:17px">“${q}”</small><div class="acts"><a class="lk src" href="#" aria-label="Open the moment about ${t}">Open</a></div></li>`).join("");
-  const repos = d.repos.map(([n, y]) => `<li><a class="src" href="#">${n}<small>${y}</small></a></li>`).join("");
-  const mirror = state.own ? "" : `<p class="warn">You can open every piece here, but not give it a date yet. Your twin is still a copy of what GigRadar holds, and the next copy would undo your change.</p>`;
-  return `<section class="off" aria-labelledby="off-h"><h2 id="off-h">On file, but not on the timeline</h2><p class="read">Nothing is left out without a word: what is not drawn above is counted here.</p>${mirror}<div class="tray">
-${d.undated.length ? drawer("work", "Work without dates", d.undated.length, "On file, but not when.", `<ul class="pieces">${work}</ul>`) : ""}
-${d.repos.length ? drawer("repos", "Projects known only from a repository", d.repos.length, "Not shown: a code folder alone does not say what you made, or for whom.", `<ul class="repos">${repos}</ul>`) : ""}
-${d.momentCount ? drawer("moments", "Moments without a date", d.momentCount, "Things that came up in your recordings and files, but not when.", `<ul class="pieces">${moments}</ul>${d.momentCount > d.moments.length ? `<p style="padding:0 4px 14px 34px"><button type="button" class="btn">Show ${d.momentCount - d.moments.length} more</button></p>` : ""}`) : ""}
-</div>${state.own ? "" : `<p style="margin-top:12px">Not in your twin yet: the documents and resumes that GigRadar holds.</p>`}</section>`;
+function table(d) {
+  const open = (p, n) => (state.pick === p.id ? `<tr><td class="full" colspan="${n}">${source(p)}</td></tr>` : ""), btn = (p) => `<button type="button" class="rl" data-pick="${p.id}" aria-expanded="${state.pick === p.id}">${esc(p.t)}</button>${p.wait ? ` ${NYET}` : ""}`;
+  const to = (p) => (p.to === "going" ? "Still going" : p.to === null ? "Not on file" : say(p.to));
+  return `<table class="lst"><caption>Where you worked</caption><thead><tr><th scope="col" style="width:25%">Employer</th><th scope="col">What you did</th><th scope="col" style="width:13%">From</th><th scope="col" style="width:13%">To</th></tr></thead>${d.jobs.map((j) => `<tbody>${[...j.roles, ...j.kids].map((p, k) => `<tr>${k === 0 ? `<th scope="rowgroup" rowspan="${j.roles.length + j.kids.length + (state.pick?.startsWith(`j${j.i}r`) || state.pick?.startsWith(`j${j.i}k`) ? 1 : 0)}">${esc(j.name)}</th>` : ""}<td${p.kind === "role" ? "" : ' style="padding-left:24px"'}>${btn(p)}${p.kind === "project" ? ' <small class="soft">project</small>' : p.kind === "client" ? ' <small class="soft">client</small>' : ""}</td><td>${say(p.from)}</td><td>${to(p)}</td></tr>${open(p, 3)}`).join("")}</tbody>`).join("")}</table>
+${d.learned.length ? `<table class="lst"><caption>School and certificates</caption><thead><tr><th scope="col" style="width:25%">Name</th><th scope="col">Given by</th><th scope="col" style="width:13%">Earned</th><th scope="col" style="width:13%">Runs out</th></tr></thead><tbody>${d.learned.map((l) => `<tr><td>${btn(l)}</td><td>${esc(l.by)}</td><td>${say(l.at)}</td><td>${l.past ? `Ran out ${say(l.past)}` : l.ends ?? "Not on file"}</td></tr>${open(l, 4)}`).join("")}</tbody></table>` : ""}
+<table class="lst"><caption>What came up in your recordings and files</caption><thead><tr><th scope="col" style="width:25%">Theme</th><th scope="col">Moments with a date</th><th scope="col" style="width:13%">First</th><th scope="col" style="width:13%">Last</th></tr></thead><tbody>${d.themes.map((t) => `<tr><th scope="row">${t.t}</th><td>${t.at.length}</td><td>${say(t.at[0])}</td><td>${say(t.at.at(-1))}</td></tr>`).join("")}</tbody></table>`;
 }
 
 function phone(d) {
-  const all = [...d.jobs.flatMap((j) => j.roles).map((r) => from(r.from)), ...d.learned.map((l) => from(l.at))], a = Math.floor(Math.min(...all)), pc = (t) => (((t - a) / (NOW - a)) * 100).toFixed(2);
-  const bit = (r) => { const vague = r.from.length === 4 && r.from === r.to; return `<i class="${r.to === "going" ? "go" : r.to === null ? "un" : vague ? "fz" : ""}" style="left:${pc(from(r.from))}%;${r.to === null ? "" : `width:${r.to === "going" ? `calc(${100 - pc(from(r.from))}% - 5px)` : `${pc(till(r.to)) - pc(from(r.from))}%`}`}"></i>`; };
-  const jobs = d.jobs.map((j, i) => { const has = inside(j), on = state.open.has(i), kids = [...j.roles.flatMap((r) => r.clients ?? []).map((c) => ({ ...c, t: `For ${c.t}` })), ...j.projects];
-    return `<li class="em"><div class="emh"><h3>${esc(j.name)}</h3>${has ? `<button type="button" class="lk more" data-row="${i}" aria-expanded="${on}">${icon("open")}${has}<span class="vh"> at ${esc(j.name)}</span></button>` : ""}</div><div class="strip" aria-hidden="true">${j.roles.map(bit).join("")}</div>${[...j.roles].sort((p, q) => from(q.from) - from(p.from)).map((r) => `<a class="role" href="#"><b>${esc(r.t)}</b><small>${span(r)}${r.clients ? `. For ${esc(list(r.clients.map((c) => c.t)))}` : ""}</small></a>`).join("")}${on ? `<div class="in mo-appear">${kids.map((k) => `<a class="role" href="#"><b>${esc(k.t)}</b><small>${span(k)}</small></a>`).join("")}</div>` : ""}</li>`; }).join("");
-  const learned = [...d.learned].reverse().map((l) => `<a class="role" href="#"><b>${esc(l.t)}</b><small>${known(l.at) === 4 ? `${l.at}, month not on file` : say(l.at)}${l.past ? `. Ran out ${say(l.past)}, still earned` : ""}</small></a>`).join("");
-  return `<div class="ph"><div class="scale" aria-hidden="true"><span>${a}</span><span>today</span></div><h2 class="vh">Where you worked</h2><ul aria-label="Where you worked, newest first">${jobs}</ul>${learned ? `<h2>School and certificates</h2><div class="em" style="padding-top:8px">${learned}</div>` : ""}${d.themes.length ? `<h2>What came up</h2><p class="soft sm">In your recordings and files.</p>${d.themes.map((t) => `<div class="em" style="padding:2px 0"><a class="role" href="#"><b>${t.t}</b><small>${plural(t.at.length, "moment", "moments")}, last in ${say(t.at.at(-1))}</small></a></div>`).join("")}` : ""}</div>`;
+  const a = Math.floor(Math.min(...[...d.jobs.flatMap((j) => j.roles).map((r) => from(r.from)), ...d.learned.map((l) => from(l.at))])), pc = (t) => ((t - a) / (NOW - a)) * 100;
+  const strip = (j) => { const lanes = []; const bits = [...j.roles].reverse().map((r) => { const f = from(r.from), t = r.to === "going" ? NOW : r.to === null ? f + 2 : till(r.to); let y = lanes.findIndex((e) => f >= e - 0.001); if (y < 0) y = lanes.push(0) - 1; lanes[y] = t; const top = `top:${y * 15}px;`, L = `left:${pc(f).toFixed(2)}%;`;
+      if (r.to === null) return `<i class="open" style="${top}${L}"></i>`;
+      const s0 = yo(r.from) ? +r.from + 1 : f, s1 = r.to !== "going" && yo(r.to) ? +r.to : t, part = (c, p, q) => (q > p ? `<i class="${c}" style="${top}left:${pc(p).toFixed(2)}%;width:calc(${(pc(q) - pc(p)).toFixed(2)}% - ${r.to === "going" ? 8 : 1}px)"></i>` : "");
+      return part("fuzzy", f, Math.min(s0, t)) + part("bar1", s0, s1) + (s1 >= s0 ? part("fuzzy", s1, t) : "") + (r.to === "going" ? `<svg style="${top}right:0" width="9" height="12" aria-hidden="true"><path d="M0 0L9 6L0 12Z"/></svg>` : ""); }).join("");
+    return `<div class="strip" aria-hidden="true" style="height:${lanes.length * 15}px">${bits}</div>`; };
+  const role = (p, words) => `<li><button type="button" class="role" data-pick="${p.id}" aria-expanded="${state.pick === p.id}"><b>${esc(p.t)}</b><small>${words}${p.wait ? ` ${NYET}` : ""}</small></button>${state.pick === p.id ? source(p) : ""}</li>`;
+  const jobs = d.jobs.map((j) => { const has = inside(j), on = state.open.has(j.i);
+    return `<li class="em"><div class="emh"><h3>${esc(j.name)}</h3>${has ? `<button type="button" class="lk more" data-row="${j.i}" aria-expanded="${on}">${icon("open")}${has}<span class="vh"> at ${esc(j.name)}</span></button>` : ""}</div>${strip(j)}<ul>${j.roles.map((r) => role(r, `${span(r)}${r.clients ? `. For ${esc(list(r.clients.map((c) => c.t)))}` : ""}`)).join("")}</ul>${on ? `<ul class="in${fade(`row${j.i}`)}">${j.kids.map((k) => role(k, span(k))).join("")}</ul>` : ""}</li>`; }).join("");
+  return `<div class="ph">${d.jobs.length ? `<div class="scale" aria-hidden="true"><span>${a}</span><span>today</span></div><h2 class="vh">Where you worked</h2><ul aria-label="Where you worked: still going first, then the newest start">${jobs}</ul>` : ""}${d.learned.length ? `<h2>School and certificates</h2><ul class="em">${d.learned.map((l) => role(l, `${esc(l.by)}, ${at1(l.at)}${l.past ? `. Ran out ${say(l.past)}, still earned` : ""}`)).join("")}</ul>` : ""}${d.themes.length ? `<h2>What came up</h2><p class="soft sm">In your recordings and files.</p><ul>${d.themes.map((t) => `<li class="em" style="padding:2px 0"><button type="button" class="role" data-row="t${t.i}" aria-expanded="${state.open.has(`t${t.i}`)}"><b>${t.t}</b><small>${plural(t.at.length, "moment", "moments")} with a date, last in ${say(t.at.at(-1))}</small></button>${state.open.has(`t${t.i}`) ? `<ul class="in${fade(`rowt${t.i}`)}">${[...t.ms].reverse().map((m) => role({ ...m, t: say(m.at) }, "In a recording")).join("")}</ul>` : ""}</li>`).join("")}</ul>` : ""}</div>`;
+}
+
+const noDate = (d) => { const c = d.undated.filter((u) => u.cert).length, j = d.undated.length - c; return c && j ? "jobs and certificates" : c ? plural(c, "certificate", "certificates").replace(/^\d+ /, "") : plural(j, "job", "jobs").replace(/^\d+ /, ""); };
+const summary = (d) => {
+  const n = d.jobs.filter((j) => !j.free).length, since = n && Math.floor(Math.min(...d.jobs.map((j) => from(first(j))))), now = d.jobs.flatMap((j) => j.roles.filter((r) => r.to === "going").map((r) => `${r.t.charAt(0).toLowerCase()}${r.t.slice(1)} at ${j.name}`));
+  return `<p class="say">${n ? `${n === 1 ? "One employer" : `${n} employers`} with dates since ${since}${d.jobs.some((j) => j.free) ? ", and freelance" : ""}. ${now.length ? `Still going: ${esc(list(now))}. ` : ""}` : ""}${d.undated.length && n ? `<button type="button" class="jump" data-jump="work">${d.undated.length} ${noDate(d)} ${d.undated.length === 1 ? "has" : "have"} no date</button>` : ""}</p>`;
+};
+const drawer = (id, name, n, about, body) => { const on = state.tray.has(id); return `<div><h3><button type="button" data-tray="${id}" aria-expanded="${on}">${icon("open")}<b>${name}</b><span class="n">${n}</span>${about ? `<span class="soft d">${about}</span>` : ""}</button></h3>${on ? `<div class="${fade(`tray${id}`)}">${body}</div>` : ""}</div>`; };
+function off(d, width) {
+  const act = (p) => `<div class="acts">${state.own && p.kind === "undated" ? `<button type="button" class="btn" data-say="${p.id}" aria-expanded="${state.sayWhen === p.id}">Say when<span class="vh">, ${esc(p.t)}</span></button>` : ""}<button type="button" class="lk src" data-pick="${p.id}" aria-expanded="${state.pick === p.id}">Open<span class="vh"> ${esc(p.t)}</span></button></div>`;
+  const li = (p, head, why) => `<li><div class="p1"><div>${head}</div>${why}${act(p)}</div>${state.pick === p.id ? source(p) : ""}${state.sayWhen === p.id ? sayWhen(p) : ""}</li>`;
+  const work = `${state.own ? "" : `<p class="warn">You can open these, but not give them a date yet. Your twin is still a copy of what GigRadar holds, and the next copy would undo it.</p>`}<ul class="pieces${state.own ? " two" : ""}">${d.undated.map((u) => li(u, `<b>${esc(u.t)}</b>${u.wait ? ` ${NYET}` : ""}<small class="soft">${esc(u.who)}</small>`, `<small>${u.why}</small>`)).join("")}</ul>`;
+  const cols = Math.max(1, Math.floor((width - 14) / 330)), rep = []; d.repos.forEach((g, k) => { rep.push(`<li><button type="button" data-pick="${g.id}" aria-expanded="${state.pick === g.id}"><span>${g.t}</span><small>${g.y}</small></button></li>`); if ((k + 1) % cols === 0 || k === d.repos.length - 1) { const p = d.repos.slice(k - (k % cols), k + 1).find((q) => q.id === state.pick); if (p) rep.push(`<li class="full">${source(p)}</li>`); } });
+  const trays = [d.undated.length && drawer("work", `${noDate(d).charAt(0).toUpperCase()}${noDate(d).slice(1)} without dates`, d.undated.length, "", work), d.repos.length && drawer("repos", "Projects known only from a repository", d.repos.length, "Not shown above.", `<ul class="repos" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${rep.join("")}</ul>`),
+    d.momentCount && drawer("moments", "Moments without a date", d.momentCount, "Things that came up, but not when.", `<ul class="pieces">${d.moments.map((m) => li(m, `<b>${m.t}</b>`, `<small class="serif" style="font-size:var(--text-sm)">“${m.q}”</small>`)).join("")}</ul>${d.momentCount > d.moments.length ? `<p style="padding:0 4px 12px 34px"><button type="button" class="btn">Show ${d.momentCount - d.moments.length} more</button></p>` : ""}`)].filter(Boolean).join("");
+  return `<section class="off" aria-labelledby="off-h"><h2 id="off-h">On file, but not on the timeline</h2><div class="tray">${trays}</div>${state.own ? "" : `<p class="soft" style="margin-top:8px">Some documents and resumes that GigRadar holds are not in your twin yet.</p>`}</section>`;
 }
 
 const page = document.getElementById("page");
 function draw() {
-  const d = state.data, win = frame(), step = state.scale !== "years";
-  const tabs = (label, all, on, key) => `<div class="tabs" role="group" aria-label="${label}">${all.map((s) => `<button type="button" data-${key}="${s}" aria-pressed="${on === s}">${s.charAt(0).toUpperCase()}${s.slice(1)}</button>`).join("")}</div>`;
-  const controls = d.jobs.length ? `<div class="ctl wide">${step ? `<button type="button" class="btn" data-step="-1">${icon("left")}Earlier</button>` : ""}<span class="win" aria-live="polite">${win.label}</span>${step ? `<button type="button" class="btn" data-step="1">Later${icon("right")}</button>` : ""}${tabs("How close", ["years", "months", "days"], state.scale, "scale")}${tabs("Show", ["chart", "list"], "chart", "show")}</div>` : "";
-  const role = state.pick && d.jobs.flatMap((j) => j.roles.map((r) => ({ ...r, who: j.name }))).find((r) => r.t === state.pick);
-  const panel = role ? `<aside class="panel wide" aria-labelledby="pn"><div><h2 id="pn">${esc(role.t)}</h2><p>${esc(role.who)}</p><dl><div><dt>When</dt><dd>${span(role)}</dd></div><div><dt>Where it is written</dt><dd><a class="src lk" href="#">Your profile on LinkedIn</a></dd></div><div><dt>Your yes</dt><dd>Yes</dd></div></dl><button type="button" class="btn" data-close>Close</button></div></aside>` : "";
-  page.innerHTML = `<div class="head"><div><h1>Your life, and what keeps coming back</h1>${summary(d)}</div>${controls}</div>${d.jobs.length ? `<div class="${panel ? "with" : ""}"><div class="wide" id="chart"></div>${panel}</div>${phone(d)}` : `<div class="blank"><h2>No work with a date yet</h2><p>Nothing on file says when you worked, so there are no years to draw. That does not mean nothing happened.</p><p>A resume or your LinkedIn export usually has the dates.</p><div class="ctl"><a class="btn tw" href="#">Add a file</a><a class="btn" href="#">Tell your twin about it</a></div></div>`}${off(d)}`;
-  const box = document.getElementById("chart");
-  if (box && innerWidth >= 1100) box.innerHTML = chart(box.clientWidth);
+  const d = state.d, big = innerWidth >= 1100, zoomed = state.scale !== "years", isList = state.show === "list";
+  const tabs = (label, all, on, key, no) => `<div class="tabs${no ? " no" : ""}"${no ? ' style="visibility:hidden"' : ""} role="group" aria-label="${label}">${all.map((s) => `<button type="button" data-${key}="${s}" aria-pressed="${on === s}"><span class="w" data-w="${s.charAt(0).toUpperCase()}${s.slice(1)}">${s.charAt(0).toUpperCase()}${s.slice(1)}</span></button>`).join("")}</div>`;
+  const arrow = (v, t) => `<button type="button" class="btn${zoomed && !isList ? "" : " no"}" data-step="${v}">${v < 0 ? icon("left") : ""}${t}${v > 0 ? icon("right") : ""}</button>`;
+  const ctl = big && d.jobs.length ? `<div class="ctl">${tabs("Show", ["chart", "list"], state.show, "show")}${tabs("How close", ["years", "months", "days"], state.scale, "scale", isList)}<div class="step">${arrow(-1, "Earlier")}<b aria-live="polite">${isList ? "" : frame(800).label}</b>${arrow(1, "Later")}</div></div>` : "";
+  const blank = d.jobs.length ? "" : `<div class="blank"><h2>No work with a date yet</h2><p>Nothing on file says when you worked, so there are no years to draw. That does not mean nothing happened.</p><p>A resume or your LinkedIn export usually has the dates.</p><div class="do"><a class="btn tw" href="#">Add a file</a><a class="btn" href="#">Tell your twin about it</a></div></div>`;
+  const some = d.jobs.length || d.learned.length;
+  page.innerHTML = `<h1>Your life, and what keeps coming back</h1>${summary(d)}${ctl}${blank}${!some ? "" : big ? `<div id="chart" class="${fade("chart")}"></div>` : phone(d)}<div class="ruler" aria-hidden="true"></div>${off(d, page.clientWidth)}`;
+  ruler = page.querySelector(".ruler");
+  const box = document.getElementById("chart"); if (box) box.innerHTML = isList ? table(d) : chart(box.clientWidth);
+  ruler.innerHTML = ""; state.fresh = null;
 }
-document.fonts.load(F.role).then(() => Promise.all(Object.values(F).map((f) => document.fonts.load(f)))).then(() => { draw(); document.body.dataset.ready = "1"; });
+Promise.all(['500 17px "Alegreya"', '700 17px "Alegreya"', '400 17px "Alegreya Sans"', '700 17px "Alegreya Sans"'].map((f) => document.fonts.load(f))).then(() => { draw(); document.body.dataset.ready = "1"; });
 let w = innerWidth; addEventListener("resize", () => { if (innerWidth !== w) { w = innerWidth; draw(); } });
+const back = (id, key = "pick") => page.querySelector(`[data-${key}="${id}"]`)?.focus({ preventScroll: true });
+const dot = (id) => page.querySelector(`[data-dot~="${id}"]`)?.focus({ preventScroll: true });
+function close() { const id = state.pick, s = state.sayWhen; state.pick = state.sayWhen = null; const y = scrollY; draw(); scrollTo(0, y); id ? (back(id), dot(id)) : back(s, "say"); }
+page.addEventListener("keydown", (e) => { if (e.key === "Escape" && e.target.closest(".srcbox, [data-pick], [data-say], [data-dot]") && (state.pick || state.sayWhen)) { e.preventDefault(); close(); }
+  const d = e.target.closest("[data-dot]"), by = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; // through every moment of the theme, one by one; the focus stays on the ribbon
+  if (d && by) { e.preventDefault(); const mine = d.dataset.dot.split(" "), all = [...d.closest(".lanes").querySelectorAll("[data-dot]")].flatMap((b) => b.dataset.dot.split(" ")), to = all[(mine.includes(state.pick) ? all.indexOf(state.pick) : all.indexOf(mine[0]) - (by > 0 ? 1 : 0)) + by]; if (to) { state.pick = state.fresh = to; const y = scrollY; draw(); scrollTo(0, y); dot(to); } } });
 page.addEventListener("click", (e) => {
-  const b = e.target.closest("button, a"); if (!b) return; if (b.tagName === "A" && !b.matches(".jump")) e.preventDefault();
-  const flip = (set, v) => (set.has(v) ? set.delete(v) : set.add(v)), key = Object.entries(b.dataset)[0]; if (!key) return;
-  const [k, v] = key;
-  if (k === "row") flip(state.open, +v); else if (k === "tray") flip(state.tray, v); else if (k === "scale") state.scale = v; else if (k === "pick") state.pick = state.pick === v ? null : v; else if (k === "close") state.pick = null;
-  else if (k === "step") { if (state.scale === "months") state.year += +v; else { state.month += +v; if (state.month < 0) { state.month = 11; state.year--; } if (state.month > 11) { state.month = 0; state.year++; } } } else return;
-  const y = scrollY; draw(); scrollTo(0, y); page.querySelector(`[data-${k}="${CSS.escape(v)}"]`)?.focus({ preventScroll: true });
+  const b = e.target.closest("button, a"); if (!b) return; if (b.tagName === "A") e.preventDefault();
+  if ("close" in b.dataset) return close();
+  const [k, v] = Object.entries(b.dataset)[0] ?? []; if (!k) return;
+  const flip = (set, q, id) => { if (set.delete(q)) return; set.add(q); state.fresh = id; }, y = scrollY;
+  if (k === "dot") { const ids = v.split(" "); if (ids.includes(state.pick)) return close(); state.sayWhen = null; state.pick = state.fresh = ids[0]; draw(); scrollTo(0, y); return document.getElementById("src-h").focus({ preventScroll: true }); }
+  if (k === "pick" || k === "say") { const f = k === "pick" ? "pick" : "sayWhen", was = state[f]; state.pick = state.sayWhen = null; if (was === v) { draw(); scrollTo(0, y); return back(v, k); } state[f] = v; state.fresh = k === "pick" ? v : `say${v}`; draw(); scrollTo(0, y); const h = document.getElementById("src-h"); h.focus({ preventScroll: true }); return h.closest(".srcbox").scrollIntoView({ block: "nearest" }); }
+  if (k === "row") flip(state.open, v[0] === "t" ? v : +v, `row${v}`); else if (k === "tray") flip(state.tray, v, `tray${v}`); else if (k === "scale") { state.scale = v; state.fresh = "chart"; } else if (k === "show") { state.show = v; state.fresh = "chart"; }
+  else if (k === "jump") { state.tray.add("work"); draw(); const t = page.querySelector('[data-tray="work"]'); t.focus({ preventScroll: true }); return t.scrollIntoView({ block: "start" }); }
+  else if (k === "step") { state.fresh = "chart"; if (state.scale === "months") state.year += +v; else { state.month += +v; if (state.month < 0) { state.month = 11; state.year--; } if (state.month > 11) { state.month = 0; state.year++; } } }
+  draw(); scrollTo(0, y); back(CSS.escape(v), k);
 });
 </script>

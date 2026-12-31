@@ -155,6 +155,12 @@ moments:
     less_motion: "It fades in with the words already marked"
     why: "The text beside it does not move, so the place in it is kept."
     build: "Focus goes in, Escape closes, focus goes back to the claim. Narrow window: it opens under its claim and the space is there at once."
+    on_the_timeline: >-
+      A bar, a certificate, a moment on a ribbon, a piece in a tray, a role on the phone, and Say when: it opens directly under
+      its row at every width, as row-open does. It fades in (mo-appear, quick) and nothing comes from the right. Only the rows
+      below are at a new place, at once. The pressed row and all above it stay, and the chart keeps its size. The button says
+      open or closed (aria-expanded). Focus goes to the title inside; Close and Escape take it back to the button. The arrows
+      in a ribbon keep the focus on the ribbon (rt-04).
   - id: work-join
     name: "The two halves joining"
     trigger: "A part of the draft is found to rest on something the owner said"
@@ -217,15 +223,26 @@ moments:
     moves: "The ribbons open sideways around the picked moment (0.74 to 1), or close up (1.26 to 1). Labels fade. The picked line stays"
     class: [mo-closer, mo-further, mo-appear]
     properties: [transform, opacity]
-    duration: wide
+    duration: "wide for the ribbons; quick for the names and the bars of the jobs"
     was: "320 ms"
-    easing: travel
+    easing: "travel for the ribbons, fade for the rest"
     less_motion: "One view fades into the other. Nothing slides (ap-26)"
     why: "The moment stays under your eye, so you know where you are in the larger view."
-    build: "Set --mo-x to the picked moment, or to the middle. Only the ribbons are stretched, never text or dots. The bars of the jobs hold names and outlines, so they are not stretched either: they fade in at their new place with mo-appear (rt-04)."
+    build: "Set --mo-x to the picked moment, or to the middle. Only the ribbons are stretched, never text or dots. The bars of the jobs hold names and outlines, so they are not stretched either: they fade in at their new place with mo-appear. The row with the buttons is the same height at every scale, so the pressed button stays under the pointer (rt-04)."
+  - id: timeline-step
+    name: "Another part of the timeline"
+    trigger: "Earlier or Later; Chart or List"
+    moves: "The new rows fade in, in their place. The buttons, the names of the years' row and the page stay. Nothing travels sideways"
+    class: mo-appear
+    properties: [opacity]
+    duration: quick
+    easing: fade
+    less_motion: "The same, 120 ms"
+    why: "Pressed many times in a row. A slide would say that the bars themselves moved."
+    build: "Focus stays on the button. The new year or month is said politely, once (rt-04)."
   - id: row-open
     name: "Opening a row or a tray"
-    trigger: "An employer on the timeline, or Work without dates, Projects known only from a repository, Moments without a date"
+    trigger: "An employer or a tray on the timeline; on the phone also its projects or clients and a theme; a certificate in Record on the phone"
     moves: "What is inside fades in, in its place. The rows below are at their new place at once; nothing slides. The small arrow points down at once"
     class: mo-appear
     properties: [opacity]
@@ -233,7 +250,7 @@ moments:
     easing: fade
     less_motion: "The same, 120 ms"
     why: "Opened many times in a row, so it must not be something to watch. Closing has no movement."
-    build: "Focus stays on the button that opened it. Only what is inside gets the class, never the whole chart, or the page flickers (rt-04)."
+    build: "Focus stays on the button that opened it. Only the thing just opened gets the class: not the chart, and not what was open already. It never plays again on a redraw, a new window size or on loading (rt-04)."
   - id: timeline-pick
     name: "Picking a moment"
     trigger: "Click, Enter or arrow keys on a moment"
@@ -344,13 +361,13 @@ moments:
   - id: card-later
     name: "Later"
     trigger: "Throwing down, the Down key, or the button"
-    moves: "80 px down, to 0.95, fading. Laid aside, not thrown"
+    moves: "80 px down, to 0.95, fading. Laid aside, not thrown. The same in all three ways: Hand, Both on one card, One card yes or no"
     properties: [transform, opacity]
     duration: open
     easing: arrive
     less_motion: "Gone at once"
     why: "It must not look like an answer."
-    build: "Deck.tsx, element.animate"
+    build: "Deck.tsx, element.animate. Up is never Later: on the hand it says that the front version is me; on the other two it does nothing (rt-04)."
   - id: card-swap
     name: "The other version"
     trigger: "The back card, a sideways throw, or Left and Right"
@@ -369,10 +386,41 @@ moments:
     class: mo-press
     properties: [transform]
     duration: touch
-    easing: arrive
+    easing: fade
     less_motion: "Nothing shrinks; the tick is there at once"
     why: "A mark is extra and answers nothing, so it must not look like an answer: no throw, no join, no mustard flash."
-    build: "The outline grows inwards and the word keeps its width, so nothing beside it moves. Saved is said once it is kept; if saving fails the mark goes back (rt-04)."
+    build: "The outline grows inwards and the word keeps its width, so nothing beside it moves. What is said about saving is note-saved. The keys W, F and the arrows work only while the focus is in the card (rt-04)."
+  - id: note-saved
+    name: "Mark saved, or not saved"
+    trigger: "A mark was kept, or could not be kept"
+    moves: "Mark saved fades in on the free line beside Undo. Nothing makes room for it. The next message takes its place; it does not fade out"
+    class: mo-appear
+    properties: [opacity]
+    duration: quick
+    easing: fade
+    less_motion: "The same, 120 ms"
+    why: "Small, and always in one place."
+    build: "The place for messages is always on the page. Saved is said politely (status). Not saved is an alert like error: it names the mark, the version and the card, the tick goes back, and Try again stands beside it (rt-04)."
+  - id: show-all
+    name: "Show all of a long message"
+    trigger: "Show all, on a voice card"
+    moves: "Nothing. The whole message is there at once and scrolls inside the card, which keeps its size"
+    properties: []
+    duration: 0
+    less_motion: "The same"
+    why: "The answer buttons must stay under the thumb."
+    build: "The message can be focused and scrolled with the keys. While it is, the arrows scroll and do not answer (rt-04)."
+  - id: own-records
+    name: "Make it my own, while it runs"
+    trigger: "Each check that is finished"
+    moves: "One line with its tick or cross fades in under the last one. No spinner, no bar, nothing repeats"
+    class: mo-appear
+    properties: [opacity]
+    duration: quick
+    easing: fade
+    less_motion: "The same, 120 ms"
+    why: "The owner sees what was checked, not that something turns."
+    build: "The list is a status region. The line being worked on is named in words. If a check fails it stops there: the cross, then the message as in error (rt-04, rt-12)."
   - id: round-end
     name: "The end of a round"
     trigger: "The fifth answer"

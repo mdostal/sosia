@@ -26,7 +26,7 @@ const count = `<span class="count"><span aria-hidden="true">6</span><span class=
 const marks = `<img class="logo l" src="${logo("logo-color")}" alt="" width="56" height="49"><img class="logo d" src="${logo("logo-color-dark")}" alt="" width="56" height="49"><span class="name">Sosia</span>`;
 const link = (name, on) => `<a href="#"${name === on ? ' aria-current="page"' : ""}><span>${name}</span>${name === "Waiting" ? count : ""}</a>`;
 
-for (const name of ["timeline", "cards", "record", "settings"]) {
+for (const name of ["home", "timeline", "cards", "record", "settings"]) {
   const src = fs.readFileSync(path.join(here, `${name}.html`), "utf8");
   const [, current, title] = /<!-- screen: (.+?) \| (.+?) -->/.exec(src);
   const css = /<style>([\s\S]*?)<\/style>/.exec(src)[1];

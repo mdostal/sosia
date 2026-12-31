@@ -19,8 +19,10 @@ a{color:var(--twin-text);text-underline-offset:.2em}a.src{color:var(--source)}
 .lk.src{color:var(--source)}
 .tabs{display:flex;flex-wrap:wrap;gap:8px}
 .tabs button{min-height:44px;padding:0 16px;border:1.5px solid var(--edge);border-radius:99px;background:var(--lift);white-space:nowrap}.tabs [aria-pressed=true]{border:2.5px solid var(--ink);font-weight:700;padding:0 15px}
+.tabs .w{display:grid;justify-items:center}.tabs .w::after{content:attr(data-w);height:0;visibility:hidden;font-weight:700;overflow:hidden}
 .mark{display:inline-flex;align-items:center;gap:6px;padding:1px 9px;border:1.5px solid;border-radius:99px;font:700 var(--text-xs)/1.4 var(--font-body);white-space:nowrap}.mark .ic{width:14px;height:14px}
 .mark.ok{background:var(--done-pale);color:var(--done)}.mark.past{color:var(--ink);border-color:var(--edge);background:var(--lift)}
+.nyet{display:inline-flex;align-items:center;gap:4px;padding:0 8px;border:1.5px solid var(--ink);border-radius:99px;background:var(--you-pale);color:var(--ink);font:700 var(--text-xs)/1.25 var(--font-body);white-space:nowrap;text-decoration:none;vertical-align:1px}
 .mo-appear{animation:mo-appear var(--mo-quick) ease-out backwards}@keyframes mo-appear{from{opacity:0}}
 .app{display:grid;grid-template-columns:168px minmax(0,1fr);min-height:100vh}
 .side{padding:28px 12px;border-right:1px solid var(--line)}.name{font:800 1.6875rem/1 var(--font-heading)}.side .name{display:block;margin:8px 0 26px}
@@ -36,4 +38,4 @@ main{padding:6px 16px 28px}
 .bar{display:grid;position:fixed;inset:auto 0 0;z-index:9;grid-template-columns:1fr 1.2fr .95fr .95fr 1.2fr;background:var(--lift);border-top:1px solid var(--line)}
 .bar a{display:flex;align-items:center;justify-content:center;gap:5px;height:60px;color:var(--soft);text-decoration:none;font-size:var(--text-xs);border-top:3px solid transparent}.bar [aria-current]{color:var(--ink);font-weight:700;border-top-color:var(--ink)}
 }
-@media(forced-colors:active){.count,.btn,.mark{border:1px solid}}
+@media(forced-colors:active){.count,.btn,.mark,.nyet{border:1px solid}}
