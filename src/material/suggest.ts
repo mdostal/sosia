@@ -60,6 +60,7 @@ export function readingPrompt(name: string, text: string, part: { at: number; of
     `Suggest at most ${MAX_PER_PART} facts, the best proven first. For each, copy the passage it rests on exactly as it stands in the document: one or a few whole sentences.`,
     `"kind" is one of: ${CAREER_NODE_KINDS.join(", ")}.`,
     '"do" is "fact" (the owner has or did it; "summary" may say it in a few words), "level" (with "level": entry, intermediate, advanced or expert) or "evidence" (with "stance": affirms or denies).',
+    'For a role, a project or an outcome, "name" is only its title or what it is called, and "employer" is the company it was at, as the document writes it, also when that stands in a heading above. For a role or an employer add "from" and "to" as the document writes them. Leave out what is not written; never guess.',
     'Certificates use kind "certification", with "issuer", "credentialId", "from" (earned), "to" (expired), and "skills" (names it backs), only when written. Preserve date precision; omit every unknown field. A certificate never sets skill dates or levels.',
     'Answer with JSON only, nothing else: {"suggestions":[{"do":"fact","kind":"skill","name":"...","passage":"..."}]}. If it shows nothing, answer {"suggestions":[]}.',
   ]
@@ -212,6 +213,24 @@ export function findPassage(text: string, passage: string): { from: number; to: 
   return { from: lineOf[at]!, to: lineOf[at + want.length - 1]! };
 }
 
+/** What belongs to an employer. */
+const AT_AN_EMPLOYER: ReadonlySet<Change["kind"]> = new Set(["role", "project", "outcome"]);
+
+/** The suggestion without an employer or a year that the document does not have: a model may fill in what it thinks it knows. */
+export function asWritten(change: Change, text: string): Change {
+  if (change.do !== "fact") return change;
+  const { employer, from, to, ...rest } = change;
+  const plain = (t: string): string => t.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
+  const words = plain(text);
+  const year = (date: string): boolean => new RegExp(`(?<!\\d)(?:${date.slice(0, 4)}|['\u2018\u2019]${date.slice(2, 4)})(?!\\d)`, "u").test(text);
+  return {
+    ...rest,
+    ...(employer && AT_AN_EMPLOYER.has(change.kind) && words.includes(plain(employer)) ? { employer } : {}),
+    ...(from && year(from) ? { from } : {}),
+    ...(to && year(to) ? { to } : {}),
+  };
+}
+
 /** The fingerprints of what was suggested from this source before, on any of its lines or turns, whatever was decided. */
 export function suggestedBefore(home: string, base: string): Set<string> {
   const db = openTwin(home);
@@ -265,7 +284,7 @@ export async function readDocument(home: string, document: number, reader: Model
     for (const item of read.items) {
       const where = findPassage(row.text, item.passage);
       if (!where) outcome.dropped++;
-      else found.push({ ...item, passage: item.passage.trim(), ...where });
+      else found.push({ ...item, change: asWritten(item.change, row.text), passage: item.passage.trim(), ...where });
     }
   }
   // Best proof first: the longer passage of two that change the same thing, then the order the model gave.

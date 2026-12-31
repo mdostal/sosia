@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { makeDemo } from "../demo.ts";
 import { openTwin } from "../home.ts";
-import { findPassage, partsOf, readAnswer, readDocument } from "../material/suggest.ts";
+import { asWritten, findPassage, partsOf, readAnswer, readDocument } from "../material/suggest.ts";
 import { fakeModel } from "../model/fake.ts";
 import { accept, addFile, addText, listSuggestions, MirrorError, refuse, suggestFromLines } from "../record.ts";
 import { DOCUMENTS } from "./material/make.ts";
@@ -214,5 +214,27 @@ describe("reading the answer", () => {
     expect(findPassage("one\ntwo three\nfour", "two   three four")).toEqual({ from: 2, to: 3 });
     expect(findPassage("one\ntwo", "two three")).toBeNull();
     expect(findPassage("one", "   ")).toBeNull();
+  });
+});
+
+describe("the employer and the dates of what was read", () => {
+  const TEXT = "Kiln  &\nClay Works, Bramble\nLead potter, March 2019 to Aug \u201921\nThrew the winter series.";
+  it("stay when the document has them, and go when the model made them up", () => {
+    const role = { do: "fact", kind: "role", name: "Lead potter" } as const;
+    expect(asWritten({ ...role, employer: "Kiln & Clay Works", from: "2019-03", to: "2021-08" }, TEXT)).toEqual({ ...role, employer: "Kiln & Clay Works", from: "2019-03", to: "2021-08" });
+    expect(asWritten({ ...role, employer: "Northwind Labs", from: "2018", to: "2022" }, TEXT)).toEqual(role);
+    expect(asWritten({ do: "fact", kind: "skill", name: "Throwing", employer: "Kiln & Clay Works" }, TEXT)).toEqual({ do: "fact", kind: "skill", name: "Throwing" });
+    expect(asWritten({ do: "level", kind: "skill", name: "Throwing", level: "expert" }, TEXT)).toEqual({ do: "level", kind: "skill", name: "Throwing", level: "expert" });
+  });
+
+  it("makes two jobs of one title at two employers", async () => {
+    const home = twin();
+    const text = "Kiln Works\nPotter, 2015 to 2018\n\nClay House\nPotter, 2019 to 2021";
+    const added = addText(home, { name: "jobs.txt", text }, { now: NOW });
+    const job = (employer: string, from: string, passage: string) => ({ do: "fact", kind: "role", name: "Potter", employer, from, passage });
+    const model = fakeModel([answer([job("Kiln Works", "2015", "Potter, 2015 to 2018"), job("Clay House", "2019", "Potter, 2019 to 2021")])]);
+    const outcome = await readDocument(home, added.id, model, { now: NOW });
+    expect(model.asked[0]).toContain('"employer" is the company');
+    expect(outcome.suggestions.map((s) => s.change)).toMatchObject([{ employer: "Kiln Works", from: "2015" }, { employer: "Clay House", from: "2019" }]);
   });
 });
