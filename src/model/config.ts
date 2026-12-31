@@ -173,7 +173,21 @@ export function readModel(home: string): ModelSetting | null {
   }
   const parsed = stored.safeParse(raw);
   if (!parsed.success) throw new ModelSettingError(`${MODEL_FILE} is not a setting Sosia knows. Choose the model again.`);
-  return Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v !== undefined)) as unknown as ModelSetting;
+  const setting = Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v !== undefined)) as unknown as ModelSetting;
+  // The file may come from a backup somebody made: "on this computer" has to be true of it, too.
+  const wrong = notAllowed(setting);
+  if (wrong) throw new ModelSettingError(`${MODEL_FILE} holds a setting Sosia does not use. ${wrong} Choose the model again.`);
+  return setting;
+}
+
+/** Why a setting may not be used, or null. The same for one just chosen and for one read from the file. */
+function notAllowed({ provider, model, address }: Pick<ModelSetting, "provider" | "model" | "address">): string | null {
+  // It goes to the claude command as an argument: a name, never something that reads as a flag.
+  if (provider === "claude" && !CLAUDE_MODEL.test(model)) return "Say a model the claude command knows, like sonnet, or default for its own choice.";
+  if (!address) return provider === "address" ? "Give the address the model answers at." : null;
+  if (provider === "ollama" && !isLocal(address)) return "Ollama is looked for on this computer only. For one elsewhere, use another address.";
+  if (provider === "heimdall" && !isLocal(address)) return "Heimdall is asked on this computer only.";
+  return checkModelAddress(address);
 }
 
 /** Checks a setting and keeps it. Returns what was saved. */
@@ -181,23 +195,16 @@ export function saveModel(home: string, input: SettingInput): ModelSetting {
   const provider = input.provider;
   const model = input.model.trim();
   if (!model) throw new ModelSettingError("Say which model.");
-  // It goes to the claude command as an argument: a name, never something that reads as a flag.
-  if (provider === "claude" && !CLAUDE_MODEL.test(model)) throw new ModelSettingError("Say a model the claude command knows, like sonnet, or default for its own choice.");
   let address: string | undefined;
   if (provider === "address") {
-    if (!input.address?.trim()) throw new ModelSettingError("Give the address the model answers at.");
-    address = tidy(input.address);
+    address = input.address?.trim() ? tidy(input.address) : undefined;
   } else if (provider === "ollama") {
     address = tidy(input.address?.trim() || OLLAMA_ADDRESS);
-    if (!isLocal(address)) throw new ModelSettingError("Ollama is looked for on this computer only. For one elsewhere, use another address.");
   } else if (provider === "heimdall") {
     address = tidy(input.address?.trim() || `${HEIMDALL_ADDRESS}/v1`);
-    if (!isLocal(address)) throw new ModelSettingError("Heimdall is asked on this computer only.");
   }
-  if (address) {
-    const refused = checkModelAddress(address);
-    if (refused) throw new ModelSettingError(refused);
-  }
+  const refused = notAllowed({ provider, model, ...(address ? { address } : {}) });
+  if (refused) throw new ModelSettingError(refused);
 
   let previous: ModelSetting | null = null;
   try {

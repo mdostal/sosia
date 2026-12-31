@@ -1496,6 +1496,7 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
     // The owner's own twin is here now: the made-up one goes.
     if (looking.on) {
       looking.on = false;
+      letKeyGo();
       dropDemo(looking.demo, own);
     }
     const { value } = withTwin(own, status);
@@ -1510,11 +1511,13 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
       throw error;
     }
     looking.on = true;
+    letKeyGo();
     return json(res, 200, { demo: true });
   }
   if (pathname === "/api/demo" && req.method === "DELETE") {
     const deleted = looking.on && dropDemo(looking.demo, own);
     looking.on = false;
+    letKeyGo();
     return json(res, 200, { demo: false, deleted });
   }
   if (pathname === "/api/opening" && req.method === "POST") {
