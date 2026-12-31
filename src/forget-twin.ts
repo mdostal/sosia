@@ -207,7 +207,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   }
   for (const document of p.documents) {
     // A page's address and a copy's mark are kept under the document's hash: they go with it.
-    for (const mark of ["page-url:", "gigradar-copy:"]) ifTable("twin_meta", "DELETE FROM twin_meta WHERE key = ?", `${mark}${document.hash}`);
+    for (const mark of ["page-url:", "gigradar-copy:", "read-by-model:"]) ifTable("twin_meta", "DELETE FROM twin_meta WHERE key = ?", `${mark}${document.hash}`);
     run("DELETE FROM documents WHERE id = ?", document.id);
   }
   if (hasTable(db, "career_facets") && hasColumn(db, "career_facets", "source")) for (const link of p.links) run("DELETE FROM career_facets WHERE source = ? OR substr(source, 1, ?) = ?", link, link.length + 1, `${link}#`);
