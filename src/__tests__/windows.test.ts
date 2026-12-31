@@ -26,7 +26,7 @@ it("stages the .exe sidecar that Tauri expects for MSVC", () => {
   const staged = stageServer({ root: path.resolve(import.meta.dirname, "../.."), out: root, node: process.execPath, triple, requireWindow: false });
   expect(path.basename(staged.node)).toBe("sosia-node-x86_64-pc-windows-msvc.exe");
   expect(fs.existsSync(staged.node)).toBe(true);
-});
+}, 120_000); // copies the whole package, as desktop.test.ts does with the same limit
 
 it("retries transient Windows sharing errors, but never deletes the destination", () => {
   const old = path.join(root, "old");
