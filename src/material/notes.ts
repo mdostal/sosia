@@ -16,7 +16,7 @@ import { comparePartialDates } from "../graph/store.ts";
 import { getMeta, openTwin } from "../home.ts";
 import { readIntake } from "../intake.ts";
 import { ChangeSchema, fileName, keptOut, listSuggestions, MirrorError, noteProgram, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
-import { factIdentities, sameSuggestionIdentity, type FactIdentities } from "../suggestion-identity.ts";
+import { activeCertificates, factIdentities, sameSuggestionIdentity, SCOPED, suggestionIdentity, type FactIdentities } from "../suggestion-identity.ts";
 import { MAX_FILE_BYTES, tidy } from "./read.ts";
 
 export const DEFAULT_NOTES_PROGRAM = "mnemosyne";
@@ -591,28 +591,34 @@ const sameAs = (change: Change, passage: string): string =>
   ]);
 
 /**
- * Resolves an untyped correction against existing facts, waiting suggestions,
- * and facts in the current batch using `sameSuggestionIdentity` from
- * `src/suggestion-identity.ts` (no second matcher). Only succeeds when exactly
- * one kind matches; never falls back to "skill".
+ * What a correction without a kind is about: a fact on file, a waiting suggestion or a fact in this batch
+ * with that name. "Title at Employer" is also read as a title and its employer; an employer nobody gave
+ * is unknown, so it does not rule a piece out. Null unless exactly one kind fits; it never falls back to a skill.
  */
-function resolveUntypedCorrection(
-  name: string,
-  candidates: readonly Change[],
-  facts: FactIdentities,
-): CareerNodeKind | null {
-  const matches = new Set<CareerNodeKind>();
-  const atMatch = /^(.+?)\s+at\s+(.+)$/i.exec(name);
-  const roleName = atMatch?.[1]?.trim();
-
-  for (const candidate of candidates) {
-    const probeName = candidate.kind === "role" && roleName ? roleName : name;
-    const probe: Change = { do: "evidence", kind: candidate.kind, name: probeName, stance: "denies" };
-    if (sameSuggestionIdentity(probe, candidate, facts)) {
-      matches.add(candidate.kind);
+function resolveUntypedCorrection(name: string, candidates: readonly Change[], facts: FactIdentities): { kind: CareerNodeKind; name: string } | null {
+  const split = /^(.+?)\s+at\s+(.+)$/i.exec(name);
+  const title = split?.[1]?.trim();
+  const found = new Map<CareerNodeKind, string>();
+  const look = (kind: CareerNodeKind, key: string, employer: string | null): void => {
+    if (key === careerNodeKey(kind, name)) found.set(kind, name);
+    else if (title && !found.has(kind) && SCOPED.has(kind) && key === careerNodeKey(kind, title)) {
+      const said = careerNodeKey("employer", split![2]!.trim());
+      if (!employer || employer === (facts.employerKeys.get(said) ?? said)) found.set(kind, title);
+    }
+  };
+  for (const { row, identity } of facts.entries) if (!row.invalidated_at && row.kind !== "certification") look(row.kind, identity.key, identity.employer);
+  for (const change of candidates) {
+    if (change.kind === "certification") {
+      if (sameSuggestionIdentity({ do: "evidence", kind: change.kind, name, stance: "denies" }, change, facts)) found.set(change.kind, name);
+    } else if (change.do === "fact" || !SCOPED.has(change.kind)) {
+      // Evidence or a level for a role names no employer, so it does not say which role it is.
+      const identity = suggestionIdentity(change, facts);
+      look(change.kind, identity.key, identity.employer);
     }
   }
-  return matches.size === 1 ? [...matches][0]! : null;
+  if (found.size !== 1) return null;
+  const [kind, meant] = [...found][0]!;
+  return { kind, name: meant };
 }
 
 /**
@@ -674,15 +680,9 @@ export function readTickedNotes(
       ),
     );
 
-    // Collect candidate Changes from existing facts, waiting suggestions, and this batch
-    // so untyped corrections match through `sameSuggestionIdentity` (accents, punctuation, employers).
-    const candidates: Change[] = [];
-    for (const node of db.prepare("SELECT kind, name FROM career_nodes WHERE invalidated_at IS NULL").all() as Array<{ kind: string; name: string }>) {
-      if ((CAREER_NODE_KINDS as readonly string[]).includes(node.kind)) {
-        candidates.push({ do: "fact", kind: node.kind as CareerNodeKind, name: node.name });
-      }
-    }
-    for (const s of listSuggestions(db)) candidates.push(s.change);
+    // What an untyped correction can be about, beside the facts on file.
+    const candidates: Change[] = activeCertificates(db).map(({ name }) => ({ do: "fact", kind: "certification", name }));
+    for (const s of listSuggestions(db, "waiting")) candidates.push(s.change);
     for (const entry of valid) {
       for (const item of entry.parsed.items) candidates.push(item.change);
     }
@@ -715,15 +715,13 @@ export function readTickedNotes(
 
       const items = [...parsed.items];
       for (const unresolved of parsed.unresolvedCorrections) {
-        const resolvedKind = resolveUntypedCorrection(unresolved.name, candidates, facts);
-        if (resolvedKind) {
-          const atMatch = resolvedKind === "role" ? /^(.+?)\s+at\s+(.+)$/i.exec(unresolved.name) : null;
-          const name = atMatch?.[1]?.trim() || unresolved.name;
+        const meant = resolveUntypedCorrection(unresolved.name, candidates, facts);
+        if (meant) {
           items.push({
             line: unresolved.line,
             to: unresolved.to,
             passage: unresolved.passage,
-            change: { do: "evidence", kind: resolvedKind, name, stance: "denies" },
+            change: { do: "evidence", ...meant, stance: "denies" },
           });
         } else {
           skipped.push({ id: note.id, title: note.title, reason: "Could not tell which piece a correction refers to." });

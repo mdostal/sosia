@@ -456,6 +456,46 @@ describe("notes adapter (rt-20)", () => {
     }
   });
 
+  it("finds the role a correction without a kind is about, by its employer when given", () => {
+    const home = twin();
+    const folder = path.join(root, "r3-roles");
+    put(path.join(folder, "roles.md"), "# Roles\n\nRole: Senior Kiln Tech at Cedar Kilns (2023-2025)\nRole: Head Glazer at Pine Studio (2021-2023)\nRole: Studio Hand\n");
+    put(path.join(folder, "corr.md"), "# Role corrections\n\nCorrects: Senior Kiln Tech at Cedar Kilns — wrong title\nCorrects: Head Glazer — actually Assistant Glazer\nCorrects: Studio Hand at Oak Yard — never\nCorrects: Head Glazer at Cedar Kilns — another place\n");
+    const read1 = readTickedNotes(home, { folder, notes: listNotesFolder(home, folder).notes.map((n) => n.id) }, { now: NOW });
+    expect(read1.suggested).toBe(6);
+    // Another employer than the one on the note: Sosia does not guess.
+    expect(read1.skipped.map((s) => s.reason)).toEqual(["Could not tell which piece a correction refers to."]);
+    const rows = () => read(home, (db) => listWaiting(db).items);
+    for (const name of ["Senior Kiln Tech", "Head Glazer", "Studio Hand"]) {
+      const fact = rows().find((w) => w.change?.do === "fact" && w.change.name === name)!;
+      const deny = rows().find((w) => w.change?.do === "evidence" && w.change.name === name)!;
+      expect(deny.against, name).toContainEqual(expect.objectContaining({ suggestion: fact.id }));
+    }
+    // The same once the roles are on file.
+    accept(home, rows().filter((w) => w.change?.do === "fact").map((w) => w.id));
+    put(path.join(folder, "later.md"), "# Later\n\nCorrects: Senior Kiln Tech at Cedar Kilns — still wrong\nCorrects: Head Glazer at Cedar Kilns — still another place\n");
+    const later = listNotesFolder(home, folder).notes.find((n) => n.title === "Later")!;
+    const read2 = readTickedNotes(home, { folder, notes: [later.id] }, { now: NOW });
+    expect([read2.suggested, read2.skipped.length]).toEqual([1, 1]);
+  });
+
+  for (const no of [true, false]) {
+    it(`lets the owner say yes to a certificate's correction, the certificate ${no ? "refused" : "still waiting"}`, () => {
+      const home = twin();
+      const folder = path.join(root, `r3-cert-${no}`);
+      put(path.join(folder, "c1.md"), "# Cert\n\nCertificate: Kiln Safety Certified (2024)\n");
+      put(path.join(folder, "c2.md"), "# Corr\n\nCorrects: Certificate: Kiln Safety Certified — expired\n");
+      readTickedNotes(home, { folder, notes: listNotesFolder(home, folder).notes.map((n) => n.id) }, { now: NOW });
+      const waiting = read(home, (db) => listWaiting(db).items);
+      const fact = waiting.find((w) => w.change?.do === "fact")!;
+      const deny = waiting.find((w) => w.change?.do === "evidence")!;
+      if (no) refuse(home, [fact.id]);
+      accept(home, [deny.id]);
+      expect(read(home, (db) => db.prepare("SELECT stance FROM career_evidence e JOIN career_nodes n ON e.target = 'node:' || n.id WHERE n.kind = 'certification' AND e.source LIKE 'sosia:document/%'").all())).toEqual([{ stance: "denies" }]);
+      expect(read(home, (db) => listWaiting(db).items.filter((w) => w.type === "suggestion").map((w) => w.id))).toEqual(no ? [] : [fact.id]);
+    });
+  }
+
   it("surfaces skipped line reasons in readTickedNotes (Round 2 Finding 3)", () => {
     const home = twin();
     const folder = path.join(root, "r2-f3");

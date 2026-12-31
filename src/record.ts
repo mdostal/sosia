@@ -271,7 +271,7 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   if (!passage || !s.source.trim()) return "refused";
   const refusals = opts.batch?.refusals ?? refusalIndex(db);
   if (change.kind === "certification" && change.do !== "fact" && changeKey(change, db, refusals.facts) === null) {
-    const hasWaitingCert = change.do === "evidence" && (
+    const hasWaitingCert = change.do === "evidence" && change.stance === "denies" && (
       opts.batch?.certificates.get(certificateNameKey(change.name)) ??
       (db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.kind') = 'certification'").all() as unknown as SuggestionRow[])
     ).some((row) => row.state === "waiting" && sameSuggestionIdentity(change, KeptChangeSchema.parse(JSON.parse(row.what)), refusals.facts));
@@ -591,6 +591,17 @@ function moveEmployer(db: DatabaseSync, id: number, change: Extract<Change, { do
 /** The owner's answer to "which fact is this?": one on file, or none of them. */
 export type Target = number | "new";
 
+/**
+ * "Not so" about a certificate that is not on file yet: the owner's no is kept under its name, as for any
+ * other fact. Null when several on file have that name, since it does not say which one.
+ */
+function deniedCertificate(change: Change, db: DatabaseSync, facts: ReturnType<typeof factIdentities>): string | null {
+  if (change.kind !== "certification" || change.do !== "evidence" || change.stance !== "denies") return null;
+  const { sure } = factMatches(change, facts, { withdrawn: true });
+  if (sure.length > 1) return null;
+  return sure[0]?.key ?? freeKey({ do: "fact", kind: change.kind, name: change.name }, db);
+}
+
 function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false): { id: number; link: string } {
   change = normalizedDates(change);
   const kept = KeptChangeSchema.parse(JSON.parse(row.what));
@@ -612,7 +623,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   // The owner's own wording can say which one it is, or that it is another one.
   if(unclear && !selected && !fresh && (!edited || factChoices(change,identities).length)) throw new DecisionError('decided','This could be more than one fact. Choose the one it is, or say that it is a new one');
   const originalKey = selected?.key ?? (edited && !unclear ? changeKey(kept, db) : null);
-  const key = fresh ? freeKey(change, db) : originalKey !== null && db.prepare("SELECT 1 FROM career_nodes WHERE kind = ? AND key = ?").get(kept.kind, originalKey) ? originalKey : changeKey(change, db);
+  const key = fresh ? freeKey(change, db) : originalKey !== null && db.prepare("SELECT 1 FROM career_nodes WHERE kind = ? AND key = ?").get(kept.kind, originalKey) ? originalKey : changeKey(change, db) ?? deniedCertificate(change, db, identities);
   if (key === null) throw new DecisionError("not_found", "This certificate name does not identify one record. Review the individual certificate in Record.");
   const before = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ?", change.kind, key);
   if (edited && unclear && before && change.do === "fact") {
