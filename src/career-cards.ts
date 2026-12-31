@@ -10,7 +10,7 @@ import { datesOf, readWrittenDate } from "./graph/dates.ts";
 import { checkedDate } from "./graph/life.ts";
 import { LINKEDIN_TEXT } from "./hardly-shown.ts";
 import { type EvidenceHolds, evidenceHolds, originOf } from "./held.ts";
-import { documentCopyOf, documentSourceIdentity } from "./material/text-identity.ts";
+import { documentTextIdentity } from "./material/text-identity.ts";
 import { sourceNames } from "./owner.ts";
 import { type Holds, sourceHolds } from "./recording-hold.ts";
 import { acceptLineIn, type Change, DecisionError, DOCUMENT, refuseLineIn, type Said, saidFreely, type SuggestionRow, writer } from "./record.ts";
@@ -82,35 +82,74 @@ const ordered = ({ from, to }: Dates): boolean => !from || !to || firstDay(from)
  * Looks up sources. What it read stays good between the lines of one answer: a document's words
  * never change. Whether a recording is held can, so that is never kept here: groupLines asks it.
  */
-function reader() {
-  const identities = new Map<string, string>();
+export function reader() {
+  type Doc = { hash: string; text: string };
+  interface DbCache {
+    identities: Map<string, string>;
+    metaLoaded: boolean;
+    byId?: ReturnType<DatabaseSync["prepare"]>;
+    byHash?: ReturnType<DatabaseSync["prepare"]>;
+    copies?: Map<string, string>;
+    pageUrls?: Map<string, string>;
+  }
+  const caches = new WeakMap<DatabaseSync, DbCache>();
+
+  function cacheOf(db: DatabaseSync): DbCache {
+    let cache = caches.get(db);
+    if (!cache) {
+      cache = { identities: new Map(), metaLoaded: false };
+      caches.set(db, cache);
+    }
+    return cache;
+  }
+
+  function loadMeta(db: DatabaseSync, cache: DbCache): void {
+    if (cache.metaLoaded) return;
+    cache.metaLoaded = true;
+    cache.byId = db.prepare("SELECT hash, text FROM documents WHERE id = ?");
+    cache.byHash = db.prepare("SELECT hash, text FROM documents WHERE hash = ?");
+    const copies = new Map<string, string>();
+    const pageUrls = new Map<string, string>();
+    if (hasTable(db, "twin_meta")) {
+      for (const row of db.prepare("SELECT key, value FROM twin_meta WHERE (key >= 'gigradar-copy:' AND key < 'gigradar-copy;') OR (key >= 'page-url:' AND key < 'page-url;')").all() as Array<{ key: string; value: string }>) {
+        if (row.key.startsWith("gigradar-copy:")) copies.set(row.key.slice(14), row.value);
+        else if (row.key.startsWith("page-url:")) pageUrls.set(row.key.slice(9), row.value);
+      }
+    }
+    cache.copies = copies;
+    cache.pageUrls = pageUrls;
+  }
 
   /** What tells one source from another: contents, not files (rt-25, rule 3). */
   function identityOf(db: DatabaseSync, source: string): string {
-    const plain = source.split("#")[0]!;
-    let identity = identities.get(plain);
-    if (identity === undefined) identities.set(plain, identity = contentOf(db, plain));
+    const cache = cacheOf(db);
+    const cut = source.indexOf("#");
+    const plain = cut < 0 ? source : source.slice(0, cut);
+    let identity = cache.identities.get(plain);
+    if (identity === undefined) cache.identities.set(plain, identity = contentOf(db, cache, plain));
     return identity;
   }
-  function contentOf(db: DatabaseSync, source: string): string {
+  function contentOf(db: DatabaseSync, cache: DbCache, source: string): string {
     if (source === "linkedin" || source.startsWith("linkedin:")) return "linkedin";
     const document = DOCUMENT.exec(source);
     if (!document) {
       const origin = originOf(db, { source, sourceKind: "document" });
       return origin.from === "recording" ? (origin as { link: string }).link : source;
     }
-    type Doc = { hash: string; text: string };
-    let row = db.prepare("SELECT hash, text FROM documents WHERE id = ?").get(Number(document[1])) as Doc | undefined;
+    loadMeta(db, cache);
+    let row = cache.byId!.get(Number(document[1])) as Doc | undefined;
     if (!row) return source;
     for (const seen = new Set<string>(); !seen.has(row.hash);) {
       seen.add(row.hash);
-      const original = documentCopyOf(db, row.hash);
+      const original = cache.copies!.get(row.hash);
       if (!original) break;
-      const file = db.prepare("SELECT hash, text FROM documents WHERE hash = ?").get(original) as Doc | undefined;
+      const file = cache.byHash!.get(original) as Doc | undefined;
       if (!file) return `document:${original}`;
       row = file;
     }
-    return LINKEDIN_TEXT.test(row.text) ? "linkedin" : documentSourceIdentity(db, row.hash, row.text) ?? `document:${row.hash}`;
+    if (LINKEDIN_TEXT.test(row.text)) return "linkedin";
+    const pageUrl = cache.pageUrls!.get(row.hash);
+    return (pageUrl ? `page:${pageUrl}` : null) ?? documentTextIdentity(row.text) ?? `document:${row.hash}`;
   }
 
   /** A waiting suggestion as a card reads it: what its free sources say. */

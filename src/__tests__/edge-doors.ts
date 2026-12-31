@@ -16,6 +16,7 @@ import { listEvidence, listFacts, openSource } from "../owner.ts";
 import { planCopy } from "../public-copy.ts";
 import { noteProgram } from "../record.ts";
 import { skillsFor } from "../skills.ts";
+import { spans } from "../spans.ts";
 import type { Reader } from "../state.ts";
 import { factIdentities } from "../suggestion-identity.ts";
 import { bears, find, open, resumeFacts } from "../twin.ts";
@@ -87,6 +88,7 @@ export const EDGE_DOORS: Array<{ name: string; reader: Reader; needs?: "evidence
   } },
   { name: "resumeFacts", reader: "resume", tells: (db) => { const it = resumeFacts(db, "Kiln watching wanted"); return it.edges.length > 0 || it.facts.some((fact) => fact.name === "Night firing"); } },
   { name: "bears", reader: "program", tells: (db) => { const it = bears(db, "Heat care"); return it.transfers.length > 0 || it.held > 0; } },
+  { name: "the spans of a skill", reader: "owner", tells: (db) => spans(db).spans.some((span) => span.viaName === "Night firing") },
 ];
 
 /**

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { startServer, type AppServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
-import { answerCard, careerCards, type CareerCard, type CareerLine, type LineAnswer } from "../career-cards.ts";
+import { answerCard, careerCards, reader, type CareerCard, type CareerLine, type LineAnswer } from "../career-cards.ts";
 import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { indexFacts } from "../import-gigradar.ts";
@@ -196,6 +196,25 @@ describe("distinct sources", () => {
   it("counts every LinkedIn export as one", () => {
     role(paper("LinkedIn export: Positions.csv\nPotter 2019"), "Potter", "Quill Kilns"); role(paper("LinkedIn export: Positions.csv\nPotter 2020"), "Potter", "Quill Kilns");
     expect(line("Quill Kilns", "Potter").sources).toBe(1);
+  });
+
+  it("does not leak cached document identities across different databases when reusing reader()", () => {
+    const other = fresh();
+    const doc1 = addDocument(home, { name: "one.txt", text: "First twin document words" }, { now: NOW }).link;
+    const doc2 = addDocument(other, { name: "two.txt", text: "Second twin completely different words" }, { now: NOW }).link;
+    expect(doc1).toBe(doc2);
+    const db1 = openTwin(home), db2 = openTwin(other);
+    try {
+      const shared = reader();
+      const first = shared.identityOf(db1, doc1);
+      const second = shared.identityOf(db2, doc2);
+      expect(second).not.toBe(first);
+      expect(second).toBe(reader().identityOf(db2, doc2));
+      expect(shared.identityOf(db1, doc1)).toBe(first);
+    } finally {
+      db1.close();
+      db2.close();
+    }
   });
 });
 
