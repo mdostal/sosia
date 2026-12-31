@@ -105,17 +105,17 @@ describe("certificate identity and undo regressions", () => {
   });
 
   it.each([
-    ["a renewal", "Safety Certificate,Ember Guild,A1,2023,2026"],
-    ["a different credential number", "Safety Certificate,Ember Guild,A2,2019,2022"],
-    ["an unknown credential number", "Safety Certificate,Ember Guild,,2019,2022"],
-    ["an unknown earned date", "Safety Certificate,Ember Guild,A1,,2022"],
-    ["an unknown giver", "Safety Certificate,,A1,2019,2022"],
-  ])("keeps %s separate through acceptance", (_label, row) => {
+    ["a renewal", "Safety Certificate,Ember Guild,A1,2023,2026", 2],
+    ["a different credential number", "Safety Certificate,Ember Guild,A2,2019,2022", 2],
+    ["an unknown credential number", "Safety Certificate,Ember Guild,,2019,2022", 1],
+    ["an unknown earned date", "Safety Certificate,Ember Guild,A1,,2022", 1],
+    ["an unknown giver", "Safety Certificate,,A1,2019,2022", 1],
+  ])("resolves %s through acceptance", (_label, row, count) => {
     addLinkedIn(home, { name: "credentials.zip", bytes: zip(`Safety Certificate,Ember Guild,A1,2019,2022\n${row}`) }, { now: NOW });
     const waiting = read((db) => listSuggestions(db, "waiting"));
-    expect(waiting).toHaveLength(2);
+    expect(waiting).toHaveLength(count);
     accept(home, waiting.map((item) => item.id), { now: NOW });
-    expect(read((db) => listCareerNodes({ kind: "certification" }, { db }))).toHaveLength(2);
+    expect(read((db) => listCareerNodes({ kind: "certification" }, { db }))).toHaveLength(count);
   });
 
   it.each([false, true])("undo restores evidence links and leaves skill ownership and dates unchanged (existing link: %s)", (preexisting) => {

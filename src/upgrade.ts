@@ -56,6 +56,12 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
     for (const sql of extras) db.exec(sql);
     if (counter) db.prepare("INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES ('career_evidence', ?)").run(Math.max(Number(counter.seq), Number((db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM career_evidence").get() as { n: number }).n)));
   },
+  // 6: all passages gathered into one certificate question.
+  5: (db) => {
+    if (!(db.prepare("PRAGMA table_info(suggestions)").all() as Array<{ name: string }>).some((column) => column.name === "sources")) {
+      db.exec("ALTER TABLE suggestions ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'");
+    }
+  },
   // 5 (so-24): where a career interview stands. Starts empty.
   4: (db) => {
     db.exec(INTERVIEW_TABLES);

@@ -105,6 +105,12 @@ export function readAnswer(answer: string): { items: Array<{ change: Change; pas
       continue;
     }
     const { passage, ...rest } = item.data;
+    if (rest.do === "fact" && rest.kind === "certification") {
+      for (const field of ["from", "to"] as const) {
+        const date = readWrittenDate(rest[field]);
+        if (date && "at" in date) rest[field] = date.at;
+      }
+    }
     const change = FromDocument.safeParse(rest);
     if (!change.success || !passage.trim()) {
       dropped++;
@@ -116,9 +122,15 @@ export function readAnswer(answer: string): { items: Array<{ change: Change; pas
       // Keep only dates explicitly introduced as earning or expiry in the quote.
       const dates = { from: new Set<string>(), to: new Set<string>() };
       const labels = {
-        from: /\b(?:earned|issued|awarded|obtained|completed|started|issue date|start date)(?:\s+(?:on|in))?\s*[:=-]?\s*$/i,
+        from: /\b(?:earned|issued|awarded|obtained|completed|started|issue date|start date)(?:\s+by\s+[^.;()\n]+?\s+(?:on|in)|\s+(?:on|in))?\s*[:=-]?\s*$/i,
         to: /\b(?:expires|expired|expiry(?: date)?|expiration(?: date)?|valid (?:until|through|to)|finished|end(?: date)?)(?:\s+(?:on|in))?\s*[:=-]?\s*$/i,
       };
+      // A compact certificate date range is explicit dating too, unlike a
+      // solitary year which might instead be a credential or exam number.
+      for (const range of passage.matchAll(/(?:,|—|;)\s*(\d{4})\s*[–—-]\s*(\d{4})(?=$|[\s.,;)])/g)) {
+        dates.from.add(range[1]!);
+        dates.to.add(range[2]!);
+      }
       const text = passage.replace(/:(?=\d)/g, ": ");
       const tokens = [...text.matchAll(/\S+/g)];
       for (let i = 0; i < tokens.length; i++) {

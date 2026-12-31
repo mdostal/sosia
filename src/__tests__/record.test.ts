@@ -321,9 +321,9 @@ describe("a yes taken back", () => {
 });
 
 describe("the format", () => {
-  it("is 5, with the suggestions, the documents, evidence that is a test and interviews", () => {
+  it("is 6, with gathered suggestion sources, the documents, evidence that is a test and interviews", () => {
     const home = twin();
-    expect(TWIN_FORMAT).toBe(5);
+    expect(TWIN_FORMAT).toBe(6);
     const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
     try {
       const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name);
