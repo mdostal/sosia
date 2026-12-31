@@ -4,6 +4,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, afterEach, it, expect } from 'vitest';
 import { makeDemo } from '../demo.ts';
+import { openChoices } from '../choices.ts';
+import { askForOthers, chooseSeen } from '../for-others.ts';
 import { openTwin, twinDbPath } from '../home.ts';
 import { accept, listSuggestions, refuse, suggest, type Change } from '../record.ts';
 import { listWaiting } from '../owner.ts';
@@ -92,4 +94,27 @@ it.each(['role', 'project', 'education', 'certification'] as const)('accept vali
  expect(rows().find(row=>row.id===id)?.state).toBe('waiting');
  expect(() => accept(home,[id],{change:{...change,summary:'Clarified by owner'}})).not.toThrow();
  expect(rows().find(row=>row.id===id)?.state).toBe('yes');
+});
+it('the same source is not added twice to a waiting certificate with a written date', () => {
+ add('old', cert({ from: '2019-03' }));
+ const db = new DatabaseSync(twinDbPath(home));
+ for (const field of ['what', 'sources']) db.exec(`UPDATE suggestions SET ${field} = replace(${field}, '2019-03', 'Mar 2019') WHERE from_source = 'old'`);
+ db.close();
+ expect(add('old', cert({ from: '2019-03' }))).toBe('seen');
+ const after = openTwin(home); try { expect(JSON.parse((after.prepare("SELECT sources FROM suggestions WHERE from_source = 'old'").get() as { sources: string }).sources)).toHaveLength(1); } finally { after.close(); }
+});
+it('a certificate with only a name is shown to others without a dangling separator', () => {
+ add('sparse', cert()); accept(home, [rows()[0]!.id]);
+ const db = openTwin(home); const choices = openChoices(home);
+ try {
+  const { id } = db.prepare("SELECT id FROM career_nodes WHERE name = 'Kiln Safety Certificate'").get() as { id: number };
+  const link = `sosia:fact/${id}`;
+  chooseSeen(db, choices, link, 'public');
+  for (const ask of [{ tool: 'open', link }, { tool: 'find', query: 'Kiln Safety Certificate' }] as const) {
+   const { passages } = askForOthers(db, choices, ask);
+   const mine = passages.find((p) => p.link === link);
+   expect(mine?.text).toContain('Kiln Safety Certificate');
+   expect(mine!.text).not.toMatch(/; $/);
+  }
+ } finally { choices.close(); db.close(); }
 });
