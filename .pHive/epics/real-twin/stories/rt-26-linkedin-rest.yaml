@@ -1,0 +1,17 @@
+id: rt-26-linkedin-rest
+epic: real-twin
+title: The rest of a LinkedIn export
+status: in_review
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-23-the-first-load
+description: 'Read the rest of a LinkedIn export: Honors.csv, Learning.csv, Volunteering.csv, Languages.csv, Profile.csv, Profile Summary.csv, Recommendations_Received.csv, and Endorsement_Received_Info.csv. Work from the public LinkedIn export column headers in any order; leave out tables with unknown headers with that reason. Keep one LinkedIn export as one source. Suggest honors, courses, volunteering and languages with dates where present and verbatim language proficiency. Strip all private fields from Profile.csv (keep only headline, summary, industry and websites). Mark recommendations and endorsements as other people''s words, never in writing.db or voice training, with writer names in the document only and no suggestion from endorsement counts.'
+acceptance_criteria:
+- Every new LinkedIn table is read by its public headers in any order; unknown headers are left out with that reason.
+- Honors, courses, volunteering and languages become waiting suggestions with dates where present; language proficiency is kept verbatim, never guessed.
+- Profile.csv keeps only headline, summary, industry and websites; birth date, address, postal code, phone and messenger names appear nowhere in the twin.
+- Recommendations and endorsements are marked as other people's words, never in writing.db or voice training, with writer names in the document only and no suggestion from endorsement counts.
+- A previously loaded folder brings in the new tables on the next load without doubling existing suggestions; a second load adds nothing.
+- All eight new tables and the existing tables count as one LinkedIn source.
