@@ -1,0 +1,157 @@
+id: rt-83-questions-on-home
+epic: real-twin
+title: Questions on Home and on the opened page
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-64b-question-and-answer
+- rt-36-brief-f-job-card-and-questions
+- rt-80-drawn-timeline-opened-job
+description: |-
+  When sources disagree, the owner is asked where they already are: on Home, three at a time, and at the top of the page of the job it is about.
+
+  Everything that decides is there: conflictsOf, answerQuestion and takeBackAnswer (src/card-questions.ts) and POST /api/career-cards/answer-question (src/app/routes/card-questions.ts, both rt-64b), and Question.tsx (rt-18). This story adds the list and two places.
+
+  src/card-questions.ts: openQuestions(db, opts: { limit?: number }): { total: number; questions: Array<Question & { about: { link: string; name: string } }> }. Order: a question about an employer or a role's dates first, then same firm, one job or two, says no, which version, which stay; inside that the most recent work first. Questions answered "later" come after all others. Held sources: the question is not shown while they are held.
+  src/app/routes/card-questions.ts: GET /api/career-cards/questions?limit=3 (owner), 1 to 10.
+
+  web/src/screens/Home.tsx: a block "Your sources disagree" in the right column at 1440, on a phone directly after "Try a question". Three questions, one under the other; after the third answer "That is enough for now" and "Next three". More than ten open: "10 that matter most. The other differences stand at their jobs." No question: no block at all, not even a heading.
+  Page.tsx: the question stands directly under the head, before the groups, with the same part.
+  A question is named by its `print` and `question` (rt-64b): both go into the answer. "I don't know" and "Later" stand beside the choices.
+  An answer closes the question everywhere: both places read the server again. The receipt says what was taken and has Undo; Undo puts the question back. "Later" moves it to the end.
+
+  Route rules: one file per group and one line in src/app/server.ts; 409 no_twin without a twin; reads through openForRequest, writes only through functions that call write() (src/record.ts); a zod body with .strict() and a size cap (413); MirrorError on a copy of GigRadar gives 409 mirror; types go in web/src/api/. Each new route is tested with no key (401), a paired device, a removed device (401), a mirror, and a body that is too long.
+
+  The rule of every screen story:
+  Drawn by brief F; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - none: no block
+  - three
+  - done, with the way to the next three
+  - later
+  - more than ten open
+  - answered, with Undo; undone
+  - not saved
+
+  Do:
+  - show both sides with their sources every time, each source openable
+  - announce the next question to a screen reader once, and put the focus on its heading
+
+  Do not change:
+  - what counts as a conflict (src/conflicts.ts)
+  - the question on the job card in Waiting
+  - the badge of Waiting: a question here adds nothing to it
+  - nothing is picked or ticked beforehand
+
+  Run:
+  - npx vitest run src/__tests__/card-questions.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm test -w web -- home.test.tsx page.test.tsx question.test.tsx
+  - npm run e2e -w web -- questions.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: web/src/screens/Home.tsx has a queue, rt-28b, rt-74, this story, rt-87. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given a resume that says 2018 and a profile that says 2019 as the start at Larkspur Maps, when Home opens, then the block asks it with both years, each with its source; the page of Larkspur Maps asks the same under its head.
+- Given 2018 is chosen on Home, when saved, then the receipt with Undo stands there, the page of Larkspur Maps has no question, and the card in Waiting has none.
+- Given Undo, when pressed, then the question is back in all three places and the year is what it was before.
+- Given five open questions, when three are answered, then "That is enough for now" and "Next three" stand there and the fourth is not shown by itself.
+- Given 14 open questions, when Home opens, then the sentence about 10 is there and no number that looks like a task.
+- Given no question, when Home opens, then there is no block and no empty heading.
+- Given one of the two papers is held, when Home opens, then the question is not there; when it is let go, then it is.
+- Given an answer, when it is saved on a twin with 300 disputed lines, then the next question is there within 1 s.
+- Given the save fails, when shown, then the question stays with the choice kept, says that nothing was changed, and offers Try again.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief F (rt-36-brief-f-job-card-and-questions) in .pHive/design/career-questions/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read src/card-questions.ts, its route and Question.tsx as rt-64b and rt-18 left them, web/src/screens/Home.tsx, and the drawing of brief F.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Add openQuestions cases to card-questions.test.ts, the block to home.test.tsx, and web/e2e/questions.spec.ts for the walk Home, page, Waiting, Undo.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: First openQuestions and its route, then the block, then the page.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Look for a third copy of the question's words, for a choice made for the owner, and for a question that stays open somewhere after its answer. Then run /plugin-hive:visual-qa against .pHive/design/career-questions/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/card-questions.ts
+    purpose: new, from rt-64b
+  - path: src/app/routes/card-questions.ts
+    purpose: new, from rt-64b
+  - path: web/src/parts/Question.tsx
+    purpose: new, from rt-18
+  - path: web/src/screens/Home.tsx
+    purpose: as rt-74 left it
+  - path: web/src/parts/Page.tsx
+    purpose: new, from rt-18, widened by rt-79
+  - path: .pHive/design/career-questions/
+    purpose: 'new, from rt-36: the drawing'
+files_to_modify:
+- file: src/card-questions.ts
+  change: openQuestions
+- file: src/app/routes/card-questions.ts
+  change: GET /api/career-cards/questions
+- file: web/src/api/card-questions.ts
+  change: the call (the file is from rt-64b)
+- file: web/src/screens/Home.tsx
+  change: the block
+- file: web/src/parts/Page.tsx
+  change: the question under the head
+- file: src/__tests__/card-questions.test.ts
+  change: new cases
+- file: web/src/__tests__/home.test.tsx
+  change: new cases
+- file: web/e2e/questions.spec.ts
+  change: new
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Questions on Home and on the page"; no other paragraph changed
+code_examples:
+- from: src/app/server.ts
+  snippet: 'if (pathname === "/api/questions" || pathname.startsWith("/api/questions/")) return questionsRoute(req, res, opts, pathname);   // the career interview: a different thing'
+design_decisions:
+- Conflicting sources are brought up with both sides and their sources (O11); what is a conflict is D30.
+- The route is under /api/career-cards because /api/questions is the interview.
+- '`question_answers.answer` stores which suggestion was chosen, never its words (D81).'
+- 'No page of all conflicts: a question stands where the owner is (outline, part 7).'
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Questions on Home and on the page" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Two places may show an old question for a moment: read again on focus of the window and after each answer.'
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'rt-83, 85, 86, 87: none, three, done, later'
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '2.6 Questions outside a job card (O11) … none: no block at all; answered: receipt and Undo'

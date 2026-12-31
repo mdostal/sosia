@@ -1,0 +1,185 @@
+id: rt-87-home-and-settings-as-drawn
+epic: real-twin
+title: Home and Settings as drawn, with the own button
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-28b-auto-switch-opens-passes
+- rt-38-brief-h-forms-judging-settings
+description: |-
+  Home and Settings stand as drawn: Home in two columns, Settings in five groups, and in "Your records" the button that makes the twin the owner's own. The button is rt-12, built inside this story (D76).
+
+  Settings (web/src/screens/Settings.tsx):
+  - Five groups: Who thinks; You; Who may see it; Your records; This app. At 1440 the groups stand left in 220 px, one group at a time at the right, its parts in two columns of at least 400 px. On a phone the groups are the first page and each opens its own, with Back.
+  - Where today's sections go: Who thinks: who. You: your-sides, cards-shown. Who may see it: who-may-see, public-copy, neighbours. Your records: automatic (rt-28b), the own button, back-up, automatic-backups, the way back (rt-44). This app: updates, opening-again, light-and-dark. If the drawing of brief H puts one elsewhere, the drawing wins.
+  - Every old address still lands on its section with its group open and the focus on its heading: #/settings with each id above, and #automatic. One table in web/src/parts/settings-groups.ts, used by the menu and by the test.
+  - Each group is its own file under web/src/screens/settings/, so later stories (rt-93, rt-97) change one group.
+
+  Home (web/src/screens/Home.tsx): two columns with 40 px between them. Left: Try a question, First steps, How you sound, In it. Right, 380 px: What is missing, "Your sources disagree" (rt-83), Waiting for your yes, the notice of rt-28b. On a phone the same parts below each other in that order, the questions directly after Try a question. On a copy of GigRadar there is no Yes or No.
+
+  The own button (rt-12), in Your records, only on a copy of GigRadar:
+  - Before: what changes: you can add and correct things; lists that take only what you said yes to (neighbours, the public page) get shorter until you have tapped, because GigRadar's marks count as GigRadar's word and not as yours; GigRadar goes on collecting; you can go back for 14 days. It asks for the two things it cannot know: GigRadar's database file and its program folder, or the tick "This GigRadar has never asked Sosia". One button: Make it my own.
+  - Running: one line per check as it passes (own-records): backup made and read back, last import, every link opens, copy for the way back kept, the twin is yours. It cannot be stopped half way, and says so.
+  - Refused: which check, in plain words, what to do, and that nothing was changed.
+  - After, for 14 days: "Your twin owns its records since 3 January. You can go back until 17 January." and Go back, which first names what was written since (switchBack without yes) and asks once in the page.
+  src/app/routes/own.ts (new), at this computer only: GET /api/own → switchState and, inside the 14 days, writtenSince; POST /api/own { source, gigradar? , neverAsked? } → a stream, one JSON line per stage and one at the end; POST /api/own/back { yes } → switchBack.
+  switchNow does its import in one go, so it would freeze the server. Run it in a child process of the same Node: src/app/own-run.ts (new) calls switchNow with `stop` as its messenger and sends each stage to the server. The app closes its own database handles first and opens them again after.
+
+  Route rules: one file per group and one line in src/app/server.ts; 409 no_twin without a twin; reads through openForRequest, writes only through functions that call write() (src/record.ts); a zod body with .strict() and a size cap (413); MirrorError on a copy of GigRadar gives 409 mirror; types go in web/src/api/. Each new route is tested with no key (401), a paired device, a removed device (401), a mirror, and a body that is too long.
+
+  The rule of every screen story:
+  Drawn by brief H; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - Settings: each group; the groups as menu on a phone; every old address
+  - Home: an own twin, a copy, an empty twin
+  - own button: before, running, refused, after with the way back, after the 14 days, no GigRadar here
+  - a paired device
+
+  Do:
+  - keep every sentence and setting that is there today; this story moves them
+  - translate each of switchNow's refusals into one plain sentence with one next step; an unknown one is shown as it is
+
+  Do not change:
+  - src/switch.ts: the engine is finished and tested
+  - the widths of the window beyond the drawing: the desktop layout redo is PANT-4635
+  - the content of a section: rt-93 adds Search, rt-97 the voice
+  - `sosia switch` in the terminal
+
+  Run:
+  - npx vitest run src/__tests__/own-route.test.ts src/__tests__/switch-now.test.ts src/__tests__/switch.test.ts
+  - npm test -w web -- settings.test.tsx settings-groups.test.ts home.test.tsx own.test.tsx
+  - npm run e2e -w web -- window.spec.ts settings.spec.ts own.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: Settings.tsx (rt-44, rt-28b, this, rt-93, rt-97) and Home.tsx (rt-28b, rt-74, rt-83, this) have queues. If rt-83 is not on dev yet, wait for it. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given each old address (who, who-may-see, public-copy, neighbours, updates, opening-again, back-up, your-sides, cards-shown, light-and-dark, automatic-backups, automatic), when opened at 1440 and at 390, then its group is open and the focus is on its heading.
+- Given Settings at 390, when it opens without an address, then the five groups are the page, and Back from a group returns to it with the focus on that group.
+- Given Home at 1440, when it opens, then the two columns hold the parts named above; at 390 their order is the one above.
+- Given a copy of GigRadar, when Your records opens, then it says what changes before the button, and the button cannot be pressed before the file and one of the two choices are given.
+- Given a made-up GigRadar database that has asked Sosia before and "never asked" is ticked, when pressed, then it is refused in plain words, twin.db is byte for byte the same, and the choice made is still there.
+- Given all is well, when pressed, then the lines appear in order, at the end the twin is own, and Home, Waiting and Settings show it without a reload.
+- Given an own twin on day 13, when opened, then the last day is there and Go back names what was written since before it asks; given day 15, then it is not offered and the date it closed is said.
+- Given the server is asked for /api/status while the switch runs, when it answers, then it does so within 1 s, or says busy.
+- Given a paired device, when it opens Your records, then it reads the state and one line says that this works at the computer Sosia runs on; its POST is 403.
+- Given the child process dies in the middle, when the server looks again, then the twin is either the copy as before or own, never half, and the screen says which.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief H (rt-38-brief-h-forms-judging-settings) in .pHive/design/career-forms/ and .pHive/design/real-twin/settings.html and home.html, with own=running, stopped and after. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read web/src/screens/Settings.tsx and Home.tsx on dev, src/switch.ts (switchNow, SwitchNowStage, switchBack, switchState) with its tests, backupRoute in src/app/server.ts for how handles are let go, and settings.html, home.html (own=running, stopped, after) in .pHive/design/real-twin/ and part 6 of its brief.md.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Write settings-groups.test.ts with the table of addresses first, then own-route.test.ts with a made-up GigRadar file as in switch-now.test.ts, then the window and Playwright tests.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: 'Three commits: move the sections into group files with no change of words; Home''s columns; the own button with its route and child process.'
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Compare all sentences before and after the move: none is lost. Try to press the button twice, from two windows, and during a backup. Then run /plugin-hive:visual-qa against .pHive/design/career-forms/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/screens/Settings.tsx
+    purpose: today's sections and their ids
+  - path: web/src/screens/Home.tsx
+    purpose: today's parts
+  - path: src/switch.ts
+    purpose: switchNow, switchBack, switchState
+  - path: src/__tests__/switch-now.test.ts
+    purpose: how a made-up GigRadar is built
+  - path: .pHive/design/real-twin/settings.html
+    purpose: the approved drawing, with the own button
+  - path: .pHive/design/real-twin/home.html
+    purpose: the approved drawing
+  - path: .pHive/design/career-forms/
+    purpose: 'new, from rt-38: the three groups not drawn there'
+files_to_modify:
+- file: web/src/screens/Settings.tsx
+  change: 'the frame: groups and addresses'
+- file: web/src/screens/settings/
+  change: 'new folder: WhoThinks, You, WhoMaySeeIt, YourRecords, ThisApp (.tsx)'
+- file: web/src/parts/settings-groups.ts
+  change: 'new: which section is in which group'
+- file: web/src/parts/OwnRecords.tsx
+  change: 'new: the own button'
+- file: web/src/screens/Home.tsx
+  change: two columns
+- file: src/app/routes/own.ts
+  change: new
+- file: src/app/own-run.ts
+  change: 'new: the child process'
+- file: src/app/server.ts
+  change: one line
+- file: web/src/api/own.ts
+  change: new
+- file: src/__tests__/own-route.test.ts
+  change: new
+- file: web/src/__tests__/settings-groups.test.ts
+  change: new
+- file: web/src/__tests__/settings.test.tsx
+  change: changed
+- file: web/src/__tests__/home.test.tsx
+  change: changed
+- file: web/src/__tests__/own.test.tsx
+  change: new
+- file: web/e2e/settings.spec.ts
+  change: new
+- file: web/e2e/own.spec.ts
+  change: new
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Settings in groups, and the own button"; no other paragraph changed
+code_examples:
+- from: src/switch.ts
+  snippet: |-
+    export type SwitchNowStage = "imported" | "checked" | "snapshot-created" | "snapshot" | "origins" | "downgraded" | "mode" | "committed" | "renamed" | "published" | `write:${number}`;
+    …
+    if (!input.solid) throw new Error("The owner must call Sosia solid (sosia switch now --solid)");
+- from: web/src/screens/Settings.tsx
+  snippet: <h2 id="who">Who thinks with your twin</h2>
+design_decisions:
+- rt-12 is built with rt-87 (D76).
+- Old addresses to a part must still land, `#automatic` too (brief of the approved drawing; UI plan review part 4).
+- 'The press is the owner calling Sosia solid: the route passes solid: true.'
+- 'GigRadar''s file and folder are asked for, not searched: Sosia opens another program''s database only for this (CLAUDE.md).'
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Settings in groups, and the own button" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- This is the largest screen story of slice 2. If it does not fit, the own button is its own pull request, after the groups.
+- 'Most installs never had GigRadar: they must see nothing of the button.'
+- 'On Windows a child process cannot replace a file that is open: the handles must be closed first, as a restore does.'
+references:
+- path: .pHive/design/real-twin/brief.md
+  relevant_excerpt: 'Settings (finding 15) has five groups instead of one list of 4 screens: Who thinks; You; Who may see it; Your records; This app. … Old addresses to a part must still land on it.'
+- path: .pHive/epics/real-twin/stories/rt-12-own-button.yaml
+  relevant_excerpt: A screen in Settings that says what changes … One button, a line for each check while it runs, and the way back in the same place afterwards.

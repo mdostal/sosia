@@ -1,0 +1,175 @@
+id: rt-93-meaning-by-itself
+epic: real-twin
+title: Search by meaning by itself
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-92-own-layers
+- rt-90-papers-in-passages
+- rt-87-home-and-settings-as-drawn
+- rt-101-routes-and-api-folders
+description: |-
+  Search finds things by what they mean, by itself: nothing to install, nothing to turn on, and it says plainly when it is off or still being built.
+
+  src/meaning.ts:
+  - meaningFor(home) looks at <home>/layers/run.json first (rt-92) and makes a client from it; only without one does it read the owner's meaning.json, as today.
+  - localEmbedder keeps refusing openai:* and every address outside, with one exception: a client made from run.json, whose /health carries the kept id, may name the packed llama-server's address on 127.0.0.1.
+  - Pieces go with status "confirmed" and source_ref { branch: "sosia" }, in batches of 32; a save may take 120 s, a lookup 2 s.
+  - The sent list moves to <home>/layers/sent.json and is keyed by the instance's id, not its address: a new port sends nothing again.
+  - The kind document (rt-90) joins the pieces and the link patterns. Held, not looked at, and other people's papers are never sent.
+  src/layers/sync.ts (new): sync in the background after the layers are on, and 5 s after the last change of the twin; one run at a time; stoppable; state { building: boolean, done: number, of: number }. A full first index never blocks a request for more than 0.5 s.
+
+  Who uses it: GET /api/search as today; the find tool of Talk for every engine (src/model/chat.ts `ask`; the claude command has it through sosia mcp); twin_find in src/mcp.ts connects and never starts. Words first, then what only meaning found, marked "found by meaning". No answer in 2 s: words alone, with no error.
+
+  src/app/routes/layers.ts (new): GET /api/layers → { state: "on" | "building" | "off", done?, of?, why? } (owner, any device); POST /api/layers { on: boolean } and POST /api/layers/again: at this computer only.
+  Window: the Search block in Settings, This app: "Search by meaning is on"; "Being built, 1,200 of 8,400. Search by words works meanwhile."; "Off, because …" with Try again. On Home one line while the first index is built, and nothing afterwards.
+
+  Route rules: one file per group and one line in src/app/server.ts; 409 no_twin without a twin; reads through openForRequest, writes only through functions that call write() (src/record.ts); a zod body with .strict() and a size cap (413); MirrorError on a copy of GigRadar gives 409 mirror; types go in web/src/api/. Each new route is tested with no key (401), a paired device, a removed device (401), a mirror, and a body that is too long.
+
+  The rule of every screen story:
+  Drawn by brief H; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - on
+  - being built, with a count
+  - off, with each reason and Try again
+  - Home with its line and without
+  - found by meaning, in Record's search
+  - a paired device
+  - error
+
+  Do:
+  - give each reason for off its own plain sentence
+  - keep an owner's own instance (meaning.json) working for those who have one
+
+  Do not change:
+  - what `find` by words returns and its order
+  - src/layers/run.ts, except a hook
+  - the text of a piece is what search by words has: nothing more is sent
+
+  Run:
+  - npx vitest run src/__tests__/meaning.test.ts src/__tests__/layers-sync.test.ts src/__tests__/chat.test.ts src/__tests__/mcp-http.test.ts src/__tests__/marker-everywhere.test.ts src/__tests__/search-speed.test.ts
+  - npm test -w web -- settings.test.tsx home.test.tsx search-block.test.tsx
+  - npm run e2e -w web -- settings.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it writes Settings (after rt-87, before rt-97) and Home. rt-94 changes src/layers/ and src/forget.ts at the same time: whoever merges second rebases. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given a stand-in instance that knows "print shop" is near "Corrigan & Vale Print", when "print shop" is searched, then that fact comes back marked as found by meaning, after what the words found.
+- Given the app started again on another port with the same id, when sync runs, then nothing is sent twice; given another id, then everything is.
+- Given a client from meaning.json that says openai:*, when used, then it is refused as today.
+- Given a held paper, one not looked at and a held recording, when sync has run, then the stand-in got no word of them; when a paper is let go, then it comes within the next sync.
+- Given an instance that answers after 5 s, when searched, then the words' hits come after 2 s and the screen shows no error.
+- Given a first index of 8,400 pieces, when it runs, then Settings counts, Home has its line, /api/status answers within 0.5 s, and after it Home's line is gone.
+- Given the layers are off after four crashes, when Settings opens, then it says why and Try again starts them.
+- Given a paired device, when it opens Settings, then it sees the state and one line says that it is changed at the computer Sosia runs on; its POST is 403.
+- Given Talk with any engine, when the model calls find with other words than the paper has, then a hit by meaning reaches it, inside the side of the chat.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief H (rt-38-brief-h-forms-judging-settings) in .pHive/design/career-forms/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read src/meaning.ts whole with its tests, src/layers/run.ts, searchablePieces, `ask` in src/model/chat.ts, twin_find in src/mcp.ts, and the drawing of the Search block (brief H).
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Extend meaning.test.ts with a stand-in instance from run.json; write layers-sync.test.ts and search-block.test.tsx.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Client and trust first, then the sent list, then sync, then the doors, then the block and the line.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Try to get a token or a text sent to something that is not ours. Read every byte the stand-in received for a held word. Check that search by words is as fast as before. Then run /plugin-hive:visual-qa against .pHive/design/career-forms/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/meaning.ts
+    purpose: localEmbedder, readSent, syncMeaning, search, meaningFor
+  - path: src/layers/run.ts
+    purpose: new, from rt-92
+  - path: src/index-documents.ts
+    purpose: new, from rt-90
+  - path: src/model/chat.ts
+    purpose: the find tool
+  - path: src/mcp.ts
+    purpose: twin_find
+  - path: web/src/screens/settings/ThisApp.tsx
+    purpose: new, from rt-87
+  - path: .pHive/design/career-forms/
+    purpose: 'new, from rt-38: the Search block'
+files_to_modify:
+- file: src/meaning.ts
+  change: client from run.json, trust, batches, sent list, documents
+- file: src/layers/sync.ts
+  change: new
+- file: src/app/routes/layers.ts
+  change: new
+- file: src/app/server.ts
+  change: one line; sync after a change
+- file: src/model/chat.ts
+  change: find uses meaning
+- file: src/mcp.ts
+  change: the kind and the client
+- file: web/src/api/layers.ts
+  change: new
+- file: web/src/parts/SearchBlock.tsx
+  change: new
+- file: web/src/screens/settings/ThisApp.tsx
+  change: the block (the file is from rt-87)
+- file: web/src/screens/Home.tsx
+  change: the line
+- file: src/__tests__/meaning.test.ts
+  change: new cases
+- file: src/__tests__/layers-sync.test.ts
+  change: new
+- file: web/src/__tests__/search-block.test.tsx
+  change: new
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Search by meaning"; no other paragraph changed
+code_examples:
+- from: src/meaning.ts
+  snippet: |-
+    const localEmbedder = (embedder: unknown): boolean => … /^(none|ollama)(:|$)/.test(embedder)
+    const TIMEOUT_MS = 2000; const BATCH = 500;
+    return raw?.address === address && raw.links …
+design_decisions:
+- Its own instance, set up by itself (O9), with nothing fetched and nothing to press (D10).
+- The index only finds; facts and links stay in twin.db (D11).
+- While the index is built, words answer and Settings says so (D39).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Search by meaning" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Ranking by meaning can bring weak hits: min_score per instance is tuned on made-up pieces and written down.'
+- '`find` in Talk is synchronous today: making it wait must not hold up the other tools.'
+references:
+- path: .pHive/epics/real-twin/docs/career-architect-review.md
+  relevant_excerpt: meaningFor looks at run.json first. The sent list moves into layers/ and is keyed by the id
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: Slice 3 adds a "Search" block in Settings, "This app" (on, being built, off and why), and a line on Home while the first index is made.

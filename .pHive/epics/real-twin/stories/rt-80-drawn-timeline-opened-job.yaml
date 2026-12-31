@@ -1,0 +1,161 @@
+id: rt-80-drawn-timeline-opened-job
+epic: real-twin
+title: The drawn timeline with the opened job
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-78-opened-tree
+- rt-79-page-widened
+- rt-05-tray
+description: |-
+  The timeline is drawn as approved: one row per employer, and a press on a job opens its page under its row. The explanation box works on every row, and a technology's years are visibly pinned to the job they come from.
+
+  web/src/screens/Timeline.tsx:
+  - One row per employer. First what is still going on, then the newest start first; an unknown start last. Sort in code, in one tested function employerRows(spans). Names stand in 264 px and are never cut: they wrap. Roles stand on lanes inside the row; overlapping roles get their own lane. Freelance work is one row and is not counted as an employer.
+  - A bar whose end is not on file ends in a 44 px thick start, never in a drawn end. A bar that is still going on runs to today.
+  - A press on the employer's name or a bar opens the page (Page.tsx, rt-79) under that row at full width, with GET /api/opened/<id>. One page at a time; the row stays marked. A press on a bar inside another row moves the page there. A source opens from the margin as in rt-79. The address is #/timeline?open=<link>.
+  - "What you worked with" (rt-50) and the trays (rt-05) stay, drawn in the same measures. The five ribbons picked by talk stay only in "What came up".
+  - The sentence at the top counts employers and years. The buttons Years, Months and Days work and keep the year in the middle. "List" shows the same things as a list; under 1100 px the list is what there is.
+  - The explanation box (Explain.tsx, rt-49) opens on pointing and focus on all rows, today's older ones too. A press closes it and opens the page. Under 1100 there is no box: the page begins with the same words.
+  - years-from: when a technology's bar is pointed at or focused, a thin ink line runs from it to the job its years come from (mo-pin, clip-path, 420 ms when it opens; with less motion it fades in 120 ms). No line when the job is out of view. The line is ink, not maroon: maroon belongs to sources.
+
+  The rule of every screen story:
+  Drawn by brief E; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - full: 14 projects and 11 sources in the opened job
+  - few: one employer
+  - empty: nothing on file
+  - nothing under the opened job
+  - only the owner's own word
+  - waiting
+  - taken in automatically
+  - a source that says no
+  - held sources, only counted
+  - a conflict on top of the page
+  - error
+  - Years, Months, Days, List
+  - Back, and an address opened directly
+
+  Do:
+  - build on the spans of GET /api/spans (rt-48) and explainWords; no second way of counting years
+  - move the pure functions (rows, lanes, sort) into web/src/parts/timeline-rows.ts so they are tested without a window
+
+  Do not change:
+  - src/: every number comes from routes that exist
+  - the words of rt-49 and the marks
+  - web/src/screens/Record.tsx
+  - moments (#/timeline?at=<link>) still land, as chat links use them
+
+  Run:
+  - npm test -w web -- timeline.test.tsx timeline-rows.test.ts
+  - npm run e2e -w web -- timeline.spec.ts release-b.spec.ts release-c.spec.ts release-d.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: web/src/screens/Timeline.tsx has a queue, rt-50, rt-05, then this story. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given Corrigan & Vale Print (2009 to 2012), Larkspur Maps (Sep 2012 to Feb 2018) and Hollowbrook (since 2021, going on), when drawn, then the rows are Hollowbrook, Larkspur Maps, Corrigan & Vale Print.
+- Given two overlapping roles at Larkspur Maps, when drawn, then both stand in its one row on two lanes and both can be pressed.
+- Given a role whose end is not on file, when drawn, then its bar is a 44 px start, and its words say that the end is not on file.
+- 'Given Larkspur Maps is pressed, when its page opens, then it stands under that row, the address is #/timeline?open= with its link, and Close puts the focus back on the name.'
+- 'Given #/timeline?open= with the link of "Print orders", when the window starts, then the page of "Print orders" stands under the row of Larkspur Maps.'
+- Given a job bar and a technology bar, when each is pointed at, and when each is focused, then the same box opens with the same words, also on a row that had none in slice 1.
+- Given Orderbase from "your time at Corrigan & Vale Print" is focused, when that job is in view, then the line runs to it; when it is scrolled out, then there is no line and the box still names it.
+- Given 1099 px, when the timeline opens, then it is the list, a press opens the page under its block, and no box appears.
+- Given Years, Months and Days pressed in turn, when each is on, then the year in the middle is the same, and pressing it again changes nothing.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief E (rt-35-brief-e-page-with-margin) in .pHive/design/career-page/ and the explanation and the line of brief A (rt-30-brief-a-marks) in .pHive/design/career-marks/, and .pHive/design/real-twin/timeline.html. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read web/src/screens/Timeline.tsx as rt-05 left it, web/src/parts/YearsOfUse.tsx and Trays.tsx, .pHive/design/real-twin/timeline.html with parts 1, 3 and 4 of its brief.md, and the two entries of brief A in motion.yaml.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Write timeline-rows.test.ts for order, lanes and open ends first; then the new cases in timeline.test.tsx and web/e2e/timeline.spec.ts. Keep the earlier release specs unchanged.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write the pure functions, then the rows, then the page under a row, then the box and the line.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Compare every bar with GET /api/spans by hand on the made-up career. Look for a name that is cut, for a bar smaller than 24 px, and for a state shown by colour only. Then run /plugin-hive:visual-qa against .pHive/design/career-page/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/screens/Timeline.tsx
+    purpose: 'today''s chart: SHOWN, barsOf, Chart, PeriodList'
+  - path: web/src/parts/Page.tsx
+    purpose: new, from rt-18, widened by rt-79
+  - path: web/src/parts/YearsOfUse.tsx
+    purpose: 'new, from rt-50: "What you worked with"'
+  - path: web/src/parts/Trays.tsx
+    purpose: new, from rt-05
+  - path: web/src/parts/Explain.tsx
+    purpose: new, from rt-49
+  - path: .pHive/design/real-twin/timeline.html
+    purpose: the approved drawing
+  - path: web/e2e/timeline.spec.ts
+    purpose: what must still hold
+files_to_modify:
+- file: web/src/screens/Timeline.tsx
+  change: rows by employer, the page, the box, the list
+- file: web/src/parts/timeline-rows.ts
+  change: 'new: order, lanes, ends'
+- file: web/src/motion.css
+  change: years-from, as in motion.yaml
+- file: web/src/__tests__/timeline-rows.test.ts
+  change: new
+- file: web/src/__tests__/timeline.test.tsx
+  change: new cases
+- file: web/e2e/timeline.spec.ts
+  change: new cases
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The drawn timeline"; no other paragraph changed
+code_examples:
+- from: web/src/screens/Timeline.tsx
+  snippet: |-
+    const SHOWN = 5;
+    …
+    setShown(themes.filter(ribbonFor).slice(0, SHOWN).map((t) => t.link));
+design_decisions:
+- The drawing is approved (O15, D8); slice 2 brings the drawn look, the opened job and the hover (D15).
+- The older rows get the explanation box in slice 2 (D46).
+- A technology tied only to a dated project is drawn at that project only (D62).
+- Slice 1's rows are picked by work, never by how often a thing was talked about (D31).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "The drawn timeline" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'The chart and the page together may be long on a wide window: the page pushes the later rows down and must not move the pressed row.'
+- Three release specs read this screen; a changed label breaks them. Change the label only when the drawing says so, and name it in the pull request.
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: On the chart the employer's name opens its row and its page together. … Rows stay open; there is one page at a time.
+- path: .pHive/design/real-twin/brief.md
+  relevant_excerpt: 'parts 1, 3 and 4: the timeline'

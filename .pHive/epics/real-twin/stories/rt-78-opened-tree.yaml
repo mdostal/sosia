@@ -1,0 +1,159 @@
+id: rt-78-opened-tree
+epic: real-twin
+title: '`opened`: the tree under a job'
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-52-owner-reads-tell-taken-in
+- rt-101-routes-and-api-folders
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  Opening a job must show what was under it: its roles, projects, technologies, clients, results and certificates, each line with how sure it is and where it is written. This story makes the data and its route; the screens are rt-79 to rt-82.
+
+  src/opened.ts (new):
+  export interface OpenedLine {
+    name: string | null;            // null when it may not be shown
+    link: string;                   // sosia:fact/N, or for a waiting tie the link of the place it was read
+    suggestion?: string;            // "s41": a waiting tie, for #/waiting?card=s41
+    state: PieceState; takenIn: boolean;
+    from: string | null; to: string | null;
+    sources: number[];              // numbers of `numbered`, small ones first
+    conflict?: Question;            // of src/card-questions.ts
+    under?: OpenedGroup[];          // a project's technologies, clients and results
+  }
+  export type GroupKind = "roles" | "projects" | "technologies" | "clients" | "certificates" | "results" | "employers" | "talks";
+  export interface OpenedGroup { kind: GroupKind; lines: OpenedLine[] }
+  export interface Opened {
+    fact: { id: number; link: string; kind: CareerNodeKind; name: string; from: string | null; to: string | null; state: PieceState; takenIn: boolean; conflict?: Question };
+    groups: OpenedGroup[];
+    numbered: Array<Place & { n: number; also: Place[] }>;   // one per distinct source; `also`: its close versions
+    held: number;                   // how many held pieces, and nothing else about them
+  }
+  export function opened(db: DatabaseSync, id: number): Opened | null;
+
+  Which facts: an employer and a role. For any other kind it returns the fact with no groups; rt-81 fills those. A withdrawn or unknown id gives null (404).
+  How the tree is built:
+  - An employer: groups in the order roles, projects, technologies, clients, certificates, results. A role: its employer first (group employers), then the projects of that employer. A project is tied to an employer, not to a role: with two roles at one firm the same projects stand under both, and nothing claims which role had them.
+  - A technology tied to a project stands in that project's `under`; one tied only to the employer or a role stands in the group technologies ("project not named"). The same technology never stands in both for one stay: the finest end wins (D36).
+  - Lines are ordered by start, oldest first; without a date they come last, by name.
+  - A fact or an edge is read once: statesFor(db) and edgeShown(db, edge, "owner") of src/state.ts (rt-51). A stored edge that waits is shown with state waits. A waiting tie that is only a suggestion comes from the waiting ties whose far end is this job (src/ties.ts, rt-46b).
+  - Sources: the passages of the fact and its edges, put into families by src/distinct-sources.ts (rt-62). One family is one number, from 1, in the order in which the page first uses it.
+  - Conflicts: conflictsOf(db, line) (src/card-questions.ts, rt-64b) takes a line of the job card. Take the lines of this job's card once (src/career-cards.ts) and match them to the facts of the page by the line's fact; the first question of a line is its conflict. A waiting line without a fact stays on the card and is not drawn here.
+  - A held piece gives no line, no name and no number. It only adds one to `held`.
+
+  src/app/routes/opened.ts (new): GET /api/opened/<id>. Owner's key or a paired device. 400 when the id is not a number, 404 when nothing is there.
+  web/src/api/opened.ts (new): the types and getOpened(id).
+
+  Route rules: one file per group and one line in src/app/server.ts; 409 no_twin without a twin; reads through openForRequest, writes only through functions that call write() (src/record.ts); a zod body with .strict() and a size cap (413); MirrorError on a copy of GigRadar gives 409 mirror; types go in web/src/api/. Each new route is tested with no key (401), a paired device, a removed device (401), a mirror, and a body that is too long.
+
+  Do:
+  - read everything in one go, with one statesFor and one family map for the page
+  - keep `opened` free of words for the screen: it gives states and numbers, the window says them
+  - add the held states of this place to src/__tests__/marker-everywhere.test.ts
+
+  Do not change:
+  - src/twin.ts `open`: the link of a fact keeps its answer
+  - src/state.ts, src/distinct-sources.ts, src/card-questions.ts: they are asked, not changed
+  - no table and no write: opening changes nothing
+  - no neighbour and no `sosia mcp` door gets this
+
+  Run:
+  - npx vitest run src/__tests__/opened.test.ts src/__tests__/marker-everywhere.test.ts src/__tests__/app-server.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: marked bounded-slice: beside it run rt-79 (web/src/parts/), rt-84 (src/join.ts, src/home.ts, src/upgrade.ts) and rt-07 (web/src/parts/Deck.tsx), none of which writes these files. It adds one line to src/app/server.ts, which none of the three touches. Not beside rt-87, rt-90, rt-92 or rt-97: they write src/app/server.ts too. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given Larkspur Maps (Sep 2012 to Feb 2018) with two roles, the project "Print orders" (2016 to 2017) for Tansy & Rook with Orderbase and TypeScript, when opened, then projects has one line "Print orders" and its `under` holds Tansy & Rook as client and the two technologies.
+- Given SQL tied only to Larkspur Maps and Orderbase tied to it and to "Print orders", when opened, then technologies holds SQL and not Orderbase.
+- Given either role of Larkspur Maps, when opened, then its employer stands first and "Print orders" stands under both roles.
+- Given two close versions of one resume and a profile, when opened, then numbered has two entries and the second version stands in `also` of the first.
+- Given a tie said yes, one taken in, one from GigRadar and one waiting, when opened, then their states are yes, taken_in, gigradar and waits, and the waiting one carries its suggestion.
+- Given 2018 in one paper and 2019 in another as the start of a role, when opened, then that line has a conflict with both choices; given 2019 and March 2019, then none.
+- Given a held paper that alone names Bramblewick Cycles' project "Cedar", when opened, then "Cedar" is nowhere in the answer and held is 1; when the paper is let go, then it is back.
+- Given 14 projects and 11 sources, 400 ties at one employer and 30,000 waiting suggestions, when opened, then it takes under 0.5 s of processor time (†, measured as in search-speed.test.ts).
+- Given no key, a removed device, an id that is not a number and an id that is not there, when asked, then 401, 401, 400 and 404; a paired device and a copy of GigRadar get 200.
+- Given a test file with a fact for an unread kind (a skill), when opened, then groups is empty and nothing throws.
+steps:
+- id: research
+  description: Read src/state.ts, src/ties.ts, src/distinct-sources.ts, src/card-questions.ts and src/spans.ts as they are on dev, `Place` in src/career-cards.ts, and how web/src/api/ is laid out by rt-101. Write down which function gives waiting ties by their far end; if none does, add it to src/ties.ts as a read.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/opened.test.ts from the criteria with facts and edges made in the test; one timed test.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write src/opened.ts, the route and the types.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Look for a query on career_edges without edgeShown, for a name of a held piece anywhere in the answer, and for a second read of the same table per line.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/career-cards.ts
+    purpose: Place and how sources are counted for a card
+  - path: src/twin.ts
+    purpose: '`open` for a fact: what is filtered there'
+  - path: src/state.ts
+    purpose: 'new, from rt-51: stateOf, statesFor, edgeShown'
+  - path: src/ties.ts
+    purpose: 'new, from rt-46a: the tie and relationOf'
+  - path: src/distinct-sources.ts
+    purpose: 'new, from rt-62: families of close versions'
+  - path: src/card-questions.ts
+    purpose: 'new, from rt-64b: conflictsOf and Question'
+  - path: src/__tests__/marker-everywhere.test.ts
+    purpose: 'new, from rt-45: every place a held word could show'
+files_to_modify:
+- file: src/opened.ts
+  change: 'new: the tree'
+- file: src/app/routes/opened.ts
+  change: 'new: the route (the folder is from rt-101)'
+- file: src/app/server.ts
+  change: one line for the route
+- file: web/src/api/opened.ts
+  change: 'new: types and the call'
+- file: src/__tests__/opened.test.ts
+  change: new
+- file: src/__tests__/marker-everywhere.test.ts
+  change: this place added
+- file: docs/ARCHITECTURE.md
+  change: 'one short paragraph under a new heading "Opened: the tree under a job"; no other paragraph changed'
+code_examples:
+- from: src/career-cards.ts
+  snippet: |-
+    /** One place a line was read: a link that opens it, the document's name, and the words. */
+    export interface Place { link: string; name: string | null; passage: string; against?: true }
+design_decisions:
+- What opens under a job is `opened(db, id)` at /api/opened/<id> (D20).
+- It is a tree with state, source numbers and conflict on every line (D45).
+- A screen draws one use per stay, at the finest end enough sources name (D36).
+- One question for a source and one for an edge; every reader asks them (D49).
+cross_cutting:
+- concern: documentation
+  action: 'A paragraph under "Opened: the tree under a job" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- conflictsOf may be slow for a job with hundreds of ranges; rt-64b's timed test covers 1,000, and this story asks once per page.
+- 'A waiting tie has no fact of its own: every caller must look at `suggestion` before it offers to open the line.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'opened(db, id): { fact, groups: [{ kind, lines: [{ name, link, state, sources: number[], conflict? }] }], numbered: Place[] }; GET /api/opened/<id>'
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '2. One idea: a page with its margin'

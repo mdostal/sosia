@@ -1,0 +1,113 @@
+id: rt-37-brief-g-record
+epic: real-twin
+title: 'Brief G: Record'
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-35-brief-e-page-with-margin
+description: |-
+  Draw Record for jobs, projects, technologies and certificates, so that rt-82 and rt-104 can be built without a guess.
+
+  The call, whole. Give it out exactly as it stands here:
+
+  /plugin-hive:design "design Record for Jobs, Projects and Technologies with the columns of career-ui-review.md, the list beside the opened page of career-page from 1280, blocks below 1100, the filters Only not yet, Only taken in automatically and One source so far; and Certificates with Version, The certificate itself is not on file, and groups by giver. States: 60 jobs and projects, few, empty, empty filter, nothing found, error. Follow 2.3 to 2.5 and 5 of .pHive/epics/real-twin/docs/career-ui-review.md" --topic career-record
+
+  Rules for every brief: start from `.pHive/design/real-twin/` and its `source/` build; tokens, type and marks from `.pHive/brand/`; nothing in the approved drawing changes unless named. Add new moments to `motion.yaml` first. Draw light and dark at 390 and 1440 and check 320, 1100 and 1280. Draw every state listed in this review. Made-up names of the drawing only. HTML buttons, not SVG shapes (in B today's SVG jobs stay and the new rows are HTML on the same years); 44 px targets (24 for bars on a wide window); full use with keys; less motion shown. Then `/plugin-hive:design-review`. No second yes is awaited (D8).
+
+  States to draw:
+  - Jobs, Projects and Technologies: 60 rows, few, empty, a filter that finds nothing, a search that finds nothing, no piece open (the whole table), a piece open beside the list
+  - Certificates: with a version, version unsure ("Version 4 or 5: which one?"), without its paper ("The certificate itself is not on file", Add it), typed by the owner ("your own word"), three or more of one giver as a group
+  - a copy of GigRadar; could not be read, with Try again
+
+  Columns. Jobs: Employer and title, Years, Projects, Technologies, Sources, Your yes. Projects: Project, For whom, Years, Technologies, Sources, Your yes. Technologies: Name, Years used, Where, Sources, Your yes. "Sources" is a number of distinct sources, never of pieces.
+
+  Do:
+  - run the skill /plugin-hive:design itself, with its own agents and files; if one of its tools is missing, use another provider or say which step did not run
+  - start from record.html of the approved drawing and the finished page of brief E in .pHive/design/career-page/
+  - write new moments into .pHive/brand/motion.yaml before drawing them, each with its less-motion form
+  - use made-up names only: Corrigan & Vale Print, Larkspur Maps, Bramblewick Cycles, Tansy & Rook, Orderbase, Press tools, "Print orders"
+  - say "pass", never "round", for an automatic run
+
+  Do not change:
+  - the approved drawing in .pHive/design/real-twin/ and the drawings of other briefs
+  - tokens, type, logo and marks in .pHive/brand/
+  - anything under src/, web/ or desktop/: this story writes no code
+
+  Run:
+  - scripts/check-tokens
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: every design story adds to .pHive/design/index.yaml and .pHive/brand/motion.yaml. The briefs follow each other as depends_on says.
+acceptance_criteria:
+- Given the finished drawing, when the three tables are read, then their columns are the ones above, in that order.
+- Given a width of 1280 or more and a piece open, when it is drawn, then the list is 280 px wide and the page of brief E stands beside it; under 1100 the list is blocks and the page opens under its block.
+- Given a certificate without its paper, when it is drawn, then it says "The certificate itself is not on file" and offers Add it, and never says that it is missing or false.
+- Given each state in the list above, when the folder is opened, then there is a picture of it at 1440 and at 390, in light and in dark, and the page was checked at 320, 1100 and 1280.
+- Given the drawing used with keys only, when it is walked, then the order of focus and what Escape does are written in the brief, and every target is 44 px (24 for bars on a wide window).
+- Given /plugin-hive:design-review has run, when its findings are read, then each is mended or answered in the brief, and the verdict stands in the pull request.
+- Given .pHive/design/index.yaml, when it is read, then career-record is listed with its pictures, so that /plugin-hive:visual-qa can use it.
+steps:
+- id: research
+  description: Read the key files, the drawings this one builds on, and today's screen in web/src/screens/. Write down the exact words of each state before drawing.
+  agent: researcher
+- id: test-spec
+  description: 'Turn the list of states above into a checklist: state, width, light or dark, words, focus. It is what the finished drawing is measured with.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Run the call above, word for word, with the rules for every brief.
+  agent: developer
+  delegates_to: design
+  depends_on:
+  - test-spec
+- id: review
+  description: Run /plugin-hive:design-review on .pHive/design/career-record/ with the checklist; Ariadne for contrast in light and dark and for motion. Mend what they find. No second yes of the owner is awaited (D8).
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the drawing, the index entry, the motion entries and the verdict of the review. No code.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/real-twin/brief.md
+    purpose: the approved look and its measures
+  - path: .pHive/design/real-twin/source
+    purpose: the build the drawing is made with
+  - path: .pHive/brand/motion.yaml
+    purpose: every movement there is
+  - path: .pHive/CONTEXT.md
+    purpose: the words of the product
+  - path: .pHive/epics/real-twin/docs/career-ui-review.md
+    purpose: 'parts 1 to 5: what each part does and its states'
+  - path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+    purpose: the additions, which win where they differ
+files_to_modify:
+- file: .pHive/design/career-record/
+  change: 'new: the brief, the pages and the pictures'
+- file: .pHive/design/index.yaml
+  change: one entry for career-record
+- file: .pHive/brand/motion.yaml
+  change: only new moments, each with its less-motion form
+design_decisions:
+- Slice 2 draws briefs G and H before their screens (D79).
+- The drawing of the look is approved; what it lacks is drawn inside it and waits for no second yes (D8).
+- A certificate's version is part of its name, not a field (D71).
+cross_cutting:
+- concern: documentation
+  action: The brief in the topic folder is the document; a new word goes into .pHive/CONTEXT.md.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Six columns do not fit between 1100 and 1280: the drawing must say which column goes first there.'
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '2.4 Record: Jobs, Projects, Technologies; 2.5 Certificates: version, paper, giver'

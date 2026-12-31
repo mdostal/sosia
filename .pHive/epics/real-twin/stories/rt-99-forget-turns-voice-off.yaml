@@ -1,0 +1,142 @@
+id: rt-99-forget-turns-voice-off
+epic: real-twin
+title: Forgetting turns a voice off
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-97-voice-file
+description: |-
+  When the owner forgets something their voice may have learned from, the voice is turned off and its file deleted. Settings says why and takes a newly trained one.
+
+  A trained file cannot unlearn one piece, and it does not say which pieces it learned from: voice.json holds only counts and the day it was made. So the rule is the safe one:
+  The voice goes off when a forget, a deleted chat or an interview answer taken back removes a piece from writing.db that could have been taught: its day is on or before the day the voice was made, or its day is not known, or the voice's own day is not known. A piece written after that day changes nothing.
+
+  src/writing.ts and dropWritingIn in src/forget.ts: they return how many such pieces went (touchedVoice: boolean).
+  src/voice/file.ts: turnVoiceOff(home, "forgotten"): stops the voice's process first when one runs, deletes <home>/voice/<sha256>.gguf, looks that it is gone, and sets voice.json to state "off", why "forgotten", offAt. A delete that fails: forget says so and claims no success for the voice.
+  The order in forget: the voice first, then the rest, so a stop in the middle leaves a voice that is off, never one that is on and should not be.
+  Backups: scrubBackup removes voice/*.gguf from every backup the forget cleans, and sets voice.json there to off.
+  WhatGoes gains `voice: boolean`; the question before a forget says "Your voice learned from your writing. It is turned off, and you can train it again." The constant OUT_OF_REACH in src/forget.ts loses its sentence about a trained model for the file in the app, and keeps it for copies outside.
+  Settings: "Turned off on 3 January, because you forgot something it had learned from. Train it again and choose the new file." A newly chosen file whose day is not after the forget is refused: "This file was made before you forgot something. Train it again."
+  Talk: replies are plain, and one quiet line says so once.
+
+  States, each in Playwright:
+  - in use
+  - turned off, with the day and why
+  - an old file refused
+  - a new file in use
+  - could not be deleted
+  - the question before a forget, with and without the voice
+
+  Do:
+  - ask before the forget, in the same question as today, not in a second one
+
+  Do not change:
+  - what a forget removes besides
+  - the voice cards and their answers
+  - the base model: it learned nothing from the owner
+  - training/
+
+  Run:
+  - npx vitest run src/__tests__/voice-forget.test.ts src/__tests__/forget.test.ts src/__tests__/voice-file.test.ts src/__tests__/chats.test.ts src/__tests__/backup.test.ts
+  - npm test -w web -- voice-file.test.tsx forget.test.tsx chat.test.tsx
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: src/forget.ts is also written by rt-94, web/src/screens/Chat.tsx by rt-98. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given a voice made on 3 January and a letter from 2009 in writing.db, when that letter is forgotten, then the file is gone, voice.json says off and why, and the next reply is plain.
+- Given a chat of 5 January, when it is deleted, then the voice stays on; given a chat of 2 January or a piece without a day, then it goes off.
+- Given a forgotten paper that is not in writing.db, when done, then the voice stays on.
+- Given the voice's process is running, when the forget starts, then the process is gone before the file is deleted.
+- Given the file cannot be deleted, when pressed, then it says what is left and where, and does not say that all is gone.
+- Given a backup with the voice in it, when the letter is forgotten, then the backup has neither the letter nor the .gguf, and a restore shows the voice as off.
+- Given the voice is off, when the old file is chosen again, then it is refused with that sentence; when one made later is chosen, then it is in use.
+- Given the question before a forget, when the letter was written before the voice was made, then it names the voice; when not, then it does not.
+- Given the app is killed in the middle of a forget, when it starts, then the voice is off.
+steps:
+- id: research
+  description: Read dropWritingIn, scrubBackup, WhatGoes and OUT_OF_REACH in src/forget.ts, deleting a chat in src/app/server.ts, taking back an interview answer in src/interview/kept.ts, and src/voice/file.ts and serve.ts.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/voice-forget.test.ts with a small made-up file and days on both sides; add the sentence cases to the window tests.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: The rule, then turning off, then backups, then the words.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Look for every other way a piece leaves writing.db (grep DELETE FROM and dropWriting). Check each sentence against what was really proven.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/forget.ts
+    purpose: dropWritingIn, scrubBackup, WhatGoes, OUT_OF_REACH
+  - path: src/writing.ts
+    purpose: the day of a piece
+  - path: src/voice/file.ts
+    purpose: new, from rt-97
+  - path: src/voice/serve.ts
+    purpose: new, from rt-98, when it is merged
+  - path: src/app/server.ts
+    purpose: deleting a chat
+  - path: src/interview/kept.ts
+    purpose: taking back an answer
+  - path: .pHive/design/career-forms/
+    purpose: 'new, from rt-38: a voice turned off'
+files_to_modify:
+- file: src/forget.ts
+  change: the voice first; backups; the question
+- file: src/writing.ts
+  change: whether a removed piece could have been taught
+- file: src/voice/file.ts
+  change: turnVoiceOff deletes; a file made before is refused
+- file: src/app/server.ts
+  change: a deleted chat asks the same rule
+- file: src/interview/kept.ts
+  change: the same
+- file: web/src/parts/VoiceFile.tsx
+  change: the words (the file is from rt-97)
+- file: web/src/screens/Chat.tsx
+  change: one quiet line
+- file: src/__tests__/voice-forget.test.ts
+  change: new
+- file: src/__tests__/forget.test.ts
+  change: new cases
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "A forget turns the voice off"; no other paragraph changed
+code_examples:
+- from: src/forget.ts
+  snippet: |-
+    const OUT_OF_REACH = "… A model already trained on it keeps what it learned until it is trained again.";
+    dropWritingIn(path.join(home, "writing.db"), work.writingPrints, work.chats, work.interviews, true, at);
+design_decisions:
+- After a forget turned the voice off, Settings says why and takes a newly trained file (D39, security item 13).
+- The training file has counts only, so the day decides. A list of prints from the training script would turn the voice off less often; it is not in rt-96 and not needed for safety.
+- This closes vt-13 of the epic voice-training (D61).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "A forget turns the voice off" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'The voice may go off for a piece that was never taught (held, or left out): that is the safe side, and training again brings it back.'
+- Copies of the file outside the app are out of reach; the question says so.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-98 (brief J) to rt-100: app/chats.ts, model/on-this-computer.ts, check.ts, forget.ts, Chat.tsx'
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: D39 … After a forget turned the voice off, Settings says why and takes a newly trained file.

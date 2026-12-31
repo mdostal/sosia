@@ -1,0 +1,157 @@
+id: rt-79-page-widened
+epic: real-twin
+title: The page with its margin, widened
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-35-brief-e-page-with-margin
+- rt-49-marks-words-explanation
+- rt-18-career-cards
+description: |-
+  An opened job, project, skill or certificate is one page: left what is claimed, right where it is written. rt-18 built that page for the job card; widen it so that every opened thing on the timeline and in Record can use it.
+
+  web/src/parts/Page.tsx (from rt-18). It takes `Opened` (web/src/api/opened.ts, rt-78) or the card's lines, and draws:
+  - The head, always in this order: name; when; how sure, in the words of explainWords (rt-49): "4 sources agree · 9 lines taken in automatically". A conflict stands directly under the head, before everything else.
+  - Left, the groups as headings with their lines. Every line ends in its small numbers, three at most, then "+4". Five projects, then "All 14". A project's own technologies, clients and results stand under it, indented.
+  - Right, "Where it is written": the same numbers before the sources; five, then "All 11"; last, when there are any, "1 held source, not shown".
+  - Pressing a number unfolds that source's words in the margin; "Open the paper" there opens SourcePanel at the exact line. Pointing at or focusing a line draws the one straight edge to its first source (claim-link).
+  - From 1100 px text and margin side by side, 720 and 392 at 1440. Below 1100, and in the 320 px piece, one column: sources at the end, and a pressed number opens its source directly under the line (row-open).
+  - A name on the page replaces its content with that piece (page-change). Back returns to where the reader was, with the focus on the name they left by. Every page has an address: on the timeline #/timeline?open=<link>, in Record #/record?open=<link> as today.
+
+  Props: { opened: Opened | null; state: "opening" | "ready" | "failed"; onOpen(link), onBack: (() => void) | null, onClose, narrow?: boolean, foot?: ReactNode }. The page loads nothing by itself; the screen around it does.
+
+  web/src/route.ts: the timeline route gets `open: string | null` beside `at`, with openOnTimelineHref(link).
+
+  The rule of every screen story:
+  Drawn by brief E; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - full: 14 projects, 11 sources
+  - few: one role, one source
+  - nothing under it
+  - only the owner's own word
+  - waiting
+  - taken in automatically
+  - a source that says no
+  - held sources, only counted
+  - a conflict on top
+  - error, with Try again
+  - each kind of piece (job, project, client, technology, certificate), Back, and an address opened directly
+
+  Do:
+  - keep the job card of rt-18 working with the same part: its ticks go in through a slot, not through a second page
+  - keep the numbers of one page starting at 1, in the order of the API
+
+  Do not change:
+  - src/: no data story here
+  - web/src/parts/SourcePanel.tsx, except that it may be opened at a line from the margin
+  - web/src/screens/Timeline.tsx and Record.tsx: rt-80 and rt-82 put the page there. This story shows it on a page made for tests
+
+  Run:
+  - npm test -w web -- page.test.tsx job-card.test.tsx question.test.tsx
+  - npm run e2e -w web -- page.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: web/src/app.css is shared with every window story, rt-07 among them. rt-78 (src/ and web/src/api/opened.ts) may run beside it; until that is on dev, use its types as written there. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given an opened Larkspur Maps with 14 projects and 11 sources, when the page is drawn at 1440, then five projects and "All 14" stand left, five sources and "All 11" right, and pressing each shows the rest in place with the focus on the first new line.
+- Given a line with seven sources, when drawn, then it shows three numbers and "+4", and "+4" shows the others.
+- Given number 2 is pressed, when the margin unfolds, then the words of source 2 stand there, and "Open the paper" opens the source panel at that line; Escape closes the panel first and the words second.
+- Given a width of 1099 or the 320 px piece, when number 2 is pressed, then its source opens directly under the line and not at the end.
+- Given the page of Larkspur Maps, when Orderbase is pressed and then Back, then the page of Larkspur Maps is there again, scrolled as before, with the focus on Orderbase, and the browser's own Back does the same.
+- Given the address of a page opened directly, when the window starts, then the page is there and Back is not offered.
+- Given a job with no project and no paper, when drawn, then it says "No source names a project here" and "Only your own word".
+- Given the API fails, when the page opens, then it says what happened, that nothing was changed, and offers Try again.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief E (rt-35-brief-e-page-with-margin) in .pHive/design/career-page/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read web/src/parts/Page.tsx and JobCard.tsx as rt-18 left them, SourcePanel.tsx, web/src/motion.css and parts 2 and 5 of career-ui-review.md. List what the job card uses, so it does not break.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Extend web/src/__tests__/page.test.tsx (from rt-18) and write web/e2e/page.spec.ts with a fixed `Opened` answer for each state (page.route in Playwright), before touching the part.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Widen Page.tsx, its styles and the address. Keep the job card's tests green.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Look for a second copy of the page in JobCard.tsx, for a number that is only a colour, and for a focus that is lost on Back. Then run /plugin-hive:visual-qa against .pHive/design/career-page/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/parts/Page.tsx
+    purpose: 'new, from rt-18: the page as the job card uses it'
+  - path: web/src/parts/JobCard.tsx
+    purpose: 'new, from rt-18: the other user of the page'
+  - path: web/src/parts/SourcePanel.tsx
+    purpose: the paper at its line
+  - path: web/src/parts/Explain.tsx
+    purpose: 'new, from rt-49: explainWords, one function for the words'
+  - path: web/src/route.ts
+    purpose: addresses
+  - path: web/src/motion.css
+    purpose: the moments of motion.yaml
+  - path: .pHive/design/career-page/
+    purpose: 'new, from rt-35: the drawing'
+files_to_modify:
+- file: web/src/parts/Page.tsx
+  change: 'widened: groups, numbers, margin, Back, one column'
+- file: web/src/route.ts
+  change: timeline `open`, openOnTimelineHref
+- file: web/src/motion.css
+  change: only moments that are in motion.yaml
+- file: web/src/__tests__/page.test.tsx
+  change: new cases (the file is from rt-18)
+- file: web/e2e/page.spec.ts
+  change: new
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The page with its margin"; no other paragraph changed
+code_examples:
+- from: web/src/route.ts
+  snippet: |-
+    if (path === "/timeline") return { screen: "timeline", at: params.get("at") };
+    …
+    export const timelineHref = (link: string): string => `#/timeline?at=${encodeURIComponent(link)}`;
+design_decisions:
+- Page.tsx is built once, in rt-18, and widened here (D79, P7).
+- Pointing, focus, press and the head of the page say the same words, made by one function (D46, rt-49).
+- 'The page opens under its row and the paper comes from the right: that ends the two panel patterns of today.'
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "The page with its margin" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'The job card and the page may pull apart: one part, two users, is the test of this story.'
+- Back and the browser's Back can disagree; both go through the address.
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: Numbers belong to the page and start at 1. Three at most on a line, then "+4". Five sources, then "All 11".
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'rt-79 to 81: brief E''s ten, each kind of piece, Back, address opened directly'

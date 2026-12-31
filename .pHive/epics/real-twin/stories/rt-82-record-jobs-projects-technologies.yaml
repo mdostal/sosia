@@ -1,0 +1,162 @@
+id: rt-82-record-jobs-projects-technologies
+epic: real-twin
+title: 'Record: Jobs, Projects, Technologies'
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-79-page-widened
+- rt-78-opened-tree
+- rt-37-brief-g-record
+description: |-
+  Record answers the owner's question: which projects did a job have, which technologies, and what are the sources. It gets the tabs Jobs, Projects and Technologies with columns that say so, and the opened page beside the list.
+
+  src/owner.ts:
+  - listFacts gains, per row, `sources` (distinct, src/distinct-sources.ts), `state` and `takenIn` (src/state.ts), and for the three tabs what their columns need: `projects`, `technologies` (numbers), `forWhom` (names of employer and clients), `from`, `to`, `where` (names of the jobs it was used at, three at most, and how many more).
+  - New filters: `only`: "not-yet" (as today), "taken-in" (taken in automatically and without the owner's yes) and "one-source" (exactly one distinct source). The filter is in SQL or on ids worked out once, never on the page after paging.
+  - New `group: "jobs"`: one row per role with its employer, and a row for an employer without a role.
+  Pages of 50, as today.
+
+  web/src/screens/Record.tsx:
+  - Tabs: Jobs, Projects, Technologies, Certificates, Other, All facts, Evidence, Recordings, Held. Roles and Employers become Jobs; Skills becomes Technologies. Old addresses land: view=roles and view=employers open Jobs, view=skills opens Technologies. The default is Jobs.
+  - Columns. Jobs: Employer and title, Years, Projects, Technologies, Sources, Your yes. Projects: Project, For whom, Years, Technologies, Sources, Your yes. Technologies: Name, Years used, Where, Sources, Your yes.
+  - Three filters: Only not yet, Only taken in automatically, One source so far; in the address (only=…), as today's one is.
+  - An opened row shows Page.tsx (rt-79) with GET /api/opened/<id>: from 1280 beside a list of 280 px, below that under its row or block. Under 1100 the table is blocks.
+  - 50 rows and Show more. Search as today.
+  - The skill's level, last practised and proof leave the table and stand on the opened page; they are not dropped.
+
+  The rule of every screen story:
+  Drawn by brief G; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - full
+  - 50 rows and more
+  - empty
+  - a filter that finds nothing
+  - a search that finds nothing
+  - no piece open: the whole table
+  - a piece open beside the list, and under its block on a phone
+  - error
+
+  Do:
+  - work the source counts out once per page of rows, not per row
+  - keep `NotYet` and `usePages`; extend them
+
+  Do not change:
+  - Certificates' own columns: rt-104
+  - what a level is and how it is counted
+  - GET /api/facts for callers that send none of the new parameters: same answer, plus the new fields
+  - sort by level stays possible for Technologies
+
+  Run:
+  - npx vitest run src/__tests__/owner.test.ts src/__tests__/search-speed.test.ts
+  - npm test -w web -- record.test.tsx page.test.tsx
+  - npm run e2e -w web -- record.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: web/src/screens/Record.tsx has a queue, this story, rt-104, rt-103. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given Larkspur Maps with two roles, three projects and nine technologies, when Jobs opens, then there are two rows, each with "Larkspur Maps", its title and years, 3, 9, the number of distinct sources, and the owner's yes.
+- Given a job found in two close versions of one resume, when listed, then Sources says 1, and it is in "One source so far".
+- Given a tie to Orderbase taken in and its fact too, when "Only taken in automatically" is on, then Orderbase is listed; after the owner's yes to it, then it is not.
+- 'Given #/record?view=roles, view=employers and view=skills, when each is opened, then Jobs, Jobs and Technologies are shown, and the address says so.'
+- Given 60 jobs, when Jobs opens, then 50 rows and Show more; after it all 60, with the focus on row 51.
+- Given "Print orders" pressed at 1440, when its page opens, then the list is 280 px wide with that row marked, and Close brings the whole table back with the focus on the row.
+- Given a filter that finds nothing, when shown, then it names the filter and offers to turn it off; given a search that finds nothing, then it says so with the words searched.
+- Given a technology used at four jobs, when listed, then Where names three and says "and 1 more", and Years used shows the years of use, not "since".
+- Given 5,000 facts and 30,000 waiting suggestions, when a page of 50 is read with a filter on, then it takes under 0.5 s of processor time (†).
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief G (rt-37-brief-g-record) in .pHive/design/career-record/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read web/src/screens/Record.tsx, listFacts and employersOf in src/owner.ts, who else calls GET /api/facts (web/src, src/mcp.ts), and the drawing of brief G.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Add cases for the columns, the filters and the group to src/__tests__/owner.test.ts, a timed one, and the states to record.test.tsx and web/e2e/record.spec.ts.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: First listFacts, then the tabs and columns, then the page beside the list.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check every number against one made-up job counted by hand. Look for "no" where the twin only does not know, and for a held name in Where. Then run /plugin-hive:visual-qa against .pHive/design/career-record/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/screens/Record.tsx
+    purpose: tabs, NotYet, usePages, View
+  - path: src/owner.ts
+    purpose: listFacts, FactRow
+  - path: src/distinct-sources.ts
+    purpose: new, from rt-62
+  - path: src/state.ts
+    purpose: new, from rt-51
+  - path: web/src/parts/Page.tsx
+    purpose: new, from rt-18, widened by rt-79
+  - path: .pHive/design/career-record/
+    purpose: 'new, from rt-37: the drawing'
+  - path: web/e2e/record.spec.ts
+    purpose: what must still hold
+files_to_modify:
+- file: src/owner.ts
+  change: columns, filters, group in listFacts
+- file: src/app/server.ts
+  change: the new query parameters of /api/facts, checked
+- file: web/src/api.ts
+  change: FactRow gets the new fields
+- file: web/src/screens/Record.tsx
+  change: tabs, columns, filters, the page
+- file: src/__tests__/owner.test.ts
+  change: new cases
+- file: web/src/__tests__/record.test.tsx
+  change: new cases
+- file: web/e2e/record.spec.ts
+  change: new cases
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Record by job, project and technology"; no other paragraph changed
+code_examples:
+- from: web/src/screens/Record.tsx
+  snippet: |-
+    if (view === "roles") return <Facts kind="role" label="Roles" onOpen={onOpen} failed={failed} {...tools} />;
+    if (view === "employers") return <Facts kind="employer" label="Employers" onOpen={onOpen} failed={failed} {...tools} />;
+design_decisions:
+- Record must pull up the projects of a job, what was underneath, which technologies and which sources (O6).
+- '"Sources" is a number of distinct sources everywhere, never pieces of evidence (D4).'
+- Two spellings of a technology stay two rows until rt-84 joins them (D38).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Record by job, project and technology" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Counting distinct sources needs the texts of all papers once: use the map rt-62 keeps in memory.'
+- The skill table loses columns some owners sort by; the drawing keeps the sort by level.
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: 'Record columns. Jobs: Employer and title, Years, Projects, Technologies, Sources, Your yes. …'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'rt-82: full, 50 and more, empty, empty filter, nothing found, no piece open'

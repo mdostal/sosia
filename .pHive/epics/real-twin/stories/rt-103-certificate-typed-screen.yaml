@@ -1,0 +1,129 @@
+id: rt-103-certificate-typed-screen
+epic: real-twin
+title: A certificate typed by the owner, on the screen
+status: pending
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-71b-certificate-typed
+- rt-38-brief-h-forms-judging-settings
+- rt-104-certificates-in-record
+description: |-
+  A certificate for which there is no paper can be typed in, on the screen, as the owner's own word.
+
+  web/src/parts/TypeCertificate.tsx (new), opened by "Type one in" in Record's tab Certificates and by "I have no paper of it" at Add it (rt-104).
+  Fields: Name (needed), Given by, Version, From, Until, Number. Each except the name says "if you know it". A date is a year, a month or a day, as "Say when" takes it. No field is filled beforehand, and an empty one stays "not on file".
+  Save posts to POST /api/certificate { name, issuer?, version?, from?, to?, credentialId? } → { link } (rt-71b), and opens the new certificate: "your own word".
+  When the same certificate is on file already, the route answers 409 exists with its link; the form then says "This one is on file already" with "Open it", and that another number or date makes it another one. A version typed becomes the end of the name ("Orderbase Basics" and 4: "Orderbase Basics 4"); the route does that, the form only says so.
+  The number is kept as the route keeps it and is not shown again in lists.
+
+  The rule of every screen story:
+  Drawn by brief H; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - empty
+  - only the name
+  - saved
+  - already on file
+  - another one of the same name, with another date
+  - not saved
+
+  Do:
+  - keep what was typed when the save fails or the page is left and opened again in this visit
+  - leave the number out of every message and log
+
+  Do not change:
+  - the route and what makes two certificates one (rt-71a, rt-71b)
+  - the columns of rt-104
+
+  Run:
+  - npx vitest run src/__tests__/certificates.test.ts
+  - npm test -w web -- type-certificate.test.tsx certificates.test.tsx
+  - npm run e2e -w web -- record.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it is the last in the queue of web/src/screens/Record.tsx (rt-82, rt-104).
+acceptance_criteria:
+- Given only the name "Orderbase Basics", when saved, then the certificate is on file with the owner's yes, says "your own word", and version, giver and date say "not on file".
+- Given name, giver Ledgerline, version 4 and 2011, when saved, then Record shows them and the timeline has it in 2011.
+- Given the same name and number again, when saved, then no second one is made and the form shows the one on file with "Open it".
+- Given the same name with another date, when saved, then there are two.
+- Given "20111" as the year, when saved, then the field says what it takes and the rest stays typed.
+- Given the paper is added later, when it is the certificate itself, then the same certificate has it as a source and the line "The certificate itself is not on file" is gone.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief H (rt-38-brief-h-forms-judging-settings) in .pHive/design/career-forms/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read the route of rt-71b and its answers, "Say when" in web/src/parts/SourcePanel.tsx for dates, and the drawing of brief H.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Write type-certificate.test.tsx from the criteria and one Playwright walk in web/e2e/record.spec.ts.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write the form, its two ways in, and the answer for one that is on file.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Look for a field that is guessed, and for the number in any text on the screen or in a log. Then run /plugin-hive:visual-qa against .pHive/design/career-forms/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/app/routes/certificate.ts
+    purpose: 'new, from rt-71b: what it takes and answers'
+  - path: web/src/api/certificate.ts
+    purpose: 'new, from rt-71b: the call'
+  - path: web/src/screens/Record.tsx
+    purpose: as rt-104 left it
+  - path: web/src/parts/SourcePanel.tsx
+    purpose: how a date is typed today
+  - path: .pHive/design/career-forms/
+    purpose: 'new, from rt-38: the drawing'
+files_to_modify:
+- file: web/src/parts/TypeCertificate.tsx
+  change: new
+- file: web/src/screens/Record.tsx
+  change: '"Type one in"'
+- file: web/src/parts/Page.tsx
+  change: '"I have no paper of it" (the file is from rt-18)'
+- file: web/src/__tests__/type-certificate.test.tsx
+  change: new
+- file: web/e2e/record.spec.ts
+  change: the walk
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+design_decisions:
+- A typed certificate has a route in slice 1 and its form here (D79, P8).
+- 'Same number: one certificate. Other number or other date: two (D29).'
+- What the owner types is the owner's word and is on file at once.
+cross_cutting:
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'The number is personal: a screenshot in a pull request uses a made-up one.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: POST /api/certificate {name, issuer?, version?, from?, to?, credentialId?} → { link }, a typed addOwnFact
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: Also a certificate typed by the owner.

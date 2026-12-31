@@ -1,0 +1,150 @@
+id: rt-90-papers-in-passages
+epic: real-twin
+title: Papers searchable in passages
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-54b-papers-held-by-words
+description: |-
+  Search finds a passage in the owner's papers and opens it at its line. Today papers can be opened but not searched.
+
+  src/index-documents.ts (new), after the pattern of src/index-recordings.ts:
+  - export function passagesOf(name: string, text: string): Array<{ place: number; unit: "line" | "slide"; text: string }>. A passage is a run of lines without an empty line between them, cut at 600 characters† on a line end; its place is its first line (1 is the first). For slides: one passage per slide.
+  - export function indexDocuments(db): { searchable: number; held: number; notLookedAt: number } fills find_index with kind 'document' and the link sosia:document/<id>#line=<n> (or #slide=<n>).
+  - export function reindexDocument(db, id): removes that document's rows and writes them anew when it may be read.
+  No rows for: a paper that is held (documentHeld, src/paper-hold.ts), a paper not looked at yet (no paper_holds row), a copy of another paper (documentCopyOf: once only), a commit's record (its hash is a commit key), a paper without text.
+
+  Who calls it: adding a document; holdPaper and releasePaper; checkPapers when it frees a paper; the start of the app, once, when documents exist and no row of this kind does (the mark `documents_indexed` in twin_meta holds the version of the rule); forget removes the rows with the document.
+
+  Where the new kind must be known: FindKind and readHit in src/twin.ts (a hit has the paper's name, its date and the passage); the kind list of twin_find in src/mcp.ts and of `find` in src/model/chat.ts (DoorTools and its schema); forOthers in src/for-others.ts: a document is private to others unless its side and its yes say otherwise, as `open` decides today; src/sides.ts pieceOf; LINKS in src/draft/claims.ts, so that a sentence with a document link is checked like any other; Record's search and Talk's source links in the window. Search by meaning learns the kind in rt-93: src/meaning.ts is not changed here, and syncMeaning keeps to the kinds it names.
+
+  Do:
+  - write rows in transactions of 500 so the start does not freeze the app
+  - add this place to src/__tests__/marker-everywhere.test.ts
+
+  Do not change:
+  - src/meaning.ts (rt-92 and rt-93)
+  - the table find_index and its columns
+  - how a document opens (openDocument)
+  - the order of results for facts and recordings when no document fits
+
+  Run:
+  - npx vitest run src/__tests__/index-documents.test.ts src/__tests__/search-speed.test.ts src/__tests__/twin.test.ts src/__tests__/marker-everywhere.test.ts src/__tests__/for-others.test.ts src/__tests__/sides.test.ts src/__tests__/forget.test.ts src/__tests__/chat.test.ts
+  - npm test -w web -- record.test.tsx chat.test.tsx
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it writes many shared files (src/app/server.ts, src/twin.ts, web/src/api.ts). rt-91 may run beside it. It must not run beside rt-82, rt-104 or rt-103, which write web/src/screens/Record.tsx, or beside rt-84 or rt-86. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given a paper whose line 40 says "moved print orders to Orderbase 2", when "print orders" is searched, then a hit of kind document names the paper, and its link opens line 40 with two lines around it.
+- 'Given slides, when a word of slide 7 is searched, then the link is #slide=7.'
+- Given a held paper, one that nobody looked at and a commit's record, when searched for their words, then nothing is found; when the held one is let go, then it is found at once.
+- Given two copies of one paper, when searched, then one hit.
+- Given a twin with 100 papers from before this story, when the app starts, then they are searchable, the window answered throughout, and a second start writes nothing.
+- Given a forgotten paper, when searched and when the file's bytes are read, then its words are not there.
+- Given a neighbour without a yes for that paper, when it searches, then it gets no document hit.
+- Given an answer in Talk with (sosia:document/3#line=40), when it was sent in this chat, then the sentence is good and its number opens the paper there; when it was not sent, then it is marked.
+- Given 100,000 spoken passages and 1,000 papers of 200 lines, when searched, then it takes under 0.5 s of processor time (†).
+steps:
+- id: research
+  description: Read src/index-recordings.ts, openDocument and slideNumbers in src/twin.ts, src/paper-hold.ts (rt-54a, rt-54b), and grep for 'recording' beside "kind" to find every list of kinds. Write that list into the pull request.
+  agent: researcher
+- id: test-spec
+  description: Write index-documents.test.ts, a second load in search-speed.test.ts, and one row in the tests of each door.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: First passagesOf, then the filling, then each caller, then the doors.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Take the list of kinds and check each place. Look for a held name in a hit's title, and for a start that indexes again each time.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/index-recordings.ts
+    purpose: 'the pattern: rows, hold, reindex of one'
+  - path: src/twin.ts
+    purpose: FindKind, readHit, find, openDocument
+  - path: src/paper-hold.ts
+    purpose: 'new, from rt-54a: documentHeld'
+  - path: src/draft/claims.ts
+    purpose: LINKS
+  - path: src/model/chat.ts
+    purpose: the kinds the model may ask for
+  - path: src/for-others.ts
+    purpose: what others get
+  - path: src/__tests__/search-speed.test.ts
+    purpose: how speed is measured
+files_to_modify:
+- file: src/index-documents.ts
+  change: new
+- file: src/twin.ts
+  change: the kind and its hit
+- file: src/record.ts
+  change: adding a document indexes it
+- file: src/paper-hold.ts
+  change: holding and letting go (the file is from rt-54a)
+- file: src/forget-twin.ts
+  change: rows go with the paper
+- file: src/app/server.ts
+  change: the first fill at start, in the background
+- file: src/mcp.ts
+  change: kind list
+- file: src/model/chat.ts
+  change: kind list
+- file: src/for-others.ts
+  change: the kind
+- file: src/sides.ts
+  change: pieceOf
+- file: src/draft/claims.ts
+  change: LINKS
+- file: web/src/api.ts
+  change: the kind
+- file: web/src/screens/Record.tsx
+  change: search shows papers
+- file: src/__tests__/index-documents.test.ts
+  change: new
+- file: src/__tests__/search-speed.test.ts
+  change: a load with papers
+- file: src/__tests__/marker-everywhere.test.ts
+  change: this place (the file is from rt-45)
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Papers in search"; no other paragraph changed
+code_examples:
+- from: src/twin.ts
+  snippet: export type FindKind = "fact" | "evidence" | "recording";
+- from: src/index-recordings.ts
+  snippet: const index = db.prepare("INSERT INTO find_index (text, link, kind) VALUES (?, ?, 'recording')");
+- from: src/draft/claims.ts
+  snippet: export const LINKS = /sosia:(?:fact|evidence|recording)\/\d+(?:#(?:turn|t)=\d+)?/g;
+design_decisions:
+- Papers are searchable by word before the layers come, because word search gains at once (D12).
+- Held papers are out of search exactly as held recordings (D48); not looked at means not given out (D69).
+- A passage opens at its line.
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Papers in search" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Long papers can push facts down the list: facts and named kinds keep their place at the top as today.'
+- 'A table in a paper is one passage per run of lines: a hit may show half a row.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'V16 passages: a `document` kind with `#line=` links; held papers in no row; 0.5 s†'
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: D12 Documents become searchable, by word and by meaning, in passages that open at their line.

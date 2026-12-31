@@ -1,0 +1,152 @@
+id: rt-92-own-layers
+epic: real-twin
+title: The app runs its own layers
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-89-llama-server-packed
+- rt-91-mnemosyne-packed
+description: |-
+  The app starts, watches and stops its own two servers for search by meaning. They listen on this computer only, get no secret they could leak, and leave nothing behind, also after a crash.
+
+  src/layers/run.ts (new):
+  - startLayers(home, opts): Promise<Layers>; stopLayers(home): Promise<void>; layersState(home): { state: "off" | "starting" | "on"; why: string | null; id: string | null }.
+  - Only the server of `sosia app` starts them, after it answers, and only for the owner's own twin: never for the demo, never from `sosia mcp`, the CLI or a test server. No vendor folder (Windows, a checkout) ⇒ off, with the reason. A copy of GigRadar gets them too: they only read.
+  - Order: llama-server, then Mnemosyne with its address, then `on`. Sync is rt-93.
+
+  Files, in <home>/layers/ (folder 0700):
+  - instance/: Mnemosyne's home. run.json (0600): { id, layers: [{ name, pid, startedAt, program, address }] }; id is made when the instance is first built.
+  - three key files (0600; on Windows not needed), new at every start: two for Mnemosyne, one for llama-server.
+
+  Starting a server:
+  - The program and the model are checked against the sha256 of vendor/*.json before each start.
+  - Environment: a short list only (PATH, HOME, TMPDIR, LANG and what each needs), as smallEnv in src/model/claude-here.ts does; no proxy setting, no PANTHEON_API_URL, no OPENAI_API_KEY. Keys go in files, or for Mnemosyne in its own environment; never on a command line.
+  - llama-server: --host 127.0.0.1 --port 0 --embedding -m <model> --api-key-file <file>, with web page, slots and metrics off and no prompt log (read the flags of the pinned build). If rt-89 found that port 0 does not work: a free port, /health, three tries at most.
+  - Mnemosyne: --home <layers>/instance --host 127.0.0.1 --port 0, MNEMOSYNE_LOCAL_ONLY=1, MNEMOSYNE_PARENT_PID; its port is read from instance.json.
+  - Before any key or text is sent, the server must be ours: the pid that listens is the child we started, and Mnemosyne's /health carries the id.
+
+  src/layers/guard.ts (new): llama-server knows no parent, so it is started through a small guard, the packed Node with this file: `guard.ts <program> <args…>`. It starts the child, uses exitWithParent (src/app/parent.ts), and stops the child when its own parent is gone.
+
+  End: SIGTERM, 3 s, SIGKILL, all inside the 5 s the desktop shell gives. Both are stopped before an update, a restore, a change of the twin's folder and a forget (rt-94 uses it).
+  Crash: start again after 1, 5 and 30 s; the fourth time in ten minutes ⇒ off, with the reason. Words answer all the while.
+  Left over from before: run.json is read at the start. A pid is stopped only when it is alive, its start time is the kept one and its command line names our program and this layers folder. If the folder is in use by something that is not ours, it is left alone and instance-<n>/ is used.
+  src/backup.ts: `layers` into LEFT_OUT and TOP_LEFT_OUT and into the restore's list of what is there already. A run.json that came with a restore or a copied folder is not trusted: a different twin id or folder ⇒ removed.
+
+  Do:
+  - delete inside layers/ without following a link
+  - log one line per start, stop and reason, with no text and no key
+
+  Do not change:
+  - src/meaning.ts: rt-93 connects search
+  - the owner's own meaning.json, for an instance they run themselves: it is not used, changed or stopped
+  - desktop/src: the shell's 5 s stay
+
+  Run:
+  - npx vitest run src/__tests__/layers-run.test.ts src/__tests__/layers-guard.test.ts src/__tests__/backup.test.ts src/__tests__/app-server.test.ts src/__tests__/desktop.test.ts
+  - npm run typecheck && npm test
+  - scripts/package, with its smoke run (Linux, and on a Mac)
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: everything of slice 3 rests on it. rt-98 needs the same guard: whichever is first makes src/layers/guard.ts with this contract. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given two stand-in servers (small Node scripts in the test), when the app server starts on a made-up own twin, then both run, listen on 127.0.0.1 only, and state is on; given the demo, `sosia mcp` or no vendor folder, then none starts and why says so.
+- Given OPENAI_API_KEY, HTTPS_PROXY and PANTHEON_API_URL set for the app, when the servers start, then their environment has none of them, and no command line has a key.
+- Given another program that answers on the port, when the app checks it, then no key and no text was sent to it, and after three tries the state is off with a reason.
+- Given a changed byte in the packed program, when started, then it is refused and the state says that the file is not the one Sosia came with.
+- Given the app server is killed with SIGKILL, when 5 s have passed, then neither server is alive.
+- Given run.json names a pid that is now another program, when the app starts, then that program is left alone.
+- Given an orphan that is truly ours, when the app starts, then it is stopped first.
+- Given a server that dies at once, when it has died four times in ten minutes, then the state is off with its reason and search by words still answers.
+- Given a server that ignores SIGTERM, when the app closes, then everything is gone within 5 s.
+- Given a backup and a restore, when looked at, then no file of layers/ is in it, and both servers were stopped before the restore changed the folder.
+- Given a link inside layers/ to a folder outside, when layers/ is deleted, then that folder is untouched.
+steps:
+- id: research
+  description: Read part 6 of career-architect-review.md, item 11 of career-security-review.md, src/app/parent.ts, smallEnv in src/model/claude-here.ts, src/app/tailnet-daemon.ts (another program the app keeps), the lists in src/backup.ts and what rt-89 and rt-91 wrote about ports and flags.
+  agent: researcher
+- id: test-spec
+  description: Write layers-run.test.ts and layers-guard.test.ts with stand-in servers that can lie, hang and die. Each test ends by looking for processes left over.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: First the guard, then one server, then the second, then restarts, then leftovers, then backup.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Security review against item 11, point by point. Kill things by hand in every order on Linux and on a Mac.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/app/parent.ts
+    purpose: exitWithParent, isAlive
+  - path: src/model/claude-here.ts
+    purpose: 'smallEnv: the short environment'
+  - path: src/app/tailnet-daemon.ts
+    purpose: a program the app starts and stops today
+  - path: src/backup.ts
+    purpose: LEFT_OUT, TOP_LEFT_OUT, the restore
+  - path: src/app/server.ts
+    purpose: where the app server starts and closes
+  - path: vendor/llama-server.json
+    purpose: new, from rt-89
+  - path: vendor/mnemosyne.json
+    purpose: new, from rt-91
+files_to_modify:
+- file: src/layers/run.ts
+  change: new
+- file: src/layers/guard.ts
+  change: new
+- file: src/app/server.ts
+  change: start after ready, stop on close and before a restore
+- file: src/app/update.ts
+  change: stop before an update
+- file: src/backup.ts
+  change: layers stays out
+- file: src/__tests__/layers-run.test.ts
+  change: new
+- file: src/__tests__/layers-guard.test.ts
+  change: new
+- file: src/__tests__/backup.test.ts
+  change: new cases
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The app's own layers"; no other paragraph changed
+code_examples:
+- from: src/app/parent.ts
+  snippet: |-
+    export const PARENT_PID_ENV = "SOSIA_PARENT_PID";
+    export function exitWithParent(
+- from: src/backup.ts
+  snippet: const TOP_LEFT_OUT = new Set(["automatic-backup.json", LOCK_FILE, BACKUPS_DIR, "meaning-sent.json", …]);
+design_decisions:
+- Sosia starts and stops its own instance; its folder is a cache outside backups; the facts stay in twin.db (D11).
+- A pid alone is no proof (architect part 6, security item 11).
+- Changing layers works at this computer only (security item 14).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "The app's own layers" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: security
+  action: Item 11 of the security review is the checklist of the review step.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Reading a process''s start time and command line differs per system: /proc on Linux, ps on a Mac.'
+- 'Two servers cost memory: the figure at rest goes into the pull request.'
+- A Mac is needed for the last review step.
+references:
+- path: .pHive/epics/real-twin/docs/career-architect-review.md
+  relevant_excerpt: '6. Slice 3: the processes: who starts, files, ports, environment, trust, end of life, crash, orphan'
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: '11. The two local servers: bind to this computer only; prove the server is ours before sending it a token or any text'

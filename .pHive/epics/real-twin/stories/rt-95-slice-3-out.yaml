@@ -1,0 +1,128 @@
+id: rt-95-slice-3-out
+epic: real-twin
+title: Slice 3 out, and on the owner's twin
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-93-meaning-by-itself
+- rt-94-forget-rebuilds-layers
+description: |-
+  Slice 3 goes out, and search by meaning works on the owner's own twin, offline and by itself.
+
+  Release, worked in the repo:
+  - scripts/verify; the packages built with scripts/package and scripts/package-linux; their weight written down.
+  - A clean start without a network, on Linux and on a Mac: a new user account or container, no Node, no npm, no model anywhere. Install, make the demo's kind of twin from made-up papers, wait for "on", search by a word that no paper has, close, and look for processes left over. Then again with the app killed.
+  - The Mac build, its signing and its start need a Mac: no other step can stand in for it. Without one the Mac package is not published in this release, and the note says so.
+  - CHANGELOG.md and docs/releases/<version>.json: what is new, what it weighs, that nothing leaves the computer, how to turn it off. No new twin format: the release is not breaking.
+  - scripts/release, then --publish from main.
+
+  Live, by the planner, on the owner's own twin, in this order:
+  1. A backup with the app's own backup, outside the twin folder; restore it once into an empty folder under /pantheon and open it there. Only then go on.
+  2. Note the counts before (below).
+  3. Update the installed app the way an owner does. Leave it alone until the index is built.
+  4. Note the counts after, compare, and write both into the epic's folder as numbers and places only.
+  5. Anything odd goes into /plugin-hive:triage without a name from the twin. When a count is wrong: the way back (install the version before; the format is the same, and layers/ may be deleted), and stop.
+  Counts: pieces searchable by words, by meaning, held; minutes of the first index; memory of the two servers at rest; time of a search; processes after closing the app (must be 0). Three searches with neutral words are tried: only how many hits by meaning came is written down, never the words of a hit.
+
+  Do:
+  - write the words an owner reads in docs/releases/<version>.json: summary, changes, breaks, in plain words
+  - run scripts/check-answers on the same src before scripts/release
+  - publish only from main, when main is origin/main
+  - try the clean start with the network cut, not only unused
+
+  Do not change:
+  - no code beyond findings
+  - no change to the owner's own meaning.json, if there is one
+  - no release from a branch
+
+  Run:
+  - npx vitest run src/__tests__/layers-run.test.ts src/__tests__/layers-rebuild.test.ts src/__tests__/meaning.test.ts
+  - scripts/verify
+  - scripts/package
+  - scripts/package-linux
+  - scripts/release
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. The release half is worked like any story: no real twin, no SOSIA_HOME, no /pantheon/state. The live half is done by the planner alone, never by a builder: always after a backup that was restored once, and it writes down counts and places only, never a name, a title or a word from the twin. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: a release stands alone; nothing merges to dev while it runs.
+acceptance_criteria:
+- Given a Linux container without a network, Node or models, when the package is started, then search by meaning turns on by itself and finds a made-up piece by other words.
+- Given a Mac with the network off, when the signed app is started for the first time, then the same holds and macOS asks nothing about the two added programs.
+- Given the app is closed, and given it is killed, when 5 s have passed, then no process of it is left.
+- Given the package before and after, when weighed, then the difference stands in the release words.
+- Given the live backup, when it was restored once, then its counts were the twin's, before the update began.
+- Given the live index is done, when counted, then pieces by meaning equal pieces by words, and no held piece is among them.
+- Given what was written down about the live step, when read, then it has numbers and places and no name and no search hit.
+steps:
+- id: research
+  description: Read what merged since the last tag, scripts/package-try and desktop/Containerfile. Arrange the Mac.
+  agent: researcher
+- id: test-spec
+  description: Write down the clean-start walk as a list with what must be seen at each step, for Linux and for the Mac.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Build both packages, walk the list with the network cut, mend what fails, write changelog and release words, run scripts/verify, scripts/check-answers and scripts/release.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Read the network log of the offline start: no attempt to reach anything outside. Read the release words as an owner would.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: 'The planner: merge dev to main by pull request, scripts/release --publish from main, then the live half above, step by step. Stop at the first count that does not fit.'
+  agent: orchestrator
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: scripts/release
+    purpose: builds, checks and publishes a release
+  - path: docs/releases/0.12.0.json
+    purpose: the form of the words an owner reads
+  - path: CHANGELOG.md
+    purpose: written by the release story only
+  - path: scripts/verify
+    purpose: the whole check
+  - path: scripts/check-answers
+    purpose: answers about the demo twin, for the same src
+  - path: scripts/package-try
+    purpose: starts a built package
+  - path: desktop/Containerfile
+    purpose: the clean Linux
+files_to_modify:
+- file: CHANGELOG.md
+  change: the entry of this release
+- file: docs/releases/<version>.json
+  change: 'new: the owner''s words'
+- file: package.json
+  change: the version, with web/, desktop/ and the lock file as scripts/release asks
+- file: README.md
+  change: search by meaning; what the package weighs
+- file: docs/install.md
+  change: size, and that nothing else is needed
+code_examples:
+- from: scripts/release
+  snippet: // The commits alone decide whether a release is breaking. What the owner reads comes from docs/releases/<version>.json.
+design_decisions:
+- Nothing is fetched on first start, so it works offline (D10).
+- Live steps come after a restored backup and write down counts only.
+cross_cutting:
+- concern: documentation
+  action: CHANGELOG.md, docs/releases/<version>.json, README.md and docs/install.md are written here.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'No Mac is part of this computer''s setup: the planner must arrange one before the story starts.'
+- The first index may take long on a large twin; the time is measured, not promised.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'V17: item 11 entire; no process after a kill; no forgotten word in the folder''s bytes; offline start'
+- path: .pHive/epics/real-twin/docs/career-vertical-plan.md
+  relevant_excerpt: A Mac is needed for rt-89, rt-92 and rt-95.

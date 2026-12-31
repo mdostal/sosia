@@ -1,0 +1,112 @@
+id: rt-102-brief-j-voice-reply
+epic: real-twin
+title: 'Brief J: a reply in the owner''s own words'
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-30-brief-a-marks
+description: |-
+  Draw a reply in Talk that the owner's Claude thought and the owner's own voice model worded, so that rt-98 can be built without a guess.
+
+  The call, whole. Give it out exactly as it stands here:
+
+  /plugin-hive:design "design a reply in Talk that the owner's Claude thought and their own voice worded: which of the two is seen while it arrives, the line that says who worded it, Show it plain and back at one press, a paragraph that stayed plain and why, copying what is shown. The claims, numbers and margin stay as they are. States: plain first, worded, one paragraph plain, all plain, voice off, turned off by a forget, too slow, stopped, error. Follow answer-stream and answer-checked in motion.yaml and part 5 of .pHive/epics/real-twin/docs/career-ui-review.md" --topic career-voice-reply
+
+  Rules for every brief: start from `.pHive/design/real-twin/` and its `source/` build; tokens, type and marks from `.pHive/brand/`; nothing in the approved drawing changes unless named. Add new moments to `motion.yaml` first. Draw light and dark at 390 and 1440 and check 320, 1100 and 1280. Draw every state listed in this review. Made-up names of the drawing only. HTML buttons, not SVG shapes (in B today's SVG jobs stay and the new rows are HTML on the same years); 44 px targets (24 for bars on a wide window); full use with keys; less motion shown. Then `/plugin-hive:design-review`. No second yes is awaited (D8).
+
+  States to draw: plain first, worded, one paragraph left plain and why, all plain, shown plain on request and back, voice off, turned off by a forget, too slow, stopped, error.
+
+  Questions the drawing must answer in words:
+  - what is seen while the plain reply arrives and is being worded (plain first is the rule: the owner never waits for the voice)
+  - the line that says who worded it, and where Show it plain stands
+  - that Copy takes what is shown
+
+  Do:
+  - run the skill /plugin-hive:design itself, with its own agents and files; if one of its tools is missing, use another provider or say which step did not run
+  - start from the reply in today's Talk (web/src/screens/Chat.tsx) and the finished marks of brief A in .pHive/design/career-marks/
+  - write new moments into .pHive/brand/motion.yaml before drawing them, each with its less-motion form
+  - use made-up names only: Corrigan & Vale Print, Larkspur Maps, Bramblewick Cycles, Tansy & Rook, Orderbase, Press tools, "Print orders"
+  - say "pass", never "round", for an automatic run
+
+  Do not change:
+  - the approved drawing in .pHive/design/real-twin/ and the drawings of other briefs
+  - tokens, type, logo and marks in .pHive/brand/
+  - anything under src/, web/ or desktop/: this story writes no code
+
+  Run:
+  - scripts/check-tokens
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: every design story adds to .pHive/design/index.yaml and .pHive/brand/motion.yaml. The briefs follow each other as depends_on says.
+acceptance_criteria:
+- Given a worded reply, when it is drawn beside its plain form, then claims, numbers and margin are the same in both.
+- Given one paragraph that stayed plain, when it is drawn, then it says so with its reason in one short line, and the other paragraphs stay worded.
+- Given any state, when it is looked at, then one press shows the plain text and one press brings the worded one back.
+- Given each state in the list above, when the folder is opened, then there is a picture of it at 1440 and at 390, in light and in dark, and the page was checked at 320, 1100 and 1280.
+- Given the drawing used with keys only, when it is walked, then the order of focus and what Escape does are written in the brief, and every target is 44 px (24 for bars on a wide window).
+- Given /plugin-hive:design-review has run, when its findings are read, then each is mended or answered in the brief, and the verdict stands in the pull request.
+- Given .pHive/design/index.yaml, when it is read, then career-voice-reply is listed with its pictures, so that /plugin-hive:visual-qa can use it.
+steps:
+- id: research
+  description: Read the key files, the drawings this one builds on, and today's screen in web/src/screens/. Write down the exact words of each state before drawing.
+  agent: researcher
+- id: test-spec
+  description: 'Turn the list of states above into a checklist: state, width, light or dark, words, focus. It is what the finished drawing is measured with.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Run the call above, word for word, with the rules for every brief.
+  agent: developer
+  delegates_to: design
+  depends_on:
+  - test-spec
+- id: review
+  description: Run /plugin-hive:design-review on .pHive/design/career-voice-reply/ with the checklist; Ariadne for contrast in light and dark and for motion. Mend what they find. No second yes of the owner is awaited (D8).
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the drawing, the index entry, the motion entries and the verdict of the review. No code.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/real-twin/brief.md
+    purpose: the approved look and its measures
+  - path: .pHive/design/real-twin/source
+    purpose: the build the drawing is made with
+  - path: .pHive/brand/motion.yaml
+    purpose: every movement there is
+  - path: .pHive/CONTEXT.md
+    purpose: the words of the product
+  - path: .pHive/epics/real-twin/docs/career-ui-review.md
+    purpose: 'parts 1 to 5: what each part does and its states'
+  - path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+    purpose: the additions, which win where they differ
+files_to_modify:
+- file: .pHive/design/career-voice-reply/
+  change: 'new: the brief, the pages and the pictures'
+- file: .pHive/design/index.yaml
+  change: one entry for career-voice-reply
+- file: .pHive/brand/motion.yaml
+  change: only new moments, each with its less-motion form
+design_decisions:
+- A reply worded by another model is new in Talk and gets its own brief (D79, P9).
+- The plain text is always one press away (D13).
+cross_cutting:
+- concern: documentation
+  action: The brief in the topic folder is the document; a new word goes into .pHive/CONTEXT.md.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Two texts of one reply can double what a screen reader reads: the brief must say which is announced.'
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: J. A reply in the owner's own words (voice; after A, before rt-98)
