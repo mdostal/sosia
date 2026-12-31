@@ -592,6 +592,10 @@ A change that lowers a score is not released.
 - **The owner's twin.** `sosia check` reads `<home>/held-back.json`, compares with `<home>/check-scores.json` and exits 1 when a score went down; `--save` keeps the new scores. Nothing of it leaves the machine.
 - **The door's answer** stands in for the chat until it exists: a skill question goes through `prove()` (the evidence that counts, or the owner's denial; unknown, withdrawn and disputed defer), anything else through `find()` (the best hit, or "Let me check.").
 
+### The made-up career
+
+`makeDemo({ home, career: true })` (`src/demo.ts`, rt-39a) adds a small career to the made-up twin; without the flag the demo is unchanged, and a mirror refuses it. It has two early jobs with the owner's yes, "Systems developer" at Gullwing Ferries (2009-04 to 2012-08) and "Senior developer" at Moorhen Press (2012-09 to 2016-02), the skill Ledgerline, known only from the owner's word, and the four papers of `CAREER_PAPERS`: a resume, a tailored version of it, somebody else's notes, and one that gives its reader orders. **No edge ties Ledgerline to a job, on purpose:** only the papers say it was used there, and finding that is what later tests check. Its two `role_at` edges are noted in `piece_origin` as from GigRadar. `CAREER_HOSTILE_PAGE` hides the same order in a web page; `makeDemo` does not add it.
+
 ### The forty questions (ap-13)
 
 `scripts/check-answers`, `src/check/`. Run by hand before a release, never by `scripts/verify`: it costs money, so it says the price (`estimate`, `priceText`) and sends nothing until a person types yes. It never reads `SOSIA_HOME`; the demo twin is made in a folder of its own.
