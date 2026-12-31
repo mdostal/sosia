@@ -17,8 +17,9 @@ import type { Engine } from "../../src/model/chat.ts";
 import { saveModel } from "../../src/model/config.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
 import { markOpeningSeen } from "../../src/first-run.ts";
-import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
+import { createTwin, setMeta, TWIN_FORMAT, twinDbPath } from "../../src/home.ts";
 import { addDocument, suggest } from "../../src/record.ts";
+import { upgradeTwin } from "../../src/upgrade.ts";
 import { addDeck } from "../../src/voice/cards.ts";
 import { openVoice } from "../../src/voice/store.ts";
 import { NOTES_NAME, READER_MODEL, READER_SUGGESTIONS } from "./journey-material.ts";
@@ -27,7 +28,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -101,6 +102,20 @@ if (scenario === "waiting" || scenario === "waiting-mirror") {
     setMeta(mirror, "mode", "mirror");
     mirror.close();
   }
+}
+
+// "updated": the demo twin, brought from an older format, and then a paper and a held paper more (rt-44).
+if (scenario === "updated") {
+  makeDemo({ home, mode: "own" });
+  const change = (sql: string) => {
+    const db = new DatabaseSync(twinDbPath(home));
+    db.exec(sql);
+    db.close();
+  };
+  change(`DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = ${TWIN_FORMAT - 1};`);
+  upgradeTwin(home, { now: new Date("2027-01-04T12:00:00Z") });
+  addDocument(home, { name: "raku-notes.txt", text: "I fire raku in the pit." });
+  change("CREATE TABLE IF NOT EXISTS paper_holds (hash TEXT PRIMARY KEY, state TEXT NOT NULL); INSERT INTO paper_holds (hash, state) VALUES ('made-up', 'held');");
 }
 
 // "voice": the demo twin with twelve made-up cards about how its owner sounds. "voice-none": no cards.

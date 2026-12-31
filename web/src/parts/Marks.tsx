@@ -3,7 +3,7 @@ import type { Tone } from "./states.ts";
 
 const WORDS: Record<Exclude<Tone, "plain">, string> = { ok: "Done", ask: "Not known yet", no: "Stopped", held: "Held" };
 
-function Shape({ tone }: { tone: Exclude<Tone, "plain"> }) {
+export function Shape({ tone }: { tone: Exclude<Tone, "plain"> }) {
   return (
     <svg className="mark-shape" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
       {tone === "ok" && <path d="M3 8.5l3 3 7-7" />}

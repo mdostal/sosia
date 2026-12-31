@@ -18,8 +18,9 @@ import { makeDemo } from "../demo.ts";
 import { forget } from "../forget.ts";
 import { openTwin, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { BusyError, takeLock } from "../lock.ts";
-import { accept, addText, listSuggestions, MirrorError, suggestFromLines } from "../record.ts";
-import { LAST_VERSION, upgradeBack } from "../upgrade-back.ts";
+import { accept, addText, addTranscript, holdRecording, listSuggestions, MirrorError, refuse, sayNoToFact, sayYesToFact, suggestFromLines } from "../record.ts";
+import { upsertCareerNode } from "../graph/index.ts";
+import { LAST_VERSION, NothingToGoBackError, upgradeBack } from "../upgrade-back.ts";
 import { upgradeHeld, UpgradeHeldError, writeUpgradeHeld } from "../upgrade-held.ts";
 import { twinFormat, upgradeTwin, type UpgradeStop } from "../upgrade.ts";
 
@@ -29,6 +30,7 @@ const UPGRADED = new Date("2026-07-01T10:00:00.000Z");
 const SNAPSHOT = "twin.db.before-format-7-2026-07-01T10-00-00Z";
 const BACK = new Date("2026-07-02T10:00:00.000Z");
 const KEPT = "twin.db.before-back-2026-07-02T10-00-00Z";
+const NOTHING = { yeses: 0, noes: 0, added: 0, recordings: 0, heldRecordings: 0, ties: 0, automatic: 0, holds: 0 };
 const HELD = "This twin is as it was before the update. This version leaves it alone until you ask for the update: `sosia upgrade`.";
 
 let root: string;
@@ -88,7 +90,7 @@ describe("what going back would lose", () => {
   it("is said by the command without --yes, which writes nothing", () => {
     upgraded();
     const before = folder();
-    expect(cli("upgrade", "back")).toEqual({ wentBack: false, to: 7, snapshot: SNAPSHOT, installVersion: "0.8.0", lost: { yeses: 0, added: 0, ties: 0, automatic: 0, holds: 0 }, toGoBack: "sosia upgrade back --yes" });
+    expect(cli("upgrade", "back")).toEqual({ wentBack: false, to: 7, snapshot: SNAPSHOT, installVersion: "0.8.0", lost: NOTHING, toGoBack: "sosia upgrade back --yes" });
     expect(folder()).toEqual(before);
   });
 
@@ -103,7 +105,7 @@ describe("what going back would lose", () => {
     upgraded();
     lived();
     const before = folder();
-    expect(upgradeBack(home).lost).toEqual({ yeses: 1, added: 1, ties: 0, automatic: 0, holds: 1 });
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, yeses: 1, added: 1, holds: 1 });
     expect(folder()).toEqual(before);
   });
 
@@ -121,7 +123,42 @@ describe("what going back would lose", () => {
       yes(db, "tie", '{"do":"tie"}');
       yes(db, "auto", '{"do":"fact"}', true);
     });
-    expect(upgradeBack(home).lost).toEqual({ yeses: 3, added: 0, ties: 1, automatic: 1, holds: 0 });
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, yeses: 3, ties: 1, automatic: 1 });
+  });
+
+  it("counts noes, recordings added and recordings held since, and none from before", () => {
+    makeDemo({ home, mode: "own" });
+    const talk = (name: string, word: string) => addTranscript(home, { name, date: "2026-06-01", text: `Robin: I ${word} the kiln every week.\nAva: How long does it take?` }).id;
+    const note = addText(home, { name: "Pit notes", text: "I fire raku.\nI cast iron.\nI weave baskets." });
+    const asks = (line: number, name: string) => {
+      suggestFromLines(home, { document: note.id, from: line, change: { do: "fact", kind: "skill", name } });
+      const db = openTwin(home);
+      const { id } = listSuggestions(db, "waiting").find((s) => s.change.name === name)!;
+      db.close();
+      return id;
+    };
+    const facts = run(file(), (db) => ["Glaze mixing", "Kiln repair", "Slip casting"].map((name) => upsertCareerNode({ kind: "skill", name }, { db }).id));
+    const [before, held] = [talk("Before", "load"), talk("Held before", "open")];
+    holdRecording(home, held);
+    refuse(home, [asks(1, "Raku")]);
+    const waits = asks(2, "Iron casting");
+    asks(3, "Basket weaving");
+    sayNoToFact(home, facts[0]!);
+    run(file(), (db) => db.exec("DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;"));
+    upgradeTwin(home, { now: UPGRADED });
+    expect(upgradeBack(home).lost).toEqual(NOTHING);
+
+    refuse(home, [waits]);
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, noes: 1 });
+    // A no and a yes to a fact itself are the owner's too.
+    sayNoToFact(home, facts[1]!);
+    sayYesToFact(home, facts[2]!);
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, noes: 2, yeses: 1 });
+    holdRecording(home, before);
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, noes: 2, yeses: 1, heldRecordings: 1 });
+    // A new one is gone whole, held or not: it counts once.
+    holdRecording(home, talk("After", "unload"));
+    expect(upgradeBack(home).lost).toEqual({ ...NOTHING, noes: 2, yeses: 1, heldRecordings: 1, recordings: 1 });
   });
 
   it("names a version for every format there is", () => {
@@ -216,6 +253,7 @@ describe("going back", () => {
     run(path.join(home, SNAPSHOT), (db) => db.exec("UPDATE twin_meta SET value = 'mirror' WHERE key = 'mode'"));
     const before = folder();
     expect(() => upgradeBack(home, { yes: true })).toThrow(/mirror/);
+    expect(() => upgradeBack(home)).toThrow(NothingToGoBackError);
     expect(folder()).toEqual(before);
   });
 
@@ -304,7 +342,7 @@ describe("a twin that went back", () => {
       const { key } = (await start.json()) as { key: string };
       const answer = await fetch(`${origin}/api/status`, { headers: { origin, authorization: `Bearer ${key}` } });
       expect(answer.ok).toBe(false);
-      expect(((await answer.json()) as { error: { code: string } }).error.code).not.toBe("no_twin");
+      expect(((await answer.json()) as { error: { code: string } }).error.code).toBe("gone_back");
     } finally {
       await server.close();
     }
@@ -318,7 +356,9 @@ describe("a twin that went back", () => {
     const client = new Client({ name: "made-up", version: "1" });
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp", "--home", home], env: env(), stderr: "pipe" }));
     try {
-      expect((await client.callTool({ name: "twin_status", arguments: {} })).isError).toBe(true);
+      const answer = (await client.callTool({ name: "twin_status", arguments: {} })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(answer.isError).toBe(true);
+      expect(JSON.parse(answer.content[0]!.text)).toMatchObject({ error: HELD });
     } finally {
       await client.close();
     }
