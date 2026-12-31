@@ -67,6 +67,8 @@ description: |-
   Not on dev on 31 December, made by an earlier story: src/__tests__/career-cards-ties.test.ts (rt-63), src/__tests__/conflicts.test.ts (rt-64a), src/__tests__/marker-everywhere.test.ts (rt-45), src/app/routes/hardly-shown.ts (rt-101), src/conflicts.ts (rt-64a).
 
   Side by side: src/career-cards.ts comes after rt-63 and before rt-66. src/app/server.ts gets one line; a merge there is two added lines. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+
+  Since the plan: found by rt-40b: the undo of a renamed certificate names the suggestion the old name came from, never the name.
 acceptance_criteria:
 - Given two sources that start "Systems developer" at Gullwing Ferries in 2008 and in 2009, when the card is asked, then the line has one question "dates" with two choices, each with its places, and no tick.
 - Given the choice of the 2009 suggestion (`s41`), when it is answered, then the line starts 2009, `question_answers.answer` is "s41", and no column holds a word of either paper.
