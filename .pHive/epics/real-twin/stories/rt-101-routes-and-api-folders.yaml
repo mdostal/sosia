@@ -1,7 +1,7 @@
 id: rt-101-routes-and-api-folders
 epic: real-twin
 title: A folder for routes, a folder for their types
-status: pending
+status: in_progress
 complexity: low
 methodology: tdd
 repo: sosia

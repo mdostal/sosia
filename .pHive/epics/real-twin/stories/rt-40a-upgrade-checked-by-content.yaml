@@ -1,7 +1,7 @@
 id: rt-40a-upgrade-checked-by-content
 epic: real-twin
 title: An upgrade checked by content
-status: pending
+status: in_progress
 complexity: medium
 methodology: tdd
 repo: sosia

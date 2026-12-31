@@ -27,9 +27,17 @@ escalations:
     raised_by: architect
     raised_at: "2026-12-31"
   - trigger: performance:audit
-    placement: pre-exec
+    placement: post-exec
     severity: moderate
     stories: [rt-48-spans, rt-51-one-state-held-edges-silent, rt-62-distinct-sources]
     reason: "Edges are read by many small queries. Each of these stories measures on made-up twins of full size."
     raised_by: architect
     raised_at: "2026-12-31"
+execute_runs:
+  - at: "2026-12-31"
+    wave: [rt-101-routes-and-api-folders, rt-39a-small-made-up-career, rt-40a-upgrade-checked-by-content, rt-46a-tie-without-write]
+    mode: team (one builder per story, own worktree and pull request; T3 delegates)
+    notes:
+      - "ui:major: the hive has no such phase yet; the design stories stand in for it."
+      - "security:plan-audit: the hive's security team has no team memory here, so its phase does not start. career-security-review.md did the audit; each named story gets its own security review."
+      - "performance:audit: after the build of the named stories."

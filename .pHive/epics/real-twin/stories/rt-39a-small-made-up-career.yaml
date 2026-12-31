@@ -1,7 +1,7 @@
 id: rt-39a-small-made-up-career
 epic: real-twin
 title: The small made-up career
-status: pending
+status: in_progress
 complexity: medium
 methodology: tdd
 repo: sosia
