@@ -676,6 +676,7 @@ export interface AddedDocument {
   link: string;
   id: number;
   name: string;
+  url?: string | null;
   addedAt: string;
   note: "no text" | "pictures only" | null;
   lineCount: number;
@@ -695,6 +696,20 @@ export interface AddedRecording {
   onTheMap: string[];
 }
 export type AddedItem = AddedDocument | AddedRecording;
+
+export type AddedPage = {
+  as: "document";
+  link: string;
+  id: number;
+  name: string;
+  url: string;
+  fetchedAt: string;
+  added: boolean;
+  lines: number;
+  pages: null;
+  note: null;
+  text: string;
+};
 
 /** What adding one file or one paste gave back. */
 export type Added =
