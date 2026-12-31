@@ -15,7 +15,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { themes, type Moment } from "./connections.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { documentCopyOf, documentSourceIdentity } from "./material/text-identity.ts";
+import { isSlideMark, slideNumbers } from "./material/slides.ts";
+import { documentCopyOf, documentPageUrl, documentSourceIdentity } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
@@ -88,8 +89,9 @@ export function markPublic(home: string, db: DatabaseSync, link: string, as: "si
   const row = match ? (db.prepare("SELECT hash FROM documents WHERE id = ?").get(Number(match[1])) as { hash: string } | undefined) : undefined;
   if (!row || row.hash.startsWith("commit:")) throw new HardlyShownError("There is no such document.");
   const choices = readHardlyShown(home);
+  // What is said of a web page holds for the page, whichever version it was said of.
+  for (const version of pageVersions(db).get(Number(match![1])) ?? [Number(match![1])]) delete choices.public[`sosia:document/${version}`];
   if (as) choices.public[link.trim()] = as;
-  else delete choices.public[link.trim()];
   return save(home, choices);
 }
 
@@ -111,6 +113,26 @@ export function refuseWord(home: string, word: string): HardlyShownChoices {
   return save(home, choices);
 }
 
+/** The fetched versions of each web page, oldest first, by the id of every version. Documents that are no web page are not in it. */
+function pageVersions(db: DatabaseSync): Map<number, number[]> {
+  const byUrl = new Map<string, number[]>();
+  const out = new Map<number, number[]>();
+  for (const row of db.prepare("SELECT id, hash FROM documents ORDER BY added_at, id").all() as Array<{ id: number; hash: string }>) {
+    const url = documentPageUrl(db, row.hash);
+    if (!url) continue;
+    const versions = byUrl.get(url) ?? [];
+    byUrl.set(url, versions);
+    versions.push(Number(row.id));
+    out.set(Number(row.id), versions);
+  }
+  return out;
+}
+
+/** What the owner said a document is. A page keeps what was said of an earlier version of it. */
+function markOf(choices: HardlyShownChoices, id: number, versions: readonly number[] = [id]): "site" | "resume" | undefined {
+  return versions.map((version) => choices.public[`sosia:document/${version}`]).findLast((mark) => mark !== undefined);
+}
+
 interface PublicSource {
   link: string;
   kind: PublicKind;
@@ -125,18 +147,27 @@ const ownerOf = (target: string, skill: number | null): number | null => (target
 
 /**
  * The public sources on file: the newest LinkedIn export, documents the owner marked, and linkedin or site
- * evidence that is not held. An older export is what the profile said then, not a second place to be shown.
+ * evidence that is not held. An older export, or an older version of a web page, is what it said then, not a
+ * second place to be shown.
  */
 function publicSources(db: DatabaseSync, choices: HardlyShownChoices): PublicSource[] {
   const found: PublicSource[] = [];
   const byDocument = new Map<number, PublicSource>();
   const olderExports = new Set<number>();
+  /** An older version of a page, and the newest one that stands for it. */
+  const olderPages = new Map<number, number>();
   let newest: { id: number; source: PublicSource } | undefined;
   if (hasTable(db, "documents")) {
+    const pages = pageVersions(db);
     for (const row of db.prepare("SELECT id, name, hash, text, added_at FROM documents ORDER BY added_at, id").all() as Array<{ id: number; name: string; hash: string; text: string; added_at: string }>) {
       if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash)) continue;
       const link = `sosia:document/${row.id}`;
-      const kind: PublicKind | undefined = LINKEDIN_TEXT.test(row.text) ? "linkedin" : choices.public[link];
+      const versions = pages.get(row.id);
+      if (versions && versions.at(-1) !== row.id) {
+        olderPages.set(row.id, versions.at(-1)!);
+        continue;
+      }
+      const kind: PublicKind | undefined = !versions && LINKEDIN_TEXT.test(row.text) ? "linkedin" : markOf(choices, row.id, versions);
       if (!kind) continue;
       const source = { link, kind, name: row.name, nodes: new Set<number>(), text: row.text };
       byDocument.set(row.id, source);
@@ -152,7 +183,11 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices): PublicSou
       found.push(source);
     }
   }
-  const newestWords = newest ? keyTokens(foldText(newest.source.text)) : [];
+  const words = new Map<PublicSource, string[]>();
+  const wordsOf = (source: PublicSource): string[] => {
+    if (!words.has(source)) words.set(source, keyTokens(foldText(source.text)));
+    return words.get(source)!;
+  };
   const held = hasTable(db, "held_evidence") ? "AND e.id NOT IN (SELECT evidence_id FROM held_evidence)" : "";
   const rows = db
     .prepare(
@@ -171,10 +206,12 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices): PublicSou
       if (owner !== null) inDocument.nodes.add(owner);
       continue;
     }
-    if (doc && olderExports.has(Number(doc[1]))) {
+    const older = doc ? Number(doc[1]) : NaN;
+    if (olderExports.has(older) || olderPages.has(older)) {
       // A newer export does not suggest the same row again, so its evidence stays with the older one:
-      // it counts while the row's words still stand in the newest, and is no source of its own.
-      if (owner !== null && names(newestWords, keyTokens(foldText(row.passage)))) newest!.source.nodes.add(owner);
+      // it counts while the row's words still stand in the newest, and is no source of its own. A page is the same.
+      const now = olderExports.has(older) ? newest!.source : byDocument.get(olderPages.get(older)!);
+      if (now && owner !== null && names(wordsOf(now), keyTokens(foldText(row.passage)))) now.nodes.add(owner);
       continue;
     }
     if (row.source_kind !== "linkedin" && row.source_kind !== "site") continue;
@@ -200,12 +237,10 @@ export interface MarkableDocument {
 
 export function markableDocuments(db: DatabaseSync, choices: HardlyShownChoices): MarkableDocument[] {
   if (!hasTable(db, "documents")) return [];
+  const pages = pageVersions(db);
   return (db.prepare("SELECT id, name, hash, text FROM documents ORDER BY id").all() as Array<{ id: number; name: string; hash: string; text: string }>)
-    .filter((row) => !row.hash.startsWith("commit:") && !documentCopyOf(db, row.hash) && !LINKEDIN_TEXT.test(row.text))
-    .map((row) => {
-      const link = `sosia:document/${row.id}`;
-      return { link, name: row.name, as: choices.public[link] ?? null };
-    });
+    .filter((row) => !row.hash.startsWith("commit:") && !documentCopyOf(db, row.hash) && (pages.has(row.id) ? pages.get(row.id)!.at(-1) === row.id : !LINKEDIN_TEXT.test(row.text)))
+    .map((row) => ({ link: `sosia:document/${row.id}`, name: row.name, as: markOf(choices, row.id, pages.get(row.id)) ?? null }));
 }
 
 /** Whether the words of `name` stand whole, in order, in `text`. */
@@ -305,14 +340,16 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
   }
   // A document is never a piece another may see: it counts for the owner only.
   if (!opts.seen && hasTable(db, "documents")) {
-    for (const row of db.prepare("SELECT id, hash, text FROM documents ORDER BY id").iterate() as Iterable<{ id: number; hash: string; text: string }>) {
+    for (const row of db.prepare("SELECT id, name, hash, text FROM documents ORDER BY id").iterate() as Iterable<{ id: number; name: string; hash: string; text: string }>) {
       if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash)) continue;
       const key = documentSourceIdentity(db, row.hash, row.text);
       if (!key) continue;
       const lines = row.text.split("\n");
+      // "Slide 2" and "Speaker notes:" are Sosia's words, not the owner's.
+      const deck = slideNumbers(row.name, lines) !== null;
       for (let i = 0; i < lines.length; i += 1) {
         const link = `sosia:document/${row.id}#line=${i + 1}`;
-        if (lines[i]!.trim() && ok(link)) yield { key, link, text: lines[i]! };
+        if (lines[i]!.trim() && !(deck && isSlideMark(lines[i]!)) && ok(link)) yield { key, link, text: lines[i]! };
       }
     }
   }
