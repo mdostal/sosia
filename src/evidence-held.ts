@@ -67,7 +67,9 @@ export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)):
   const check = ({ id, source }: EvidencePiece): string | null => {
     const own = holds(source);
     if (own !== null) return own === GONE ? GONE : DOCUMENT_SOURCE.test(source) ? ITS_PAPER : ITS_RECORDING;
-    const row = (stored ??= loadStored()).get(Number(id));
+    const map = (stored ??= loadStored());
+    if (map.size === 0) return null;
+    const row = map.get(Number(id));
     // A twin on its way up from format 1 has no source yet.
     if (row?.source) return holds(row.source) === null ? null : row.reason;
     // What was stored about its own source is answered above, as it is now. A quote waits as long as what it quotes.

@@ -142,11 +142,21 @@ export function sourceHolds(db: DatabaseSync): Holds {
   // Both ways to name one end in its id, and only the id is asked about.
   const idOf = memo((source: string) => episodeIdOf(db, source));
   const paper = documentHolds(db);
+  const cache = new Map<string, string | null>();
   return (source) => {
-    const document = DOCUMENT_SOURCE.exec(source);
-    if (document) return paper(Number(document[1]));
-    const link = RECORDING_SOURCE.exec(source), id = link ? Number(link[1]) : EPISODE_SOURCE.test(source) ? idOf(source) : undefined;
-    return id === undefined ? null : id === null ? GONE : recording(id);
+    const cut = source.startsWith("sosia:") ? source.indexOf("#") : -1;
+    const key = cut < 0 ? source : source.slice(0, cut);
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    let result: string | null;
+    const document = DOCUMENT_SOURCE.exec(key);
+    if (document) result = paper(Number(document[1]));
+    else {
+      const link = RECORDING_SOURCE.exec(key), id = link ? Number(link[1]) : EPISODE_SOURCE.test(key) ? idOf(key) : undefined;
+      result = id === undefined ? null : id === null ? GONE : recording(id);
+    }
+    cache.set(key, result);
+    return result;
   };
 }
 

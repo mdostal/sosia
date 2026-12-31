@@ -7,13 +7,11 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { reader } from "./career-cards.ts";
-import { datesDisagree } from "./conflicts.ts";
 import { type FactDates, readWrittenDate } from "./graph/dates.ts";
 import { careerNodeKey, datesOfRow, severalEmployers } from "./graph/index.ts";
+import { checkedDate } from "./graph/life.ts";
 import type { CareerNodeKind } from "./graph/schema.ts";
-import { evidenceHolds, evidenceSetAside } from "./held.ts";
-import { type Holds, sourceHolds } from "./recording-hold.ts";
-import { counted, edgeStates, type PieceState, type Stated, statesFor } from "./state.ts";
+import { type CareerEdgeSummary, careerStateSnapshot, counted, type PieceState, type StandingEdgeEvidence, type Stated } from "./state.ts";
 import { firstDay, lastDay, startsMeet } from "./suggestion-identity.ts";
 
 export type State = "yes" | "taken_in" | "waits" | "denied" | "held";
@@ -122,7 +120,6 @@ interface ResolvedTie {
   fromFirst: string | null;
 }
 const SKIP_TIE = { kind: "skip" } as const;
-interface EvidencePiece { id: number; source: string; linkedin: boolean; link: string }
 interface Held { source: string; change?: unknown }
 
 const SKILLS: ReadonlySet<string> = new Set<CareerNodeKind>(["skill", "concept", "methodology"]);
@@ -224,8 +221,6 @@ function dayAfter(date: string): string {
   next.setUTCFullYear(day ? year : month ? year : year + 1, day ? month! - 1 : month ?? 0, day ? day + 1 : 1);
   return next.toISOString().slice(0, 10);
 }
-/** One is over before the other begins. A date that is missing never says so. */
-const apart = (a: Dates, b: Dates): boolean => (!!a.to && !!b.from && lastDay(a.to) < firstDay(b.from)) || (!!b.to && !!a.from && lastDay(b.to) < firstDay(a.from));
 
 /** Everything both functions and the routes give, from one read. */
 export interface AllSpans { spans: Span[]; undrawn: Span[]; held: number; waiting: Span[]; /** The name of each `skill`. */ names: Map<number, string> }
@@ -241,27 +236,18 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
   const byId = new Map<number, NodeRow>();
   for (const node of allNodes) byId.set(node.id, node);
 
-  // Batched edge states and owner visibility via src/state.ts (never raw confirmation_state).
+  // Single-pass batched edge states, standing evidence, and shared node state/hold context via src/state.ts.
   // For reader "owner" with no `sees` filter, `edgesShown(db, "owner")` is exactly `counted(stated) || stated.state === "waits"`
-  // for every existing edge in `career_edges` (see src/state.ts:304-322).
-  const byEdge = edgeStates(db);
+  // for every existing edge in `career_edges` (see src/state.ts:edgesShown).
+  const snapshot = careerStateSnapshot(db);
+  const byEdge = snapshot.edgeStates;
   const shows = (edgeId: number): boolean => {
     const stated = byEdge.get(edgeId);
     return !!stated && (counted(stated) || stated.state === "waits");
   };
-  const nodeStates = statesFor(db);
-  const holds = sourceHolds(db);
-  const heldCache = new Map<string, boolean>();
-  const isHeld = (source: string): boolean => {
-    const cut = source.startsWith("sosia:") ? source.indexOf("#") : -1;
-    const key = cut < 0 ? source : source.slice(0, cut);
-    let found = heldCache.get(key);
-    if (found === undefined) {
-      found = holds(key) !== null;
-      heldCache.set(key, found);
-    }
-    return found;
-  };
+  const nodeStates = snapshot.nodeStates;
+  const holds = snapshot.holds;
+  const isHeld = (source: string): boolean => holds(source) !== null;
   const identityOf = reader().identityOf;
   const several = severalEmployers(db);
   const names = new Map<number, string>();
@@ -325,7 +311,7 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
   }
 
   // ---- the years of a work ----
-  const at = once(() => employers(db, byId, employerKeys, shows, (edgeId) => byEdge.get(edgeId)?.state === "denied", (fact) => gone(fact) || nodeHeld(fact)));
+  const at = once(() => employers(snapshot.edges, byId, employerKeys, shows, (edgeId) => byEdge.get(edgeId)?.state === "denied", (fact) => gone(fact) || nodeHeld(fact)));
   const rolesAt = once(() => {
     const roles = new Map<number, NodeRow[]>();
     for (const [fact, where] of at()) {
@@ -379,10 +365,12 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
   // ---- what is on file ----
   type Pair = { skill: NodeRow; work: NodeRow; edges: Array<{ id: number; stated: Stated }>; suggestion: number | null };
   const pairs = new Map<string, Pair>(), denied = new Set<string>();
-  const pairEdgeIds = new Set<number>(), pairSkills = new Set<number>(), pairWorks = new Set<number>();
+  const pairSkills = new Set<number>(), pairWorks = new Set<number>();
   let held = 0;
   // Every edge between a skill and a work, whichever way round an older program wrote it.
-  for (const edge of db.prepare("SELECT id, from_id AS a, to_id AS b FROM career_edges WHERE relation IN ('uses_skill', 'practiced_in') ORDER BY id").all() as Array<{ id: number; a: number; b: number }>) {
+  for (let ei = 0; ei < snapshot.edges.length; ei += 1) {
+    const edge = snapshot.edges[ei]!;
+    if (edge.relation !== "uses_skill" && edge.relation !== "practiced_in") continue;
     const a = row(edge.a), b = row(edge.b);
     const skill = a && SKILLS.has(a.kind) ? a : b && SKILLS.has(b.kind) ? b : undefined;
     const work = a && WORKS.has(a.kind) ? a : b && WORKS.has(b.kind) ? b : undefined;
@@ -405,7 +393,6 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
       pairWorks.add(work.id);
     }
     pair.edges.push({ id: edge.id, stated });
-    pairEdgeIds.add(edge.id);
   }
 
   // ---- what waits ----
@@ -442,7 +429,7 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
     if (!found) {
       found = onFile(kind, key).live.map((fact) => {
         const { from, to } = dates(fact);
-        return { fact, employers: employersOfFact(fact.id), from, to };
+        return { fact, employers: employersOfFact(fact.id), from, to, fromFirst: from ? firstDay(from) : null, toLast: to ? lastDay(to) : null };
       });
       filedCache.set(cacheKey, found);
     }
@@ -494,15 +481,65 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
 
   const groups = new Map<string, Group>();
   const oldest = new Map<string, { id: number; name: string }>();
-  const dated: Dated[] = [];
   const waiting: Span[] = [];
+  const conflicts = new Set<number>();
 
   if (needWaiting || pairs.size > 0) {
+    // Incremental year-conflict tracker: equivalent to `datesDisagree` (monotonic once two distinct 4-digit years appear).
+    const yearsSeen = new Map<number, { fromYear: string | null; toYear: string | null }>();
+    const recordDated = (one: Dated): void => {
+      const workKey = `${one.kind}\0${one.nameKey}`;
+      if (!relevantWorkKeys.has(workKey)) return;
+      const stays = filed(one.kind, one.nameKey);
+      if (!stays.length) {
+        relevantWorkKeys.delete(workKey);
+        return;
+      }
+      const employer = one.employer === null ? null : keyOf("employer", one.employer);
+      let fitOnly: Filed | null = null;
+      let fitCount = 0;
+      let startOnly: Filed | null = null;
+      let startCount = 0;
+      for (let si = 0; si < stays.length; si += 1) {
+        const stay = stays[si]!;
+        if (!meetsEmployer(employer, stay.employers)) continue;
+        if ((one.toLast !== null && stay.fromFirst !== null && one.toLast < stay.fromFirst) || (stay.toLast !== null && one.fromFirst !== null && stay.toLast < one.fromFirst)) continue;
+        fitCount += 1;
+        if (fitCount === 1) fitOnly = stay;
+        if (one.from !== null && stay.from !== null && startsMeet(one.from, stay.from)) {
+          startCount += 1;
+          if (startCount === 1) startOnly = stay;
+        }
+      }
+      const only = startCount > 0 ? (startCount === 1 ? startOnly : null) : fitCount === 1 ? fitOnly : null;
+      if (!only || conflicts.has(only.fact.id)) return;
+      let seen = yearsSeen.get(only.fact.id);
+      if (!seen) {
+        seen = { fromYear: yearOf(only.from), toYear: yearOf(only.to) };
+        yearsSeen.set(only.fact.id, seen);
+      }
+      const fy = yearOf(one.from);
+      const ty = yearOf(one.to);
+      let disagreed = false;
+      if (fy !== null) {
+        if (seen.fromYear === null) seen.fromYear = fy;
+        else if (seen.fromYear !== fy) disagreed = true;
+      }
+      if (!disagreed && ty !== null) {
+        if (seen.toYear === null) seen.toYear = ty;
+        else if (seen.toYear !== ty) disagreed = true;
+      }
+      if (disagreed) {
+        conflicts.add(only.fact.id);
+        yearsSeen.delete(only.fact.id);
+        if (stays.every((s) => conflicts.has(s.fact.id))) relevantWorkKeys.delete(workKey);
+      }
+    };
     const seenDated = new Set<string>();
     const addDated = (d: Dated, key: string): void => {
       if (seenDated.has(key)) return;
       seenDated.add(key);
-      dated.push(d);
+      recordDated(d);
     };
     const resolveTie = (flat: FlatTie): ResolvedTie | typeof SKIP_TIE => {
       const near = keyOf(flat.nearKind, flat.nearName);
@@ -551,14 +588,17 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
         return flat ? resolveTie(flat) : null;
       }
       if (rec.do === "fact" && typeof rec.kind === "string" && WORKS.has(rec.kind) && typeof rec.name === "string") {
+        if (relevantWorkKeys.size === 0) return null;
+        const nameKey = keyOf(rec.kind as CareerNodeKind, rec.name);
+        if (!relevantWorkKeys.has(`${rec.kind}\0${nameKey}`)) return null;
         const from = rec.from === undefined ? null : dateOf(rec.from);
         const to = rec.to === undefined ? null : dateOf(rec.to);
         if (from || to) {
           const employer = rec.kind === "employer" ? null : typeof rec.employer === "string" ? rec.employer : null;
           return {
             kind: "dated",
-            dated: { kind: rec.kind as CareerNodeKind, name: rec.name, employer, from, to },
-            key: `${rec.kind}\0${rec.name}\0${employer ?? ""}\0${from ?? ""}\0${to ?? ""}`,
+            dated: { kind: rec.kind as CareerNodeKind, name: rec.name, nameKey, employer, from, to, fromFirst: from ? firstDay(from) : null, toLast: to ? lastDay(to) : null },
+            key: `${rec.kind}\0${nameKey}\0${employer ?? ""}\0${from ?? ""}\0${to ?? ""}`,
           };
         }
       }
@@ -658,7 +698,6 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
        ORDER BY id`,
     ).all() as Array<{ id: number; from_source: string; what: string; sources: string | null }>) {
       if (r.sources === null) {
-        if (!mightMatter(r.what)) continue;
         if (isHeld(r.from_source)) continue;
         const parsed = parseWhatStr(r.what, true);
         if (!parsed || parsed.kind === "skip") continue;
@@ -666,7 +705,12 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
         else addDated(parsed.dated, parsed.key);
         continue;
       }
-      if (!mightMatter(r.what) && !mightMatter(r.sources)) continue;
+      if (relevantWorkKeys.size === 0 && !r.what.includes('"tie"') && !r.what.includes("\\u") && !r.sources.includes('"tie"') && !r.sources.includes("\\u")) continue;
+      const mayHaveChange = r.sources.includes('"change"') || r.sources.includes("\\u");
+      if (!mayHaveChange) {
+        const pre = parseWhatStr(r.what);
+        if (!pre || pre.kind === "skip" || (pre.kind === "dated" && seenDated.has(pre.key))) continue;
+      }
       let parsedSources: unknown;
       try {
         parsedSources = JSON.parse(r.sources);
@@ -704,6 +748,10 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
         recordTie(firstParsed, r.id, null, speak);
         continue;
       }
+      if (allFree && !mayHaveChange) {
+        if (firstParsed?.kind === "dated") addDated(firstParsed.dated, firstParsed.key);
+        continue;
+      }
       for (const one of speak) {
         const parsed = one.change === undefined ? parseWhatStr(r.what) : parseWhatObj(one.change);
         if (parsed?.kind === "dated") addDated(parsed.dated, parsed.key);
@@ -711,9 +759,6 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
     }
   }
 
-  const conflicts = relevantWorkKeys.size > 0 && dated.length > 0
-    ? conflictsOf(dated, keyOf, filed, relevantWorkKeys)
-    : new Set<number>();
   /** An employer's years are those of its roles, so their conflicts are its own. */
   const disputed = (work: NodeRow): boolean => conflicts.has(work.id) || (work.kind === "employer" && (rolesAt().get(work.id) ?? []).some((role) => conflicts.has(role.id)));
 
@@ -773,7 +818,7 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
 
   const spans: Span[] = [], undrawn: Span[] = [];
   if (needSpans) {
-    const evidence = pairs.size > 0 ? readEvidence(db, holds, pairEdgeIds) : () => [];
+    const emptyEvidence: readonly StandingEdgeEvidence[] = [];
     for (const { skill, work, edges, suggestion } of pairs.values()) {
       // An older program may have written the pair twice: one span, in the surest state.
       let best = edges[0]!;
@@ -788,7 +833,9 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
       names.set(skill.id, skill.name);
       // The owner's own yes to a job fills it (the story's first criterion); every other tie to a job is an outline.
       const draw = work.kind === "role" && time.draw === "outline" && state === "yes" ? "filled" : time.draw;
-      const said = edges.length === 1 ? evidence(edges[0]!.id) : edges.flatMap((edge) => evidence(edge.id));
+      const said = edges.length === 1
+        ? (snapshot.edgeEvidence.get(edges[0]!.id) ?? emptyEvidence)
+        : edges.flatMap((edge) => snapshot.edgeEvidence.get(edge.id) ?? emptyEvidence);
       const t = told(db, said, identityOf);
       (draw === "none" ? undrawn : spans).push({
         skill: skill.id,
@@ -855,15 +902,22 @@ const linkRank = (source: string | null): number => {
 };
 
 /** How many distinct sources say it, and where it is best read: a paper with its line, then any paper, then the rest. */
-function told(db: DatabaseSync, said: readonly EvidencePiece[], identityOf: (db: DatabaseSync, source: string) => string): Pick<Span, "sources" | "paper"> {
+function told(db: DatabaseSync, said: readonly StandingEdgeEvidence[], identityOf: (db: DatabaseSync, source: string) => string): Pick<Span, "sources" | "paper"> {
   if (said.length === 0) return { sources: 0, paper: null };
-  if (said.length === 1) return { sources: 1, paper: said[0]!.link };
+  if (said.length === 1) {
+    const one = said[0]!;
+    if (INTERNAL_SOURCE.test(one.source)) return { sources: 0, paper: null };
+    return { sources: 1, paper: PAPER.test(one.source) ? one.source : `sosia:evidence/${one.id}` };
+  }
   let bestLink: string | null = null, bestRank = 4, bestId = Infinity;
   const identities = new Set<string>();
-  for (const one of said) {
-    identities.add(one.linkedin ? "linkedin" : identityOf(db, one.source));
-    const rank = linkRank(one.link);
-    if (rank < bestRank || (rank === bestRank && one.id < bestId)) { bestRank = rank; bestId = one.id; bestLink = one.link; }
+  for (let i = 0; i < said.length; i += 1) {
+    const one = said[i]!;
+    if (INTERNAL_SOURCE.test(one.source)) continue;
+    identities.add(one.kind === "linkedin" ? "linkedin" : identityOf(db, one.source));
+    const linkStr = PAPER.test(one.source) ? one.source : `sosia:evidence/${one.id}`;
+    const rank = linkRank(linkStr);
+    if (rank < bestRank || (rank === bestRank && one.id < bestId)) { bestRank = rank; bestId = one.id; bestLink = linkStr; }
   }
   return { sources: identities.size, paper: bestLink };
 }
@@ -924,7 +978,7 @@ function joined(roles: Array<Pick<Span, "from" | "to" | "end">>): Time[] {
 
 /** The employers of each role, project and client: by the edges the owner sees, else the one the fact itself names. */
 function employers(
-  db: DatabaseSync,
+  edges: readonly CareerEdgeSummary[],
   byId: ReadonlyMap<number, NodeRow>,
   employerKeys: ReadonlyMap<string, string>,
   shows: (edgeId: number) => boolean,
@@ -932,18 +986,17 @@ function employers(
   hidden: (fact: NodeRow) => boolean,
 ): Map<number, Set<number>> {
   const found = new Map<number, Set<number>>(), no = new Set<string>();
-  for (const { id, fact, employer } of db.prepare(
-    `SELECT e.id, e.from_id AS fact, e.to_id AS employer FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
-     WHERE e.relation IN ('role_at', 'part_of', 'client_of') AND n.kind = 'employer' AND n.invalidated_at IS NULL`,
-  ).all() as Array<{ id: number; fact: number; employer: number }>) {
-    const empRow = byId.get(employer);
-    if (!empRow || hidden(empRow)) continue;
-    if (shows(id)) {
-      let set = found.get(fact);
-      if (!set) found.set(fact, (set = new Set()));
-      set.add(employer);
-    } else if (isDenied(id)) {
-      no.add(`${fact}|${employer}`);
+  for (let i = 0; i < edges.length; i += 1) {
+    const edge = edges[i]!;
+    if (edge.relation !== "role_at" && edge.relation !== "part_of" && edge.relation !== "client_of") continue;
+    const empRow = byId.get(edge.b);
+    if (!empRow || empRow.kind !== "employer" || empRow.invalidated_at !== null || hidden(empRow)) continue;
+    if (shows(edge.id)) {
+      let set = found.get(edge.a);
+      if (!set) found.set(edge.a, (set = new Set()));
+      set.add(edge.b);
+    } else if (isDenied(edge.id)) {
+      no.add(`${edge.a}|${edge.b}`);
     }
   }
   for (const [id, row] of byId) {
@@ -961,71 +1014,36 @@ function employers(
   return found;
 }
 
-/** What free sources say for an edge. The owner's own yes is no source, and what was set aside or says no does not count. */
-function readEvidence(
-  db: DatabaseSync,
-  holds: Holds,
-  wantedEdges: ReadonlySet<number>,
-): (edge: number) => EvidencePiece[] {
-  const read = once(() => {
-    const waits = evidenceHolds(db, holds), aside = evidenceSetAside(db), all = new Map<number, EvidencePiece[]>();
-    for (const piece of db.prepare(
-      "SELECT id, target, source, source_kind AS kind FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;' AND stance IS NOT 'denies'",
-    ).all() as Array<{ id: number; target: string; source: string; kind: string }>) {
-      const edgeId = Number(piece.target.slice(5));
-      if (!wantedEdges.has(edgeId) || aside.has(Number(piece.id)) || INTERNAL_SOURCE.test(piece.source) || waits(piece) !== null) continue;
-      push(all, edgeId, {
-        id: Number(piece.id),
-        source: piece.source,
-        linkedin: piece.kind === "linkedin",
-        link: PAPER.test(piece.source) ? piece.source : `sosia:evidence/${piece.id}`,
-      });
-    }
-    return all;
-  });
-  return (edge) => read().get(edge) ?? [];
-}
-
 /** A work on file with its own years. */
-interface Filed extends Dates { fact: NodeRow; employers: ReadonlySet<string> | string | null }
-interface Dated extends Dates { kind: CareerNodeKind; name: string; employer: string | null }
+interface Filed extends Dates { fact: NodeRow; employers: ReadonlySet<string> | string | null; fromFirst: string | null; toLast: string | null }
+interface Dated extends Dates { kind: CareerNodeKind; name: string; nameKey: string; employer: string | null; fromFirst: string | null; toLast: string | null }
 
+const DATE_CACHE = new Map<string, string | null>();
 const dateOf = (value: unknown): string | null => {
-  const read = readWrittenDate(value);
-  return read && "at" in read ? read.at : null;
+  if (typeof value !== "string") return null;
+  let cached = DATE_CACHE.get(value);
+  if (cached === undefined) {
+    const read = readWrittenDate(value);
+    cached = read && "at" in read ? read.at : null;
+    if (DATE_CACHE.size < 4096) DATE_CACHE.set(value, cached);
+  }
+  return cached;
+};
+
+const YEAR_CACHE = new Map<string, string | null>();
+const yearOf = (value: string | null): string | null => {
+  if (value === null) return null;
+  let cached = YEAR_CACHE.get(value);
+  if (cached === undefined) {
+    const checked = checkedDate(value);
+    cached = checked === null ? null : checked.slice(0, 4);
+    if (YEAR_CACHE.size < 4096) YEAR_CACHE.set(value, cached);
+  }
+  return cached;
 };
 
 const mightMatter = (json: string): boolean =>
   json.includes('"tie"') || json.includes('"from"') || json.includes('"to"') || json.includes("\\u");
-
-/** Works on file for which sources name different years, one end at a time (src/conflicts.ts). Years that fit another stay, or none, are not about this one. */
-function conflictsOf(
-  dated: readonly Dated[],
-  keyOf: (kind: CareerNodeKind, name: string) => string,
-  onFile: (kind: CareerNodeKind, key: string) => Filed[],
-  relevantKeys: ReadonlySet<string>,
-): Set<number> {
-  const said = new Map<NodeRow, Dates[]>();
-  for (const one of dated) {
-    const nameKey = keyOf(one.kind, one.name);
-    if (!relevantKeys.has(`${one.kind}\0${nameKey}`)) continue;
-    const employer = one.employer === null ? null : keyOf("employer", one.employer);
-    const stays = onFile(one.kind, nameKey);
-    if (!stays.length) continue;
-    const fit = stays.filter((stay) => meetsEmployer(employer, stay.employers) && !apart(one, stay));
-    const start = fit.filter((stay) => !!one.from && !!stay.from && startsMeet(one.from, stay.from));
-    const [only, more] = start.length ? start : fit;
-    if (!only || more) continue;
-    let list = said.get(only.fact);
-    if (!list) said.set(only.fact, (list = [only]));
-    list.push(one);
-  }
-  const found = new Set<number>();
-  for (const [fact, all] of said) {
-    if ((["from", "to"] as const).some((end) => datesDisagree(all.map((one) => one[end]).filter((date) => date !== null)))) found.add(fact.id);
-  }
-  return found;
-}
 
 const meetsEmployer = (employer: string | null, stayEmployers: ReadonlySet<string> | string | null): boolean =>
   employer === null || stayEmployers === null || (typeof stayEmployers === "string" ? stayEmployers === employer : stayEmployers.has(employer));
