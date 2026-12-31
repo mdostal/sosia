@@ -49,15 +49,14 @@ async function settlesWithin(promise: Promise<unknown>): Promise<boolean> {
 
 it("returns the listening server before starting a stalled backup", async () => {
   vi.mocked(runAutomaticBackup).mockImplementation(stall);
-  const starting = startServer({ home: path.join(root, "home"), session: new Session() });
+  const starting = startServer({ home: path.join(root, "home"), session: new Session(), backupQuietMs: 0 });
   let returned = false;
   const opened = starting.then(value => { server = value; returned = true; });
   try {
     expect(await settlesWithin(opened)).toBe(true);
     expect(returned).toBe(true);
     expect(runAutomaticBackup).not.toHaveBeenCalled();
-    await nextTurn();
-    expect(runAutomaticBackup).toHaveBeenCalledOnce();
+    await expect.poll(() => vi.mocked(runAutomaticBackup).mock.calls.length).toBe(1);
     const health = await fetch(`${server!.url}healthz`);
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({ ok: true });
@@ -68,17 +67,9 @@ it("returns the listening server before starting a stalled backup", async () => 
 });
 
 it("aborts a stalled backup and closes without waiting for it", async () => {
-  const intervals = vi.spyOn(globalThis, "setInterval");
-  vi.mocked(runAutomaticBackup).mockResolvedValue(unchanged);
-  server = await startServer({ home: path.join(root, "home"), session: new Session() });
-  // Delay the next scheduled attempt without changing the HTTP server's timers.
   vi.mocked(runAutomaticBackup).mockImplementation(stall);
-  // The first attempt runs on the next event-loop turn after startServer returns.
-  await nextTurn();
-  const tick = intervals.mock.calls.findLast(([, delay]) => delay === 60_000)?.[0];
-  expect(tick).toBeTypeOf("function");
-  (tick as () => void)();
-  expect(release).toBeTypeOf("function");
+  server = await startServer({ home: path.join(root, "home"), session: new Session(), backupQuietMs: 0 });
+  await expect.poll(() => vi.mocked(runAutomaticBackup).mock.calls.length).toBe(1);
   const call = vi.mocked(runAutomaticBackup).mock.calls.at(-1)?.[0];
   const closing = server.close();
   try {
@@ -91,10 +82,32 @@ it("aborts a stalled backup and closes without waiting for it", async () => {
   }
 });
 
-it("cancels the first scheduled backup when closed immediately after opening", async () => {
+it("waits three quiet minutes, and at most two hours on a day without a pause", async () => {
+  const intervals = vi.spyOn(globalThis, "setInterval");
+  const clock = vi.spyOn(Date, "now");
+  const opened = Date.UTC(2026, 0, 5, 9);
+  clock.mockReturnValue(opened);
   vi.mocked(runAutomaticBackup).mockResolvedValue(unchanged);
   server = await startServer({ home: path.join(root, "home"), session: new Session() });
+  const tick = intervals.mock.calls.findLast(([, delay]) => delay === 60_000)?.[0] as () => void;
+  const at = async (minutes: number, tap = false) => {
+    clock.mockReturnValue(opened + minutes * 60_000);
+    if (tap) await fetch(`${server!.url}api/nothing-here`, { method: "POST" });
+    tick();
+    await nextTurn();
+    return vi.mocked(runAutomaticBackup).mock.calls.length;
+  };
+  expect(await at(2)).toBe(0);
+  expect(await at(3)).toBe(1);
+  // Something changes every two minutes: nothing starts, until two hours have passed.
+  for (let m = 5; m < 123; m += 2) expect(await at(m, true)).toBe(1);
+  expect(await at(123, true)).toBe(2);
+});
+
+it("cancels the first scheduled backup when closed immediately after opening", async () => {
+  vi.mocked(runAutomaticBackup).mockResolvedValue(unchanged);
+  server = await startServer({ home: path.join(root, "home"), session: new Session(), backupQuietMs: 0 });
   await server.close();
-  await nextTurn();
+  await new Promise((resolve) => setTimeout(resolve, 150));
   expect(runAutomaticBackup).not.toHaveBeenCalled();
 });

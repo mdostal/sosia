@@ -59,11 +59,6 @@ async function begin(home: string) {
   const key = traded.json().key as string;
   const send = (method: string, where: string, body?: Buffer, type = "application/octet-stream") =>
     call(port, { method, path: where, headers: { origin, authorization: `Bearer ${key}`, ...(body === undefined ? {} : { "content-type": type }) }, ...(body === undefined ? {} : { body }) });
-  // Startup is ready before the scheduled copy completes. These tests exercise
-  // separate backup and lock operations once that initial copy has finished.
-  if (fs.existsSync(path.join(home, "twin.db"))) {
-    await expect.poll(async () => (await send("GET", "/api/backup/automatic")).json().lastSuccess, { timeout: 5_000 }).not.toBeNull();
-  }
   return { send };
 }
 
@@ -121,12 +116,11 @@ describe("backing up and moving in the window", () => {
     const home = demoHome("here");
     const before = fs.readFileSync(path.join(home, "twin.db"));
     const { send } = await begin(home);
-    const backupsBefore = fs.readdirSync(path.join(home, "backups"));
     const answer = await send("POST", "/api/restore?replace=1", Buffer.from("not a backup at all"));
     expect(answer.status).toBe(400);
     expect(answer.json().error.message).toMatch(/not a Sosia backup/);
     expect(fs.readFileSync(path.join(home, "twin.db")).equals(before)).toBe(true);
-    expect(fs.readdirSync(path.join(home, "backups"))).toEqual(backupsBefore);
+    expect(fs.readdirSync(path.join(home, "backups"))).toEqual([]);
   });
 
   it("wants the backup as bytes", async () => {
