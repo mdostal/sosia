@@ -36,7 +36,7 @@ export const isSource = (value: string): value is Source => Object.hasOwn(SOURCE
 
 const SKILL_KINDS = new Set(["skill", "methodology", "concept"]);
 
-const PIECE = /^sosia:(fact|evidence|recording|document|suggestion)\/(\d+)(?:#(?:turn|t|line)=\d+)?$/;
+const PIECE = /^sosia:(fact|evidence|recording|document|suggestion)\/(\d+)(?:#(?:turn|t|line|slide)=\d+)?$/;
 
 /** The piece a link points into: a recording's turn belongs to its recording. Null for anything that is not a twin link. */
 export function pieceOf(link: string): string | null {

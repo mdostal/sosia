@@ -360,7 +360,7 @@ export interface Opened {
   name?: string;
   note?: string | null;
   lineCount?: number;
-  lines?: Array<{ link: string; line: number; here: boolean; text: string }>;
+  lines?: Array<{ link: string; line: number; slide?: number; here: boolean; text: string }>;
 }
 
 /** What forgetting a source takes with it (so-16), shown before anything goes. */
@@ -747,7 +747,7 @@ export interface OpenedDocument {
   date: string;
   note: string | null;
   lineCount: number;
-  lines: Array<{ link: string; line: number; here: boolean; text: string }>;
+  lines: Array<{ link: string; line: number; slide?: number; here: boolean; text: string }>;
 }
 
 /** The folders Sosia reads new material from, and the folders it never opens (so-09). */

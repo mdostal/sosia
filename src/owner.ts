@@ -418,13 +418,13 @@ export interface WaitingRow {
 
 const RECORDING_SOURCE = /^sosia:recording\/(\d+)/;
 
-/** A document source by its name and line, as the owner reads it; null for anything else, or a document no longer here. */
+/** A document source by its name and line, or slide, as the owner reads it; null for anything else, or a document no longer here. */
 function sourceNameOf(db: DatabaseSync, source: string | null): string | null {
   const document = source === null ? null : DOCUMENT.exec(source);
   if (!document || !hasTable(db, "documents")) return null;
   const row = db.prepare("SELECT name FROM documents WHERE id = ?").get(Number(document[1])) as { name: string } | undefined;
   if (!row) return null;
-  return document[2] === undefined ? row.name : `${row.name}, line ${document[2]}`;
+  return document[2] === undefined ? row.name : `${row.name}, ${document[0].includes("#slide=") ? "slide" : "line"} ${document[2]}`;
 }
 const denies = (change: Change): boolean => change.do === "evidence" && change.stance === "denies";
 const wording = (change: Change): string =>

@@ -4,6 +4,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificates, linkedCertificatesFor, certificateWords, type LinkedCertificate } from "./linked-certificates.ts";
+import { slideNumbers } from "./material/slides.ts";
 import { documentCopyOf, documentPageUrl } from "./material/text-identity.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import {
@@ -179,21 +180,6 @@ export function open(db: DatabaseSync, link: string) {
   return { ...base, held: null, turns: turns.map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
 }
 
-const isSlideDeck = (name: string) => /\.(pptx|odp)$/i.test(name);
-
-/** Slide number (1-based) for each 0-based line index of a presentation, or null when not a slide deck. */
-function slideNumbersOf(name: string, all: readonly string[]): number[] | null {
-  if (!isSlideDeck(name)) return null;
-  const out: number[] = [];
-  let current = 0;
-  for (const text of all) {
-    const match = /^Slide (\d+)$/.exec(text);
-    if (match) current = Number(match[1]);
-    out.push(current || 1);
-  }
-  return out;
-}
-
 /** A document the owner added, at one line or slide (1 is the first). A file without text opens with no lines, and says so. A commit's record opens the same way, under its own link. */
 function openDocument(db: DatabaseSync, link: string, id: number, place: number, at = `sosia:document/${id}`, unit: "line" | "slide" = "line") {
   const row = db.prepare("SELECT id, hash, name, file, text, added_at, read_note FROM documents WHERE id = ?").get(id) as { id: number; hash: string; name: string; file: string | null; text: string; read_note: "pictures only" | null; added_at: string } | undefined;
@@ -203,7 +189,7 @@ function openDocument(db: DatabaseSync, link: string, id: number, place: number,
   const base = { ...(copyOf ? { copyOf } : {}), ...(url ? { url } : {}), link, visibility: "private" as const, held: null, name: row.name, date: row.added_at, file: row.file !== null };
   if (!row.text.trim()) return unit === "line" && place === 1 ? { ...base, note: row.read_note ?? ("no text" as const), lineCount: 0, lines: [] } : null;
   const all = row.text.split("\n");
-  const slides = slideNumbersOf(row.name, all);
+  const slides = slideNumbers(row.name, all);
   if (unit === "slide") {
     if (!slides || place < 1) return null;
     const start = slides.findIndex((s) => s === place);
@@ -237,7 +223,7 @@ export function readDocument(db: DatabaseSync, id: number) {
   const copyOf = documentCopyOf(db, row.hash);
   const url = documentPageUrl(db, row.hash);
   const all = row.text.trim() ? row.text.split("\n") : [];
-  const slides = slideNumbersOf(row.name, all);
+  const slides = slideNumbers(row.name, all);
   const shown = all.slice(0, DOCUMENT_LINES_MAX);
   return {
     ...(copyOf ? { copyOf } : {}),

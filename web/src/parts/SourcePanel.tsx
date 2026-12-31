@@ -170,7 +170,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         {/^sosia:document\/\d+#(?:line|slide)=\d+$/.test(found.evidence.source) && (
           <p>
             <a className="mo-link" href={openHref(found.evidence.source)}>
-              Open the document at this line
+              Open the document at this {found.evidence.source.includes("#slide=") ? "slide" : "line"}
             </a>
           </p>
         )}
@@ -195,7 +195,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         ) : (
           <ol className="doc-at" aria-label="Where it is written">
             {found.lines.map((line) => (
-              <li key={line.link} value={line.line} className={line.here ? "here" : undefined} aria-current={line.here ? "true" : undefined}>
+              <li key={line.line} value={line.line} className={line.here ? "here" : undefined} aria-current={line.here ? "true" : undefined}>
                 {line.text}
               </li>
             ))}
