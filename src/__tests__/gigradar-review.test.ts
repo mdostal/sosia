@@ -44,9 +44,9 @@ it('1: existing originals, recordings and facts keep their ownership and fields,
 });
 
 it('2: refusals span programs, legal endings, withdrawn facts and owner denials', async () => {
-  suggest(home, { source: 'gigradar:old', change: { do: 'fact', kind: 'role', name: 'Potter at Northwind Kilns' }, passage: text });
+  suggest(home, { source: 'gigradar:old', change: { do: 'fact', kind: 'role', name: 'Potter', employer: 'Northwind Kilns' }, passage: text });
   refuse(home, [rows()[0]!.id]);
-  expect(suggest(home, { source: 'other-program', change: { do: 'fact', kind: 'role', name: 'Potter at Northwind Kilns Ltd.' }, passage: text })).toBe('seen');
+  expect(suggest(home, { source: 'other-program', change: { do: 'fact', kind: 'role', name: 'Potter', employer: 'Northwind Kilns Ltd.' }, passage: text })).toBe('seen');
   const node = write(home, db => upsertCareerNode({ kind: 'skill', name: 'Raku firing', confirmationState: 'inferred' }, { db }));
   sayNoToFact(home, node.id);
   expect(suggest(home, { source: 'other-program', change: { do: 'fact', kind: 'skill', name: 'Raku firing' }, passage: text })).toBe('seen');

@@ -1,4 +1,5 @@
-import { factIdentities, matchingFact } from "./suggestion-identity.ts";
+import { exactCertificate } from "./certificates.ts";
+import { certificateIdentity, matchingFacts, factIdentities, matchingFact } from "./suggestion-identity.ts";
 // The owner's own reads: everything in the twin, a page at a time. For the
 // owner's eyes only. Never offered through src/mcp.ts or to a model. All of
 // it only reads. A held piece shows its link, date and reason. Its words come
@@ -370,7 +371,8 @@ export interface AgainstRow {
 }
 
 export interface WaitingRow {
-  existing?: { name: string; summary: string | null; from: string | null; to: string | null };
+  matches?: Array<{link:string;name:string;employer:string|null;from:string|null;to:string|null;summary?:string|null;confirmed?:boolean}>;
+  existing?: { confirmed?: boolean; name: string; summary: string | null; from: string | null; to: string | null };
   sources?: Array<{ change?: Change; source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner can say yes or no here. "proposal": it came with an import, and only waits. */
@@ -452,18 +454,23 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
     if (opts.against !== false) {
       for (const row of db.prepare("SELECT id, from_source, what, passage FROM suggestions WHERE state = 'waiting'").all() as Array<{ id: number; from_source: string; what: string; passage: string }>) {
         const change = KeptChangeSchema.parse(JSON.parse(row.what));
-        const key = `${change.kind}:${changeKey(change)}`;
+        const key = `${change.kind}:${changeKey(change, db, facts)}`;
         const group = waitingByKey.get(key) ?? []; group.push({ ...row, change }); waitingByKey.set(key, group);
       }
     }
     for (const row of rows) {
-      const change = KeptChangeSchema.parse(JSON.parse(row.what));
+      let change = KeptChangeSchema.parse(JSON.parse(row.what));
       const recording = RECORDING_SOURCE.exec(row.from_source);
       const held = recording ? heldOf(Number(recording[1])).held : null;
       const key = changeKey(change, db, facts);
-      const existing = key === null ? undefined : db.prepare("SELECT name, summary, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'").get(change.kind, key) as WaitingRow['existing'];
+      const known=change.kind==='certification'?matchingFact(change,facts):undefined;
+      if(change.do==='fact' && known && !known.invalidated_at) change=exactCertificate(change,certificateIdentity(known));
+      const matches=change.kind==='certification'?[]:matchingFacts(change,facts);
+      const existing = matches.length>1 || key === null ? undefined : db.prepare("SELECT name, summary, confirmation_state = 'owner_confirmed' AS confirmed, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(change.kind, key) as WaitingRow['existing'];
+      if(existing && known) { const dates=certificateIdentity(known);existing.from=dates.from??null;existing.to=dates.to??null; }
       items.push({
-        ...(held || !existing ? {} : { existing }),
+        ...(!held && matches.length>1 ? {matches:matches.map(n=>({link:`sosia:fact/${n.id}`,name:n.name,employer:(()=>{const key=facts.byId.get(n.id)?.[0]?.identity.employer;return key?.startsWith('node:') ? facts.byId.get(Number(key.slice(5)))?.[0]?.row.name ?? key : key??null;})(),from:n.valid_from,to:n.valid_to,summary:n.summary,confirmed:n.confirmation_state==='owner_confirmed'}))} : {}),
+        ...(held || !existing ? {} : { existing: {...existing,confirmed:!!existing.confirmed} }),
         id: row.id,
         type: "suggestion",
         sources: (JSON.parse(row.sources ?? "[]") as Array<{ source: string; passage: string; place: string | null; change?: Change }>).map(source => {
@@ -473,7 +480,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
         }),
         link: `sosia:suggestion/${row.id}`,
         kind: change.kind,
-        label: held ? null : `${existing && change.do === "fact" ? "Another source for " : ""}${wording(change)}`,
+        label: held ? null : `${existing?.confirmed && change.do === "fact" ? "Another source for " : ""}${wording(change)}`,
         date: row.made_at,
         from: row.from_source,
         fromName: sourceNameOf(db, row.from_source),
@@ -481,7 +488,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
         passage: held ? null : row.passage,
         place: held ? null : row.place,
         change: held ? null : change,
-        against: held || key === null || opts.against === false ? [] : againstOf(db, row.id, row.from_source, change, key, waitingByKey.get(`${change.kind}:${changeKey(change)}`) ?? []),
+        against: held || key === null || opts.against === false ? [] : againstOf(db, row.id, row.from_source, change, key, waitingByKey.get(`${change.kind}:${changeKey(change, db, facts)}`) ?? []),
       });
     }
     if (items.length > limit) return { items: items.slice(0, limit), next: `s${items[limit - 1]!.id}` };

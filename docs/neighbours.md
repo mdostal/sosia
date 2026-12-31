@@ -199,6 +199,8 @@ The incoming message is untrusted material and is never written to disk. A draft
 
 `gigradar export --for-sosia DIR` is GigRadar's writer. `sosia feed DIR`
 reads its finished export into an **own** twin (rt-11); mirrors are refused.
+Select the twin with `sosia --home /path/to/twin feed DIR`; otherwise the CLI
+uses `SOSIA_HOME`, then its normal default twin folder.
 Sosia does not open GigRadar's database or its keys. GigRadar decrypts its own
 resumes and places their original bytes in this hand-over. Export into a new,
 private folder, finish all files before publishing it, and stop modifying it
@@ -219,17 +221,20 @@ files/<sha256-of-original-bytes>
 recordings/<id>.json
 ```
 
+Empty `files/` and `recordings/` folders may be omitted when their manifest
+arrays are empty.
+
 All JSON objects reject unlisted fields. `manifest.json` contains:
 
 - `format`: exactly `1`.
-- `writtenAt`: a required ISO timestamp ending in `Z` (numeric offsets and local times are rejected), e.g. `2026-12-31T10:00:00.000Z`.
+- `writtenAt`: a required ISO timestamp ending in `Z` (numeric offsets and local times are rejected), e.g. `2026-12-31T10:00:00.000Z`. Every distinct export must use a new `writtenAt`, even if only its profile changed: the completion receipt is keyed by the exact manifest bytes. Retrying the same completed export must retain those exact bytes and original contents.
 - `files`: up to 500 `{hash, name, kind, copyOf?}` entries. `hash` and
   `copyOf` are 64 lowercase hexadecimal SHA-256 characters. `name` is a unique
   basename (no slashes, control characters, `.` or `..`), up to 200 characters;
   keep its original extension. `kind` is `original` or `resume`, an informational label only; both follow the same reader and intake rules. `copyOf` names
   the base original's hash, even when the base is already held elsewhere.
   A tailored resume retains its original bytes and base relationship but its
-  claims do not become independent sources. Multiple filenames may share a hash; their bytes count once toward the total limit. Every entry for one hash must agree on `copyOf` (including its absence). A hash cannot copy itself. The base need not occur in this export; `kind: "resume"` alone does not mean tailored—only `copyOf` marks a copy.
+  claims do not become independent sources. Multiple filenames may share a hash only with the same lowercased filename extension; different readers for identical bytes are rejected before import. their bytes count once toward the total limit. Every entry for one hash must agree on `copyOf` (including its absence). A hash cannot copy itself. The base need not occur in this export; `kind: "resume"` alone does not mean tailored—only `copyOf` marks a copy.
 - `recordings`: up to 500 unique IDs; each begins with an ASCII letter or digit
   and contains only letters, digits, dots, underscores or hyphens (max 200).
 
@@ -239,6 +244,8 @@ Each item is `{kind, name, passage, in, employer?, usedIn?, summary?, from?, to?
 issuer?, credentialId?, skills?, confirmed?}`. `employer` groups work and `usedIn`
 names the projects or roles where a skill/tool was used. The importer preserves
 that context in the suggestion's origin, without asserting graph relationships.
+`usedIn` is appended to the human-readable `place` string only; it is not stored
+as structured project or role context.
 Names are nonempty strings of at most 200 characters; passages and summaries
 at most 4000. `in`, `usedIn` and `skills` contain at most 100 names each.
 
@@ -268,19 +275,33 @@ file evidence. Dates, if known, are valid ISO `YYYY`, `YYYY-MM` or `YYYY-MM-DD`;
 omit unknown dates and unknown `confirmed` marks. A boolean `confirmed` is only
 GigRadar's account of the owner's decision there. True, false and absent remain
 distinct in the origin text; **all suggestions wait for the owner's yes here**.
-A refused fact identity stays refused across programs and files, including withdrawn imported facts and employer aliases. A refused level/test covers only that level/test; a refused facet or denial covers only that exact request. Set-aside denial evidence does not count. A later explicit owner addition or confirmation supersedes an earlier refusal.
+A refused new/unconfirmed fact or withdrawn fact identity stays refused across programs and files. A no to “Another source for” an already-confirmed fact covers only the rejected claim and source, leaving other sources, levels and tests available. Refusals retain typed node targets (an edge ID never identifies a node), the claim, and each source. A refused level/test covers that level/test; a refused facet or denial covers only that exact request and source. Set-aside denial evidence does not count. A later explicit owner addition or confirmation supersedes an earlier refusal.
 
 The supported kinds are the graph's existing kinds: project, employer, role,
 client, skill, domain, deployment, outcome, education, coursework, concept,
 methodology, certification and milestone. Convenient input aliases are
 `achievement` → outcome, `tool` → skill, `certificate` → certification and
 `talk` → milestone. Certificate issuer, credential ID, dates and supporting
-skill names are retained. Other kinds contribute to the report's `unsupported`
+skill names are retained. `issuer`, `credentialId` and `skills` are used only for `certification`/`certificate`; on other kinds they are accepted but ignored. At certificate acceptance, `skills` links only skill nodes already on file. Accept a new skill before its certificate if that link is needed; a later skill acceptance does not retroactively create it. Other kinds contribute to the report's `unsupported`
 count; they never disappear silently or create new graph kinds.
 
 Each `recordings/<id>.json` has `{id, title, text, at?}`. `id` matches the manifest;
-`text` is a nonempty transcript with at least one readable `Name: words` turn. `at` is a timestamp ending in `Z` (no offsets or local times),
-null or absent. Recordings retain the normal intake speaker/privacy checks.
+`title` is trimmed, nonempty and at most 200 characters. `text` is nonempty and at most 2 MiB characters, with at least one readable turn. The whole recording JSON also has a 2 MiB UTF-8 byte limit. `at` is a timestamp ending in `Z` (no offsets or local times),
+null or absent. The portable transcript syntax is one `Speaker: words` turn per
+line, optionally `[MM:SS] Speaker: words` or `[HH:MM:SS] Speaker: words`.
+Speaker names in plain turns start with a letter or digit and contain at most
+40 letters, digits, spaces, periods, straight/curly apostrophes, parentheses or
+hyphens. A colon and whitespace separate speaker from words. Optional timestamps
+can also be unbracketed and may include fractional seconds. Non-turn continuation
+lines join the previous turn. Markdown turns
+`- **Speaker:** words` (optionally `- [MM:SS] **Speaker:** words`) are accepted,
+with an optional `## Transcript` heading; a later level-one/two heading ends
+that section. WebVTT/SRT cue timestamps and `<v Speaker>words</v>` turns are also
+read; use plain turns for a portable writer. Empty turns are dropped; transcript
+line endings and turn spacing are normalized. Deduplication uses that normalized
+transcript, not the recording ID or title: two IDs with identical normalized
+turns add one recording (`recordings: 1`).
+Recordings retain the normal intake speaker/privacy checks.
 Documents use the existing local PDF/Word/OpenDocument/RTF/HTML/text reader;
 original bytes remain openable, and an original already in the twin adds nothing.
 Supported formats are PDF, `.docx`, legacy `.doc`, `.odt`, `.rtf`, `.html`/`.htm`,
@@ -301,23 +322,30 @@ be omitted. Required `roles` cannot be omitted even when empty. Unknown
 Do not use empty strings for unknown dates. Dates must be calendar-valid and
 `from` must not be later than `to` at their shared precision.
 
-A `roles` entry proposes the display name `title at employer`; an `items` entry
-with `kind: "role"` keeps its supplied `name`. Both use one identity: kind,
-normalized name key, employer key for roles/projects/outcomes, and the start date
-for roles when known. The end date is evidence, not identity. Role start scoping
-also applies when `items[].employer` is absent. Supply `employer` explicitly for
-scoped work. Only an exact trailing ` at <employer>` is separated from a supplied
-title; embedded ` at ` words remain intact. Legacy role names ending in an
-employer suffix are recognized when matching existing records.
+Use `roles[]` for a job's employer, title and dates. Use `items[]` with
+`kind: "role"` instead when it needs a summary: `roles[]` does not accept
+`summary`. Do not emit both representations for the same job. If both are
+emitted with identical title/name and context they group as one suggestion;
+different words are distinct claims. `roles[].title` becomes the name unchanged.
 
-Internal keys never become display names. Existing facts match through their
-`part_of` employer or trailing employer suffix; a unique existing fact without
-employer context is reused rather than duplicated. A same-named project at a
-different known employer stays separate. Employer legal-suffix normalization is
-unchanged. All source spellings and date ranges remain visible on the Waiting
-card and in the accepted fact's source panel. The feed is ordered by normalized
-employer, then start date, with roles first on equal dates. Waiting offers Show
-more pages; this is not the full employer card planned for rt-18.
+Identity is centralized in `src/suggestion-identity.ts`: kind and normalized
+name, employer node for roles/projects/outcomes when known, and role start at
+the precision both sources share (`2019` matches `2019-03`, not `2018`). Employer
+`role_at` and `part_of` edges resolve to the same employer node, including its
+aliases. Legal-suffix normalization still applies. The end date is evidence,
+not identity. No employer is ever inferred or cut out of a title's words.
+Supply `employer` explicitly. A unique unscoped fact can gain employer context
+when accepted; another employer then stays separate. Ambiguous matches show
+both records in Waiting and cannot enter a bulk yes or silently merge. The owner
+can choose “Yes, for” one displayed record; the server checks that it is still a
+matching record before attaching the source.
+
+Internal keys never become display names. Explicit edits rename the same node
+and update its key; links retain the node ID. Conflicting edits are refused with
+plain words. All source spellings and date ranges stay visible on Waiting and
+in the fact's source panel. The feed is ordered by normalized employer, then
+start date, roles first on equal dates. Waiting offers Show more pages; the full
+employer card is planned for rt-18.
 
 After acceptance, a new file, spelling or date range returns to Waiting as
 “Another source for …”. Repeating a source with the same claim adds nothing.
@@ -326,8 +354,8 @@ individual words and dates. A quotation from an already-linked file that adds
 no new spelling, words or dates does not ask again. Conversational review names
 the employer and role start so equal titles can be distinguished.
 
-An ordinary Yes adds the source and confirmation without replacing an existing
-fact's words, dates, side or origin. The card shows existing and proposed values;
+An ordinary Yes adds the source and confirmation without replacing an already
+confirmed fact's words, dates, side or origin. The card shows existing and proposed values;
 Change it first starts with the existing values, and only that explicit owner
 edit replaces them. Existing originals/recordings likewise retain ownership.
 New evidence points directly to `sosia:document/<id>#line=<n>`; GigRadar is origin
@@ -422,3 +450,16 @@ In an empty own twin, this imports two waiting suggestions, one original and
 one recording; `sources` is 1, and the other counts are 0. The speaker's hold
 status depends on the twin's owner name. No GigRadar confirmation bypasses
 Sosia's owner decision.
+
+For a matched unconfirmed fact, Waiting shows both on-file and proposed values.
+Yes confirms the proposal shown, including its summary and dates. On a confirmed
+fact, Yes only adds evidence; Change it first starts from on-file name, summary
+and dates and saves the explicit edit, including cleared dates. A source denying
+the same node is shown beside the feed claim regardless of employer spelling and
+is excluded from bulk yes. Forgetting one of several grouped files removes that
+file's evidence; the owner's yes remains while another source or owner word
+supports it, unless that evidence itself quotes the forgotten text.
+
+An item citing only `copyOf` files counts as `seen` and makes no suggestion.
+Use `in: []` only for a genuinely fileless claim. Reversed dates reject the whole
+export before writes even on copy-only, forgotten or unsupported items.

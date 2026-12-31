@@ -37,3 +37,21 @@ it('keeps announcing the remaining pages after the loaded page is answered', asy
   expect(await screen.findByRole('heading', { name: 'More things wait for your yes' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
 });
+
+it('starts name edits from the record and allows the full summary limit',async()=>{
+ const {calls}=fakeServer({'/api/status':{body:{twin:{...STATUS,mode:'own'}}},'/api/facts':{body:{items:[],next:null}},'/api/waiting':{body:{items:[{...item(),existing:{name:'Owner kiln',summary:'Long '.repeat(150),from:'2019',to:null}}],next:null}},'/api/suggestions/accept':{body:{id:1,fact:'sosia:fact/1',state:'yes'}}});
+ render(<Waiting onSessionEnded={()=>{}}/>);await screen.findByRole('heading',{name:'Kiln upgrade 1'});await userEvent.click(screen.getByRole('button',{name:'Change it first, Kiln upgrade 1'}));
+ expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Owner kiln');expect((screen.getByLabelText('In a line') as HTMLInputElement).maxLength).toBe(4000);
+ await userEvent.click(screen.getByRole('button',{name:'Yes, as changed'}));expect(JSON.parse(String(calls.find(c=>c.url.pathname==='/api/suggestions/accept')!.init.body)).change.summary.length).toBeGreaterThan(400);
+});
+it('shows both ambiguous records and marks unconfirmed on-file details honestly',async()=>{
+ fakeServer({'/api/status':{body:{twin:{...STATUS,mode:'own'}}},'/api/facts':{body:{items:[],next:null}},'/api/waiting':{body:{items:[{...item(),existing:{name:'Kiln',summary:'Old inference',from:'2018',to:null,confirmed:false},matches:[{link:'sosia:fact/1',name:'Kiln',employer:'Northwind',from:'2018',to:null},{link:'sosia:fact/2',name:'Kiln',employer:'Southwind',from:'2019',to:null}]}],next:null}}});
+ render(<Waiting onSessionEnded={()=>{}}/>);await screen.findByRole('heading',{name:'Kiln upgrade 1'});expect(screen.getByText(/Which fact is this/)).toBeTruthy();expect(screen.getAllByRole('link',{name:'Kiln'})).toHaveLength(2);expect(screen.getByText(/On file, unconfirmed/)).toBeTruthy();
+});
+
+it('sends the explicit record choice for an ambiguous source',async()=>{
+ const {calls}=fakeServer({'/api/status':{body:{twin:{...STATUS,mode:'own'}}},'/api/facts':{body:{items:[],next:null}},'/api/waiting':{body:{items:[{...item(),matches:[{link:'sosia:fact/11',name:'Kiln',employer:'Northwind',from:'2018',to:null,summary:'Owner words',confirmed:true},{link:'sosia:fact/12',name:'Kiln',employer:'Southwind',from:'2019',to:null}]}],next:null}},'/api/suggestions/accept':{body:{id:1,fact:'sosia:fact/11',state:'yes',refused:[]}}});
+ render(<Waiting onSessionEnded={()=>{}}/>);await screen.findByRole('heading',{name:'Kiln upgrade 1'});
+ expect((screen.getByRole('button',{name:/^Yes, Kiln upgrade 1/}) as HTMLButtonElement).disabled).toBe(true);
+ await userEvent.click(screen.getByRole('button',{name:'Yes, for Kiln at Northwind'}));expect(JSON.parse(String(calls.find(c=>c.url.pathname==='/api/suggestions/accept')!.init.body)).target).toBe(11);
+});

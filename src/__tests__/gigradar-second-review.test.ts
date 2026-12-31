@@ -85,10 +85,10 @@ it('small: surviving source context remains after one grouped original is forgot
   expect(JSON.stringify(read(db=>openSource(db,result.link)))).toContain('Northwind Ltd; 2021 to 2023');
 });
 
-it('small: inferred or withdrawn facts never appear as an owner-confirmed existing value', () => {
+it('small: inferred facts are shown as unconfirmed; withdrawn facts are not current values', () => {
   const node=write(home,db=>upsertCareerNode({kind:'project',name:'Unconfirmed kiln',summary:'Inferred words'},{db}));
   offer({do:'fact',kind:'project',name:'Unconfirmed kiln'});
-  expect(read(db=>listWaiting(db)).items[0]!.existing).toBeUndefined();
+  expect(read(db=>listWaiting(db)).items[0]!.existing).toMatchObject({confirmed:false,summary:'Inferred words'});
   sayNoToFact(home,node.id);
   expect(read(db=>listWaiting(db)).items[0]!.existing).toBeUndefined();
 });

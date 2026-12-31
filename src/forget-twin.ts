@@ -94,7 +94,7 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
       else result.suggestions.push(Number(row.id));
     }
   }
-  const ownerEvidence = new Set([...result.suggestions,...result.retainedSuggestions.map(s=>s.id)].map((id) => `sosia:suggestion/${id}`));
+  const ownerEvidence = new Set(result.suggestions.map((id) => `sosia:suggestion/${id}`));
   const rows = db.prepare("SELECT id, target, source, passage FROM career_evidence").all() as Array<{ id: number; target: string; source: string; passage: string }>;
   const targets = new Set<string>();
   for (const row of rows) {

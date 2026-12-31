@@ -116,9 +116,10 @@ export const decides = (row: WaitingRow): boolean => row.type === "suggestion" &
 export function failure(error: unknown): string {
   const code = error instanceof ApiError ? error.code : "";
   if (code === "busy") return "Another part of Sosia is using the twin. Nothing was changed. Try again in a moment.";
-  if (code === "decided") return "This was decided already. Nothing was changed.";
+  if (code === "decided" && error instanceof ApiError) return error.message;
   if (code === "not_found") return "This suggestion is no longer in the twin. Nothing was changed.";
   if (code === "mirror") return "GigRadar owns this twin. Nothing was changed.";
+  if (code === "bad_request" && error instanceof ApiError) return error.message;
   return "Sosia could not save that. Nothing was changed.";
 }
 
@@ -234,10 +235,10 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
     }
   }
 
-  const yes = (row: WaitingRow, opts: { change?: Change; refuse?: number[] } = {}, from = row.id) =>
+  const yes = (row: WaitingRow, opts: { change?: Change; refuse?: number[]; target?:number } = {}, from = row.id) =>
     decide(from, async () => {
       const refuse = opts.refuse?.length ? { refuse: opts.refuse } : {};
-      const done = await send<Accepted>("POST", "/api/suggestions/accept", { id: row.id, ...(opts.change ? { change: opts.change } : {}), ...refuse });
+      const done = await send<Accepted>("POST", "/api/suggestions/accept", { id: row.id, ...(opts.target===undefined?{}:{target:opts.target}), ...(opts.change ? { change: opts.change } : {}), ...refuse });
       return (now) => ({ ...now, [row.id]: { state: "yes", fact: done.fact }, ...Object.fromEntries(done.refused.map((other) => [other, { state: "no" } as Decided])) });
     });
   const no = (row: WaitingRow, kept = false) =>
@@ -347,10 +348,11 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     <p>Giver: {row.change.issuer ?? "not on file"} · Number: {row.change.credentialId ?? "not on file"} · Earned: {row.change.from ?? "not on file"} · Expiry: {row.change.to ?? "not on file"}{row.change.skills?.length ? ` · Backs: ${row.change.skills.join(", ")}` : ""}</p>
                   )}
                   {!row.held && row.existing && row.change?.do === "fact" && <div className="existing-fact">
-                    <p>You said {row.existing.from ?? "unknown"} to {row.existing.to ?? "unknown"}; this file says {row.change.from ?? "unknown"} to {row.change.to ?? "unknown"}.</p>
-                    <p>Your words: {row.existing.summary ?? "not on file"}. This file: {row.change.summary ?? "not on file"}.</p>
-                    <p>A yes adds the source. Change it first to edit your record.</p>
+                    <p>{row.existing.confirmed === false ? "On file, unconfirmed:" : "You said"} {row.existing.from ?? "unknown"} to {row.existing.to ?? "unknown"}; this file says {row.change.from ?? "unknown"} to {row.change.to ?? "unknown"}.</p>
+                    <p>On file: {row.existing.summary ?? "not on file"}. This file: {row.change.summary ?? "not on file"}.</p>
+                    <p>{row.existing.confirmed === false ? "Yes confirms this file’s details shown here. Change it first to edit them." : "A yes adds the source. Change it first to edit your record."}</p>
                   </div>}
+                  {!row.held && !!row.matches?.length && <section><p>Which fact is this? More than one could match. Review both records before saying yes.</p><ul>{row.matches.map(match=><li key={match.link}><a href={openHref(match.link)}>{match.name}</a> · {match.employer ?? 'Employer unknown'} · {match.from ?? 'Start unknown'} to {match.to ?? 'end unknown'}<p>{match.summary ?? 'No summary on file'}</p><p>{match.confirmed ? 'Yes adds this source to this record.' : 'Yes confirms the proposed details shown above for this record.'}</p>{canDecide && !done && <button type="button" className="btn mo-press" disabled={busy} onClick={()=>yes(row,{target:Number(match.link.split('/')[1])})}>Yes, for {match.name} at {match.employer ?? 'unknown employer'}</button>}</li>)}</ul></section>}
                   {row.held && (
                     <p>
                       <Mark tone="held" /> {heldSays(row.held)} What it suggests stays hidden.
@@ -380,7 +382,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     <div className="ask-buttons">
                       {!disputed && (
                         <>
-                          <button type="button" className="btn btn-yes mo-press" data-first disabled={busy} aria-keyshortcuts="y" onClick={() => yes(row)}>
+                          <button type="button" className="btn btn-yes mo-press" data-first disabled={busy || !!row.matches?.length} aria-keyshortcuts="y" onClick={() => yes(row)}>
                             <Said word="Yes" of={name} /> <Key k="y" />
                           </button>
                           <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="n" onClick={() => no(row)}>
@@ -389,7 +391,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                         </>
                       )}
                       {/* An answer from an interview is the owner's own words already: there is nothing to reword. */}
-                      {row.change?.do !== "facet" && (
+                      {row.change?.do !== "facet" && !row.matches?.length && (
                         <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="c" onClick={() => setEditing(row.id)}>
                           <Said word="Change it first" of={name} /> <Key k="c" />
                         </button>
@@ -580,7 +582,7 @@ function Dispute({ row, name, onOpen, onPick, busy }: { row: WaitingRow; name: s
 
 /** The owner's own wording, then the yes. */
 function ChangeForm({ change, existing, busy, onSave, onCancel }: { change: Change; existing?: WaitingRow["existing"]; busy: boolean; onSave: (change: Change) => void; onCancel: () => void }) {
-  const [name, setName] = useState(change.name);
+  const [name, setName] = useState(existing?.name ?? change.name);
   const [level, setLevel] = useState<Level>(change.do === "level" || change.do === "test" ? change.level : "intermediate");
   const [summary, setSummary] = useState(existing ? existing.summary ?? "" : change.do === "fact" ? (change.summary ?? "") : "");
   const [from, setFrom] = useState(existing ? existing.from ?? "" : change.do === "fact" ? change.from ?? "" : "");
@@ -620,7 +622,7 @@ function ChangeForm({ change, existing, busy, onSave, onCancel }: { change: Chan
       {change.do === "fact" && (
         <label>
           In a line
-          <input value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={400} />
+          <input value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={4000} />
         </label>
       )}
       {change.do === "fact" && <>

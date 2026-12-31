@@ -114,7 +114,15 @@ export async function readGigradarFeed(home: string, dir: string, opts: { now?: 
   if (fs.lstatSync(dir).isSymbolicLink()) throw new Error('Export root must not be a link.');
   openTwin(home).close();
   const release = takeLock(home, 'feed');
-  try { return await consume(home, dir, opts); } finally { release(); }
+  try { return await consume(home, dir, opts); }
+  catch(error) {
+    if(error instanceof SyntaxError) throw new Error('The export contains unreadable JSON. Check manifest.json, profile.json and the recording files; nothing was imported.');
+    if(error instanceof z.ZodError) {
+      const field=error.issues[0]?.path.join('.') || 'fields';
+      throw new Error(field==='format' ? 'This export format is not supported. Use format 1; nothing was imported.' : `The export has invalid ${field}. Check the format-1 contract; nothing was imported.`);
+    }
+    throw error;
+  } finally { release(); }
 }
 
 async function consume(home: string, dir: string, opts: { now?: string }): Promise<FeedReport> {
@@ -129,8 +137,12 @@ async function consume(home: string, dir: string, opts: { now?: string }): Promi
   const manifestBytes = bytesAt(dir, entries, 'manifest.json', MAX_JSON);
   const manifest = Manifest.parse(JSON.parse(manifestBytes.toString('utf8')));
   if (new Set(manifest.files.map(f => f.name)).size !== manifest.files.length || new Set(manifest.recordings).size !== manifest.recordings.length) throw new Error('Duplicate export names.');
+  const readers = new Map<string,string>();
   const copyByHash = new Map<string, string | undefined>();
   for (const file of manifest.files) {
+    const extension=path.extname(file.name).toLowerCase();
+    if(readers.has(file.hash) && readers.get(file.hash)!==extension) throw new Error('Files with the same hash must use the same reader extension.');
+    readers.set(file.hash,extension);
     if (file.copyOf === file.hash || (copyByHash.has(file.hash) && copyByHash.get(file.hash) !== file.copyOf)) throw new Error('Self-copy or mixed copy declarations.');
     copyByHash.set(file.hash, file.copyOf);
   }
@@ -178,12 +190,13 @@ async function consume(home: string, dir: string, opts: { now?: string }): Promi
     return recording;
   });
   const aliases: Record<string, string> = { achievement: 'outcome', tool: 'skill', certificate: 'certification', talk: 'milestone' };
-  const items: FeedItem[] = [...profile.roles.map(({ title, employer, ...rest }) => ({ ...rest, kind: 'role', name: `${title} at ${employer}`, employer })), ...(profile.items ?? [])];
+  const items: FeedItem[] = [...profile.roles.map(({ title, employer, ...rest }) => ({ ...rest, kind: 'role', name: title, employer })), ...(profile.items ?? [])];
   items.sort((a, b) => careerNodeKey('employer', a.employer ?? (a.kind === 'employer' ? a.name : '')).localeCompare(careerNodeKey('employer', b.employer ?? (b.kind === 'employer' ? b.name : ''))) || (a.from ?? '').localeCompare(b.from ?? '') || (a.kind === 'role' ? -1 : b.kind === 'role' ? 1 : 0));
   report.forgotten = forgottenHashes.size + skipRecordings.size;
   const ready: Array<{ item: FeedItem; change: Change; holders: string[]; lines: Map<string, number> }> = [];
   const counted = new Set<string>();
   for (const item of items) {
+    if(item.from && item.to && item.from.slice(0,Math.min(item.from.length,item.to.length)) > item.to.slice(0,Math.min(item.from.length,item.to.length))) throw new Error("Profile dates are reversed.");
     const lines = new Map<string, number>();
     for (const name of item.in) {
       if (!fileByName.has(name)) throw new Error('Profile names a file absent from the manifest.');

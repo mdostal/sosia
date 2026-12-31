@@ -283,7 +283,8 @@ export interface AgainstRow {
 }
 
 export interface WaitingRow {
-  existing?: { name: string; summary: string | null; from: string | null; to: string | null };
+  matches?: Array<{link:string;name:string;employer:string|null;from:string|null;to:string|null;summary?:string|null;confirmed?:boolean}>;
+  existing?: { confirmed?: boolean; name: string; summary: string | null; from: string | null; to: string | null };
   sources?: Array<{ change?: Change; source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner says yes or no here. "proposal": it came with an import and only waits. */
