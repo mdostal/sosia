@@ -371,6 +371,54 @@ describe("installed desktop updates", () => {
     }
   });
 
+  it("tells the window about a release while it is fetched and when it is ready", async () => {
+    const session = new Session();
+    const name = "Sosia.AppImage";
+    const { get } = page({ ...published(manifest({ version: "9.0.0", files: [fileEntry(name, Buffer.from(ready))] })), [name]: ready });
+    let send!: () => void;
+    const held = new Promise<void>((resolve) => { send = resolve; });
+    const slow: typeof get = async (url) => { if (url.endsWith(name)) await held; return get(url); };
+    const server = await startServer({ home, session, updates: { current, key, get: slow, address: ADDRESS }, onUpdateRestart: async () => true, updateWindowVisible: () => true });
+    const here = async () => (await (await fetch(server.url + "api/update", {
+      headers: { Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json" }, method: "POST", body: JSON.stringify({ present: true }),
+    })).json() as { update?: unknown }).update;
+    try {
+      await expect.poll(here).toEqual({ state: "getting", version: "9.0.0" });
+      send();
+      await expect.poll(here).toEqual({ state: "ready", version: "9.0.0" });
+    } finally { await server.close(); }
+  });
+
+  it("looks every five minutes, and does not fetch a release that would not start again by itself", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const session = new Session();
+    const name = "Sosia.AppImage";
+    const broken = "#!/bin/sh\nexit 1\n";
+    const { get, requests } = page({ ...published(manifest({ version: "9.0.0", files: [fileEntry(name, Buffer.from(broken))] })), [name]: broken });
+    const server = await startServer({ home, session, updates: { current, key, get, address: ADDRESS } });
+    const call = async (body?: object) => (await fetch(server.url + "api/update", {
+      headers: { Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json" },
+      method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
+    })).json() as Promise<Record<string, unknown>>;
+    const fetched = () => requests.filter(([url]) => String(url).endsWith(name)).length;
+    try {
+      expect(await call()).toMatchObject({ installed: false, returned: true });
+      expect(fetched()).toBe(1);
+      const looked = requests.length;
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      expect(await call()).toMatchObject({ say: expect.stringContaining("did not start") });
+      expect(requests.length).toBeGreaterThan(looked);
+      expect(fetched()).toBe(1);
+      expect((await call({ present: true })).update).toBeUndefined();
+      await call({ look: true });
+      expect(fetched()).toBe(2);
+      expect(fs.readFileSync(current, "utf8")).toBe("old");
+    } finally {
+      await server.close();
+      vi.useRealTimers();
+    }
+  });
+
   it("looks again only on explicit request and preserves the restart port", async () => {
     const session = new Session();
     const { get, requests } = page({});
