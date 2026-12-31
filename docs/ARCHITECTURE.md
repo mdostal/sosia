@@ -244,7 +244,7 @@ A document the owner adds is kept twice: the original file, as it came, under `f
 
 ### LinkedIn export *(built, ap-22)*
 
-LinkedIn gives its members a zip of their data. `src/material/linkedin.ts` opens only four parts of it, `Positions.csv`, `Skills.csv`, `Education.csv` and `Publications.csv`, wherever they sit in the zip; messages, contacts and everything else are never unpacked, and the zip itself is not kept (`documents.file` is empty). The four parts, line for line, become one document, and each row becomes one suggestion from `sosia:document/<id>#line=<n>`: a role ("Title at Company", with its dates), a skill, an education, or a publication (an outcome). Code alone reads them; no model. A newer export suggests only what no earlier suggestion said, whatever was decided about it. `/api/documents` sends a zip that is not a Word file here.
+LinkedIn gives its members a zip of their data. `src/material/linkedin.ts` opens only five parts of it, `Positions.csv`, `Skills.csv`, `Education.csv`, `Publications.csv` and `Certifications.csv`, wherever they sit in the zip; messages, contacts and everything else are never unpacked, and the zip itself is not kept (`documents.file` is empty). The five parts, line for line, become one document, and each row becomes one suggestion from `sosia:document/<id>#line=<n>`: a role ("Title at Company", with its dates), a skill, an education, a publication (an outcome), or a certificate (certification). Code alone reads them; no model. A newer export suggests only what no earlier suggestion said, whatever was decided about it. `/api/documents` sends a zip that is not a Word file here.
 
 ### Intake *(built, so-09)*
 
@@ -556,3 +556,9 @@ A request through that address always needs a code, even for a listed ID.
 Use the HTTPS origin with the receiving install ID as its fragment and
 the single-use code from that window. The code expires after ten minutes.
 No listener is opened. Discovery and the code only allow a request.
+
+### Certificates (rt-16)
+
+Certificates are their own facts. `issuer` and `credentialId` live in attributes, earned and expiry dates in the certificate's valid time; a missing date stays unknown. Documents suggest the same fields, with dates retained only when their quoted passage explicitly introduces them as earned, issued or expired. Unlabeled dates and credential numbers remain unknown. The owner reviews the details in Waiting before anything is written. Record has a Certificates tab with giver, number and expiry; Timeline draws a point at the earned date, leaving undated certificates out of years. Expiry does not withdraw an earned certificate.
+
+Certificate suggestions use a source-independent identity: case, punctuation and certificate/certification wording normalize, while giver, credential number and earned date distinguish credentials and renewals. Missing identity fields remain separate from known ones to avoid merging ambiguous credentials. The graph's optional certification-only `identityKey` keeps identical display names from merging at acceptance. Existing graph callers still use name keys. Name-only certificate corrections resolve only when exactly one certificate matches; missing or ambiguous targets are refused. Conversational review leaves certificates to detailed Waiting rather than grouping display names. On yes, named existing skills receive `evidenced_by` links; no skill is created, confirmed or dated by that yes. Undo removes only newly created links.

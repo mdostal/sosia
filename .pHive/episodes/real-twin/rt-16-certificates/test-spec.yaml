@@ -1,0 +1,6 @@
+step_id: test-spec
+status: completed
+persona: tester
+artifact: src/__tests__/certificates.test.ts
+red: Five initial acceptance tests failed before implementation (unsupported LinkedIn certificates and rejected document metadata).
+regressions: Twelve additional cases cover invented dates, renewals, ambiguous identities, undo, unchanged skill ownership, unique correction targets, numeric credentials and conversational review isolation.

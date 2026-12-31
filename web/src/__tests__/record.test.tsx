@@ -1194,7 +1194,7 @@ describe("the record's tables (PANT-4405)", () => {
     expect(asked[0]).not.toContain("skill");
     expect(asked[0]).not.toContain("employer");
     expect(asked[0]).toContain("client");
-    expect(asked[0]).toContain("certification");
+    expect(asked[0]).not.toContain("certification");
     // All facts is every kind at once: what Home's count of facts counts (PANT-4401).
     await userEvent.click(screen.getByRole("button", { name: "All facts" }));
     const every = await screen.findByRole("table", { name: "All facts" });

@@ -11,6 +11,8 @@
 // model quoted another sentence or worded it another way.
 import { z } from "zod";
 
+import { readWrittenDate } from "../graph/dates.ts";
+import { comparePartialDates } from "../graph/store.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin } from "../home.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
@@ -55,6 +57,7 @@ export function readingPrompt(name: string, text: string, part: { at: number; of
     `Suggest at most ${MAX_PER_PART} facts, the best proven first. For each, copy the passage it rests on exactly as it stands in the document: one or a few whole sentences.`,
     `"kind" is one of: ${CAREER_NODE_KINDS.join(", ")}.`,
     '"do" is "fact" (the owner has or did it; "summary" may say it in a few words), "level" (with "level": entry, intermediate, advanced or expert) or "evidence" (with "stance": affirms or denies).',
+    'Certificates use kind "certification", with "issuer", "credentialId", "from" (earned), "to" (expired), and "skills" (names it backs), only when written. Preserve date precision; omit every unknown field. A certificate never sets skill dates or levels.',
     'Answer with JSON only, nothing else: {"suggestions":[{"do":"fact","kind":"skill","name":"...","passage":"..."}]}. If it shows nothing, answer {"suggestions":[]}.',
   ]
     .filter(Boolean)
@@ -107,7 +110,36 @@ export function readAnswer(answer: string): { items: Array<{ change: Change; pas
       dropped++;
       continue;
     }
-    items.push({ change: change.data, passage });
+    const kept = change.data;
+    if (kept.do === "fact" && kept.kind === "certification") {
+      // A credential number or an unrelated year is not a certificate date.
+      // Keep only dates explicitly introduced as earning or expiry in the quote.
+      const dates = { from: new Set<string>(), to: new Set<string>() };
+      const labels = {
+        from: /\b(?:earned|issued|awarded|obtained|completed|started|issue date|start date)(?:\s+(?:on|in))?\s*[:=-]?\s*$/i,
+        to: /\b(?:expires|expired|expiry(?: date)?|expiration(?: date)?|valid (?:until|through|to)|finished|end(?: date)?)(?:\s+(?:on|in))?\s*[:=-]?\s*$/i,
+      };
+      const text = passage.replace(/:(?=\d)/g, ": ");
+      const tokens = [...text.matchAll(/\S+/g)];
+      for (let i = 0; i < tokens.length; i++) {
+        const before = text.slice(0, tokens[i]!.index);
+        for (let n = 1; n <= 4; n++) {
+          const read = readWrittenDate(tokens.slice(i, i + n).map((token) => token[0]).join(" ").replace(/^[,;:(]+|[.,;:)]+$/g, ""));
+          if (!read || !("at" in read)) continue;
+          for (const field of ["from", "to"] as const) if (labels[field].test(before)) dates[field].add(read.at);
+        }
+      }
+      for (const field of ["from", "to"] as const) {
+        const read = readWrittenDate(kept[field]);
+        if (read && "at" in read && dates[field].has(read.at)) kept[field] = read.at;
+        else delete kept[field];
+      }
+      if (kept.from && kept.to && comparePartialDates(kept.from, kept.to) > 0) {
+        delete kept.from;
+        delete kept.to;
+      }
+    }
+    items.push({ change: kept, passage });
   }
   return { items, dropped };
 }

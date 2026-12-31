@@ -152,6 +152,8 @@ export interface Freshness {
 export type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
 
 export interface FactRow {
+  /** Present only for a certificate; missing metadata remains unknown. */
+  certificate?: { issuer: string | null; credentialId: string | null };
   link: string;
   kind: string;
   name: string;
@@ -257,7 +259,7 @@ export type Recording =
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** What a yes writes (record.ts ChangeSchema). */
 export type Change =
-  | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string }
+  | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string; issuer?: string; credentialId?: string; skills?: string[] }
   | { do: "level"; kind: string; name: string; level: Level }
   | { do: "test"; kind: string; name: string; level: Level; test: string }
   | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" }

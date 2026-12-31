@@ -4,11 +4,11 @@
 // back only when the owner asks for them on purpose (`show`).
 import type { DatabaseSync } from "node:sqlite";
 
-import { careerNodeKey, computeFreshness, getCareerNodes, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
+import { computeFreshness, getCareerNodes, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { CHECKED_SOURCES } from "./index-recordings.ts";
-import { KeptChangeSchema, DOCUMENT, type Change } from "./record.ts";
+import { changeKey, KeptChangeSchema, DOCUMENT, type Change } from "./record.ts";
 import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
 import { clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
@@ -45,6 +45,8 @@ const idOfLink = (value: number | string, kind: "fact" | "recording"): number | 
 const like = (text: string): string => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 export interface FactRow {
+  /** Present only for a certificate; missing metadata remains unknown. */
+  certificate?: { issuer: string | null; credentialId: string | null };
   link: string;
   kind: CareerNodeKind;
   name: string;
@@ -148,6 +150,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       validTo: node?.validTo ?? null,
       end: node?.end ?? "unknown",
       datesRead: node?.datesRead ?? false,
+      ...(row.kind === "certification" ? { certificate: { issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null, credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null } } : {}),
       employers: employers.get(row.id) ?? [],
       lastPracticedAt: row.last_practiced_at,
       proof,
@@ -442,7 +445,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRo
       const change = KeptChangeSchema.parse(JSON.parse(row.what));
       const recording = RECORDING_SOURCE.exec(row.from_source);
       const held = recording ? heldOf(Number(recording[1])).held : null;
-      const key = careerNodeKey(change.kind, change.name);
+      const key = changeKey(change, db);
       items.push({
         id: row.id,
         type: "suggestion",
@@ -456,7 +459,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRo
         passage: held ? null : row.passage,
         place: held ? null : row.place,
         change: held ? null : change,
-        against: held ? [] : againstOf(db, row.id, row.from_source, change, key, waiting),
+        against: held || key === null ? [] : againstOf(db, row.id, row.from_source, change, key, waiting),
       });
     }
     if (items.length > limit) return { items: items.slice(0, limit), next: `s${items[limit - 1]!.id}` };
@@ -496,7 +499,7 @@ function againstOf(db: DatabaseSync, id: number, source: string, change: Change,
     }
   }
   for (const other of waiting) {
-    if (other.id === id || other.change.kind !== change.kind || careerNodeKey(other.change.kind, other.change.name) !== key) continue;
+    if (other.id === id || other.change.kind !== change.kind || changeKey(other.change, db) !== key) continue;
     if (!opposite(denies(other.change) ? "denies" : "affirms")) continue;
     const recording = RECORDING_SOURCE.exec(other.from_source);
     const held = recording ? recordingHoldOf(db, Number(recording[1])) : null;

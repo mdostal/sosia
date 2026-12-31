@@ -20,7 +20,7 @@ const SCALES: Array<{ id: Scale; label: string }> = [
 ];
 const DEPTH: Record<Scale, number> = { years: 0, months: 1, days: 2 };
 const SHOWN = 5;
-const DID = ["role", "project", "education"] as const;
+const DID = ["role", "project", "education", "certification"] as const;
 
 // The drawing's measures (viewBox 988 wide; names to the left of x = 150).
 const W = 988;
@@ -66,7 +66,7 @@ const longDay = (iso: string) => {
   if (w.known === 2) return `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 };
-const rangeOf = (fact: FactRow) => `from ${longDay(fact.validFrom!)}${fact.validTo ? ` to ${longDay(fact.validTo)}` : fact.end === "ongoing" ? ", still going" : "; the end is not on file"}`;
+const rangeOf = (fact: FactRow) => fact.kind === "certification" ? `earned ${longDay(fact.validFrom!)}; expiry ${fact.validTo ? longDay(fact.validTo) : "not on file"}` : `from ${longDay(fact.validFrom!)}${fact.validTo ? ` to ${longDay(fact.validTo)}` : fact.end === "ongoing" ? ", still going" : "; the end is not on file"}`;
 /** "Title, Employer", as drawn. The title alone when no employer is on file, or when it names the employer itself. */
 function nameOf(fact: FactRow): string {
   // Whole words only: "Architect" does not name the employer Arc.
@@ -137,20 +137,20 @@ function barsOf(did: FactRow[]): { bars: Bar[]; undated: FactRow[] } {
   for (const fact of did) {
     const start = when(fact.validFrom);
     if (!start) undated.push(fact);
-    else dated.push({ fact, start: start.t, end: fact.validTo ? endOf(fact.validTo) : null });
+    else dated.push({ fact, start: start.t, end: fact.kind === "certification" ? start.t + 1 : fact.validTo ? endOf(fact.validTo) : null });
   }
   dated.sort((a, b) => a.start - b.start);
   const lanes: number[] = [];
   const bars = dated.map((bar) => {
     let lane = lanes.findIndex((free) => free <= bar.start);
     if (lane === -1) lane = lanes.length;
-    lanes[lane] = bar.end ?? Infinity;
+    lanes[lane] = bar.fact.kind === "certification" ? Infinity : bar.end ?? Infinity;
     return { ...bar, lane };
   });
   return { bars, undated };
 }
 
-const ribbonFor = (theme: Theme) => theme.kind !== "role" && theme.kind !== "project" && theme.factKind !== "education";
+const ribbonFor = (theme: Theme) => theme.kind !== "role" && theme.kind !== "project" && theme.factKind !== "education" && theme.factKind !== "certification";
 
 interface Pick {
   theme: string;
@@ -383,7 +383,7 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
   const x = (t: number) => LEFT + ((Math.min(Math.max(t, win.start), win.end) - win.start) / (win.end - win.start)) * (RIGHT - LEFT);
   const inWin = (t: number) => t >= win.start && t < win.end;
 
-  const seen = bars.filter((b) => b.start < win.end && (b.end === null || b.end > win.start));
+  const seen = bars.filter((b) => b.start < win.end && (b.end === null || b.end > win.start) && (b.fact.kind !== "certification" || when(b.fact.validFrom)!.known >= win.needs));
   const lanes = seen.length ? Math.max(...seen.map((b) => b.lane)) + 1 : 0;
   const barsTop = 60;
   const cameTop = barsTop + Math.max(lanes, 1) * LANE + 20;
@@ -500,8 +500,8 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
                 <clipPath id={id}>
                   <rect x={x1} y={y} width={Math.max(x2 - x1, 1)} height={BAR} />
                 </clipPath>
-                <rect className="job" x={x1} y={y} width={Math.max(x2 - x1, 1)} height={BAR} rx="4" />
-                <text className="tl-job-name" x={x1 + 8} y={y + 20} clipPath={`url(#${id})`}>
+                {bar.fact.kind === "certification" ? <circle className="job" cx={x1} cy={y + BAR / 2} r={6} /> : <rect className="job" x={x1} y={y} width={Math.max(x2 - x1, 1)} height={BAR} rx="4" />}
+                <text className="tl-job-name" x={x1 + 8} y={y + 20} clipPath={bar.fact.kind === "certification" ? undefined : `url(#${id})`}>
                   {nameOf(bar.fact)}
                 </text>
               </g>

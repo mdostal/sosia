@@ -321,6 +321,9 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                       {row.type === "proposal" ? "Came with the import" : "Suggested"} · {row.kind} · {day(row.date)}
                     </p>
                   </div>
+                  {!row.held && row.change?.do === "fact" && row.change.kind === "certification" && (
+                    <p>Giver: {row.change.issuer ?? "not on file"} · Number: {row.change.credentialId ?? "not on file"} · Earned: {row.change.from ?? "not on file"} · Expiry: {row.change.to ?? "not on file"}{row.change.skills?.length ? ` · Backs: ${row.change.skills.join(", ")}` : ""}</p>
+                  )}
                   {row.held && (
                     <p>
                       <Mark tone="held" /> {heldSays(row.held)} What it suggests stays hidden.

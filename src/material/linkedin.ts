@@ -1,10 +1,10 @@
 // A LinkedIn export (story ap-22). LinkedIn gives its members a zip of their
-// data. Code alone, no model, reads four parts of it: roles (Positions.csv),
-// skills (Skills.csv), education (Education.csv) and publications
-// (Publications.csv), and suggests each from its line. Every other part stays
+// data. Code alone, no model, reads five parts of it: roles (Positions.csv),
+// skills (Skills.csv), education (Education.csv), publications
+// (Publications.csv) and certificates (Certifications.csv), and suggests each from its line. Every other part stays
 // packed and is never read: messages, contacts and invitations are other
 // people's. The zip itself is never kept, because it holds them; what is kept
-// is one document made of the four parts, word for word, so each suggestion
+// is one document made of the five parts, word for word, so each suggestion
 // opens at its line. A newer export suggests only what is new.
 import { readWrittenDate } from "../graph/dates.ts";
 import { comparePartialDates } from "../graph/store.ts";
@@ -14,7 +14,7 @@ import { addDocument, fileName, listSuggestions, suggest, type Change } from "..
 import { MAX_FILE_BYTES, ReadError, tidy, unzip, zipNames } from "./read.ts";
 
 /** The parts Sosia reads, in the order they are kept. Nothing else in the zip is unpacked. */
-export const LINKEDIN_PARTS = ["Positions.csv", "Skills.csv", "Education.csv", "Publications.csv"] as const;
+export const LINKEDIN_PARTS = ["Positions.csv", "Skills.csv", "Education.csv", "Publications.csv", "Certifications.csv"] as const;
 type Part = (typeof LINKEDIN_PARTS)[number];
 
 type FactChange = Extract<Change, { do: "fact" }>;
@@ -133,6 +133,12 @@ function changeOf(part: Part, get: (column: string) => string): FactChange | nul
       return fact("skill", get("name"), {});
     case "Education.csv":
       return fact("education", both(get("degree name"), ", ", get("school name")), { summary: both(get("notes"), ". ", get("activities")), from: linkedInDate(get("start date")), to: linkedInDate(get("end date")) });
+    case "Certifications.csv": {
+      const read = fact("certification", get("name"), { from: linkedInDate(get("started on")), to: linkedInDate(get("finished on")) });
+      const issuer = get("authority") || get("issuer");
+      const credentialId = get("license number") || get("credential id");
+      return read ? { ...read, ...(issuer ? { issuer } : {}), ...(credentialId ? { credentialId } : {}) } : null;
+    }
     case "Publications.csv": {
       const publisher = get("publisher");
       return fact("outcome", get("name"), { summary: both(publisher ? `Published by ${publisher}` : "", ". ", get("description")), from: linkedInDate(get("published on")) });
@@ -141,10 +147,10 @@ function changeOf(part: Part, get: (column: string) => string): FactChange | nul
 }
 
 /** The column a part's header must have; LinkedIn may put notes above it. */
-const HEADER: Record<Part, string> = { "Positions.csv": "title", "Skills.csv": "name", "Education.csv": "school name", "Publications.csv": "name" };
+const HEADER: Record<Part, string> = { "Positions.csv": "title", "Skills.csv": "name", "Education.csv": "school name", "Publications.csv": "name", "Certifications.csv": "name" };
 
 /**
- * Reads a LinkedIn export. Only the four parts are unpacked; the rest of the
+ * Reads a LinkedIn export. Only the five parts are unpacked; the rest of the
  * zip is not read. Throws a ReadError when the zip has none of them.
  */
 export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
@@ -205,8 +211,8 @@ const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, careerNodeKey(change.kind, change.name), squeeze(passage)]);
 
 /**
- * Adds a LinkedIn export: keeps the four parts as one document (never the
- * zip) and suggests each role, skill, education and publication from its
+ * Adds a LinkedIn export: keeps the five parts as one document (never the
+ * zip) and suggests each role, skill, education, publication and certificate from its
  * line. What an earlier export suggested, whatever the owner said, is not
  * suggested again. Nothing here makes a fact.
  */

@@ -72,3 +72,5 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 
 - [ARCHITECTURE](../docs/ARCHITECTURE.md) — design, neighbours and the move out of GigRadar.
 - [README](../README.md) — use and promises.
+
+- rt-16: Certificates import from LinkedIn and documents as separate owner-approved facts, with giver, number, earned date and expiry. Conservative cross-source identity keeps renewals distinct. Evidence links never change skill freshness. Record has Certificates; Timeline uses earned-date points.

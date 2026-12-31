@@ -15,11 +15,12 @@ import { DatabaseSync } from "node:sqlite";
 
 import { z } from "zod";
 
+import { certificateKey } from "./certificates.ts";
 import { unfinishedRestores } from "./backup.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
-import { addCareerEvidence, careerNodeKey, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier } from "./graph/index.ts";
+import { addCareerEvidence, careerNodeKey, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier } from "./graph/index.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { holdEvidence } from "./held.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
@@ -36,7 +37,7 @@ const name = z.string().trim().min(1);
 const level = z.enum(["entry", "intermediate", "advanced", "expert"]);
 /** What a document, a program or a model may suggest. */
 export const ChangeSchema = z.discriminatedUnion("do", [
-  z.object({ do: z.literal("fact"), kind, name, summary: z.string().trim().min(1).optional(), from: z.string().optional(), to: z.string().optional() }).strict(),
+  z.object({ do: z.literal("fact"), kind, name, summary: z.string().trim().min(1).optional(), from: z.string().optional(), to: z.string().optional(), issuer: z.string().trim().min(1).max(300).optional(), credentialId: z.string().trim().min(1).max(300).optional(), skills: z.array(name).max(100).optional() }).strict(),
   z.object({ do: z.literal("level"), kind, name, level }).strict(),
   z.object({ do: z.literal("evidence"), kind, name, stance: z.enum(["affirms", "denies"]) }).strict(),
   // A passed test (so-13): the level it shows, and the test's name. The suggestion's source is the test result's address.
@@ -90,13 +91,27 @@ export class DecisionError extends Error {
   }
 }
 
+/** The graph key used by a suggestion and the waiting list's conflict lookup. */
+export function changeKey(change: Change, db?: DatabaseSync): string | null {
+  if (change.kind !== "certification") return careerNodeKey(change.kind, change.name);
+  if (change.do === "fact") return certificateKey(change);
+  if (!db) return null;
+  // A name-only correction can address a certificate only when it identifies
+  // exactly one. Never make a second fact or pick one of several renewals.
+  const named = certificateKey({ name: change.name });
+  const matches = (db.prepare("SELECT key, name FROM career_nodes WHERE kind = 'certification'").all() as Array<{ key: string; name: string }>)
+    .filter((node) => certificateKey({ name: node.name }) === named);
+  return matches.length === 1 ? matches[0]!.key : null;
+}
+
 /**
- * What makes two suggestions the same: the source, what is to change, the
- * fact's key and, for a level, a piece of evidence or a facet, its value. The passage
- * is left out, so the same thing said in other words is the same suggestion.
+ * The source, change and fact key identify ordinary suggestions. Certificates
+ * instead share an identity across sources; their giver and credential stay
+ * distinct. Neither fingerprint includes the passage's wording.
  */
 export function fingerprint(s: Pick<NewSuggestion, "source" | "change">): string {
   const c = s.change;
+  if (c.do === "fact" && c.kind === "certification") return createHash("sha256").update(certificateKey(c)).digest("hex");
   const value = c.do === "level" || c.do === "test" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null;
   return createHash("sha256").update(JSON.stringify([s.source.trim(), c.do, c.kind, careerNodeKey(c.kind, c.name), value])).digest("hex");
 }
@@ -189,6 +204,7 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   const change = KeptChangeSchema.parse(s.change);
   const passage = s.passage.trim();
   if (!passage || !s.source.trim()) return "refused";
+  if (change.kind === "certification" && change.do !== "fact" && changeKey(change, db) === null) return "refused";
   const print = fingerprint({ source: s.source, change });
   if (change.do === "facet" && !interviewTurn(db, s.source)) return "refused";
   const turn = RECORDING_TURN.exec(s.source.trim());
@@ -259,6 +275,8 @@ interface Undo {
   yes: Row | null;
   /** The evidence the yes added: all a take-back removes. */
   added?: number[];
+  /** Evidence links created by this yes; pre-existing links are left alone. */
+  certificateEdges?: number[];
   /** Evidence that was there before and that the yes marked, as it was. No passages: a held passage must not live on here. */
   marked?: Marked[];
   /** Written before `added`: every piece of evidence before the yes, passages included. Read only to take an old yes back. */
@@ -329,7 +347,7 @@ const said = (change: Change): string => {
  * itself: they said words about one side of it, not that all of it is right.
  */
 function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Change, { do: "facet" }>, now: string): { id: number; link: string } {
-  const node = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL", change.kind, careerNodeKey(change.kind, change.name));
+  const node = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL", change.kind, changeKey(change, db));
   if (!node) throw new DecisionError("not_found", `${change.name} is not in the record any more`);
   const nodeId = Number(node.id);
   const before = listCareerFacets(nodeId, { db }).find((facet) => facet.facet === change.facet) ?? null;
@@ -354,7 +372,9 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     if (kept.do !== "facet" || JSON.stringify(kept) !== JSON.stringify(change)) throw new DecisionError("decided", `Suggestion ${row.id} is the owner's own words, so they are kept as said`);
     return acceptFacet(db, row, kept, now);
   }
-  const key = careerNodeKey(change.kind, change.name);
+  const certificate = change.do === "fact" && change.kind === "certification" ? change : null;
+  const key = changeKey(change, db);
+  if (key === null) throw new DecisionError("not_found", "This certificate name does not identify one record. Review the individual certificate in Record.");
   const before = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ?", change.kind, key);
   const target = before ? `node:${Number(before.id)}` : null;
   const evidenceBefore = target ? (many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ? ORDER BY id", target) as unknown as Marked[]) : [];
@@ -365,6 +385,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     {
       kind: change.kind,
       name: change.name,
+      ...(change.kind === "certification" ? { identityKey: key } : {}),
+      ...(certificate ? { attributes: { issuer: certificate.issuer ?? null, credentialId: certificate.credentialId ?? null } } : {}),
       ...(change.do === "fact" ? { summary: change.summary ?? null, validFrom: change.from ?? null, validTo: change.to ?? null } : {}),
       ...(change.do === "level" || change.do === "test" ? { fluencyTier: TIER_OF[change.level] } : {}),
       confirmationState: "owner_confirmed",
@@ -373,6 +395,13 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   );
   // The graph never clears a withdrawal: the owner's yes does.
   db.prepare("UPDATE career_nodes SET invalidated_at = NULL, confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, node.id);
+  const certificateEdges: number[] = [];
+  for (const skillName of certificate?.skills ?? []) {
+    const skill = one(db, "SELECT id FROM career_nodes WHERE kind = 'skill' AND key = ? AND invalidated_at IS NULL", careerNodeKey("skill", skillName));
+    if (!skill || db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = 'evidenced_by'").get(Number(skill.id), node.id)) continue;
+    const edge = linkCareerNodes({ fromId: Number(skill.id), toId: node.id, relation: "evidenced_by", confirmationState: "owner_confirmed" }, { db, now });
+    certificateEdges.push(edge.id);
+  }
   const on = { nodeId: node.id };
   const nodeTarget = `node:${node.id}`;
   addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, row.from_source), source: row.from_source, passage: row.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
@@ -400,7 +429,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const later = afterRows.get(Number(item.id));
     return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance);
   });
-  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change };
+  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   return { id: row.id, link: `sosia:fact/${node.id}` };
 }
@@ -566,6 +595,7 @@ export function takeBack(home: string, id: number): void {
       waitAgain(db, row);
       return;
     }
+    for (const edge of undo.certificateEdges ?? []) db.prepare("DELETE FROM career_edges WHERE id = ? AND to_id = ?").run(edge, undo.nodeId);
     db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(undo.nodeId);
     if (undo.yes) putBack(db, "owner_yes", undo.yes);
     if (undo.node) {
