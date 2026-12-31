@@ -15,6 +15,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { themes, type Moment } from "./connections.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
+import { documentTextIdentity } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
@@ -245,13 +246,14 @@ export interface HardlyShown {
 }
 
 /** Strong skills that a public source on file does not name. With no public source, it says it cannot know yet. */
-export function strongButHidden(db: DatabaseSync, choices: HardlyShownChoices): Pick<HardlyShown, "known" | "say" | "offer" | "publicSources" | "skills"> {
+export function strongButHidden(db: DatabaseSync, choices: HardlyShownChoices, visible?: (link: string) => boolean): Pick<HardlyShown, "known" | "say" | "offer" | "publicSources" | "skills"> {
   const sources = publicSources(db, choices);
   if (!sources.length) return { known: false, say: CANNOT_KNOW, offer: ADD_ONE, publicSources: [], skills: [] };
   const ref = (s: PublicSource): SourceRef => ({ link: s.link, kind: s.kind, name: s.name });
   const words = sources.map((s) => keyTokens(foldText(s.text)));
   const away = new Set(choices.shown);
   const skills: HardlyShownSkill[] = [];
+  const visibleMoments = visible ? new Map(themes(db, { visible }).map((t) => [t.link, t.moments])) : null;
   for (const theme of themes(db)) {
     if (theme.kind !== "skill" || !theme.strong || away.has(theme.link)) continue;
     const id = Number(theme.link.split("/")[1]);
@@ -260,7 +262,7 @@ export function strongButHidden(db: DatabaseSync, choices: HardlyShownChoices): 
     const missingFrom: SourceRef[] = [];
     sources.forEach((s, i) => (s.nodes.has(id) || names(words[i]!, name) ? shownIn : missingFrom).push(ref(s)));
     if (!missingFrom.length) continue;
-    skills.push({ link: theme.link, name: theme.name, proof: theme.proof, level: theme.level, moments: theme.moments, sources: theme.sources, shownIn, missingFrom });
+    skills.push({ link: theme.link, name: theme.name, proof: theme.proof, level: theme.level, moments: visibleMoments?.get(theme.link) ?? theme.moments, sources: theme.sources, shownIn, missingFrom });
   }
   skills.sort((a, b) => b.missingFrom.length - a.missingFrom.length || b.sources - a.sources || a.name.localeCompare(b.name));
   return { known: true, say: null, offer: null, publicSources: sources.map(ref), skills };
@@ -305,8 +307,13 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
   if (!opts.seen && hasTable(db, "documents")) {
     for (const row of db.prepare("SELECT id, hash, text FROM documents ORDER BY id").iterate() as Iterable<{ id: number; hash: string; text: string }>) {
       if (row.hash.startsWith("commit:")) continue;
+      const key = documentTextIdentity(row.text);
+      if (!key) continue;
       const lines = row.text.split("\n");
-      for (let i = 0; i < lines.length; i += 1) if (lines[i]!.trim()) yield { key: `sosia:document/${row.id}`, link: `sosia:document/${row.id}#line=${i + 1}`, text: lines[i]! };
+      for (let i = 0; i < lines.length; i += 1) {
+        const link = `sosia:document/${row.id}#line=${i + 1}`;
+        if (lines[i]!.trim() && ok(link)) yield { key, link, text: lines[i]! };
+      }
     }
   }
 }
@@ -374,7 +381,7 @@ export function frequentWords(db: DatabaseSync, choices: HardlyShownChoices, opt
 /** Both lists, for the owner. In a chat fixed to one side, moments and words from another side stay out. */
 export function hardlyShown(db: DatabaseSync, choices: HardlyShownChoices, opts: { side?: SideOf } = {}): HardlyShown {
   const { side } = opts;
-  const strong = strongButHidden(db, choices);
+  const strong = strongButHidden(db, choices, side ? (link) => side(link) !== "elsewhere" : undefined);
   if (side) strong.skills = strong.skills.map((s) => ({ ...s, moments: s.moments.filter((m) => side(m.link) !== "elsewhere") }));
   return { ...strong, rule: `Strong, and not named in a public source on file. A word needs ${WORD_SOURCES_MIN} of your sources.`, words: frequentWords(db, choices, side ? { side } : {}) };
 }
@@ -414,7 +421,7 @@ export function othersHardlyShown(
   choices: HardlyShownChoices,
   look: { seen: SeenLimit; side?: SideOf; words: boolean; clients: readonly string[]; scrub: (text: string) => string },
 ): OthersHardlyShown {
-  const mine = strongButHidden(db, choices);
+  const mine = strongButHidden(db, choices, (link) => look.seen(link) === "public" && (!look.side || look.side(link) !== "elsewhere"));
   if (!mine.known) return { known: false, say: CANNOT_KNOW, skills: [] };
   const clientWords = new Set(look.clients.flatMap((c) => keyTokens(foldText(c))));
   const kinds = (refs: SourceRef[]) => [...new Set(refs.map((r) => r.kind))];

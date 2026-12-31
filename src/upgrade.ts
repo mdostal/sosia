@@ -60,8 +60,14 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
   4: (db) => {
     db.exec(INTERVIEW_TABLES);
   },
-  // 6: piece provenance and identity for a checked backup. Ownership is unchanged.
+  // 6 (rt-15): retain what a local reader knows about a picture-only PDF.
   5: (db) => {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('documents') WHERE name = 'read_note'").get()) {
+      db.exec("ALTER TABLE documents ADD COLUMN read_note TEXT CHECK (read_note IS NULL OR read_note = 'pictures only')");
+    }
+  },
+  // 7: piece provenance and identity for a checked backup. Ownership is unchanged.
+  6: (db) => {
     db.exec(ORIGIN_TABLE);
     if (!getMeta(db, "twin_id")) setMeta(db, "twin_id", randomBytes(16).toString("hex"));
   },

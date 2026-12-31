@@ -101,14 +101,36 @@ function plainText(headers: Headers, body: string, depth = 0): string | null {
 
 function sender(from: string): { name: string; address: string | null } {
   const decoded = decodeHeader(from).trim();
-  const angled = /^(.*?)<([^>]+)>\s*$/.exec(decoded);
-  if (angled) {
-    const name = angled[1]!.trim().replace(/^"(.*)"$/, "$1").trim();
-    return { name: name || angled[2]!.trim(), address: angled[2]!.trim() };
+  if (decoded.endsWith(">")) {
+    const end = decoded.length - 1;
+    const start = decoded.indexOf("<", decoded.lastIndexOf(">", end - 1) + 1);
+    if (start >= 0 && start + 1 < end) {
+      const address = decoded.slice(start + 1, end).trim();
+      const name = decoded.slice(0, start).trim().replace(/^"(.*)"$/, "$1").trim();
+      return { name: name || address, address };
+    }
   }
-  const bare = /^(\S+@\S+)\s*(?:\((.*)\))?$/.exec(decoded);
-  if (bare) return { name: bare[2]?.trim() || bare[1]!, address: bare[1]! };
+  const whitespace = decoded.search(/\s/);
+  const address = whitespace < 0 ? decoded : decoded.slice(0, whitespace);
+  const suffix = whitespace < 0 ? "" : decoded.slice(whitespace).trim();
+  const at = address.indexOf("@", 1);
+  if (at > 0 && at < address.length - 1 && (!suffix || (suffix.startsWith("(") && suffix.endsWith(")")))) {
+    return { name: suffix.slice(1, -1).trim() || address, address };
+  }
   return { name: decoded, address: null };
+}
+
+/** First nonempty angle-delimited ID, including malformed nested starts as before. */
+function messageId(value: string): string | null {
+  let at = 0;
+  for (;;) {
+    const start = value.indexOf("<", at);
+    if (start < 0) return null;
+    const end = value.indexOf(">", start + 1);
+    if (end < 0) return null;
+    if (end > start + 1) return value.slice(start, end + 1);
+    at = end + 1;
+  }
 }
 
 /** Reads one .eml file. Throws a ReadError that says why when it is not mail. */
@@ -121,8 +143,8 @@ export function readMail(bytes: Uint8Array): Mail {
   if (text === null) throw new ReadError("This mail has no plain text to read.");
   const { name, address } = sender(from);
   const when = headers.get("date") ? new Date(headers.get("date")!) : null;
-  const id = /<[^>]+>/.exec(headers.get("message-id") ?? "")?.[0] ?? null;
-  const first = /<[^>]+>/.exec(headers.get("references") ?? "")?.[0] ?? /<[^>]+>/.exec(headers.get("in-reply-to") ?? "")?.[0] ?? id;
+  const id = messageId(headers.get("message-id") ?? "");
+  const first = messageId(headers.get("references") ?? "") ?? messageId(headers.get("in-reply-to") ?? "") ?? id;
   return {
     fromName: name,
     fromAddress: address,
