@@ -75,3 +75,10 @@ it("SourcePanel shows the number supplied only by the owner source response", as
   render(<SourcePanel link="sosia:fact/91" onClose={() => {}} onSessionEnded={() => {}} />);
   expect(await screen.findByText(/Number: EG-12/)).toBeTruthy();
 });
+
+it("a skill without a certificate says nothing about certificates", async () => {
+  fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": { body: { items: [fact(95, "Kiln safety", { ...proof, certificates: [], fresh: { score: null } }), fact(96, "Glazing", { ...proof, fresh: { score: null } })], next: null } } });
+  render(<Record open={null} view="skills" onSessionEnded={() => {}} />);
+  const table = await screen.findByRole("table", { name: "Skills" });
+  expect(table.textContent).not.toMatch(/None on file|Giver|Certificate/);
+});
