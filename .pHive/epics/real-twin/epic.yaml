@@ -1,0 +1,55 @@
+name: real-twin
+title: A twin that feels like the owner's own
+description: 'What the owner found on first real use: smileys on work messages, a timeline without dates, not everything from GigRadar, layers half filled. Release A is planned here; B follows the drawing, and C, D and E get an outline after the owner''s answers.'
+target_codebase: .
+methodology: tdd
+version_bump: minor
+sidecar_retention: committed
+git_flow:
+  base_branch: dev
+  branch_strategy: per-story
+design: .pHive/epics/real-twin/docs/design-discussion.md
+releases:
+  0.7.3:
+  - rt-02-dates-as-written
+  - rt-03-title-employer
+stories:
+- id: rt-01-before-picture
+  title: The faults on made-up data, and Ariadne's first pass
+  complexity: medium
+  depends_on: []
+- id: rt-02-dates-as-written
+  title: Dates the way a source writes them
+  complexity: medium
+  depends_on: []
+- id: rt-03-title-employer
+  title: '"Title, Employer" on the timeline'
+  complexity: low
+  depends_on:
+  - rt-02-dates-as-written
+- id: rt-04-one-drawing
+  title: 'One drawing: timeline, tray and the work and friends switches'
+  complexity: medium
+  depends_on:
+  - rt-01-before-picture
+- id: rt-05-tray
+  title: Work without dates, and repository projects out of the way
+  complexity: medium
+  depends_on:
+  - rt-03-title-employer
+  - rt-04-one-drawing
+- id: rt-06-marks
+  title: Marks for work and friends, kept and counted right
+  complexity: medium
+  depends_on: []
+- id: rt-07-switches
+  title: For work and For friends under each version
+  complexity: medium
+  depends_on:
+  - rt-04-one-drawing
+  - rt-06-marks
+- id: rt-08-new-deck
+  title: A new deck that knows who it is for
+  complexity: medium
+  depends_on:
+  - rt-06-marks

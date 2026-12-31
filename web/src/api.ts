@@ -162,6 +162,12 @@ export interface FactRow {
   withdrawn: boolean;
   validFrom: string | null;
   validTo: string | null;
+  /** "ongoing" only when the source says so; "unknown": no end is on file. */
+  end: "known" | "ongoing" | "unknown";
+  /** A date here was read from the source's own words, not stored. */
+  datesRead: boolean;
+  /** The employers it was at or belongs to. */
+  employers: string[];
   lastPracticedAt: string | null;
   proof: 0 | 1 | 2 | 3;
   proofMeans: string;

@@ -1,0 +1,69 @@
+id: rt-05-tray
+epic: real-twin
+title: Work without dates, and repository projects out of the way
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-03-title-employer
+- rt-04-one-drawing
+description: |-
+  "Work without dates" takes the place of the sentence of names. On a mirror it shows and opens; placing a piece comes later. It says when a role is there because it belongs to two employers. Projects known only from a repository are left out of the chart, with their number and a way to list them. One line says what has not come over from GigRadar yet.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given undated work, when the timeline opens, then it stands in the tray, each piece opens its source, and no sentence of names is left.
+- Given a role at two employers, when in the tray, then it says why.
+- Given a project whose only sources are repositories, when the timeline opens, then it is not drawn, is counted, and can be listed.
+- Given everything on file, when drawn, undated and hidden pieces are added up, then none is missing.
+- Given the built screen, when /plugin-hive:visual-qa compares it with rt-04, then it matches.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/screens/Timeline.tsx
+    purpose: The sentence of names, and the list of undated moments.
+files_to_modify:
+- file: src/owner.ts
+  change: which projects are known only from a repository
+- file: web/src/screens/Timeline.tsx
+  change: the tray and the count
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: A4, the tray and repository projects. No piece disappears without being counted.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.
