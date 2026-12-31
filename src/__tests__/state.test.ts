@@ -8,18 +8,24 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { openChoices } from "../choices.ts";
+import { connections } from "../connections.ts";
 import { makeDemo } from "../demo.ts";
 import { askForOthers, chooseSeen, seenLimit } from "../for-others.ts";
 import { addCareerEvidence, getCareerNode, invalidateCareerNode, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
+import { indexEvidence } from "../held.ts";
 import { createTwin, openTwin, setMeta, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
+import { searchablePieces } from "../meaning.ts";
+import { forModel } from "../model/for-model.ts";
+import { listFacts } from "../owner.ts";
 import { factIdentities } from "../suggestion-identity.ts";
 import { planCopy } from "../public-copy.ts";
 import { addTranscript, holdRecording, noteProgram, releaseRecording, suggest, write } from "../record.ts";
 import { waitingGroups } from "../review.ts";
-import { edgeShown, edgesShown, stateOf, type PieceState, type Reader } from "../state.ts";
+import { edgeShown, edgesShown, edgeStates, stateOf, type PieceState, type Reader } from "../state.ts";
 import { switchNow } from "../switch.ts";
-import { addEdges, EDGE_DOORS, everyDoor, factLink, letAllSee, type EdgeIds } from "./edge-doors.ts";
+import { bears, find, open } from "../twin.ts";
+import { addEdges, EDGE_DOORS, everyDoor, factLink, letAllSee, PASSAGE, type EdgeIds } from "./edge-doors.ts";
 
 const NOW = "2026-07-01T10:00:00.000Z", at = { now: NOW };
 const READERS: Reader[] = ["owner", "model", "neighbour", "public", "resume", "program"];
@@ -136,7 +142,7 @@ describe("which edges a reader sees", () => {
   const telling = (): string[] => read((db) => EDGE_DOORS.filter(({ tells }) => tells(db)).map(({ name }) => name));
   const names = (...readers: Reader[]): string[] => EDGE_DOORS.filter((door) => readers.includes(door.reader)).map(({ name }) => name);
   const make = (opts: Parameters<typeof addEdges>[1]): EdgeIds => {
-    const ids = write(home, (db) => addEdges(db, opts));
+    const ids = write(home, (db) => { const made = addEdges(db, opts); indexEvidence(db); return made; });
     letAllSee(home);
     return ids;
   };
@@ -198,6 +204,7 @@ describe("which edges a reader sees", () => {
       for (const [name, from] of [["Ember Works", source], ["Tidewell Yard", "cv.txt"]] as const) {
         const { id: edge } = linkCareerNodes({ fromId: fact.id, toId: upsertCareerNode({ kind: "employer", name }, { db, ...at }).id, relation: "role_at" }, { db, ...at });
         addCareerEvidence({ edgeId: edge }, { sourceKind: "document", source: from, passage: name }, { db, ...at });
+        noteProgram(db, `sosia:edge/${edge}`, "gigradar");
       }
       return fact.id;
     });
@@ -221,6 +228,220 @@ describe("which edges a reader sees", () => {
     write(home, (db) => { for (const id of Object.values(ids)) db.prepare("UPDATE career_edges SET invalidated_at = ? WHERE id = ?").run(NOW, id); });
     expect(plan()).toEqual(before);
   });
+
+  it("never lets a waiting, auto-held, missing-source-held, or denied role_at edge wipe role dates", () => {
+    twin();
+    const { id: recId, source } = talk();
+    const { roleId, autoEdgeId, goneEdgeId, deniedEdgeId, waitingEdgeId } = write(home, (db) => {
+      const on = { db, ...at };
+      const role = upsertCareerNode({ kind: "role", name: "Stoker", attributes: { start: "Mar 2015", end: "Jun 2018" }, confirmationState: "owner_confirmed" }, on);
+      const firmA = upsertCareerNode({ kind: "employer", name: "Ember Works", confirmationState: "owner_confirmed" }, on);
+      const firmB = upsertCareerNode({ kind: "employer", name: "Waiting Yard", confirmationState: "owner_confirmed" }, on);
+      const firmC = upsertCareerNode({ kind: "employer", name: "Auto Yard", confirmationState: "owner_confirmed" }, on);
+      const firmD = upsertCareerNode({ kind: "employer", name: "Gone Yard", confirmationState: "owner_confirmed" }, on);
+      const firmE = upsertCareerNode({ kind: "employer", name: "Denied Yard", confirmationState: "owner_confirmed" }, on);
+      // Confirmed employer A
+      linkCareerNodes({ fromId: role.id, toId: firmA.id, relation: "role_at", confirmationState: "owner_confirmed" }, on);
+      // 1) Waiting role_at edge (proposed, no piece_origin, not taken_in)
+      const waitingEdge = linkCareerNodes({ fromId: role.id, toId: firmB.id, relation: "role_at", confirmationState: "proposed" }, on);
+      // 2) Automatic role_at edge resting on recording recId (no career_evidence of its own)
+      const autoEdge = linkCareerNodes({ fromId: role.id, toId: firmC.id, relation: "role_at" }, on);
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at, state, undo, accepted_by) VALUES (?, '{}', '', '[]', 'auto-role-at', ?, 'yes', ?, 'auto')")
+        .run(source, NOW, JSON.stringify({ nodeId: role.id, employerEdges: [{ id: autoEdge.id }] }));
+      // 3) Held role_at edge with missing recording (no held_evidence row)
+      const goneEdge = linkCareerNodes({ fromId: role.id, toId: firmD.id, relation: "role_at" }, on);
+      addCareerEvidence({ edgeId: goneEdge.id }, { sourceKind: "document", source: "sosia:recording/99999#turn=0", passage: "Gone" }, on);
+      noteProgram(db, `sosia:edge/${goneEdge.id}`, "gigradar");
+      // 4) Denied role_at edge (stance = 'denies', no invalidated_at)
+      const deniedEdge = linkCareerNodes({ fromId: role.id, toId: firmE.id, relation: "role_at" }, on);
+      addCareerEvidence({ edgeId: deniedEdge.id }, { sourceKind: "document", source: "cv.txt", passage: "Not there", stance: "denies" }, on);
+      noteProgram(db, `sosia:edge/${deniedEdge.id}`, "gigradar");
+      return { roleId: role.id, autoEdgeId: autoEdge.id, goneEdgeId: goneEdge.id, deniedEdgeId: deniedEdge.id, waitingEdgeId: waitingEdge.id };
+    });
+    letAllSee(home);
+    // While recId is free, autoEdge is taken_in (counted), so role has 2 counted employers (A + C) -> dates null.
+    expect(read((db) => ({
+      states: [waitingEdgeId, autoEdgeId, goneEdgeId, deniedEdgeId].map((edgeId) => stateOf(db, { edgeId }).state),
+      from: getCareerNode(roleId, { db })!.validFrom,
+    }))).toEqual({ states: ["waits", "taken_in", "held", "denied"], from: null });
+
+    // Hold recId -> autoEdge becomes held; only Employer A counts -> dates must stand at every door!
+    holdRecording(home, recId);
+    read((db) => {
+      const choices = openChoices(home);
+      try {
+        expect(stateOf(db, { edgeId: autoEdgeId }).state).toBe("held");
+        expect(getCareerNode(roleId, { db })!.validFrom).toBe("2015-03");
+        expect(listFacts(db, { kind: "role" }).items.find((f) => f.link === `sosia:fact/${roleId}`)!.validFrom).toBe("2015-03");
+        expect(askForOthers(db, choices, { tool: "open", link: `sosia:fact/${roleId}` }).passages[0]!.date).toBe("2015-03");
+        expect(forModel({ tool: "open", result: open(db, `sosia:fact/${roleId}`) }).passages[0]!.text).toContain("since 2015-03");
+        expect(find(db, "roles").find((h) => h.link === `sosia:fact/${roleId}`)!.date).toBe("2015-03");
+      } finally { choices.close(); }
+    });
+  });
+
+  it("hides edge evidence on waiting, private-end, set-aside-held, and withdrawn edges across find, open, model, neighbour, meaning, and public.db", () => {
+    // 1) Waiting edge evidence
+    twin();
+    const waitIds = make({ source: "cv.txt", from: null });
+    read((db) => {
+      const choices = openChoices(home);
+      const evId = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").get(`edge:${waitIds.job}`) as { id: number }).id;
+      try {
+        expect(stateOf(db, { edgeId: waitIds.job })).toEqual({ state: "waits", takenIn: false });
+        expect(askForOthers(db, choices, { tool: "find", query: "night book" }).passages).toEqual([]);
+        expect(askForOthers(db, choices, { tool: "open", link: `sosia:evidence/${evId}` }).passages).toEqual([]);
+        expect(forModel({ tool: "find", result: find(db, "night book") }).passages).toEqual([]);
+        expect(forModel({ tool: "open", result: open(db, `sosia:evidence/${evId}`) }).passages).toEqual([]);
+        expect(planCopy(home).pieces.some((piece) => piece.words.includes(PASSAGE))).toBe(false);
+      } finally { choices.close(); }
+    });
+
+    // 2) Private-end edge evidence
+    fs.rmSync(home, { recursive: true, force: true });
+    twin();
+    const privIds = make({ source: "cv.txt" });
+    read((db) => {
+      const choices = openChoices(home);
+      const evId = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").get(`edge:${privIds.job}`) as { id: number }).id;
+      try {
+        chooseSeen(db, choices, factLink(db, "Ember Works"), "private");
+        expect(askForOthers(db, choices, { tool: "find", query: "night book" }).passages.some((p) => p.link === `sosia:evidence/${evId}`)).toBe(false);
+        expect(askForOthers(db, choices, { tool: "open", link: `sosia:evidence/${evId}` })).toEqual({ passages: [], described: [] });
+        expect(planCopy(home).pieces.some((piece) => piece.link === `sosia:evidence/${evId}`)).toBe(false);
+      } finally { choices.close(); }
+    });
+
+    // 3) Set-aside-held and withdrawn edge evidence
+    fs.rmSync(home, { recursive: true, force: true });
+    twin();
+    const badIds = make({ source: "cv.txt" });
+    const { asideEv, withdrawnEv } = write(home, (db) => {
+      const ev1 = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").get(`edge:${badIds.job}`) as { id: number }).id;
+      const ev2 = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").get(`edge:${badIds.part}`) as { id: number }).id;
+      db.prepare("INSERT INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, 1, ?)").run(ev1, NOW);
+      db.prepare("UPDATE career_edges SET invalidated_at = ? WHERE id = ?").run(NOW, badIds.part);
+      indexEvidence(db);
+      return { asideEv: ev1, withdrawnEv: ev2 };
+    });
+    read((db) => {
+      const choices = openChoices(home);
+      try {
+        for (const evId of [asideEv, withdrawnEv]) {
+          const link = `sosia:evidence/${evId}`;
+          expect(find(db, "night book").some((hit) => hit.link === link)).toBe(false);
+          expect(open(db, link)).toBeNull();
+          expect(searchablePieces(db).some((piece) => piece.link === link)).toBe(false);
+          expect(askForOthers(db, choices, { tool: "find", query: "night book" }).passages.some((p) => p.link === link)).toBe(false);
+          expect(askForOthers(db, choices, { tool: "open", link })).toEqual({ passages: [], described: [] });
+          expect(planCopy(home).pieces.some((piece) => piece.link === link)).toBe(false);
+        }
+      } finally { choices.close(); }
+    });
+  });
+
+  it("never reports an automatic yes as owner_confirmed or confirmed: true in open, connections, or bears", () => {
+    twin();
+    const { roleId, roleEdgeId, transferEdgeId } = write(home, (db) => {
+      const on = { db, ...at };
+      const role = upsertCareerNode({ kind: "role", name: "Stoker", confirmationState: "owner_confirmed" }, on);
+      const firm = upsertCareerNode({ kind: "employer", name: "Ember Works", confirmationState: "owner_confirmed" }, on);
+      const skill = upsertCareerNode({ kind: "skill", name: "Kiln watching", confirmationState: "owner_confirmed" }, on);
+      const domain = upsertCareerNode({ kind: "domain", name: "Heat care", confirmationState: "owner_confirmed" }, on);
+      const roleEdge = linkCareerNodes({ fromId: role.id, toId: firm.id, relation: "role_at", confirmationState: "owner_confirmed" }, on);
+      const transferEdge = linkCareerNodes({ fromId: skill.id, toId: domain.id, relation: "cross_knowledge", rationale: "Same heat work", confirmationState: "owner_confirmed" }, on);
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at, state, undo, accepted_by) VALUES ('cv.txt', '{}', '', '[]', 'auto-1', ?, 'yes', ?, 'auto')")
+        .run(NOW, JSON.stringify({ nodeId: role.id, employerEdges: [{ id: roleEdge.id }] }));
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at, state, undo, accepted_by) VALUES ('cv.txt', '{}', '', '[]', 'auto-2', ?, 'yes', ?, 'auto')")
+        .run(NOW, JSON.stringify({ nodeId: skill.id, employerEdges: [{ id: transferEdge.id }] }));
+      return { roleId: role.id, roleEdgeId: roleEdge.id, transferEdgeId: transferEdge.id };
+    });
+    read((db) => {
+      expect(stateOf(db, { edgeId: roleEdgeId })).toEqual({ state: "taken_in", takenIn: true });
+      expect(stateOf(db, { edgeId: transferEdgeId })).toEqual({ state: "taken_in", takenIn: true });
+      const opened = open(db, `sosia:fact/${roleId}`);
+      const openedEdge = opened && "fact" in opened ? opened.fact!.edges.find((e) => e.id === roleEdgeId) : undefined;
+      expect(openedEdge).toMatchObject({ state: "taken_in", confirmationState: "proposed" });
+      const conn = connections(db).find((c) => [c.a.name, c.b.name].includes("Kiln watching") && [c.a.name, c.b.name].includes("Heat care"));
+      const edgeReason = conn?.reasons.find((r) => r.why === "edge");
+      expect(edgeReason && "confirmation" in edgeReason ? edgeReason.confirmation : null).toBe("proposed");
+      const borne = bears(db, "Heat care");
+      expect(borne.transfers).toHaveLength(1);
+      expect(borne.transfers[0]!.confirmed).toBe(false);
+    });
+  });
+
+  it("batches edge state reads in edgeStates and matches stateOf across empty, small, large, and full batches", () => {
+    twin();
+    const { ids, expected } = write(home, (db) => {
+      const on = { db, ...at };
+      const role = upsertCareerNode({ kind: "role", name: "Stoker", confirmationState: "owner_confirmed" }, on);
+      const makeFirm = (n: number) => upsertCareerNode({ kind: "employer", name: `Firm ${n}`, confirmationState: "owner_confirmed" }, on);
+      const ids: number[] = [];
+      const expected = new Map<number, { state: PieceState; takenIn: boolean }>();
+      // Create > FEW (40) edges covering all 6 states so both narrow (<= FEW) and wide (> FEW) paths execute.
+      for (let i = 0; i < 48; i += 1) {
+        const firm = makeFirm(i);
+        const kind = i % 6;
+        const confirmed = kind === 0;
+        const e = linkCareerNodes({ fromId: role.id, toId: firm.id, relation: "role_at", ...(confirmed ? { confirmationState: "owner_confirmed" as const } : {}) }, on);
+        ids.push(e.id);
+        if (kind === 0) {
+          expected.set(e.id, { state: "yes", takenIn: false });
+        } else if (kind === 1) {
+          noteProgram(db, `sosia:edge/${e.id}`, "gigradar");
+          expected.set(e.id, { state: "gigradar", takenIn: false });
+        } else if (kind === 2) {
+          db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at, state, undo, accepted_by) VALUES ('cv.txt', '{}', '', '[]', ?, ?, 'yes', ?, 'auto')")
+            .run(`auto-batch-${i}`, NOW, JSON.stringify({ nodeId: role.id, employerEdges: [{ id: e.id }] }));
+          expected.set(e.id, { state: "taken_in", takenIn: true });
+        } else if (kind === 3) {
+          addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: "sosia:recording/99999#turn=0", passage: "Held" }, on);
+          noteProgram(db, `sosia:edge/${e.id}`, "gigradar");
+          expected.set(e.id, { state: "held", takenIn: false });
+        } else if (kind === 4) {
+          addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: "cv.txt", passage: "No", stance: "denies" }, on);
+          noteProgram(db, `sosia:edge/${e.id}`, "gigradar");
+          expected.set(e.id, { state: "denied", takenIn: false });
+        } else {
+          expected.set(e.id, { state: "waits", takenIn: false });
+        }
+      }
+      return { ids, expected };
+    });
+    read((db) => {
+      expect(edgeStates(db, []).size).toBe(0);
+      const small = edgeStates(db, ids.slice(0, 6));
+      expect(small.size).toBe(6);
+      for (const id of ids.slice(0, 6)) expect(small.get(id)).toEqual(expected.get(id));
+      const wide = edgeStates(db, ids);
+      expect(wide.size).toBe(ids.length);
+      const all = edgeStates(db);
+      expect(all.size).toBe(ids.length);
+      for (const id of ids) {
+        const single = stateOf(db, { edgeId: id });
+        expect(wide.get(id)).toEqual(single);
+        expect(all.get(id)).toEqual(single);
+        expect(all.get(id)).toEqual(expected.get(id));
+      }
+    });
+  });
+
+  it("ignores denied employer edges in factIdentities", () => {
+    twin();
+    const roleId = write(home, (db) => {
+      const on = { db, ...at };
+      const role = upsertCareerNode({ kind: "role", name: "Stoker" }, on);
+      const firm = upsertCareerNode({ kind: "employer", name: "Denied Works" }, on);
+      const edge = linkCareerNodes({ fromId: role.id, toId: firm.id, relation: "role_at" }, on);
+      addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: "cv.txt", passage: "Not there", stance: "denies" }, on);
+      noteProgram(db, `sosia:edge/${edge.id}`, "gigradar");
+      return role.id;
+    });
+    read((db) => {
+      expect(factIdentities(db).byId.get(roleId)!.every((entry) => entry.identity.employer === null)).toBe(true);
+    });
+  });
 });
 
 describe("what GigRadar brought", () => {
@@ -231,8 +452,8 @@ describe("what GigRadar brought", () => {
     addCareerEvidence({ nodeId: upsertCareerNode({ kind: "skill", name: "Glazing" }, { db, ...at }).id }, { sourceKind: "document", source: "cv.txt", passage: "Glazing" }, { db, ...at });
     db.exec("CREATE TABLE piece_origin (piece TEXT PRIMARY KEY, program TEXT NOT NULL, said_yes INTEGER NOT NULL)");
     addEdges(db, { source: held ? "episode:circleback:call-1" : "cv.txt" });
-    db.exec(`DROP TABLE piece_origin; CREATE TABLE episodes (id INTEGER PRIMARY KEY, source TEXT NOT NULL, external_id TEXT NOT NULL, title TEXT NOT NULL, occurred_at TEXT NOT NULL, body TEXT NOT NULL, content_hash TEXT NOT NULL, metadata TEXT NOT NULL, file_path TEXT, ingested_at TEXT, updated_at TEXT);
-      INSERT INTO episodes VALUES (1, 'circleback', 'call-1', 'Call with my therapist', '2026-01-02T15:00:00Z', '# Call\n\n## Transcript\n\n- [0:05] **Marlo Quill:** I kept the night book.\n', 'made-up-hash', '{}', NULL, '2026-01-02T16:00:00Z', '2026-01-02T16:00:00Z');`);
+    db.exec(`DROP TABLE piece_origin; CREATE TABLE episodes (id INTEGER PRIMARY KEY, source TEXT NOT NULL, external_id TEXT NOT NULL, title TEXT NOT NULL, participants TEXT NOT NULL DEFAULT '[]', occurred_at TEXT NOT NULL, body TEXT NOT NULL, content_hash TEXT NOT NULL, metadata TEXT NOT NULL, file_path TEXT, ingested_at TEXT, updated_at TEXT);
+      INSERT INTO episodes VALUES (1, 'circleback', 'call-1', 'Call with my therapist', '[]', '2026-01-02T15:00:00Z', '# Call\n\n## Transcript\n\n- [0:05] **Marlo Quill:** I kept the night book.\n', 'made-up-hash', '{}', NULL, '2026-01-02T16:00:00Z', '2026-01-02T16:00:00Z');`);
     db.close();
     importGigradar({ source: file, home, ownerNames: ["Marlo Quill"], now: NOW });
     letAllSee(home);

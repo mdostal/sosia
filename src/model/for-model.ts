@@ -149,6 +149,7 @@ function openPassages(result: OpenResult, limit?: SideOf): Passage[] {
     return passages;
   }
   if (result.held) return [];
+  if ("ownerOnly" in result && result.ownerOnly) return [];
   // A document is not true until the owner says yes to something in it; only that evidence is given.
   if ("lines" in result) return [];
   if ("evidence" in result) {
@@ -240,7 +241,7 @@ export function forModel(call: DoorCall, limit?: SideOf): ForModel {
 function everything(call: DoorCall, limit?: SideOf): ForModel {
   switch (call.tool) {
     case "find":
-      return { passages: call.result.map(fromHit) };
+      return { passages: call.result.filter((hit) => !hit.ownerOnly).map(fromHit) };
     case "open":
       return { passages: openPassages(call.result, limit) };
     case "prove":

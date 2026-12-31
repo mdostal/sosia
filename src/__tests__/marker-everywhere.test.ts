@@ -20,7 +20,7 @@ import { DEMO_OWNER, makeDemo } from "../demo.ts";
 import { lookInTwin } from "../draft/claims.ts";
 import { askForOthers, othersView, seenLimit } from "../for-others.ts";
 import { forget, whatGoes } from "../forget.ts";
-import { addCareerEvidence, linkCareerNodes, saveCareerFacet, upsertCareerNode, upsertSkillVersion } from "../graph/index.ts";
+import { addCareerEvidence, getCareerNode, linkCareerNodes, saveCareerFacet, upsertCareerNode, upsertSkillVersion } from "../graph/index.ts";
 import { hardlyShown, othersHardlyShown, readHardlyShown } from "../hardly-shown.ts";
 import { holdEvidence } from "../held.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
@@ -31,7 +31,7 @@ import { forModel } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { listEvidence, listFacts, listRecordings, listWaiting, openSource, readRecording, waitingLabel } from "../owner.ts";
 import { planCopy } from "../public-copy.ts";
-import { accept, addDocument, addTranscript, holdRecording, nameSpeaker, releaseRecording, write } from "../record.ts";
+import { accept, addDocument, addTranscript, holdRecording, nameSpeaker, noteProgram, releaseRecording, write } from "../record.ts";
 import { sourceHeld } from "../recording-hold.ts";
 import { nextTalk, readBack } from "../review.ts";
 import { pieceSideView, SOURCES, sourcePieces, sidesView, type Source } from "../sides.ts";
@@ -270,6 +270,28 @@ describe("the walk itself", () => {
     const { id } = STATES[0]![1](home);
     readFrom(home, `sosia:recording/${id}#turn=0`, id);
     expect(showing(home, [...PLACES, place("a new reader", (db) => db.prepare("SELECT passage FROM career_evidence").all())])).toEqual(["a new reader"]);
+  });
+
+  it("keeps a role's dates when its second employer link rests on any held source, and wipes them when let go", () => {
+    for (const [label, make] of STATES) {
+      const dir = path.join(root, `dates-${Math.random()}`);
+      makeDemo({ home: dir });
+      const { id, free } = make(dir);
+      const roleId = write(dir, (db) => {
+        const on = { db, now: NOW }, yes = { confirmationState: "owner_confirmed" as const };
+        const role = upsertCareerNode({ kind: "role", name: "Glaze Lead", attributes: { start: "Jan 2020", end: "Jun 2022" }, ...yes }, on);
+        const f1 = upsertCareerNode({ kind: "employer", name: "Free Kiln", ...yes }, on);
+        const f2 = upsertCareerNode({ kind: "employer", name: "Held Kiln", ...yes }, on);
+        linkCareerNodes({ fromId: role.id, toId: f1.id, relation: "role_at", ...yes }, on);
+        const second = linkCareerNodes({ fromId: role.id, toId: f2.id, relation: "role_at" }, on);
+        addCareerEvidence({ edgeId: second.id }, { sourceKind: "document", source: `sosia:recording/${id}#turn=0`, passage: SAID }, on);
+        noteProgram(db, `sosia:edge/${second.id}`, "gigradar");
+        return role.id;
+      });
+      expect(read(dir, (db) => getCareerNode(roleId, { db })?.validFrom), label).toBe("2020-01");
+      free();
+      expect(read(dir, (db) => getCareerNode(roleId, { db })?.validFrom), label).toBeNull();
+    }
   });
 });
 

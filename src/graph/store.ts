@@ -45,14 +45,10 @@ import {
 } from "./schema.ts";
 import { inTransaction as withTransaction, resolveDb, type DbOption } from "./storage.ts";
 import { foldText, keyTokens } from "./text-key.ts";
+import { counted, edgeStates } from "../state.ts";
 
 export * from "./schema.ts";
 export type { DbOption } from "./storage.ts";
-
-/** True when this evidence backs its node as direct experience. */
-export function backsDirectly(evidence: Pick<CareerEvidence, "stance">): boolean {
-  return evidence.stance === null || evidence.stance === "affirms";
-}
 
 function open(opts: DbOption): DatabaseSync {
   const db = resolveDb(opts);
@@ -205,35 +201,42 @@ const toTemporal = (row: TemporalRow & { created_at: string }): CareerTemporal =
   confirmationState: row.confirmation_state,
 });
 /**
- * How many employers a role has without the links whose every source is held or set aside (held_evidence, which a hold
- * and a release write anew): such a link says nothing, also not by the dates it would take away. src/state.ts has the
- * whole question; this module cannot ask it, since everything there stands on this one.
+ * Says whether a role is linked to two or more counted employers (via src/state.ts), so its written words may come from
+ * more than one job. Held, denied, and waiting role_at edges never wipe a role's dates. One batched read for the whole
+ * list, and none when no role has more than one employer edge.
  */
-function employersNotHeld(db: DatabaseSync, role: number): number {
-  const links = db.prepare("SELECT e.id, e.to_id, e.confirmation_state AS state FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation = 'role_at' AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL").all(role) as Array<{ id: number; to_id: number; state: string }>;
-  const has = (table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
-  const away = ["held_evidence", "evidence_set_aside"].filter(has).map((table) => `SELECT evidence_id FROM ${table}`).join(" UNION ") || "SELECT NULL WHERE 0";
-  const rests = db.prepare(`SELECT count(*) AS n, count(CASE WHEN id NOT IN (${away}) THEN 1 END) AS free FROM career_evidence WHERE target = ?`);
-  return new Set(links.filter((link) => {
-    const { n, free } = rests.get(`edge:${link.id}`) as { n: number; free: number };
-    return link.state === "owner_confirmed" || !n || free > 0;
-  }).map((link) => link.to_id)).size;
-}
-/** Says whether a role is linked to two or more employers, so its words may come from more than one job. One read for the whole list, and none when nobody asks. */
 export function severalEmployers(db: DatabaseSync, only?: number): (id: number) => boolean {
   let found: Set<number> | undefined;
   return (id) => {
-    found ??= new Set(
-      (
-        db
+    if (!found) {
+      found = new Set();
+      const candidates = db
+        .prepare(
+          `SELECT e.from_id AS id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+           WHERE e.relation = 'role_at' AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL ${only === undefined ? "" : "AND e.from_id = ?"}
+           GROUP BY e.from_id HAVING count(DISTINCT e.to_id) > 1`,
+        )
+        .all(...(only === undefined ? [] : [only])) as Array<{ id: number }>;
+      if (candidates.length) {
+        const links = db
           .prepare(
-            `SELECT e.from_id AS id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
-             WHERE e.relation = 'role_at' AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL ${only === undefined ? "" : "AND e.from_id = ?"}
-             GROUP BY e.from_id HAVING count(DISTINCT e.to_id) > 1`,
+            `SELECT e.id, e.from_id, e.to_id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+             WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation = 'role_at' AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL`,
           )
-          .all(...(only === undefined ? [] : [only])) as Array<{ id: number }>
-      ).map((row) => Number(row.id)).filter((role) => employersNotHeld(db, role) > 1),
-    );
+          .all(JSON.stringify(candidates.map((row) => Number(row.id)))) as Array<{ id: number; from_id: number; to_id: number }>;
+        const byEdge = edgeStates(db, links.map((link) => Number(link.id)));
+        const employersByRole = new Map<number, Set<number>>();
+        for (const link of links) {
+          const stated = byEdge.get(Number(link.id));
+          if (!stated || !counted(stated)) continue;
+          const role = Number(link.from_id);
+          let set = employersByRole.get(role);
+          if (!set) employersByRole.set(role, (set = new Set()));
+          set.add(Number(link.to_id));
+        }
+        for (const [role, employers] of employersByRole) if (employers.size > 1) found.add(role);
+      }
+    }
     return found.has(id);
   };
 }

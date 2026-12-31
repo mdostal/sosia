@@ -89,6 +89,7 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record
       db.exec("UPDATE suggestions SET accepted_by = 'owner' WHERE state = 'yes'");
     }
     db.exec(AUTO_TABLES);
+    db.exec("CREATE INDEX IF NOT EXISTS suggestions_yes ON suggestions(id) WHERE state = 'yes' AND undo IS NOT NULL");
   },
 };
 

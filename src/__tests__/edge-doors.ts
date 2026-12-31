@@ -13,11 +13,12 @@ import { snapshotOf } from "../interview/session.ts";
 import { forModel } from "../model/for-model.ts";
 import { addNeighbour, openNeighbours } from "../neighbours.ts";
 import { listEvidence, listFacts, openSource } from "../owner.ts";
+import { planCopy } from "../public-copy.ts";
 import { noteProgram } from "../record.ts";
 import { skillsFor } from "../skills.ts";
 import type { Reader } from "../state.ts";
 import { factIdentities } from "../suggestion-identity.ts";
-import { bears, open, resumeFacts } from "../twin.ts";
+import { bears, find, open, resumeFacts } from "../twin.ts";
 
 const NOW = "2026-07-01T10:00:00.000Z";
 export const PASSAGE = "Kept the night book at the long kiln";
@@ -53,6 +54,10 @@ export function letAllSee(home: string): void {
   try { for (const source of ["facts", "recordings", "document"] as const) chooseSourceSeen(choices, source, "public"); } finally { choices.close(); }
 }
 const factNamed = (db: DatabaseSync, text: string) => listFacts(db, { text, limit: 200 }).items[0]!;
+const edgeEvidenceLink = (db: DatabaseSync): string | null => {
+  const row = db.prepare("SELECT id FROM career_evidence WHERE target LIKE 'edge:%' AND passage = ? ORDER BY id LIMIT 1").get(PASSAGE) as { id: number } | undefined;
+  return row ? `sosia:evidence/${row.id}` : null;
+};
 
 /** The door, who asks there, and whether it tells of an edge now. `needs`: it gives only the words of an edge's evidence. */
 export const EDGE_DOORS: Array<{ name: string; reader: Reader; needs?: "evidence"; tells: (db: DatabaseSync) => boolean }> = [
@@ -66,8 +71,13 @@ export const EDGE_DOORS: Array<{ name: string; reader: Reader; needs?: "evidence
   { name: "the edges an interview asks from", reader: "owner", tells: (db) => { const now = snapshotOf(db), ids = new Set(now.nodes.filter((node) => ["Stoker", "Night firing"].includes(node.name)).map((node) => node.id)); return now.edges.some((edge) => ids.has(edge.fromId)); } },
   { name: "the employer a suggestion is matched by", reader: "owner", tells: (db) => (factIdentities(db).byId.get(Number(factLink(db, "Stoker").split("/")[1])) ?? []).some((one) => one.identity.employer !== null) },
   { name: "the lines for a model", reader: "model", tells: (db) => forModel({ tool: "open", result: open(db, factLink(db, "Stoker")) }).passages.some((one) => one.text.startsWith("Linked:") || one.text === PASSAGE) },
+  { name: "an edge's words in find for a model", reader: "model", needs: "evidence", tells: (db) => JSON.stringify(forModel({ tool: "find", result: find(db, "night book") })).includes(PASSAGE) },
+  { name: "an edge's words opened directly for a model", reader: "model", needs: "evidence", tells: (db) => { const link = edgeEvidenceLink(db); return Boolean(link && JSON.stringify(forModel({ tool: "open", result: open(db, link) })).includes(PASSAGE)); } },
   { name: "what a draft may rest on", reader: "model", tells: (db) => { const it = lookInTwin(db)(factLink(db, "Night firing")); return it.state === "here" && it.texts.some((text) => text.startsWith("Linked:") || text === PASSAGE); } },
   { name: "an edge's words for others", reader: "neighbour", needs: "evidence", tells: (db) => { const choices = openChoices(homeOf(db)); try { return JSON.stringify(askForOthers(db, choices, { tool: "open", link: factLink(db, "Stoker") })).includes("evidence/"); } finally { choices.close(); } } },
+  { name: "an edge's words in find for others", reader: "neighbour", needs: "evidence", tells: (db) => { const choices = openChoices(homeOf(db)); try { return JSON.stringify(askForOthers(db, choices, { tool: "find", query: "night book" })).includes(PASSAGE); } finally { choices.close(); } } },
+  { name: "an edge's words opened directly for others", reader: "neighbour", needs: "evidence", tells: (db) => { const choices = openChoices(homeOf(db)); try { const link = edgeEvidenceLink(db); return Boolean(link && JSON.stringify(askForOthers(db, choices, { tool: "open", link })).includes(PASSAGE)); } finally { choices.close(); } } },
+  { name: "an edge's words in the public copy", reader: "public", needs: "evidence", tells: (db) => planCopy(homeOf(db)).pieces.some((piece) => piece.words.includes(PASSAGE)) },
   { name: "how a skill was used, for others", reader: "neighbour", tells: (db) => {
     const store = openNeighbours(homeOf(db));
     try {

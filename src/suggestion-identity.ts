@@ -4,7 +4,7 @@ import { careerNodeKey } from './graph/index.ts';
 import { datesOf, readWrittenDate } from './graph/dates.ts';
 import { certificateKey, sameCertificate, type CertificateIdentity } from './certificates.ts';
 import type { Change } from './record.ts';
-import { statesFor } from './state.ts';
+import { edgesShown } from './state.ts';
 export const SCOPED = new Set(['role', 'project', 'outcome']);
 export interface Identity {
     kind: Change['kind'];
@@ -66,14 +66,14 @@ export function factIdentities(db: DatabaseSync): FactIdentities {
             if (typeof name === 'string')
                 employerKeys.set(careerNodeKey('employer', name), `node:${row.id}`);
     }
-    // A held edge names no employer: not on a card, not in a question, and not as the reason one is asked. Whoever decides reads the same.
-    const employers = new Map<number, string[]>(), stated = statesFor(db);
+    // A held or denied edge names no employer: not on a card, not in a question, and not as the reason one is asked. Whoever decides reads the same.
+    const employers = new Map<number, string[]>(), shows = edgesShown(db, 'owner');
     for (const row of db.prepare("SELECT e.id,e.from_id,e.to_id FROM career_edges e JOIN career_nodes n ON n.id=e.to_id WHERE e.relation IN ('part_of','role_at') AND n.kind='employer' AND e.invalidated_at IS NULL").all() as Array<{
         id: number;
         from_id: number;
         to_id: number;
     }>) {
-        if (stated({ edgeId: row.id }).state === 'held') continue;
+        if (!shows(row.id)) continue;
         const list = employers.get(row.from_id) ?? [];
         list.push(`node:${row.to_id}`);
         employers.set(row.from_id, list);

@@ -77,14 +77,11 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
     const how = new Set(strings(node.attributes.how).filter(v => (HOW as readonly string[]).includes(v)));
     const said = [...detail.evidence, ...detail.versions.flatMap(v => v.evidence)];
     for (const edge of detail.edges) {
-      const other = getCareerNode(edge.other.id, { db });
-      const otherLink = `sosia:fact/${edge.other.id}`;
-      if (!other || !shows(edge.id)) continue;
-      if (!USED.has(edge.relation)) continue;
+      if (!shows(edge.id) || !USED.has(edge.relation)) continue;
       said.push(...edge.evidence);
       const kindHow: Record<string, string> = { role: "job", employer: "job", project: "project", coursework: "course", education: "course", certification: "certificate" };
-      if (kindHow[other.kind]) how.add(kindHow[other.kind]!);
-      if (!["skill", "concept", "methodology"].includes(other.kind)) addPiece(otherLink, link);
+      if (kindHow[edge.other.kind]) how.add(kindHow[edge.other.kind]!);
+      if (!["skill", "concept", "methodology"].includes(edge.other.kind)) addPiece(`sosia:fact/${edge.other.id}`, link);
     }
     // Shared evidence must itself be visible for both skills. A common private
     // source address or an unbacked skill-to-skill edge is not co-use.

@@ -13,7 +13,7 @@ import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelat
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHolds, originOf, reasonShown } from "./held.ts";
 import { sourceHolds } from "./recording-hold.ts";
-import { edgesShown } from "./state.ts";
+import { edgesShown, statesFor } from "./state.ts";
 import { standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** What a theme is, in the owner's words. Concepts and methodologies are skills; domains, study and courses are subjects. */
@@ -358,9 +358,20 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
     const theme = Number(key.slice(0, key.indexOf("\u0000")));
     sourcesOf.set(theme, (sourcesOf.get(theme) ?? 0) + 1);
   }
-  const onEdge = new Set<number>(), shows = edgesShown(db, "owner");
-  for (const row of db.prepare("SELECT id, from_id, to_id FROM career_edges WHERE invalidated_at IS NULL").iterate() as Iterable<{ id: number; from_id: number; to_id: number }>) {
-    if (!shows(row.id)) continue;
+  const states = statesFor(db), shows = edgesShown(db, "owner", undefined, states);
+  const edges = (
+    db.prepare("SELECT id, from_id, to_id, relation, rationale, confirmation_state, valid_from FROM career_edges WHERE invalidated_at IS NULL ORDER BY id").all() as Array<{
+      id: number;
+      from_id: number;
+      to_id: number;
+      relation: CareerEdgeRelation;
+      rationale: string | null;
+      confirmation_state: ConfirmationState;
+      valid_from: string | null;
+    }>
+  ).filter((edge) => shows(edge.id));
+  const onEdge = new Set<number>();
+  for (const row of edges) {
     onEdge.add(row.from_id);
     onEdge.add(row.to_id);
   }
@@ -446,30 +457,34 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
 
   // Edges between two current themes. An edge that needs a rationale shows it.
   const until = opts.until === undefined ? null : endOfPeriod(opts.until);
-  const edges = db.prepare("SELECT id, from_id, to_id, relation, rationale, confirmation_state, valid_from FROM career_edges WHERE invalidated_at IS NULL ORDER BY id").all() as Array<{
-    id: number;
-    from_id: number;
-    to_id: number;
-    relation: CareerEdgeRelation;
-    rationale: string | null;
-    confirmation_state: ConfirmationState;
-    valid_from: string | null;
-  }>;
-  const holds = evidenceHolds(db), proofs = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
-  const edgeReasons = new Map<number, Reason[]>();
-  for (const edge of edges) {
-    if (!nodes.has(edge.from_id) || !nodes.has(edge.to_id) || edge.from_id === edge.to_id) continue;
-    if (of !== null && edge.from_id !== of && edge.to_id !== of) continue;
-    if (!shows(edge.id)) continue;
+  const eligible = edges.filter((edge) => {
+    if (!nodes.has(edge.from_id) || !nodes.has(edge.to_id) || edge.from_id === edge.to_id) return false;
+    if (of !== null && edge.from_id !== of && edge.to_id !== of) return false;
     // Unknown is never "no": an edge without a readable date stays.
-    if (until !== null && edge.valid_from && startOf(edge.valid_from) > until) continue;
+    if (until !== null && edge.valid_from && startOf(edge.valid_from) > until) return false;
+    return true;
+  });
+  const holds = evidenceHolds(db);
+  const rationaleTargets = eligible.filter((edge) => RATIONALE_RELATIONS.includes(edge.relation)).map((edge) => `edge:${edge.id}`);
+  const proofsByTarget = new Map<string, Array<{ id: number; source: string }>>();
+  if (rationaleTargets.length) {
+    for (const row of db.prepare("SELECT id, target, source FROM career_evidence WHERE target IN (SELECT value FROM json_each(?))").all(JSON.stringify(rationaleTargets)) as Array<{ id: number; target: string; source: string }>) {
+      const list = proofsByTarget.get(row.target);
+      if (list) list.push(row);
+      else proofsByTarget.set(row.target, [row]);
+    }
+  }
+  const edgeReasons = new Map<number, Reason[]>();
+  for (const edge of eligible) {
     const key = keyOf(slot.get(edge.from_id)!, slot.get(edge.to_id)!);
     const list = edgeReasons.get(key) ?? [];
+    const state = states({ edgeId: edge.id }).state;
+    const confirmation: ConfirmationState = state === "yes" ? "owner_confirmed" : edge.confirmation_state === "owner_confirmed" ? "proposed" : edge.confirmation_state;
     list.push({
       why: "edge",
       relation: edge.relation,
-      rationale: RATIONALE_RELATIONS.includes(edge.relation) ? reasonShown(edge.rationale, proofs.all(`edge:${edge.id}`) as Array<{ id: number; source: string }>, holds) : null,
-      confirmation: edge.confirmation_state,
+      rationale: RATIONALE_RELATIONS.includes(edge.relation) ? reasonShown(edge.rationale, proofsByTarget.get(`edge:${edge.id}`) ?? [], holds) : null,
+      confirmation,
       link: `sosia:fact/${edge.from_id}`,
     });
     edgeReasons.set(key, list);
