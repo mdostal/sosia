@@ -7,6 +7,7 @@ A public copy is a file, `public.db`, that a website can read so visitors can as
 - **Pieces you marked public.** Your own choice on a piece, or on its whole source in "Who may see it". A website, a profile or a repository that you never chose for is *not* marked, even though it is public on the internet, and stays out until you say so.
 - **The words of each**, as they are, except that a client you have not said may be named is called "a client". From a public recording, only its title and your own turns.
 - **Skills those pieces prove.** The proof is counted from the public pieces only, so a skill may say "not proven yet" in the copy even when your twin has more.
+- **Only what you said yes to.** A skill or a fact that still waits for your yes is not in the copy. The screen lists those, with a link to Waiting.
 - **What you offer and how to reach you**, as you typed them.
 
 ## What never goes in

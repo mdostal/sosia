@@ -508,7 +508,9 @@ function NextSteps() {
         </a>
       </li>
       <li>
-        Give it your own writing: <code>sosia writing add</code>
+        <a className="mo-link" href="#/add">
+          Give it your own writing in Add
+        </a>
       </li>
       <li>
         Bring your record in from GigRadar: <code>sosia import gigradar --db &lt;gigs.db&gt; --owner "&lt;your name&gt;"</code>

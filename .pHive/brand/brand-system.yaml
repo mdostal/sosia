@@ -122,6 +122,9 @@ controls:
     - "Plain button: lift fill, ink word, a 1.5px edge outline. Edge is the outline of controls (3:1), not ink: the word carries the button, the outline only shows where it ends."
     - "Twin button: twin fill and outline, on_twin word. Your yes: you fill, on_you word. A button that cannot be pressed: lift fill, edge outline, soft word."
     - "Underlined words are links and text buttons inside running text, never a button."
+  links:  # PANT-4350
+    - "A link that opens a source, a fact or a recording: source colour. Maroon always means: here is where it is written down."
+    - "A link that goes to another screen, such as Back to settings: twin_text, as shipped. Whether it should be ink instead is for the layout passes (PANT-4635). Never the browser's own blue."
   marks:
     - "A mark is a word with its shape before it, in a pill: radius full, 1.5px outline in its own colour, text xs bold, padding 0 and 8px. Every mark has this one size, wherever it stands."
     - "Done: done on done_pale. Not known yet: ink on you_pale. Stopped: stopped on stopped_pale. Held: soft, dashed outline, no fill."

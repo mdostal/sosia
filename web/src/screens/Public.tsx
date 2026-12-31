@@ -4,7 +4,7 @@
 // and what changed, and says yes to exactly that. Nothing is sent anywhere.
 import { useCallback, useEffect, useId, useState } from "react";
 
-import { ApiError, get, send, type PublicAbout, type PublicCopyState, type PublicPlan } from "../api.ts";
+import { ApiError, get, send, type PublicAbout, type PublicCopyState, type PublicItem, type PublicPlan } from "../api.ts";
 import { State } from "../parts/State.tsx";
 import { openHref } from "../route.ts";
 
@@ -105,11 +105,11 @@ function Ready({ plan, onSaveAbout, onWrite }: { plan: PublicPlan; onSaveAbout: 
           <h2 id="public-changes">What changed since your last copy</h2>
           {same && <p className="soft">Nothing. A new copy would hold the same.</p>}
           {changes.about && <p>What you offer or how to reach you changed.</p>}
-          <ChangeList title="Would go in" items={changes.added.map((item) => item.title ?? item.link)} />
-          <ChangeList title="Would come out" items={changes.removed.map((item) => item.title ?? item.link)} />
-          <ChangeList title="Would say something else" items={changes.changed.map((item) => item.title ?? item.link)} />
-          <ChangeList title="Skills that would go in" items={changes.skillsAdded} />
-          <ChangeList title="Skills that would come out" items={changes.skillsRemoved} />
+          <ChangeList title="Would go in" items={changes.added} />
+          <ChangeList title="Would come out" items={changes.removed} />
+          <ChangeList title="Would say something else" items={changes.changed} />
+          <ChangeList title="Skills that would go in" items={named(changes.skillsAdded)} />
+          <ChangeList title="Skills that would come out" items={named(changes.skillsRemoved)} />
         </section>
       )}
 
@@ -171,7 +171,29 @@ function Ready({ plan, onSaveAbout, onWrite }: { plan: PublicPlan; onSaveAbout: 
           <li>{count(plan.out.changed, "piece that changed since you chose", "pieces that changed since you chose")}</li>
           <li>{count(plan.out.held, "piece that is held", "pieces that are held")}</li>
           <li>{count(plan.out.unnamedClient, "client you have not said may be named", "clients you have not said may be named")}</li>
+          <li>{count(plan.out.unconfirmed, "skill or fact you have not said yes to", "skills and facts you have not said yes to")}</li>
         </ul>
+        {plan.waiting.length > 0 && (
+          <>
+            <h3>Waiting for your yes</h3>
+            <p className="soft">
+              These would go once you say yes to them in{" "}
+              <a className="mo-link" href="#/waiting">
+                Waiting
+              </a>
+              .
+            </p>
+            <ul>
+              {plan.waiting.map((item) => (
+                <li key={item.link}>
+                  <a className="mo-link" href={openHref(item.link)}>
+                    {item.title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </section>
 
       <section aria-labelledby="public-write">
@@ -224,14 +246,21 @@ function Copies({ copies }: { copies: PublicCopyState[] }) {
   );
 }
 
-function ChangeList({ title, items }: { title: string; items: string[] }) {
+const named = (names: string[]): PublicItem[] => names.map((name) => ({ link: name, title: name, words: null, from: null }));
+
+function ChangeList({ title, items }: { title: string; items: PublicItem[] }) {
   if (items.length === 0) return null;
   return (
     <>
       <h3>{title}</h3>
       <ul>
-        {items.map((item, i) => (
-          <li key={`${i} ${item}`}>{item}</li>
+        {items.map((item) => (
+          <li key={item.link}>
+            {/* Two pieces can have the same title: "profile". Its words and where it came from tell them apart. */}
+            {item.title ?? "A piece that is no longer in your twin"}
+            {item.words && item.words !== item.title && <> <q>{item.words}</q></>}
+            {item.from && item.from !== item.title && <span className="soft"> {item.from}</span>}
+          </li>
         ))}
       </ul>
     </>

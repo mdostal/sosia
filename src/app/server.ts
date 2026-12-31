@@ -21,8 +21,10 @@ import { fileURLToPath } from "node:url";
 
 import { z } from "zod";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { draftPairs, decideDraftPair } from "../neighbour-drafts.ts";
 import { buildServer } from "../mcp.ts";
 import { neighbourForToken, noteAsked } from "../neighbours.ts";
+import { findKeys, letKeyGo, portunusCommand, PortunusError } from "../portunus.ts";
 
 import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
@@ -300,6 +302,8 @@ function savedModel(home: string): { setting: ModelSetting | null; problem: stri
   }
 }
 
+const KEYS_HERE_ONLY = "A key from Portunus is chosen at the computer Sosia runs on.";
+
 /** Looks for what runs on this computer, where the options say to look. */
 const look = (opts: ServerOptions) =>
   lookHere({
@@ -327,11 +331,23 @@ async function heimdallElse<T extends { code: ModelErrorCode; message: string }>
  * model. None of them works on the twin, and none ever answers with the key or
  * repeats what was sent.
  */
-async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, url: URL, remote: boolean): Promise<void> {
+  const { pathname } = url;
   if (pathname === "/api/model" && req.method === "GET") {
     const { setting, problem } = savedModel(opts.home);
     const here = await look(opts);
-    return json(res, 200, { model: setting ? viewOf(setting) : null, here, ...(problem ? { problem } : {}) });
+    return json(res, 200, { model: setting ? viewOf(setting) : null, here: { ...here, portunus: !remote && portunusCommand() !== null }, ...(problem ? { problem } : {}) });
+  }
+  // Names of keys in Portunus (PANT-4636). At this computer only: a lost phone must not look through them,
+  // nor name one and send it to an address of its own.
+  if (pathname === "/api/model/keys" && req.method === "GET") {
+    if (remote) return fail(res, 403, "forbidden", KEYS_HERE_ONLY);
+    try {
+      return json(res, 200, { keys: await findKeys(url.searchParams.get("words") ?? "") });
+    } catch (error) {
+      if (error instanceof PortunusError) return fail(res, 409, "bad_request", error.message);
+      throw error;
+    }
   }
   if (pathname === "/api/model" && req.method === "PUT") {
     if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the setting as JSON.");
@@ -346,6 +362,7 @@ async function modelRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
     const input = SettingInput.safeParse(raw);
     // zod's own message may repeat what was sent, the key included: say it in Sosia's words.
     if (!input.success) return fail(res, 400, "bad_request", "That is not a model setting. Choose a kind and say which model.");
+    if (remote && input.data.keyFrom) return fail(res, 403, "forbidden", KEYS_HERE_ONLY);
     try {
       // Ollama is saved at the address it was found at.
       const chosen = input.data.provider === "ollama" && !input.data.address && opts.ollamaAddress ? { ...input.data, address: opts.ollamaAddress } : input.data;
@@ -1289,7 +1306,11 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
   const restart = async (automatic: boolean) => {
     beginRestart(true);
     const accepted = await opts.onUpdateRestart?.(automatic).catch(() => false);
-    if (!accepted) beginRestart(false);
+    if (!accepted) {
+      beginRestart(false);
+      // The shell says no to the owner's own press only when the file it would start is gone.
+      if (!automatic) latest = { ...latest, how: "Sosia did not restart: its file is not where it was when it started. Put it back, or quit Sosia and open it from where it is now. It keeps working until then." };
+    }
     else route.close();
   };
   const quiet = setInterval(() => {
@@ -1315,8 +1336,17 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
         if (!installed || !opts.onUpdateRestart) return fail(res, 409, "bad_request", "This copy cannot restart itself.");
         if (busy(1)) return fail(res, 409, "busy", "Something is still running. Try restarting when it is done.");
         beginRestart(true);
-        res.once("finish", () => { void restart(false); });
-        return json(res, 200, { ...latest, say: "Restarting Sosia…" });
+        // Also when the window is gone before the answer: otherwise Sosia would say "restarting" and never do it.
+        let begun = false;
+        const begin = () => {
+          if (begun) return;
+          begun = true;
+          void restart(false);
+        };
+        res.once("finish", begin);
+        res.once("close", begin);
+        if (res.destroyed) begin();
+        return json(res, 200, { ...latest, say: "Restarting Sosia…", how: undefined });
       }
       if (pending && body?.agree === true && body.version === pending.version) {
         const accepted = pending;
@@ -1381,6 +1411,7 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
     if (!(await bodyToFile(req, incoming, MAX_RESTORE_BYTES))) return fail(res, 413, "bad_request", "That file is too big to be a Sosia backup.");
     let report: Awaited<ReturnType<typeof restoreBackup>>;
     try {
+      letKeyGo();
       report = await restoreBackup({ file: incoming, home: opts.home, replace: flag.parse(searchParams.get("replace") ?? undefined) ?? false });
     } catch (error) {
       throw backupError(error);
@@ -1465,6 +1496,7 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
     // The owner's own twin is here now: the made-up one goes.
     if (looking.on) {
       looking.on = false;
+      letKeyGo();
       dropDemo(looking.demo, own);
     }
     const { value } = withTwin(own, status);
@@ -1479,11 +1511,13 @@ async function firstRunRoute(req: IncomingMessage, res: ServerResponse, opts: Se
       throw error;
     }
     looking.on = true;
+    letKeyGo();
     return json(res, 200, { demo: true });
   }
   if (pathname === "/api/demo" && req.method === "DELETE") {
     const deleted = looking.on && dropDemo(looking.demo, own);
     looking.on = false;
+    letKeyGo();
     return json(res, 200, { demo: false, deleted });
   }
   if (pathname === "/api/opening" && req.method === "POST") {
@@ -1669,7 +1703,7 @@ async function handle(
   }
   const { pathname, searchParams } = url;
   // Native MCP clients need not send Origin; a supplied Origin is still checked.
-  const refused = checkPlace(req, port, localName, devicesConfig, pathname === "/mcp");
+  const refused = checkPlace(req, port, localName, devicesConfig);
   if (refused) return fail(res, refused.status, refused.code, refused.message);
   if (pathname === "/mcp") {
     for (const [name, value] of Object.entries(SAFETY_HEADERS)) res.setHeader(name, value);
@@ -1820,6 +1854,7 @@ async function handle(
         setTailnetConfig(current.home, { enabled: false });
         current.tailnetNode = new TailnetNode({ directory: path.join(home, TAILNET_NODE_DIR), name: "sosia" });
         current.home = home;
+        letKeyGo();
         if (current.links && localName) current.links = appConnections(current.localNamesDir ?? registryDir(), { id: current.links.self.id, name: localName, version: packageVersion() });
         current.session = new Session();
         looking.on = false;
@@ -1867,7 +1902,7 @@ async function handle(
   if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res);
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
-  if (pathname === "/api/model" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, pathname);
+  if (pathname === "/api/model" || pathname === "/api/model/keys" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, url, Boolean(remote));
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);
   if (pathname === "/api/chats" || pathname.startsWith("/api/chats/")) return chatsRoute(req, res, opts, pathname, searchParams);
@@ -1880,6 +1915,29 @@ async function handle(
     const result = await opts.links.owner(opts.home, body, tailnetAddress(devicesConfig));
     if (result.status >= 400) return fail(res, result.status, "bad_request", "Couldn’t connect. Check the app, address and permissions and try again.");
     return json(res, result.status, result.body);
+  }
+  if (pathname === "/api/neighbour-drafts" && req.method === "GET") return json(res, 200, { pairs: draftPairs(opts.home) });
+  const draftPair = /^\/api\/neighbour-drafts\/([0-9a-f-]{36})$/.exec(pathname);
+  if (draftPair && req.method === "POST") {
+    const input = z.object({ decision: z.enum(["yes", "no"]) }).safeParse(await readJson(req, 1024, "a decision"));
+    if (!input.success) return fail(res, 400, "bad_request", "Choose yes or no.");
+    let decided: boolean;
+    try {
+      decided = decideDraftPair(opts.home, draftPair[1]!, input.data.decision);
+    } catch (error) {
+      throw decisionError(error);
+    }
+    if (!decided) throw notFound("That draft pair is no longer there.");
+    return json(res, 200, { pairs: draftPairs(opts.home) });
+  }
+  if (draftPair && req.method === "DELETE") {
+    try {
+      forget(opts.home, `sosia:draft/${draftPair[1]}`);
+    } catch (error) {
+      if (error instanceof ForgetError) throw notFound("That draft pair is no longer there.");
+      throw decisionError(error);
+    }
+    return json(res, 200, { pairs: draftPairs(opts.home) });
   }
   if (pathname === "/api/neighbours" || pathname.startsWith("/api/neighbours/")) return neighboursRoute(req, res, opts, pathname);
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);

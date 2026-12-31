@@ -351,9 +351,13 @@ describe("installed desktop updates", () => {
       await new Promise(resolve => setTimeout(resolve, 20));
       await vi.advanceTimersByTimeAsync(30_000);
       expect(restart).toHaveBeenLastCalledWith(true);
-      expect(await call()).toMatchObject({ installed: true });
+      // A quiet no (the window was open after all) is nobody's business; the owner's own press gets a reason.
+      const quiet = (await call()) as { how?: string };
+      expect(quiet).toMatchObject({ installed: true });
+      expect(quiet.how).toBeUndefined();
       await call({ restart: true });
       expect(restart).toHaveBeenLastCalledWith(false);
+      await expect.poll(async () => ((await call()) as { how?: string }).how).toMatch(/its file is not where it was/);
       restart.mockResolvedValueOnce(true);
       await call({ restart: true });
       expect(await call()).toMatchObject({ error: { code: "busy" } });

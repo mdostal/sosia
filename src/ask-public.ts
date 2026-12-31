@@ -16,7 +16,7 @@ import { DatabaseSync } from "node:sqlite";
 import { isStepCount, streamText, tool, type LanguageModel, type ModelMessage } from "ai";
 import { z } from "zod";
 
-import { languageModel, explain, ModelError, type ClientOptions, type ModelErrorCode } from "./model/client.ts";
+import { languageModel, explain, ModelError, neverSent, type ClientOptions, type ModelErrorCode } from "./model/client.ts";
 import type { ModelSetting } from "./model/config.ts";
 
 /** A link, wherever it stands in a text. Same shape as src/draft/claims.ts, kept here so nothing of the twin is imported. */
@@ -311,6 +311,8 @@ export interface Ledger {
   spentToday(day: string): number;
   /** Adds an answer's cost before the model is asked. */
   charge(day: string, cents: number): void;
+  /** Takes back a charge for an answer that never came. */
+  refund(day: string, cents: number): void;
   askedToday(visitor: string, day: string): number;
 }
 
@@ -378,10 +380,10 @@ export function aiPublicEngine(model: LanguageModel, setting: ModelSetting, opts
       });
       for await (const part of result.fullStream) {
         if (part.type === "text-delta") yield part.text;
-        else if (part.type === "error") throw explain(part.error, setting);
+        else if (part.type === "error") throw publicFailure(part.error, setting);
         else if (part.type === "abort") {
           if (signal.aborted) return;
-          throw explain(limit.reason ?? new DOMException("The model took too long.", "TimeoutError"), setting);
+          throw publicFailure(limit.reason ?? new DOMException("The model took too long.", "TimeoutError"), setting);
         }
       }
     },
@@ -424,6 +426,15 @@ export interface AskInput {
   visitor: string;
 }
 
+/** The model said no at the door. */
+const REFUSED: ReadonlySet<string> = new Set(["bad_key", "too_many", "unknown_model", "not_signed_in", "no_model"]);
+/** A failure in which the model certainly did no work, so none is billed. */
+export class NotBilled extends ModelError {}
+const publicFailure = (error: unknown, setting: ModelSetting): ModelError => {
+  const said = explain(error, setting);
+  return REFUSED.has(said.code) || neverSent(error) ? new NotBilled(said.code, said.message) : said;
+};
+
 export interface AskDeps {
   copy: DatabaseSync;
   engine: PublicEngine | null;
@@ -455,15 +466,20 @@ export async function askPublic(input: AskInput, deps: AskDeps): Promise<PublicA
   if (topic === "price") return plain(PRICE_SAID, "message", "price", about.offers.trim() ? [OFFERS_SAID(about.offers)] : []);
   if (!deps.engine || capReached(deps.ledger, deps.limits, input.visitor, now())) return plain(CAP_SAID, "message", "cap");
 
-  deps.ledger.charge(dayOf(now()), deps.limits.centsPerAnswer);
+  // Charged before the call, so questions at the same moment cannot pass the cap together.
+  const day = dayOf(now());
+  deps.ledger.charge(day, deps.limits.centsPerAnswer);
+  let looked = false;
   const sent = new Map<string, PublicPassage>();
   const tools: PublicTools = {
     find: ({ query }) => {
+      looked = true;
       const passages = findPublic(deps.copy, query);
       for (const p of passages) sent.set(p.link, p);
       return { passages };
     },
     open: ({ link }) => {
+      looked = true;
       const passage = openPublic(deps.copy, link);
       if (!passage) return { error: "Nothing public is stored under that link." };
       sent.set(passage.link, passage);
@@ -476,6 +492,10 @@ export async function askPublic(input: AskInput, deps: AskDeps): Promise<PublicA
     for await (const chunk of deps.engine.run({ system: systemForPublic(about), said: [...(input.earlier ?? []), { by: "visitor", text: question }], tools, signal: deps.signal ?? new AbortController().signal })) text += chunk;
   } catch (error) {
     const code = error instanceof ModelError ? error.code : "failed";
+    // A model that was never reached, or said no at the door, bills nothing. One that began, took too long, or failed for a reason nobody knows, may have.
+    if (!text && !looked && error instanceof NotBilled) deps.ledger.refund(day, deps.limits.centsPerAnswer);
+    // The visitor heard that the owner will answer: so the owner must see it (PANT-4345).
+    deps.keepForOwner(question);
     return { ...plain(ERROR_SAID, "message", "error"), code };
   }
   return checkPublicAnswer(text, sent, about, () => deps.keepForOwner(question));

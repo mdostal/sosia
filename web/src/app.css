@@ -165,6 +165,11 @@ main a {
   text-underline-offset: 0.2em;
 }
 
+/* A link that opens a source is maroon (brand-system.yaml, links). :where, so a part's own colour still wins. */
+main a:where([href*="?open="], [href^="#/recording/"]) {
+  color: var(--source);
+}
+
 /* "Back to settings" and its kind: a way back, with an arrow before it. */
 .back::before {
   content: "\2190\00a0";
@@ -1879,6 +1884,33 @@ html:has(.frame-phone) {
   width: 100%;
 }
 
+.key-pick {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  width: 100%;
+}
+
+.key-pick p {
+  margin: 0;
+}
+
+.key-names {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 0;
+  /* Room for the focus ring inside the scrolling list. */
+  padding: var(--space-1);
+  list-style: none;
+}
+
+.key-names .o span {
+  overflow-wrap: anywhere;
+}
+
 .pick ol {
   margin: 0;
   padding-left: var(--space-6);
@@ -2415,6 +2447,13 @@ fieldset.seen-it {
 
 .first-run-step + .first-run-step {
   border-top: 1px solid var(--line);
+}
+
+.first-run-step .row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 .first-run-step h2 {
@@ -3339,5 +3378,11 @@ fieldset.seen-it {
 }
 
 .app-connections {
+  overflow-wrap: anywhere;
+}
+
+/* A drafted reply and the text the owner approved: their own lines, and a long word may break (parts/DraftPairs.tsx). */
+.draft-words {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

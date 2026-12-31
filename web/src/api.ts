@@ -355,6 +355,8 @@ export interface WhatGoes {
   snapshots: number;
   backups: number;
   outOfReach: string;
+  /** Public copies elsewhere that hold it and must be replaced. */
+  publicCopies?: Array<{ file: string }>;
 }
 
 export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
@@ -374,6 +376,8 @@ export interface ModelView {
   model: string;
   address: string | null;
   hasKey: boolean;
+  /** The key's name in Portunus, when it comes from there. */
+  keyFrom?: string | null;
   online: boolean;
   to: string;
   sends: string | null;
@@ -382,7 +386,7 @@ export interface ModelView {
 export interface ModelAnswer {
   model: ModelView | null;
   /** heimdall is missing from an older Sosia server: then it is not offered. */
-  here: { ollama: { running: boolean; address: string; models: string[] }; claude: { installed: boolean; signedIn: boolean }; heimdall?: HeimdallHere };
+  here: { ollama: { running: boolean; address: string; models: string[] }; claude: { installed: boolean; signedIn: boolean }; heimdall?: HeimdallHere; portunus?: boolean };
   problem?: string;
 }
 
@@ -557,7 +561,7 @@ export interface SeenView {
 }
 
 /** What a neighbour may ask for (src/neighbours.ts). */
-export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "suggest";
+export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "suggest" | "draft";
 
 /** A program that may ask the twin through sosia mcp --as (ap-07). The token is never in here. */
 export interface Neighbour {
@@ -765,16 +769,26 @@ export interface PublicCopyState {
   missing: boolean;
 }
 
+/** One piece in a list of changes: enough to tell it from the others. */
+export interface PublicItem {
+  link: string;
+  title: string | null;
+  words: string | null;
+  from: string | null;
+}
+
 export interface PublicPlan {
   print: string;
   about: PublicAbout;
   skills: PublicSkill[];
   pieces: PublicPiece[];
-  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number };
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number };
+  /** Skills and facts that would go once the owner says yes to them. */
+  waiting: PublicItem[];
   changes: {
-    added: Array<{ link: string; title: string | null }>;
-    removed: Array<{ link: string; title: string | null }>;
-    changed: Array<{ link: string; title: string | null }>;
+    added: PublicItem[];
+    removed: PublicItem[];
+    changed: PublicItem[];
     skillsAdded: string[];
     skillsRemoved: string[];
     about: boolean;

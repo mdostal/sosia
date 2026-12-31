@@ -474,6 +474,11 @@ function ForgetIt({ source, onSessionEnded, onForgotten }: { source: string; onF
       {goes.facts.gone.length > 0 && <p>Facts that go with it: {goes.facts.gone.join(", ")}.</p>}
       {goes.facts.weaker.length > 0 && <p>Facts that keep other proof, and get weaker: {goes.facts.weaker.join(", ")}.</p>}
       {also.length > 0 && <p>Also: {also.join(", ")}.</p>}
+      {goes.publicCopies && goes.publicCopies.length > 0 && (
+        <p>
+          {goes.publicCopies.length === 1 ? "A public copy you made holds it" : "Public copies you made hold it"}: {goes.publicCopies.map((copy) => copy.file).join(", ")}. Sosia cannot change {goes.publicCopies.length === 1 ? "that file" : "those files"}: write a new copy and put it in {goes.publicCopies.length === 1 ? "its" : "their"} place.
+        </p>
+      )}
       <p className="soft">{goes.outOfReach}</p>
       <p>
         <button type="button" className="btn mo-press" onClick={() => forget(goes)} disabled={step.state === "forgetting"}>

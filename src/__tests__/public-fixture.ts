@@ -5,8 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { PublicEngine, PublicEngineInput } from "../ask-public.ts";
-import { ModelError } from "../model/client.ts";
+import { NotBilled, type PublicEngine, type PublicEngineInput } from "../ask-public.ts";
+import { ModelError, type ModelErrorCode } from "../model/client.ts";
 
 export const MADE_UP = {
   name: "Robin Vale",
@@ -45,7 +45,7 @@ export function writePublicCopy(dir: string, opts: { offers?: string; file?: str
   return file;
 }
 
-export type PublicStep = string | { call: "find"; query: string } | { call: "open"; link: string } | { fail: "offline" | "bad_key" };
+export type PublicStep = string | { call: "find"; query: string } | { call: "open"; link: string } | { fail: ModelErrorCode; billed?: false };
 
 /** A model that follows a script, records what it saw and which tools it had. */
 export function scriptedPublicEngine(steps: PublicStep[]): PublicEngine & { calls: number; seen: Omit<PublicEngineInput, "signal" | "tools">[]; tools: string[][] } {
@@ -60,7 +60,7 @@ export function scriptedPublicEngine(steps: PublicStep[]): PublicEngine & { call
       for (const step of steps) {
         if (typeof step === "string") yield step;
         else if ("fail" in step) {
-          throw new ModelError(step.fail, "scripted failure");
+          throw step.billed === false ? new NotBilled(step.fail, "scripted failure") : new ModelError(step.fail, "scripted failure");
         } else if (step.call === "find") tools.find({ query: step.query });
         else tools.open({ link: step.link });
       }
@@ -70,7 +70,7 @@ export function scriptedPublicEngine(steps: PublicStep[]): PublicEngine & { call
 }
 
 /** A ledger kept in memory. */
-export function memoryLedger(): { spent: Map<string, number>; asked: Map<string, number>; spentToday(day: string): number; charge(day: string, cents: number): void; askedToday(visitor: string, day: string): number } {
+export function memoryLedger(): { spent: Map<string, number>; asked: Map<string, number>; spentToday(day: string): number; charge(day: string, cents: number): void; refund(day: string, cents: number): void; askedToday(visitor: string, day: string): number } {
   const spent = new Map<string, number>();
   const asked = new Map<string, number>();
   return {
@@ -78,6 +78,7 @@ export function memoryLedger(): { spent: Map<string, number>; asked: Map<string,
     asked,
     spentToday: (day) => spent.get(day) ?? 0,
     charge: (day, cents) => void spent.set(day, (spent.get(day) ?? 0) + cents),
+    refund: (day, cents) => void spent.set(day, (spent.get(day) ?? 0) - cents),
     askedToday: (visitor, day) => asked.get(`${visitor}|${day}`) ?? 0,
   };
 }

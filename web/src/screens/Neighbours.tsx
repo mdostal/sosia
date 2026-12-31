@@ -7,6 +7,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, get, send, type Neighbour, type NeighbourRead, type NeighboursView, type Side, type SidesView } from "../api.ts";
 import { State } from "../parts/State.tsx";
+import { DraftPairs } from "../parts/DraftPairs.tsx";
 import { AppConnections } from "./AppConnections.tsx";
 
 type Loaded = { state: "loading" } | { state: "error"; message: string } | { state: "newer" } | { state: "ready"; view: NeighboursView };
@@ -18,6 +19,7 @@ export const READS: Array<{ read: NeighbourRead; label: string; says: string }> 
   { read: "prove", label: "What can be proven", says: "Ask whether the twin can prove something." },
   { read: "status", label: "How much is in it", says: "Ask how many skills and pieces there are." },
   { read: "words", label: "Quote words", says: "Quote the words of public pieces. Without this it gets only what a piece is about." },
+  { read: "draft", label: "Reply drafts", says: "Ask your chosen model for replies in this side’s tone, then report your approved words. The incoming message goes to that model but is not kept here. Learning waits for your yes here." },
   { read: "suggest", label: "Suggest test results", says: "Suggest a passed test as proof of a skill. It waits for your yes under Waiting." },
 ];
 
@@ -89,6 +91,7 @@ export function Neighbours({ onSessionEnded }: { onSessionEnded: () => void }) {
       </p>
       <p className="soft">Other programs, such as GigRadar, Cardea or Suada, may ask your twin what you let them. None is needed: without any, everything in Sosia works the same.</p>
       {loaded.state === "ready" && <AppConnections labels={READS} reload={load} ended={ended} />}
+      {loaded.state === "ready" && <DraftPairs ended={ended} />}
       <section aria-labelledby="not-a-wall">
         <h2 id="not-a-wall">This is not a wall</h2>
         <p>

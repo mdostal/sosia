@@ -245,13 +245,31 @@ for (const scheme of ["light", "dark"] as const) {
     await counts(page);
     await openSettings(page);
     await page.getByRole("button", { name: /Your own key/ }).click();
-    await expect(page.getByRole("form", { name: "Your own key" })).toBeVisible();
+    const form = page.getByRole("form", { name: "Your own key" });
+    await form.getByRole("button", { name: "Use a key from Portunus" }).click();
+    await expect(form.getByRole("list", { name: "Found in Portunus" }).getByRole("button")).toHaveCount(2);
     await still(page);
     const { violations } = await new AxeBuilder({ page }).analyze();
     const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
   });
 }
+
+test("a key from Portunus is picked by its name, and only the name is kept", async ({ page, serve }) => {
+  await openWindow(page, await serve("models"));
+  await counts(page);
+  await openSettings(page);
+  await page.getByRole("button", { name: /Your own key/ }).click();
+  const form = page.getByRole("form", { name: "Your own key" });
+  await form.getByLabel("Model").fill("made-up-model");
+  await form.getByRole("button", { name: "Use a key from Portunus" }).click();
+  await form.getByRole("button", { name: /^made-up-anthropic For/ }).click();
+  await expect(form).toContainText("Sosia keeps this name only");
+  await form.getByRole("button", { name: "Use this model" }).click();
+  await expect(page.getByRole("group", { name: "In use" })).toContainText("made-up-model");
+  await page.reload();
+  await expect(page.getByRole("form", { name: "Your own key" })).toContainText("The key made-up-anthropic from Portunus.");
+});
 
 test("a running Ollama's models are offered without a key, and answer once chosen", async ({ page, serve }) => {
   await openWindow(page, await serve("models"));
@@ -383,6 +401,33 @@ for (const scheme of ["light", "dark"] as const) {
     await counts(page);
     await openSeen(page);
     await still(page);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+}
+
+// The public copy: what changed since the last one, and what waits for the owner's yes.
+for (const scheme of ["light", "dark"] as const) {
+  test(`the public copy says what changed and what waits, and axe finds nothing serious, ${scheme}`, async ({ page, serve }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openWindow(page, await serve("demo"));
+    await counts(page);
+    const to = (hash: string) => page.evaluate((h) => void (location.hash = h), hash);
+    await to("#/public");
+    await page.getByRole("button", { name: "Yes, write the copy" }).click();
+    await expect(page.getByRole("button", { name: "Yes, write a new copy" })).toBeVisible();
+    await to("#/seen");
+    for (const source of ["Documents", "LinkedIn", "Facts: employers, roles, projects"]) {
+      const saved = page.waitForResponse((r) => r.url().includes("/api/seen/sources") && r.request().method() === "PUT");
+      await page.getByLabel(`Who may see ${source}`).selectOption("public");
+      expect((await saved).ok()).toBe(true);
+    }
+    await to("#/public");
+    await expect(page.getByRole("heading", { level: 3, name: "Would go in", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 3, name: "Waiting for your yes" })).toBeVisible();
+    await still(page);
+    if (process.env.SOSIA_SHOTS) await page.screenshot({ path: `${process.env.SOSIA_SHOTS}/public-${scheme}.png`, fullPage: true });
     const { violations } = await new AxeBuilder({ page }).analyze();
     const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);

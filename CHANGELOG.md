@@ -1,5 +1,21 @@
 # What changed
 
+## 0.7.1: keys from Portunus
+
+Your model's key can stay in Portunus, and only what you said yes to goes public.
+
+- A neighbour such as Cardea or GigRadar can ask for a reply drafted in the tone of the side you gave it, and hand back the version you approved. Off until you allow it. Sosia learns from your edit only after your own yes under Settings, Neighbours. It needs a model with a key or a local one; your own Claude answers only you.
+- A key can come from Portunus: when it is on your computer, Settings has "Use a key from Portunus" for Heimdall's token and for your own key. You pick it by name. Sosia keeps the name only and asks for the key when it needs it. A backup never brings a key in, and a key stays with the address you chose it for.
+- Home's empty twin points to Add in the window for your own writing.
+- A skill marked in one document counts as one source, however many lines you marked.
+- "Missing from" names LinkedIn once, by its newest export.
+- The public copy holds only skills and facts you said yes to. What still waits is listed on its screen, with a link to Waiting.
+- Before you forget a source, Sosia names the public copies elsewhere that hold it. The list of what changed since your last copy shows each piece's words, and "names somebody else" no longer flags companies and bits of titles.
+- On your website, a question your twin could not answer because its model was down now waits for you, and costs nothing of the day's limit.
+- Links have Sosia's own colours: maroon opens a source, teal goes to another screen.
+- The first-run buttons no longer touch each other.
+- When a restart for an update cannot happen because the app's file was moved, Settings says so at once.
+
 ## 0.7.0: on your own network
 
 Every program and device on your own network can reach your twin, as far as you let it, at an address of its own.
