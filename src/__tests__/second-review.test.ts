@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { upsertCareerNode } from '../graph/index.ts';
 import { importGigradar, importGigradarHourly } from '../import-gigradar.ts';
-import { makeVerifiedBackupLocked } from '../backup.ts';
+import { makeBackup, makeVerifiedBackupLocked } from '../backup.ts';
 import { BUSY_WAIT_MS, getMeta, openTwin } from '../home.ts';
 import { BusyError, takeLock } from '../lock.ts';
 import { openChoices } from '../choices.ts';
@@ -79,6 +79,66 @@ describe('second review backup publication',()=>{
     try{await expect(makeVerifiedBackupLocked({home:f.home,to:target,now,midway:()=>fs.writeFileSync(note,'after')})).rejects.toThrow(/hash|differ|changed/i);}finally{release();}
     expect(fs.existsSync(target)).toBe(false);expect(fs.readdirSync(f.root).filter(n=>n.includes('.part'))).toEqual([]);
   });
+});
+
+describe('second look: a killed backup and linked folders',()=>{
+  function killed(home:string,to?:string) {
+    const script=`import {makeBackup} from ${JSON.stringify(new URL('../backup.ts',import.meta.url).href)};
+      await makeBackup({home:${JSON.stringify(home)}${to?`,to:${JSON.stringify(to)}`:''},midway:()=>process.kill(process.pid,'SIGKILL')});`;
+    const child=spawnSync(process.execPath,['--input-type=module','--eval',script],{encoding:'utf8',timeout:15000});
+    expect(child.signal,child.stderr).toBe('SIGKILL');
+  }
+  it('a killed backup to another disk leaves no working copy there, and the next one clears its part',async()=>{
+    const f=fixture(),disk=join(f.root,'disk');fs.mkdirSync(disk);fs.writeFileSync(join(disk,'mine.sosia.part-1-note'),'keep');
+    killed(f.home,join(disk,'mine.sosia'));
+    expect(fs.readdirSync(disk,{withFileTypes:true}).filter(e=>e.isDirectory())).toEqual([]);
+    expect(fs.readdirSync(disk).length).toBeGreaterThan(1);
+    await makeBackup({home:f.home,to:join(disk,'mine.sosia'),now});
+    expect(fs.readdirSync(disk).sort()).toEqual(['mine.sosia','mine.sosia.part-1-note']);
+    expect(fs.readdirSync(f.home).filter(n=>n.startsWith('.backup-check'))).toEqual([]);
+  });
+  it('a killed backup in the twin folder is cleared by the next one',async()=>{
+    const f=fixture();killed(f.home);
+    const made=await makeBackup({home:f.home,now});
+    expect(fs.readdirSync(join(f.home,'backups')).map(n=>join(f.home,'backups',n))).toEqual([made.file]);
+    expect(fs.readdirSync(f.home).filter(n=>n.startsWith('.backup-check'))).toEqual([]);
+  });
+  it.skipIf(process.platform==='win32').each(['missing leaf','below a link','dangling'])('refuses a linked folder higher up (%s) and writes nothing through it',async kind=>{
+    const f=fixture(),other=join(f.root,'other'),link=join(f.root,'link');
+    if(kind!=='dangling')fs.mkdirSync(other);
+    if(kind==='below a link')fs.mkdirSync(join(other,'inner'));
+    fs.symlinkSync(other,link);
+    const release=takeLock(f.home,'switch',now);
+    const to=kind==='dangling'?join(link,'new.sosia'):join(link,'inner','new.sosia');
+    try{await expect(makeVerifiedBackupLocked({home:f.home,to,now})).rejects.toThrow(/link/i);}finally{release();}
+    if(kind==='dangling')expect(fs.existsSync(other)).toBe(false);
+    else expect(fs.readdirSync(other,{recursive:true})).toEqual(kind==='below a link'?['inner']:[]);
+  });
+  it.skipIf(process.platform==='win32')('a twin that itself lies below a linked folder can still be backed up',async()=>{
+    const f=fixture(),link=join(f.root,'way');fs.symlinkSync(f.root,link);const home=join(link,'twin');
+    const release=takeLock(home,'switch',now);
+    try{const made=await makeVerifiedBackupLocked({home,now});expect(fs.existsSync(made.file)).toBe(true);
+      await expect(makeVerifiedBackupLocked({home,to:join(f.home,'stray.sosia'),now})).rejects.toThrow(/backups or outside/);
+    }finally{release();}
+  });
+  it.skipIf(process.platform==='win32')('a plain backup into a linked folder the owner chose stays in the folder it began in',async()=>{
+    const f=fixture(),first=join(f.root,'first'),second=join(f.root,'second'),link=join(f.root,'chosen');
+    fs.mkdirSync(first);fs.mkdirSync(second);fs.symlinkSync(first,link);
+    await makeBackup({home:f.home,to:join(link,'copy.sosia'),now,midway:()=>{fs.unlinkSync(link);fs.symlinkSync(second,link);}});
+    expect(fs.readdirSync(first)).toEqual(['copy.sosia']);expect(fs.readdirSync(second)).toEqual([]);
+  });
+  it('a folder swapped during the backup is refused and nothing in the new one is touched',async()=>{
+    const f=fixture(),disk=join(f.root,'disk');fs.mkdirSync(disk);let mine='';
+    await expect(makeBackup({home:f.home,to:join(disk,'copy.sosia'),now,midway:()=>{
+      const part=fs.readdirSync(disk).find(n=>/\.part-[0-9]+-[0-9a-f-]{36}$/.test(n))!;
+      fs.renameSync(disk,join(f.root,'moved'));fs.mkdirSync(disk);mine=join(disk,part);fs.writeFileSync(mine,'somebody else');
+    }})).rejects.toThrow();
+    expect(fs.readFileSync(mine,'utf8')).toBe('somebody else');
+  });
+  it('a writer in the way of a backup whose caller holds the lock gives a plain BusyError',async()=>{
+    const f=fixture(),release=takeLock(f.home,'backup',now),db=new DatabaseSync(join(f.home,'twin.db'));db.exec('BEGIN EXCLUSIVE');
+    try{await expect(makeBackup({home:f.home,now,alreadyLocked:true})).rejects.toBeInstanceOf(BusyError);}finally{db.exec('ROLLBACK');db.close();release();}
+  },BUSY_WAIT_MS*4+15000);
 });
 
 describe('second review exclusive writers',()=>{
