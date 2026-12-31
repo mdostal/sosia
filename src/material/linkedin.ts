@@ -51,8 +51,8 @@ function partsOf(bytes: Uint8Array): Map<Part, string> {
   return found;
 }
 
-/** A zip that is not a Word file (.docx is a zip too). */
-export const isZipNotWord = (name: string, bytes: Uint8Array): boolean => isZip(bytes) && !/\.docx$/i.test(name);
+/** A zip that is not a Word or OpenDocument file (both are ZIP containers). */
+export const isZipNotWord = (name: string, bytes: Uint8Array): boolean => isZip(bytes) && !/\.(docx|odt)$/i.test(name);
 
 /** A zip that holds at least one of the parts Sosia reads, and is not a Word file. */
 export function isLinkedInExport(name: string, bytes: Uint8Array): boolean {

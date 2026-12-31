@@ -659,7 +659,7 @@ export interface AddedDocument {
   id: number;
   name: string;
   addedAt: string;
-  note: "no text" | null;
+  note: "no text" | "pictures only" | null;
   lineCount: number;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
@@ -721,7 +721,7 @@ export interface IntakeLists {
 }
 /** What one "Read now" came to (POST /api/intake/sync). */
 export interface SyncReport {
-  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null }>;
+  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null; note?: "no text" | "pictures only" | null }>;
   unchanged: number;
   refused: number;
   links: number;

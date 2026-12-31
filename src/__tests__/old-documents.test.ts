@@ -9,9 +9,9 @@ import { themes } from "../connections.ts";
 import { makeDemo } from "../demo.ts";
 import { openTwin } from "../home.ts";
 import { addFolder, syncIntake } from "../intake.ts";
-import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
+import { MAX_FILE_BYTES, readFile, ReadError } from "../material/read.ts";
 import { accept, addFile, listSuggestions, suggestFromLines } from "../record.ts";
-import { open } from "../twin.ts";
+import { open, readDocument } from "../twin.ts";
 import { makeDocx, makeZip } from "./material/make.ts";
 import { makeDoc, makeImagePdf, makeOdt, OLD_DOCUMENTS, OLD_LINES } from "./material/old-make.ts";
 
@@ -49,6 +49,24 @@ describe("old documents added locally", () => {
     });
   }
 
+  it("keeps words in separate HTML table cells separated", async () => {
+    const result = await readFile("table.html", Buffer.from("<table><tr><th>Glaze</th><th>mixing</th></tr><tr><td>Kiln</td><td>firing</td></tr></table>"));
+    expect(result.text.replace(/\s+/g, " ").trim()).toBe("Glaze mixing Kiln firing");
+  });
+
+  it("reads current ODT body text without deleted tracked changes or annotations", async () => {
+    const bytes = makeOdt('<text:tracked-changes><text:changed-region text:id="deleted"><text:deletion><text:p>DELETED_HISTORY</text:p></text:deletion></text:changed-region></text:tracked-changes><text:p>I maintained a kiln.<office:annotation><text:p>PRIVATE_COMMENT</text:p></office:annotation></text:p><text:p>I mixed glazes.</text:p>');
+    const result = await readFile("tracked.odt", bytes);
+    expect(result.text).toBe("I maintained a kiln.\nI mixed glazes.");
+  });
+
+  it("reads Unicode text from an old Word piece without losing accents or non-Latin words", async () => {
+    const lines = ["Céladon and café glazes.", "陶芸の記録"];
+    const added = await addFile(home, { name: "unicode.doc", bytes: makeDoc(lines) });
+    expect(originals()[0]!.text).toBe(lines.join("\n"));
+    expect(read((db) => open(db, `${added.link}#line=2`))).toMatchObject({ lines: expect.arrayContaining([expect.objectContaining({ text: lines[1], here: true })]) });
+  });
+
   it("intakes all four old formats from the owner's chosen folder", async () => {
     const folder = path.join(root, "papers");
     fs.mkdirSync(folder);
@@ -74,6 +92,16 @@ describe("old documents added locally", () => {
     }
     const skill = read((db) => themes(db)).find((entry) => entry.name === "Porcelain kiln maintenance");
     expect(skill?.sources).toBe(1);
+    // The first retained original may be hidden in this view. Group only after
+    // filtering, so the visible copy remains a usable, non-leaking source.
+    const visibleLink = added[1]!.link;
+    const visibleEvidence = read((db) => db.prepare("SELECT id FROM career_evidence WHERE source = ?").all(`${visibleLink}#line=1`) as Array<{ id: number }>);
+    expect(visibleEvidence).toHaveLength(1);
+    const visibleLinks = new Set(visibleEvidence.map((row) => `sosia:evidence/${row.id}`));
+    const visibleSkill = read((db) => themes(db, { visible: (link) => visibleLinks.has(link) })).find((entry) => entry.name === "Porcelain kiln maintenance");
+    expect(visibleSkill?.sources).toBe(1);
+    expect(visibleSkill?.moments).toHaveLength(1);
+    expect(visibleSkill?.moments[0]).toMatchObject({ source: visibleLink });
     for (const document of added) expect(read((db) => open(db, `${document.link}#line=1`))).toMatchObject({ lines: expect.arrayContaining([expect.objectContaining({ text: OLD_LINES[0], here: true })]) });
   });
 
@@ -82,6 +110,7 @@ describe("old documents added locally", () => {
     const added = await addFile(home, { name: "scanned-award.pdf", bytes });
     expect(added).toMatchObject({ lines: 0, pages: 1, note: expect.stringMatching(/pictures|scan/i) });
     expect(read((db) => open(db, added.link))).toMatchObject({ lines: [], note: expect.stringMatching(/pictures|scan/i) });
+    expect(read((db) => readDocument(db, added.id))).toMatchObject({ note: expect.stringMatching(/pictures|scan/i) });
     expect(fs.readFileSync(path.join(home, "files", originals()[0]!.file))).toEqual(bytes);
   });
 });
@@ -101,6 +130,14 @@ describe("untrusted old documents", () => {
       expect(fs.existsSync(path.join(home, "files"))).toBe(false);
     });
   }
+
+  it("refuses a cycle in a Word stream's sector chain without keeping it", async () => {
+    const bytes = makeDoc(OLD_LINES);
+    // WordDocument starts at sector 2: point 2 -> 3 -> 2 in the FAT.
+    bytes.writeUInt32LE(2, 512 + 3 * 4);
+    await expect(addFile(home, { name: "cyclic.doc", bytes })).rejects.toBeInstanceOf(ReadError);
+    expect(originals()).toEqual([]);
+  });
 
   it("refuses an oversized legacy file before retaining it", async () => {
     await expect(addFile(home, { name: "huge.rtf", bytes: Buffer.alloc(MAX_FILE_BYTES + 1, 32) })).rejects.toBeInstanceOf(ReadError);
@@ -123,7 +160,7 @@ describe("untrusted old documents", () => {
     const bytes = Buffer.from('<!doctype html><html><head><link rel="stylesheet" href="https://example.invalid/style"><script src="https://example.invalid/script">SECRET_SCRIPT</script><style>SECRET_STYLE</style></head><body><p>I maintained a kiln.</p><img src="https://example.invalid/pixel"><iframe src="https://example.invalid/frame"></iframe><p><a href="https://example.invalid/page">Read the report</a></p></body></html>');
     const added = await addFile(home, { name: "saved.html", bytes });
     expect(originals()[0]!.text).toBe("I maintained a kiln.\nRead the report");
-    expect(added.lines).toBe(2);
+    expect(added).toMatchObject({ as: "document", lines: 2 });
     expect(fetch).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
     expect(secureRequest).not.toHaveBeenCalled();

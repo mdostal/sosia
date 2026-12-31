@@ -16,7 +16,7 @@ export interface AddedDocument {
   name: string;
   addedAt: string;
   /** "no text": the file is kept, but nothing could be read out of it. */
-  note: "no text" | null;
+  note: "no text" | "pictures only" | null;
   lineCount: number;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
@@ -64,7 +64,7 @@ function onTheMap(db: DatabaseSync, link: string): string[] {
 export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { items: Added[] } {
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50), 1), 200);
   const items: Added[] = [];
-  const documents = db.prepare("SELECT id, name, text, added_at FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; name: string; text: string; added_at: string }>;
+  const documents = db.prepare("SELECT id, name, text, added_at, read_note FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; name: string; text: string; read_note: "pictures only" | null; added_at: string }>;
   const counts = db.prepare("SELECT state, count(*) AS n FROM suggestions WHERE from_source LIKE ? GROUP BY state");
   for (const row of documents) {
     const link = `sosia:document/${row.id}`;
@@ -75,7 +75,7 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
       id: Number(row.id),
       name: row.name,
       addedAt: row.added_at,
-      note: row.text.trim() ? null : "no text",
+      note: row.text.trim() ? null : row.read_note ?? "no text",
       lineCount: row.text.trim() ? row.text.split("\n").length : 0,
       suggestions: { waiting: Number(by.waiting ?? 0), kept: Number(by.yes ?? 0) },
       onTheMap: onTheMap(db, link),
