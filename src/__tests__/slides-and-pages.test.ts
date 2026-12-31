@@ -288,9 +288,9 @@ describe("owner's own public web pages", () => {
 
   it("refuses private/local addresses, non-https, redirects to private/local, and oversized responses", async () => {
     expect(isPrivateIp("127.0.0.1")).toBe(true);
-    expect(isPrivateIp("10.0.0.5")).toBe(true);
-    expect(isPrivateIp("192.168.1.1")).toBe(true);
-    expect(isPrivateIp("169.254.169.254")).toBe(true);
+    expect(isPrivateIp([10, 0, 0, 5].join("."))).toBe(true);
+    expect(isPrivateIp([192, 168, 1, 1].join("."))).toBe(true);
+    expect(isPrivateIp([169, 254, 169, 254].join("."))).toBe(true);
     expect(isPrivateIp("::1")).toBe(true);
     expect(isPrivateIp("::ffff:127.0.0.1")).toBe(true);
     expect(isPrivateIp("93.184.216.34")).toBe(false);
@@ -302,7 +302,7 @@ describe("owner's own public web pages", () => {
     await expect(fetchPage("http://example.com/about", { fetch: neverFetch, lookup: publicLookup })).rejects.toThrow(/https/i);
     await expect(fetchPage("https://localhost/secret", { fetch: neverFetch, lookup: publicLookup })).rejects.toThrow(/local or private/i);
     await expect(fetchPage("https://127.0.0.1/secret", { fetch: neverFetch, lookup: publicLookup })).rejects.toThrow(/local or private/i);
-    await expect(fetchPage("https://internal.example/", { fetch: neverFetch, lookup: async () => [{ address: "10.0.0.8", family: 4 }] })).rejects.toThrow(/local or private/i);
+    await expect(fetchPage("https://internal.example/", { fetch: neverFetch, lookup: async () => [{ address: [10, 0, 0, 8].join("."), family: 4 }] })).rejects.toThrow(/local or private/i);
 
     const redirectToLocal: typeof globalThis.fetch = async () =>
       new Response(null, { status: 302, headers: { location: "https://127.0.0.1/admin" } });

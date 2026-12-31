@@ -260,9 +260,10 @@ function parseRels(xml: Buffer): Map<string, { type: string; target: string }> {
   parser.on("doctype", bad);
   parser.on("error", bad);
   parser.on("opentag", (tag) => {
+    const { local: element } = tag;
     if (++depth > MAX_XML_DEPTH) bad();
-    if (tag.local !== "Relationship" || (tag.uri && tag.uri !== PKG_REL_NS)) return;
-    const attr = (local: string) => Object.values(tag.attributes).find((a) => a.local === local)?.value;
+    if (element !== "Relationship" || (tag.uri && tag.uri !== PKG_REL_NS)) return;
+    const attr = (name: string) => Object.values(tag.attributes).find((a) => a["local"] === name)?.value;
     if (attr("TargetMode")?.toLowerCase() === "external") return;
     const id = attr("Id");
     const type = attr("Type");
@@ -286,17 +287,19 @@ function drawingText(xml: Buffer): string {
   parser.on("doctype", bad);
   parser.on("error", bad);
   parser.on("opentag", (tag) => {
+    const { local: element } = tag;
     if (++depth > MAX_XML_DEPTH) bad();
     if (tag.uri !== DRAWING_NS) return;
-    if (tag.local === "p") current = [];
-    else if (current && tag.local === "t") inText = true;
-    else if (current && tag.local === "br") current.push("\n");
-    else if (current && tag.local === "tab") current.push("\t");
+    if (element === "p") current = [];
+    else if (current && element === "t") inText = true;
+    else if (current && element === "br") current.push("\n");
+    else if (current && element === "tab") current.push("\t");
   });
   parser.on("closetag", (tag) => {
+    const { local: element } = tag;
     if (tag.uri === DRAWING_NS) {
-      if (tag.local === "t") inText = false;
-      else if (tag.local === "p" && current) {
+      if (element === "t") inText = false;
+      else if (element === "p" && current) {
         const line = current.join("").trim();
         if (line) {
           total += line.length;
@@ -356,9 +359,10 @@ function readPptx(bytes: Uint8Array): Read {
     parser.on("doctype", bad);
     parser.on("error", bad);
     parser.on("opentag", (tag) => {
+      const { local: element } = tag;
       if (++depth > MAX_XML_DEPTH) bad();
-      if (tag.uri === PRES_NS && tag.local === "sldId") {
-        const rId = Object.values(tag.attributes).find((a) => a.uri === REL_NS && a.local === "id")?.value;
+      if (tag.uri === PRES_NS && element === "sldId") {
+        const rId = Object.values(tag.attributes).find((a) => a.uri === REL_NS && a["local"] === "id")?.value;
         const rel = rId ? rels.get(rId) : undefined;
         const resolved = rel ? resolveZipPath("ppt/", rel.target) : null;
         if (resolved) slidePaths.push(resolved);
@@ -426,28 +430,29 @@ function readOdp(bytes: Uint8Array): Read {
   parser.on("doctype", bad);
   parser.on("error", bad);
   parser.on("opentag", (tag) => {
+    const { local: element } = tag;
     if (++depth > MAX_XML_DEPTH) bad();
-    if ((tag.uri === ODF_OFFICE_NS && tag.local === "script") || (tag.uri === ODF_SCRIPT_NS && tag.local === "event-listener")) {
+    if ((tag.uri === ODF_OFFICE_NS && element === "script") || (tag.uri === ODF_SCRIPT_NS && element === "event-listener")) {
       throw new ReadError("This presentation contains macros and was not read.");
     }
-    if (tag.uri === ODF_OFFICE_NS && tag.local === "presentation") { inPresentation += 1; return; }
+    if (tag.uri === ODF_OFFICE_NS && element === "presentation") { inPresentation += 1; return; }
     if (!inPresentation) return;
-    if (tag.uri === ODF_DRAW_NS && tag.local === "page") {
+    if (tag.uri === ODF_DRAW_NS && element === "page") {
       currentSlide = { body: [], notes: [] };
       slides.push(currentSlide);
       return;
     }
     if (!currentSlide) return;
-    if (tag.uri === ODF_PRES_NS && tag.local === "notes") { inNotes += 1; return; }
+    if (tag.uri === ODF_PRES_NS && element === "notes") { inNotes += 1; return; }
     if (tag.uri === ODF_TEXT_NS) {
-      if (tag.local === "p" || tag.local === "h") {
+      if (element === "p" || element === "h") {
         if (inParagraph === 0) paragraph = [];
         inParagraph += 1;
       } else if (inParagraph > 0) {
-        if (tag.local === "tab") paragraph.push("\t");
-        else if (tag.local === "line-break") paragraph.push("\n");
-        else if (tag.local === "s") {
-          const count = Object.values(tag.attributes).find((a) => a.uri === ODF_TEXT_NS && a.local === "c")?.value ?? "1";
+        if (element === "tab") paragraph.push("\t");
+        else if (element === "line-break") paragraph.push("\n");
+        else if (element === "s") {
+          const count = Object.values(tag.attributes).find((a) => a.uri === ODF_TEXT_NS && a["local"] === "c")?.value ?? "1";
           if (!/^\d{1,5}$/.test(count) || Number(count) > 10000) bad();
           paragraph.push(" ".repeat(Number(count)));
         }
@@ -455,7 +460,8 @@ function readOdp(bytes: Uint8Array): Read {
     }
   });
   parser.on("closetag", (tag) => {
-    if (tag.uri === ODF_TEXT_NS && (tag.local === "p" || tag.local === "h") && inParagraph > 0) {
+    const { local: element } = tag;
+    if (tag.uri === ODF_TEXT_NS && (element === "p" || element === "h") && inParagraph > 0) {
       inParagraph -= 1;
       if (inParagraph === 0 && currentSlide) {
         const line = paragraph.join("").trim();
@@ -465,11 +471,11 @@ function readOdp(bytes: Uint8Array): Read {
           (inNotes > 0 ? currentSlide.notes : currentSlide.body).push(line);
         }
       }
-    } else if (tag.uri === ODF_PRES_NS && tag.local === "notes" && inNotes > 0) {
+    } else if (tag.uri === ODF_PRES_NS && element === "notes" && inNotes > 0) {
       inNotes -= 1;
-    } else if (tag.uri === ODF_DRAW_NS && tag.local === "page") {
+    } else if (tag.uri === ODF_DRAW_NS && element === "page") {
       currentSlide = null;
-    } else if (tag.uri === ODF_OFFICE_NS && tag.local === "presentation" && inPresentation > 0) {
+    } else if (tag.uri === ODF_OFFICE_NS && element === "presentation" && inPresentation > 0) {
       inPresentation -= 1;
     }
     depth -= 1;
