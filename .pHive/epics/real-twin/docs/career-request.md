@@ -149,3 +149,18 @@ The architect's review (`career-architect-review.md`) and the designer's (`caree
   - *P10* held papers are listed on Add already at (b), with the reason and "Let it go" (rt-55). This widens D74.
   - *P12* rt-05 goes out with (c).
 - **D80** The tpm's three further splits hold (rt-39a/b, rt-71a/b, rt-72a/b), rt-64b stays in (c), and rt-40b waits for rt-46a.
+
+## Planner's answers after the architect's review of the outline (31 December)
+
+- **D81** Its corrections stand and its eleven findings are taken over with its recommendations:
+  1. A mirror's and the demo's `proposed` edges are "from GigRadar" (as `sides.ts` treats them); the owner always sees stored waiting edges, with `?`.
+  2. The employer edge of an automatic job has the state of the yes that made it.
+  3. A yes's undo records `madeEmployer`; an employer another job needs stays as `proposed`, and other jobs' edges stay.
+  4. Each yes lists its own evidence copies. Taking one back removes only those; the edge goes only when no other yes rests on it, whichever came first.
+  5. `takeBack` returns ties to waiting only when the fact itself goes.
+  6. An owner's yes and "Take it in again" delete the `undone` rows with that print.
+  7. An undone log line reads its name from its suggestions, through the hold check.
+  8. `writeEmployerEdge` lives in a new `src/employer-edges.ts`.
+  9. After `sosia upgrade back` a mark stops every upgrade, also by the app and `sosia mcp`, until the owner asks for one. `BackReport` lists lost paper holds. The closing page of brief I therefore says: "This version leaves it alone until you ask for the update", with the older version to install; it no longer says that this version would update it again.
+  10. rt-48 waits for rt-51.
+  11. `question_answers.answer` stores which suggestion was chosen, never its words.
