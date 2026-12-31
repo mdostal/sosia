@@ -84,6 +84,29 @@ describe("speech-setup (PANT-4741)", () => {
     }
   });
 
+  it("keeps the licence of what Sosia builds, and says where its source is", () => {
+    const kept = DEFAULT_SPEECH_MANIFEST.platforms["darwin-arm64"]!.flatMap((entry) => (entry.extract ?? []).map((rule) => rule.target));
+    expect(kept).toEqual(expect.arrayContaining(["LICENSE-whisper.cpp", "COPYING.LGPLv2.1", "SOURCE-ffmpeg.txt"]));
+  });
+
+  it("Apple silicon has pinned tools and no Homebrew step; Windows says it was not tried", () => {
+    const home = makeTempHome();
+    const mac = speechSetupStatus(home, { otherDirs: [], platform: "darwin", arch: "arm64" });
+    expect(mac.manualSteps).toEqual([]);
+    expect(mac.notTried).toBeNull();
+    expect(mac.items.map((item) => item.id)).toEqual(["whisper", "model", "ffmpeg"]);
+    expect(mac.items.every((item) => item.licence.length > 0 && item.sha256.length === 64)).toBe(true);
+    expect(mac.items.find((item) => item.id === "ffmpeg")?.licence).toBe("LGPL-2.1+");
+    expect(mac.totalBytes).toBe(mac.items.reduce((sum, item) => sum + item.sizeBytes, 0));
+
+    const intel = speechSetupStatus(home, { otherDirs: [], platform: "darwin", arch: "x64" });
+    expect(intel.manualSteps.join(" ")).toMatch(/brew install ffmpeg whisper-cpp/);
+
+    const windows = speechSetupStatus(home, { otherDirs: [], platform: "win32", arch: "x64" });
+    expect(windows.notTried).toBe("This Windows path has not been tried on a real Windows computer.");
+    expect(windows.items.map((item) => item.id)).toEqual(["whisper", "model", "ffmpeg"]);
+  });
+
   it("downloads nothing until the owner clicks, then installs into tools/ and transcribes a made-up recording", async () => {
     const home = makeTempHome();
     const fakeFfprobe = Buffer.from(
@@ -149,13 +172,13 @@ describe("speech-setup (PANT-4741)", () => {
     };
 
     // Reading status never downloads anything.
-    const before = speechSetupStatus(home, { manifest });
+    const before = speechSetupStatus(home, { otherDirs: [], manifest });
     expect(hits).toEqual([]);
     expect(fs.existsSync(path.join(home, "tools"))).toBe(false);
     expect(before.items.length).toBe(3);
 
     // Owner clicks once: downloads whisper-cli, speech.bin, ffmpeg (and we also place ffprobe for full transcription).
-    startSpeechSetup(home, { manifest });
+    startSpeechSetup(home, { otherDirs: [], manifest });
     const after = await waitForSpeechSetup(home);
     expect(after.error).toBeNull();
     expect(fs.existsSync(path.join(home, "tools", "whisper-cli"))).toBe(true);
@@ -215,7 +238,7 @@ describe("speech-setup (PANT-4741)", () => {
       },
     };
 
-    startSpeechSetup(home, { manifest });
+    startSpeechSetup(home, { otherDirs: [], manifest });
     const result = await waitForSpeechSetup(home);
     expect(result.error).toMatch(/checksum/i);
     expect(result.error).toMatch(/nothing was kept/i);
@@ -253,7 +276,7 @@ describe("speech-setup (PANT-4741)", () => {
       },
     };
 
-    startSpeechSetup(home, { manifest });
+    startSpeechSetup(home, { otherDirs: [], manifest });
     const result = await waitForSpeechSetup(home);
     expect(result.error).toMatch(/connection|download|reach/i);
     expect(result.error).toMatch(/nothing was kept/i);
@@ -287,7 +310,7 @@ describe("speech-setup (PANT-4741)", () => {
       },
     };
 
-    startSpeechSetup(home, { manifest });
+    startSpeechSetup(home, { otherDirs: [], manifest });
     const result = await waitForSpeechSetup(home);
     expect(result.error).toMatch(/did not start/i);
     expect(result.error).toMatch(/nothing was kept/i);
@@ -323,7 +346,7 @@ describe("speech-setup (PANT-4741)", () => {
         ],
       },
     };
-    startSpeechSetup(home, { manifest: bigManifest });
+    startSpeechSetup(home, { otherDirs: [], manifest: bigManifest });
     const bigResult = await waitForSpeechSetup(home);
     expect(bigResult.error).toMatch(/larger than expected/i);
     expect(fs.existsSync(path.join(home, "tools", "speech.bin"))).toBe(false);
@@ -345,7 +368,7 @@ describe("speech-setup (PANT-4741)", () => {
         ],
       },
     };
-    startSpeechSetup(home, { manifest: stallManifest, stallTimeoutMs: 120 });
+    startSpeechSetup(home, { otherDirs: [], manifest: stallManifest, stallTimeoutMs: 120 });
     const stallResult = await waitForSpeechSetup(home);
     expect(stallResult.error).toMatch(/stalled/i);
     expect(fs.existsSync(path.join(home, "tools", "speech.bin"))).toBe(false);
@@ -382,9 +405,9 @@ describe("speech-setup (PANT-4741)", () => {
         ],
       },
     };
-    startSpeechSetup(home, { manifest });
+    startSpeechSetup(home, { otherDirs: [], manifest });
     await stopSpeechSetup(home);
-    expect(speechSetupStatus(home, { manifest }).running).toBe(false);
+    expect(speechSetupStatus(home, { otherDirs: [], manifest }).running).toBe(false);
     expect(fs.readdirSync(home).some((name) => name.startsWith("tools.making-"))).toBe(false);
   });
 
@@ -393,8 +416,8 @@ describe("speech-setup (PANT-4741)", () => {
     let finish = () => {};
     const { url } = await startStaticServer({ "/speech.bin": (_req, res) => { res.setHeader("content-length", "1000"); res.write(model.subarray(0, 420)); finish = () => res.end(model.subarray(420)); } });
     const manifest: SpeechManifest = { platforms: { [`${process.platform}-${process.arch}`]: [{ id: "model", name: "A model", url: `${url}/speech.bin`, source: "here", sizeBytes: 1000, licence: "MIT", sha256: sha256(model), format: "file", target: "speech.bin" }] } };
-    startSpeechSetup(home, { manifest });
-    await expect.poll(() => speechSetupStatus(home, { manifest }).stage).toBe("Downloading A model: 42%");
+    startSpeechSetup(home, { otherDirs: [], manifest });
+    await expect.poll(() => speechSetupStatus(home, { otherDirs: [], manifest }).stage).toBe("Downloading A model: 42%");
     finish();
     expect((await waitForSpeechSetup(home)).error).toBeNull();
     expect(fs.readFileSync(path.join(home, "tools", "speech.bin")).equals(model)).toBe(true);

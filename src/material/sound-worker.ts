@@ -277,7 +277,7 @@ export function speechTools(home: string) {
     ...(!hasModel ? ["a local speech model at " + legacyModel] : []),
   ];
   if (missing.length) {
-    const setup = process.platform === "darwin"
+    const setup = process.platform === "darwin" && process.arch !== "arm64"
       ? "Click \"Set up writing out recordings\" on Add to download the speech model, and install FFmpeg and whisper.cpp with Homebrew: brew install ffmpeg whisper-cpp."
       : "Click \"Set up writing out recordings\" on Add to download the pinned tools into " + path.join(home, "tools") + ".";
     throw new SoundError("Waiting for: " + missing.join("; ") + ". " + setup
