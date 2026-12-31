@@ -1,10 +1,11 @@
+import { certificateKey } from "../certificates.ts";
 // A LinkedIn export (story ap-22). LinkedIn gives its members a zip of their
-// data. Code alone, no model, reads four parts of it: roles (Positions.csv),
-// skills (Skills.csv), education (Education.csv) and publications
-// (Publications.csv), and suggests each from its line. Every other part stays
+// data. Code alone, no model, reads five parts of it: roles (Positions.csv),
+// skills (Skills.csv), education (Education.csv), publications
+// (Publications.csv) and certificates (Certifications.csv), and suggests each from its line. Every other part stays
 // packed and is never read: messages, contacts and invitations are other
 // people's. The zip itself is never kept, because it holds them; what is kept
-// is one document made of the four parts, word for word, so each suggestion
+// is one document made of the five parts, word for word except the certificate-number column, so each suggestion
 // opens at its line. A newer export suggests only what is new.
 import { readWrittenDate } from "../graph/dates.ts";
 import { comparePartialDates } from "../graph/store.ts";
@@ -14,7 +15,7 @@ import { addDocument, fileName, listSuggestions, suggest, type Change } from "..
 import { MAX_FILE_BYTES, ReadError, tidy, unzip, zipNames } from "./read.ts";
 
 /** The parts Sosia reads, in the order they are kept. Nothing else in the zip is unpacked. */
-export const LINKEDIN_PARTS = ["Positions.csv", "Skills.csv", "Education.csv", "Publications.csv"] as const;
+export const LINKEDIN_PARTS = ["Positions.csv", "Skills.csv", "Education.csv", "Publications.csv", "Certifications.csv"] as const;
 type Part = (typeof LINKEDIN_PARTS)[number];
 
 type FactChange = Extract<Change, { do: "fact" }>;
@@ -26,7 +27,7 @@ export interface LinkedInItem {
   line: number;
   /** The last line of its row: a description can run over several. */
   to: number;
-  /** The row as it is in the export. */
+  /** The kept row, with the certificate-number column replaced. */
   passage: string;
   change: FactChange;
 }
@@ -34,7 +35,7 @@ export interface LinkedInItem {
 export interface LinkedInRead {
   /** The parts found, in LINKEDIN_PARTS order. */
   parts: Part[];
-  /** What is kept: each part under its name, word for word. */
+  /** What is kept: each part under its name, except certificate numbers. */
   text: string;
   items: LinkedInItem[];
 }
@@ -62,6 +63,7 @@ export function isLinkedInExport(name: string, bytes: Uint8Array): boolean {
 
 interface CsvRow {
   fields: string[];
+  spans: Array<{ from: number; to: number }>;
   /** First and last line of the row, 1 is the first. */
   line: number;
   to: number;
@@ -72,12 +74,21 @@ function csvRows(text: string): CsvRow[] {
   const rows: CsvRow[] = [];
   let fields: string[] = [];
   let field = "";
+  let fieldStart = 0;
+  let spans: CsvRow["spans"] = [];
   let quoted = false;
   let line = 1;
   let start = 1;
-  const endRow = () => {
+  const endField = (at: number) => {
     fields.push(field);
-    rows.push({ fields, line: start, to: line });
+    spans.push({ from: fieldStart, to: at });
+    field = "";
+    fieldStart = at + 1;
+  };
+  const endRow = (at: number) => {
+    endField(at);
+    rows.push({ fields, spans, line: start, to: line });
+    spans = [];
     fields = [];
     field = "";
   };
@@ -94,15 +105,14 @@ function csvRows(text: string): CsvRow[] {
       }
     } else if (c === '"') quoted = true;
     else if (c === ",") {
-      fields.push(field);
-      field = "";
+      endField(i);
     } else if (c === "\n") {
-      endRow();
+      endRow(i);
       line += 1;
       start = line;
     } else field += c;
   }
-  if (field || fields.length) endRow();
+  if (field || fields.length) endRow(text.length);
   return rows;
 }
 
@@ -133,6 +143,12 @@ function changeOf(part: Part, get: (column: string) => string): FactChange | nul
       return fact("skill", get("name"), {});
     case "Education.csv":
       return fact("education", both(get("degree name"), ", ", get("school name")), { summary: both(get("notes"), ". ", get("activities")), from: linkedInDate(get("start date")), to: linkedInDate(get("end date")) });
+    case "Certifications.csv": {
+      const read = fact("certification", get("name"), { from: linkedInDate(get("started on")), to: linkedInDate(get("finished on")) });
+      const issuer = get("authority") || get("issuer");
+      const credentialId = get("license number") || get("credential id");
+      return read ? { ...read, ...(issuer ? { issuer } : {}), ...(credentialId ? { credentialId } : {}) } : null;
+    }
     case "Publications.csv": {
       const publisher = get("publisher");
       return fact("outcome", get("name"), { summary: both(publisher ? `Published by ${publisher}` : "", ". ", get("description")), from: linkedInDate(get("published on")) });
@@ -141,10 +157,10 @@ function changeOf(part: Part, get: (column: string) => string): FactChange | nul
 }
 
 /** The column a part's header must have; LinkedIn may put notes above it. */
-const HEADER: Record<Part, string> = { "Positions.csv": "title", "Skills.csv": "name", "Education.csv": "school name", "Publications.csv": "name" };
+const HEADER: Record<Part, string> = { "Positions.csv": "title", "Skills.csv": "name", "Education.csv": "school name", "Publications.csv": "name", "Certifications.csv": "name" };
 
 /**
- * Reads a LinkedIn export. Only the four parts are unpacked; the rest of the
+ * Reads a LinkedIn export. Only the five parts are unpacked; the rest of the
  * zip is not read. Throws a ReadError when the zip has none of them.
  */
 export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
@@ -164,17 +180,32 @@ export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
       packed = null;
     }
     if (!packed) throw new ReadError(`${part} in this export could not be opened. It may be damaged.`);
-    const text = tidy(packed.toString("utf8"));
+    const decoded = packed.toString("utf8");
+    const text = part === "Certifications.csv" ? decoded.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n") : tidy(decoded);
     parts.push(part);
     if (out.length) out.push("");
     out.push(`LinkedIn export: ${part}`);
     const offset = out.length;
-    out.push(...text.split("\n"));
-    const lines = text.split("\n");
+
     const rows = csvRows(text);
-    const header = rows.findIndex((row) => row.fields.some((f) => f.trim().toLowerCase() === HEADER[part]));
-    if (header < 0) continue;
+    let header = rows.findIndex((row) => row.fields.some((f) => f.trim().toLowerCase() === HEADER[part]));
+    if (header < 0 && part === "Certifications.csv") header = rows.findIndex((row) => row.fields.some((f) => ["license number", "credential id"].includes(f.trim().toLowerCase())));
+    if (header < 0) { out.push(...text.split("\n")); continue; }
     const columns = rows[header]!.fields.map((f) => f.trim().toLowerCase());
+    // Replace the credential column at ingestion, never by searching arbitrary
+    // prose. Keep every other byte and every newline so evidence anchors stay put.
+    let kept = text;
+    if (part === "Certifications.csv") {
+      const columnsToKeepPrivate = columns.flatMap((column, i) => ["license number", "credential id"].includes(column) ? [i] : []);
+      const spans = rows.slice(header + 1).flatMap((row) => columnsToKeepPrivate.flatMap((i) => row.fields[i]?.trim() ? [row.spans[i]!] : []));
+      for (const span of spans.sort((a, b) => b.from - a.from)) {
+        const breaks = text.slice(span.from, span.to).match(/\n/g)?.length ?? 0;
+        const replacement = breaks ? `"[kept with the certificate]${"\n".repeat(breaks)}"` : "[kept with the certificate]";
+        kept = kept.slice(0, span.from) + replacement + kept.slice(span.to);
+      }
+    }
+    out.push(...kept.split("\n"));
+    const lines = kept.split("\n");
     for (const row of rows.slice(header + 1)) {
       const get = (column: string) => row.fields[columns.indexOf(column)]?.trim() ?? "";
       const change = changeOf(part, get);
@@ -202,11 +233,11 @@ export interface AddedLinkedIn {
 
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 /** The same thing from the same words: what it is, its key, and the row. The document it came from is left out, so a newer export does not suggest it again. */
-const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, careerNodeKey(change.kind, change.name), squeeze(passage)]);
+const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, change.kind === "certification" ? certificateKey(change) : careerNodeKey(change.kind, change.name), squeeze(passage)]);
 
 /**
- * Adds a LinkedIn export: keeps the four parts as one document (never the
- * zip) and suggests each role, skill, education and publication from its
+ * Adds a LinkedIn export: keeps the five parts as one document (never the
+ * zip) and suggests each role, skill, education, publication and certificate from its
  * line. What an earlier export suggested, whatever the owner said, is not
  * suggested again. Nothing here makes a fact.
  */
@@ -217,7 +248,7 @@ export function addLinkedIn(home: string, input: { name: string; bytes: Uint8Arr
   const db = openTwin(home);
   let before: Set<string>;
   try {
-    before = new Set(listSuggestions(db).map((s) => sameAs(s.change, s.passage)));
+    before = new Set(listSuggestions(db).flatMap((s) => (s.sources ?? [{ passage: s.passage, change: s.change }]).map((source) => sameAs(source.change ?? s.change, source.passage))));
   } finally {
     db.close();
   }

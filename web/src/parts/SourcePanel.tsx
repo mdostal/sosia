@@ -85,12 +85,14 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onF
 function Body({ link, found, onSessionEnded }: { link: string; found: Opened; onSessionEnded: () => void }) {
   const [, kind, id, unit, place] = LINK.exec(link) ?? [];
   if (found.fact) {
-    const { node, evidence } = found.fact;
+    const { node, evidence, certificates = [] } = found.fact;
     return (
       <div className="source-body">
         <p className="soft">{node.kind}</p>
         <h3>{node.name}</h3>
         {node.summary && <p>{node.summary}</p>}
+        {node.kind === "certification" && <p>Giver: {typeof node.attributes?.issuer === "string" ? node.attributes.issuer : "Not on file"} · Number: {found.fact.certificate?.credentialId ?? "Not on file"} · Earned {node.validFrom ?? "date not on file"} · {node.validTo ? `ran out in ${node.validTo}` : "Expiry not on file"}</p>}
+        {certificates.length > 0 && <ul aria-label="Certificates on file">{certificates.map(c => <li key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</li>)}</ul>}
         {found.withdrawn && <Mark tone="no">Withdrawn</Mark>}
         {found.answer === "disputed" && (
           <>
@@ -98,7 +100,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
             <p>These sources disagree: some say it, some say it is not so. It backs nothing until you settle it.</p>
           </>
         )}
-        {evidence.length === 0 ? (
+        {evidence.length === 0 && certificates.length === 0 ? (
           <p className="soft">Nothing on file shows it yet. That does not mean no.</p>
         ) : (
           <ul className="passages" aria-label="Where it comes from">
