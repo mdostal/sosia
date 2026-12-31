@@ -2,9 +2,9 @@
 
 31 December 2026. Epic `real-twin`. Step 9 of the plan, written for the agent that writes the story files and then for the developer.
 
-It builds on the [design discussion](career-design-discussion.md), the [vertical](career-vertical-plan.md) and [horizontal](career-horizontal-plan.md) plans, the [request](career-request.md) (O1-O16, D1-D78) and the [architect](career-architect-review.md), [UI](career-ui-review.md) and [security](career-security-review.md) reviews. It does not repeat them.
+It builds on the [design discussion](career-design-discussion.md), the [vertical](career-vertical-plan.md) and [horizontal](career-horizontal-plan.md) plans, the [request](career-request.md) (O1-O16, D1-D81) and the [architect](career-architect-review.md), [UI](career-ui-review.md) and [security](career-security-review.md) reviews. It does not repeat them.
 
-"210", "208", "211", "212" are pull requests; 212 is rt-27's branch, `origin/pant-4792-auto-accept`, also "the branch". D71 to D77 (the [architect's plan review](career-architect-plan-review.md)) are built in and win over the vertical plan where the two differ. "(new)" marks what does not exist in this worktree. † is a starting value (D67). "Item" and "S" numbers are the security review's. Made-up names only.
+"210", "208", "211", "212" are pull requests; 212 is rt-27's branch, `origin/pant-4792-auto-accept`, also "the branch". D71 to D81 (the [architect's plan review](career-architect-plan-review.md), the [UI plan review](career-ui-plan-review.md)) are built in and win over the vertical plan where the two differ. "(new)" marks what does not exist in this worktree. † is a starting value (D67). "Item" and "S" numbers are the security review's. Made-up names only.
 
 ## 1. Executive summary
 
@@ -39,12 +39,13 @@ Phases are the vertical plan's increments V0 to V19. Story ids are its section 8
 | Release | Carries |
 | --- | --- |
 | (a) | rt-26, rt-29 |
-| (b) | rt-101, 27a, 40a, 40b, 42, 41, 43, 44, 45, 46a, 46b, 47, 48, 49, 50, 51, 54a, 54b, 55, 56, 57, 58, the small part of 39, then 60, 61 |
-| (c) | rt-62, 63, 64a, 64b, 18; and 05, 59, 52, 53, which may wait for (d) |
-| (d) | rt-27b, 66, 67, 28a, 28b, 68, notes of 72, 73, 74, then 75 to 77 |
-| when ready | rt-69, 70, the typed certificate of 71, the interview answers and own turns of 72 (D75) |
+| (b) | rt-101, 27a, 40a, 40b, 42, 41, 43, 44, 45, 46a, 46b, 47, 48, 49, 50, 51, 54a, 54b, 55, 56, 57, 58, 39a, then 60, 61; briefs A, B, I (rt-30, 31, 32) |
+| (c) | rt-62, 63, 64a, 64b, 18, 05; and 59, 52, 53, which may wait for (d); briefs E, F (rt-35, 36) |
+| (d) | rt-27b, 66, 67, 28a, 28b, 68, 71a, 72a, 73, 74, 39b, then 75 to 77; briefs C, D (rt-33, 34) |
+| when ready | rt-69, 70, 71b, 72b (D75) |
+| slice 2; voice | briefs G, H (rt-37, 38); brief J (rt-102), before rt-98 |
 
-**Start now, waiting for nothing:** rt-101, 40a, 43, 46a, 64a, the small part of 39, 89, 96. After (a): 27a, 45, 56, then 62.
+**Start now, waiting for nothing:** rt-101, 39a, 40a, 43, 46a, 64a, 89, 96. After (a): 27a, 45, 56, then 62.
 
 **The line to (b):** 26, 29, 27a, 40b, 42, 41, 46b, then 47 or 58, 60, 61. rt-42 is built beside rt-41 and merged first.
 
@@ -62,7 +63,13 @@ Three names in the plans are taken. The story files use these instead.
 
 #### Route rules
 
-`src/app/routes/` does not exist yet. **rt-101** (first, D77) makes it, moves one existing route there as the example, and puts each route's types in `web/src/api/` (new; today one `web/src/api.ts` of about 1,000 lines). A route file exports one handler and costs one line in `src/app/server.ts`. Every handler: 409 `no_twin` without a twin; `openForRequest` for reads; writes only through functions that call `write()` (`src/record.ts:204`); `MirrorError` on a mirror; a zod body with `.strict()` and a size cap. "Owner" below means the window's key or a paired device's key (`checkKey`); "here" means also refused when `remote` is set (`src/app/server.ts:2034` area). A neighbour has no `/api` route at all. Each new route's test sends: no key (401), a paired device, a removed device, a mirror, a body that is too long.
+`src/app/routes/` does not exist yet. **rt-101** (first, D77) makes it, moves one existing route there as the example, and puts each route's types in `web/src/api/` (new; today one `web/src/api.ts` of about 1,000 lines). A route file exports one handler and costs one line in `src/app/server.ts`. Every handler: 409 `no_twin` without a twin; `openForRequest` for reads; writes only through functions that call `write()` (`src/record.ts:204`); `MirrorError` on a mirror; a zod body with `.strict()` and a size cap. "Owner" below means the window's key or a paired device's key (`checkKey`); "here" means also refused when `remote` is set (`src/app/server.ts:2034` area). A neighbour has no `/api` route at all. `openForRequest` turns `UpgradeHeldError` (rt-43) into 409 `gone_back`; no route tests for it itself. Each new route's test sends: no key (401), a paired device, a removed device, a mirror, a body that is too long.
+
+#### The rule of every screen story (D79)
+
+Each screen story carries this word for word, with its brief's letter, and names the states of its row in part 3 of the [UI plan review](career-ui-plan-review.md). Its words for releases (b), (c) and (d) are in part 4 there.
+
+> Drawn by brief X; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
 
 #### Format 10: tables and claim shapes (rt-27a and rt-40b freeze them, D71)
 
@@ -77,7 +84,7 @@ Format 9 (rt-27a) and format 10 go out together. One upgrade from 8 takes one sn
 | `auto_ratings` | `id`, `auto_accept_id`, `line_kind`, `sources_count`, `level`, `rule_version`, `rating`, `reason`, `rated_at`, `updated_at` | unique `auto_accept_id` | `rateAuto` (rt-86) | lessons (rt-86) |
 | `suggestions.accepted_by` | `owner`, `auto` or null | column | `acceptOne`, `acceptTie` | `stateOf` |
 
-No column holds a name (D51). Names are read live from `target` and `job`.
+No column holds a name (D51). Names are read live from `target` and `job`. **An undone line's target is deleted, so its name comes from its suggestions** (`suggestion_ids`, their `what`), and only while `sourceHolds` holds none of their sources; else the line has no name (D81). `nameOfAccept(db, row): string | null` in `src/auto-accept.ts` (rt-27b), read by rt-28a's log and rt-67's `leftOut`.
 
 **Format 10:**
 
@@ -86,8 +93,8 @@ No column holds a name (D51). Names are read live from `target` and `job`.
 | `piece_copy` | `copy_id` INTEGER, `original_id` INTEGER NOT NULL (evidence ids) | PK `copy_id`; index `original_id` | upgrade step 9→10, `acceptOne`, `acceptTie` | `originalOf` in `for-others.ts`, `sides.ts`, `held.ts`, `state.ts`, `forget-twin.ts` |
 | `paper_holds` | `document_id`, `state` in held, free, `by` in owner, words, `reason`, `rule` (version of the check), `looked_at` | PK `document_id` | `holdPaper`, `releasePaper`, `checkPapers` | `documentHeld`, `sourceHolds`, `toRead`, `readDocument`, `suggestTie` |
 | `held_evidence.source` (new column) | TEXT, null in old rows | with the row | `holdEvidence` | `evidenceHolds` (210's `src/held.ts`), which asks `holds(row.source)` when it is set; without that branch the row holds for ever |
-| `undone` | `suggestion_id`, `print` (one-way), `press`, `by` in owner, auto, `undone_at` | PK `suggestion_id`; index `print`, `press` | `takeBack`, `undoAuto` | `takeAgain`, `classifyCandidate` |
-| `question_answers` | `question` (a print that does not change when a paper is added), `kind` in dates, one_or_two, employer_spelling, source_no, version, which_stay; `about` (`node:12`, `edge:7`, null); `answer`; `suggestion_ids`; `undo`; `state` in answered, later; `answered_at` | PK `question` | `answerQuestion`, `takeBackAnswer` | `conflictsOf`, cards, passes |
+| `undone` | `suggestion_id`, `print` (one-way), `press`, `by` in owner, auto, `undone_at` | PK `suggestion_id`; index `print`, `press` | `takeBack`, `undoAuto`; deleted by print: `acceptOne`, `acceptFacet` and `acceptTie` by the owner, `takeAgain` | `takeAgain`, `classifyCandidate` |
+| `question_answers` | `question` (a print that does not change when a paper is added), `kind` in dates, one_or_two, employer_spelling, source_no, version, which_stay; `about` (`node:12`, `edge:7`, null); `answer` (which suggestion was chosen, `s41`, or a fixed word of rt-64b; never a paper's words); `suggestion_ids`; `undo`; `state` in answered, later; `answered_at` | PK `question` | `answerQuestion`, `takeBackAnswer` | `conflictsOf`, cards, passes |
 | indexes on `suggestions` | (`id`) where `state='waiting' AND json_extract(what,'$.do') <> 'tie'`, the query repeating those words exactly (measured on 30,000 rows: 0.07 ms; an index led by `state` and `do` still sorts); where `state='yes'`: `json_extract(undo,'$.nodeId')`, `'$.edge.fromId'`, `'$.edge.toId'` | | | S6 pages that skip ties in SQL; S4 take back |
 
 Four rules that belong to the columns:
@@ -95,6 +102,7 @@ Four rules that belong to the columns:
 - `piece_copy` always points at the first original, never at a copy. An original that is gone leaves the copy held.
 - **No `paper_holds` row means "not looked at"**, and `toRead` gives such a paper out to nobody. `rule` lets a better check look again without undoing the owner's "free".
 - Without `held_evidence.source`, a piece that quotes a held paper is held and can never be let go: a quote remembers only a `recording_id` today (`src/home.ts:128`).
+- `undone` stops passes only. Once the owner says yes to that print, or takes it in again, its rows go, or a later pass would still skip it.
 - `undone.press` is the set that "Take it in again" brings back (D35); `waitAgain` clears `undo` (`src/record.ts:1079`), so nothing else remembers it.
 
 `find_index` is searched by link with a full read. rt-45 measures S7 before (b); if it misses, a table (`link`, row) goes into format 10.
@@ -111,12 +119,12 @@ Four rules that belong to the columns:
 | `piece_copy` | a forgotten original takes its copies' evidence with it; rows with either side gone are deleted | a held original holds every copy |
 | `paper_holds` | row goes with the document, so a reused number is looked at again | is the hold |
 | `held_evidence.source` | row goes with its evidence | is the hold |
-| `undone` | the print moves to another row that says the same, else it goes | stays |
+| `undone` | the print moves to another row that says the same, else it goes. An owner's yes and "Take it in again" delete every row with that print (D81) | stays |
 | `question_answers` | row goes when its `about` goes; `suggestion_ids` lose the gone ids; empty ⇒ row goes | the question is not shown while its sources are held |
 
 Backups and snapshots take the same work through `scrubTwinFile` (`src/forget.ts:103`), which `forget` calls on every `twin.db.before-*` file and every backup (`:512-513`).
 
-Files in the twin folder, not tables (new): `reading.json` (rt-73), `page-list.json` (rt-69), `voice/voice.json` (voice). The first two are added to `LEFT_OUT` and `TOP_LEFT_OUT` (`src/backup.ts:43,71`); see Part 8.
+Files in the twin folder, not tables (new): `upgrade-held.json` (rt-43), `reading.json` (rt-73), `page-list.json` (rt-69), `voice/voice.json` (voice). All but the voice's are added to `LEFT_OUT` and `TOP_LEFT_OUT` (`src/backup.ts:43,71`); see Part 8.
 
 #### The tie
 
@@ -165,7 +173,8 @@ From 212, rebased onto 210:
 2. Passes shut (D57): `export const PASSES_OPEN = false`. `setAuto`, `runAuto`, `undoAuto` throw `DecisionError("decided", "Not yet")` unless `opts.open === true`; only tests pass it. Settings read off (212 has them on). `lookAuto`, `GET /api/auto` and the MCP tool `twin_auto_look` (`src/mcp.ts`) may answer.
 3. A summary is never taken in (212's `acceptAutoCareerLineIn` takes it; D54). A refused line is remembered by a print that does not change.
 4. Dates use rt-64a's function.
-5. `autoLessons`, `readLessons` and the rating route go to rt-86; no file of names is written.
+5. The log reads an undone line's name through `nameOfAccept` (format 9 note, D81).
+6. `autoLessons`, `readLessons` and the rating route go to rt-86; no file of names is written.
 
 Tests: each command and route answers "not yet"; no table or file holds a made-up name after a run with `open`.
 
@@ -177,6 +186,7 @@ Tests: each command and route answers "not yet"; no table or file holds a made-u
 - `compareContents(before: DatabaseSync, after: DatabaseSync, changed: Record<table, column[]>)` (new): every old row by primary key, every column not named; dates also through `datesOf` as the app reads them.
 - After the snapshot: `fsync` the snapshot and the folder (today only the copy is flushed, `src/upgrade.ts:203-208`).
 - `UpgradeStop` gains `"planned"`.
+- rt-43 changes the head of `upgradeTwin` in the same file; whichever merges second rebases. An upgrade that stops or fails leaves rt-43's mark as it was.
 
 Tests: a stop at each `UpgradeStop`, old file byte-equal; a step that changes a date fails `compareContents`; no room fails before any write.
 
@@ -191,7 +201,23 @@ Tests: one SQL test per table; from 8 and from 9; the old build refuses the new 
 #### rt-41 Every job has its employer edge
 
 1. `src/upgrade.ts`, `addEmployerEdges(db): Additions` — the design's §3 "Upgrade", with: not own mode ⇒ return; candidates are live `role`, `project`, `outcome` with `suggestionEmployer`; any live `role_at`/`part_of` to an employer ⇒ skip; employer by `suggestionEmployerId`, then `factIdentities().employerKeys`; withdrawn ⇒ skip and count.
-2. `src/record.ts`, `writeEmployerEdge(db, fact, employerName, yeses, by, now)` (new), used by the upgrade and by `acceptOne` after the evidence is written (the copies need the originals' ids) and before `undo` is. Relation: `role_at` for a role, `part_of` for a project or result. Evidence: the passages of the yeses whose stored `what` or `undo.change` names this employer (`acceptOne` drops `change.employer` once the fact has one, so `undo.change` alone misses the second source), copied, each entered in `piece_copy`; the "owner said it" row likewise; `holdEvidence` runs over the copies too (today it is given only the fact's own evidence). Appends `{ id }` to `undo.employerEdges`; `takeBack` also deletes that edge's evidence.
+2. `src/employer-edges.ts` (new; it imports neither `record.ts` nor `home.ts`, or `upgrade.ts` would close a circle), used by the upgrade and by `acceptOne` after the evidence is written (the copies need the originals' ids) and before `undo` is:
+
+```ts
+interface EmployerEdge { id: number; was?: string | null; added?: number[] }   // Undo.employerEdges
+interface MadeEmployer { id: number; added: number[] }                          // Undo.madeEmployer (new, optional)
+export function writeEmployerEdge(db, fact: number, employerName: string, yes: SuggestionRow, by: "owner" | "auto", now: string):
+  { edge: EmployerEdge; madeEmployer?: MadeEmployer } | null;
+export function takeBackEmployer(db, suggestion: number, undo: Undo): void;   // called by takeBack in place of its loop at :1050
+```
+
+   - Relation: `role_at` for a role, `part_of` for a project or result. The edge is `owner_confirmed` after an owner's yes and `proposed` after an automatic one; a later owner's yes confirms it.
+   - Evidence: the passages of the yes, when its stored `what` or `undo.change` names this employer (`acceptOne` drops `change.employer` once the fact has one, so `undo.change` alone misses the second source), copied, each entered in `piece_copy`; the "owner said it" row likewise; `holdEvidence` runs over the copies too (today it is given only the fact's own evidence).
+   - **Each yes lists its own copies (D81).** Every yes that names the employer gets `{ id, added }`, also when the edge was there. `was` is written, as today, for an edge this yes closed or opened again (`moveEmployer`), and now also for a live one that no yes had made (from GigRadar): a take back puts such an edge back as it was and never deletes it.
+   - An employer that is not on file is made `proposed`; the yes that made it, and each later yes that rests on it, records `madeEmployer` with its own copies on the employer.
+   - The upgrade checks the skip rules of 1 once per fact, then calls it once per yes of that fact, oldest first, so old and new yeses have the same undo.
+
+   **Taking a yes back** removes the evidence in its own `added` and nothing else. An edge without `was` goes only when no other yes still lists it, whichever came first; if it stays, it is `owner_confirmed` only while an owner's yes rests on it. The made employer goes only when no other yes lists it, no other edge reaches it and the owner has said no yes to it; else it stays as `proposed`, and other jobs' edges stay (D81).
 3. `moveEmployer` (`src/record.ts:585`) — today returns when there was no old edge; make one instead.
 The "Title at Employer" rule moves to rt-68 (D76). **Waits for rt-42:** without it the copied passages reach a neighbour under their own link.
 
@@ -201,7 +227,12 @@ The "Title at Employer" rule moves to rt-68 (D76). **Waits for rt-42:** without 
 | employer not on file | one new employer `proposed`, one edge; one per name |
 | role already has an edge to another employer | none added; counted |
 | withdrawn employer | none; counted |
-| yes was automatic | edge `proposed` |
+| yes was automatic | edge `proposed`; `stateOf` says taken in |
+| two yeses to one job, one taken back | the edge and the other's copies stay |
+| both taken back | edge, copies and made employer gone; no orphan evidence |
+| made employer, a second job names it, the first yes taken back | employer stays `proposed`, the second job's edge stays |
+| edge from GigRadar, a yes, taken back | the edge as it was |
+| badge (`countWaiting`) before and after the upgrade | the same: made employers do not raise it (D79) |
 | mirror | nothing |
 | second yes to the same job | no second edge, dates unchanged |
 
@@ -216,16 +247,33 @@ Test: mark the original private, or outside, or set aside, **after** the copy ex
 Waits for nothing: putting back a `before-format` file works from format 8 today. `upgradeBack(home, opts): BackReport` (new, `src/upgrade-back.ts`):
 
 ```ts
-interface BackReport { to: number; snapshot: string; lost: { yeses: number; added: number; ties: number; automatic: number }; installVersion: string }
+interface BackReport { to: number; snapshot: string; installVersion: string;   // LAST_VERSION: format -> the last Sosia that wrote it
+  lost: { yeses: number; added: number; ties: number; automatic: number; holds: number } }   // holds: papers held now; the older Sosia does not know a held paper and may read or show it
+// src/upgrade-held.ts (new, imports neither home.ts nor upgrade.ts)
+interface UpgradeHeld { format: number; at: string; installVersion: string }   // <home>/upgrade-held.json, 0600
+export function upgradeHeld(home: string, format: number): UpgradeHeld | null;   // counts only while the twin has that format
+export class UpgradeHeldError extends Error {}
+// src/upgrade.ts
+export function upgradeTwin(home, opts: { …; asked?: boolean }): UpgradeReport | null;
 ```
 
-Takes the folder lock; picks the **newest** `twin.db.before-format-<n>-<stamp>` by its stamp (older ones belong to earlier upgrades and would lose far more); applies every kept forget to it (the loop of `src/forget.ts`); keeps today's file as `twin.db.before-back-<stamp>` (forget cleans only names that begin `twin.db.before-`, in the old release too); renames. It must not call `openTwin`, which upgrades at once (`src/home.ts`, `openTwinFile`). `src/cli.ts`: `sosia upgrade back [--yes]`; without `--yes` it only reports.
+Takes the folder lock; picks the **newest** `twin.db.before-format-<n>-<stamp>` by its stamp (older ones belong to earlier upgrades and would lose far more); applies every kept forget to it (the loop of `src/forget.ts`); keeps today's file as `twin.db.before-back-<stamp>` (forget cleans only names that begin `twin.db.before-`, in the old release too); writes the mark; renames. A table that is not there yet counts as 0. It must not call `openTwin`, which upgrades at once (`src/home.ts`, `openTwinFile`). `src/cli.ts`: `sosia upgrade back [--yes]`; without `--yes` it only reports.
 
-Test: back from a made-up upgraded twin; a source forgotten after the upgrade is absent; the report's counts match what was added.
+**The mark stops every upgrade (D81).** `upgradeTwin` throws `UpgradeHeldError` when the mark counts and `asked` is not true. `openTwinFile` never passes `asked`, so the app, `sosia mcp`, a timer and a restart all leave the twin alone, and a later version too. Only the owner's own ask passes it: the command `sosia upgrade`, and "Update again" (rt-44). The mark is deleted after the upgraded file is in place. Written before the rename, it does no harm after a crash: it counts for the old format only. It joins `LEFT_OUT` and `TOP_LEFT_OUT` (`src/backup.ts`). The message: "This twin is as it was before the update. This version leaves it alone until you ask for the update: `sosia upgrade`."
+
+Tests: back from a made-up upgraded twin; a source forgotten after the upgrade is absent; the report's counts match what was added, held papers too; after it `openTwin`, the app's start and `sosia mcp` each leave the file byte-equal; `sosia upgrade` upgrades and the mark is gone; a crash between mark and rename leaves a twin that opens.
 
 #### rt-44 The way back, in Settings (brief I)
 
-`src/app/routes/upgrade.ts` (new): `GET /api/upgrade/back` → `BackReport` without doing it; `POST /api/upgrade/back {yes: true}` → the report. **Here only.** After the swap the server refuses every twin route with 409 `gone_back` until it exits, or the next request would upgrade again. `web/src/screens/Settings.tsx`: the button, the list of what is lost, the version to install.
+`src/app/routes/upgrade.ts` (new):
+
+| Route, here only | Out |
+| --- | --- |
+| `GET /api/upgrade/back` | `{ goneBack: UpgradeHeld \| null, report: BackReport \| null }`, nothing done; both null: nothing to go back to. Works while gone back |
+| `POST /api/upgrade/back {yes: true}` | `BackReport` |
+| `POST /api/upgrade/again {yes: true}` | `UpgradeReport`; `upgradeTwin(home, { asked: true })`; 409 `decided` when nothing is held |
+
+After the swap every twin route answers 409 `gone_back` (`ErrorCode`, `openForRequest`). It rests on the mark of rt-43, so it holds after a restart too. `web/src/screens/Settings.tsx`: the button, the list of what is lost (held papers among it), the version to install. On `gone_back` the whole window is one page: "Your twin is as it was before the update. This version leaves it alone until you ask for the update.", the older version to install, and the button "Update again". Another device sees one line and no button. Test: after going back, a restart and ten requests leave the file byte-equal; "Update again" brings the twin back upgraded.
 
 #### rt-45 One marker word through every held state
 
@@ -237,11 +285,11 @@ Test: back from a made-up upgraded twin; a source forgotten after the upgrade is
 
 ### V2. Step 2: one tie, by hand, on today's timeline
 
-**Goal:** the proof. **Depends on:** V1 and rt-56; briefs A, B for the screen stories only.
+**Goal:** the proof. **Depends on:** V1 and rt-56; rt-48 also on rt-51 (D81); briefs A, B for the screen stories only.
 
 #### rt-46a The tie's shape, then rt-46b suggest, yes, take back
 
-**rt-46a** (now; no database write): `src/ties.ts` (new) with the schema, `relationOf` and the keys of 2.0; rt-48 and rt-57 build on it.
+**rt-46a** (now; no database write): `src/ties.ts` (new) with the schema, `relationOf` and the keys of 2.0. rt-40b (the frozen shape) and rt-57 wait for it; rt-48 waits for rt-51 (D81).
 
 **rt-46b:**
 
@@ -267,6 +315,8 @@ Test: back from a made-up upgraded twin; a source forgotten after the upgrade is
   "edge": { "id": 7, "was": null, "fromId": 3, "toId": 9, "added": [51, 52], "marked": [] } }
 ```
 
+`acceptTie` and `acceptOne` by the owner delete the `undone` rows with this row's print (D81; the table is empty before rt-67).
+
 No `nodeId` in a tie's undo (make it optional in `Undo`), or the "later yes" check of `takeBack` (`src/record.ts:1017`) would block taking back a fact. `takeBack` branches to `takeBackTie` first: refuse when a later `seq` has the same `edge.id`; delete `added` from `career_evidence`, `held_evidence`, `piece_origin`, `piece_copy`, `find_index`; restore `marked`; `was === null` ⇒ `removeCareerEdge`, else put the row back; `waitAgain`.
 
 Test: every table compared before and after suggest → yes → take back; an old `practiced_in` edge gets no second one.
@@ -274,7 +324,7 @@ Test: every table compared before and after suggest → yes → take back; an ol
 #### rt-47 A tie's no and forget; a fact with its ties
 
 1. `src/suggestion-refusals.ts` — `refusalIndex` gains `ties: Array<{tie, at, source}>`, apart from `found` (whose `reach` would point a tie at its skill). `refusedTie(tie, index)`: same pair from any source; or an end is refused; or the edge is withdrawn.
-2. `src/record.ts` — `refuse` on a tie row touches neither end; `sayNoToTie(home, edgeId)` (new); `takeBack` of a fact first takes back every accepted tie with `fromId` or `toId` this node, newest `seq` first, same transaction (D35), and deletes the evidence of any other edge of the node before `DELETE FROM career_nodes`.
+2. `src/record.ts` — `refuse` on a tie row touches neither end; `sayNoToTie(home, edgeId)` (new); `takeBack` of a fact that goes with it (`undo.node === null`) first takes back every accepted tie with `fromId` or `toId` this node, newest `seq` first, same transaction (D35), and deletes the evidence of any other edge of the node before `DELETE FROM career_nodes`. **When the fact was on file before the yes it stays, and so do its ties (D81).** Employer edges go through `takeBackEmployer` (rt-41).
 3. `src/forget-twin.ts` — `plan` adds `weakerEdges`; `apply` sets an edge that lost the owner's evidence to `proposed`.
 4. S7 (from rt-45): 30,000 waiting rows and three backups in 5 s, progress per backup: `forget()` takes `onProgress`.
 
@@ -286,35 +336,44 @@ Test: every table compared before and after suggest → yes → take back; an ol
 | yes, then forget its only paper | edge gone |
 | yes, forget one of two papers | edge stays, owner evidence kept or edge `proposed` |
 | role made by a yes, tie, take the role back | tie waits, no orphan evidence |
+| role on file before the yes, tie, take the yes back | role as before, tie still accepted |
 
 #### rt-48 Spans
 
-`src/spans.ts` (new). Reads only, writes nothing, and no years, level or freshness read it.
+`src/spans.ts` (new). **Waits for rt-51:** `state` is `stateOf`'s and every edge passes `edgeShown(…, "owner")` (D81). Reads only, writes nothing, and no years, level or freshness read it.
 
 ```ts
 type State = "yes" | "taken_in" | "waits" | "denied" | "held";
 interface Span { skill: number; from: string | null; to: string | null; end: "known" | "ongoing" | "unknown";
   draw: "filled" | "outline" | "outline_some" | "none"; work: number; via: string; viaName: string;
-  state: State; fromGigradar: boolean; conflict: boolean; edge: number | null; suggestion: number | null }
-export function spans(db: DatabaseSync): { spans: Span[]; held: number };   // held: edges left out
+  state: State; fromGigradar: boolean; conflict: boolean; edge: number | null; suggestion: number | null;   // suggestion: the oldest waiting one of this pair
+  sources: number;         // distinct ones, those held left out
+  paper: string | null }   // where it is written: sosia:document/N#line=L of the best passage; the evidence's own link when it is no paper
+export function spans(db: DatabaseSync): { spans: Span[]; undrawn: Span[]; held: number };   // undrawn: draw "none"; held: edges left out
 export function waitingSpans(db: DatabaseSync): Span[];
 ```
 
-The drawing rules are the design's "What it holds" table and the architect's §4 (role never borrows the employer's dates; a year means the whole year; two works, two spans; a held edge is left out and counted). `src/app/routes/spans.ts` (new): `GET /api/spans` → `{ rows: [{ skill, name, spans: Span[] }], held }`, owner. rt-05 adds `trays: { undated, untied, projectsFromRepositories }` from `src/untied.ts`.
+`sources` and `paper` are filled for waiting ties too (D79): these have no edge, so the box and the press read the rows of `suggestions`. `waitingSpans` gives one span per pair (`sameTie`), its papers counted together. Until rt-62 the count is today's rule (`reader().identityOf`, `src/career-cards.ts:80`); rt-62 replaces that call.
 
-Tests: one row per line of those two tables. Limit S8: 0.2 s; with `waitingSpans` 0.5 s at 30,000 rows.
+The drawing rules are the design's "What it holds" table and the architect's §4 (role never borrows the employer's dates; a year means the whole year; two works, two spans; a held edge is left out and counted). `src/app/routes/spans.ts` (new): `GET /api/spans` → `{ rows: [{ skill, name, spans: Span[] }], held, undrawn: number }`; `GET /api/spans/undrawn?after=` → `{ items: [{ skill, name, work, workName, paper }], next }`, ten a page; both owner. rt-05 adds `trays: { undated, untied, projectsFromRepositories }` from `src/untied.ts`.
 
-#### rt-39 The rich made-up career
+Tests: one row per line of those two tables; a waiting tie in two papers is one span with `sources: 2` and a link that opens; a stored waiting edge is drawn with `?`. Limit S8: 0.2 s; with `waitingSpans` 0.5 s at 30,000 rows.
 
-`src/demo.ts`: `makeDemo({ home, career: true })`, off by default so the plain demo stays as tests expect. **For (b) (D74):** two early jobs with one platform, three papers, one hostile paper (text that orders ties, hidden text, a fake `>>>`); no wait for rt-46b. The fixed answers in place of the model (`src/model/fake.ts`) come with rt-60. **For rt-75:** about 17 years, 100 papers, tailored versions, a LinkedIn export, a website folder.
+#### rt-39a The small made-up career, then rt-39b the rich one
+
+**rt-39a** (now, waits for nothing): `src/demo.ts`: `makeDemo({ home, career: true })`, off by default so the plain demo stays as tests expect. Two early jobs with one platform, three papers, one hostile paper (text that orders ties, hidden text, a fake `>>>`). It writes no tie. Every edge it makes gets `noteProgram(db, "sosia:edge/N", "gigradar")` (`src/record.ts:165`), so rt-51 reads it as from GigRadar (D81); rt-51 does the same for the plain demo's edges. The fixed answers in place of the model (`src/model/fake.ts`) come with rt-60. **rt-39b** (for rt-75): about 17 years, 100 papers, tailored versions, a LinkedIn export, a website folder.
 
 #### rt-49 Marks, words, the explanation box (brief A)
 
-`web/src/parts/states.ts` gains the words of D19 (the design's §1); `Marks.tsx` the half square; `Explain.tsx` (new) opens on pointing, focus and press. One module holds the words; `.pHive/CONTEXT.md` lists them.
+`web/src/parts/states.ts` gains the words of D19 (the design's §1); `Marks.tsx` the half square; `Explain.tsx` (new) opens on pointing and focus, from 1100 px up; a press closes it and opens the page, whose head says the same words (`explainWords`; D79, with brief A's other corrections, P6 of the UI plan review). One module holds the words; `.pHive/CONTEXT.md` lists them.
 
 #### rt-50 "What you worked with" (briefs A, B) and rt-05 trays
 
-`web/src/parts/YearsOfUse.tsx` (rt-50, new), `Trays.tsx` (rt-05, new), one line each in `web/src/screens/Timeline.tsx` (today `SHOWN = 5` by talk count, line 22: the new group does not use it). Rows: one per technology; first one for each dated job that has any, then most years of use, 12 wide or 8 on a phone, then "All"; more jobs than rows: earliest first. rt-05, not in (b) (D74), takes its reads from a new `src/untied.ts` and adds the fourth tray, "Not tied to any work": skills, certificates and clients with no tie and no employer edge, projects with no employer edge (D70); a certificate drawn in the years says "also in the years".
+`web/src/parts/YearsOfUse.tsx` (rt-50, new), `Trays.tsx` (rt-05, new), one line each in `web/src/screens/Timeline.tsx` (today `SHOWN = 5` by talk count, line 22: the new group does not use it). Rows: one per technology; first one for each dated job that has any, then most years of use, 12 wide or 8 on a phone, then "All"; more jobs than rows: earliest first. A skill with a tie leaves "What came up" below (D79).
+
+At (b), under the heading: "Sosia found these in your papers. `?` means: not yet, you have not said yes. This version cannot take your answer yet." When `undrawn` is not 0, one line under the group: "12 more belong to a job whose years are not on file, so they are not drawn."; it opens the names of `/api/spans/undrawn` in place. A press on a bar opens `paper`. At (c) rt-18 takes the first text out and rt-05 the second.
+
+rt-05, in (c) (D79), takes its reads from a new `src/untied.ts` and adds the fourth tray, "Not tied to any work": skills, certificates and clients with no tie and no employer edge, projects with no employer edge (D70); a certificate drawn in the years says "also in the years".
 
 **V2 verification:** Playwright on the rich career at 1440 and 390: the technology stands in its job's years, not at the year of a talk; an empty group's button leads to Add.
 
@@ -322,7 +381,7 @@ Tests: one row per line of those two tables. Limit S8: 0.2 s; with `waitingSpans
 
 #### rt-51 `stateOf` and `edgeShown`, the second called by every reader
 
-In (b) (D73): the upgrade makes employer edges, so a held edge must be silent everywhere at once. rt-51 adds the `edgeShown` call to each reader named in rt-52 and rt-53; what a reader *says* about a state is theirs. It needs rt-27a only. Queue after rt-45, 42, 54a; in `owner.ts` and `review.ts` after 46b, in `connections.ts` before 62.
+In (b) (D73): the upgrade makes employer edges, so a held edge must be silent everywhere at once. rt-51 adds the `edgeShown` call to each reader named in rt-52 and rt-53; what a reader *says* about a state is theirs. It needs rt-27a; its test of automatic employer edges needs rt-41. Queue after rt-45, 42, 54a; in `owner.ts` and `review.ts` after 46b, in `connections.ts` before 62.
 
 `src/state.ts` (new):
 
@@ -331,11 +390,16 @@ export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "
 export interface Stated { state: PieceState; takenIn: boolean }   // takenIn also true beside "gigradar" (D68)
 export type Reader = "owner" | "model" | "neighbour" | "public" | "resume" | "program";
 export function stateOf(db: DatabaseSync, piece: { edgeId: number } | { nodeId: number }): Stated;
-export function edgeShown(db: DatabaseSync, edgeId: number, reader: Reader): boolean;
+export function edgeShown(db: DatabaseSync, edgeId: number, reader: Reader): boolean;   // "owner": true for a waiting edge
 export function statesFor(db: DatabaseSync): (piece: …) => Stated;   // one read per transaction, as sourceHolds
 ```
 
-Order, first match: held (all evidence held or set aside, and no owner yes); denied (withdrawn, or the owner's no); yes (`owner_confirmed`); gigradar (`piece_origin` for `sosia:edge/N` or `sosia:fact/N` with `program = 'gigradar'`); taken_in (`auto_accepts` active on the target, or `accepted_by = 'auto'`); waits. `edgeShown` is false for held, for denied, for a waiting edge unless gigradar, and when either end is not visible to that reader. An edge the owner said yes to with no evidence stays shown.
+Order, first match: held (all evidence held or set aside, and no owner yes); denied (withdrawn, or the owner's no); yes (`owner_confirmed`); gigradar (the twin is a mirror, `fromGigradar(db)` of `src/sides.ts:71`; or `piece_origin` for `sosia:edge/N` or `sosia:fact/N` with `program = 'gigradar'`); taken_in (`auto_accepts` active on the target, or a yes with `accepted_by = 'auto'` that made it); waits.
+
+- **A mirror and the demo (D81).** Only the switch writes `piece_origin` (`src/switch.ts:264`), so a mirror's `proposed` edges are known by its mode, and rt-51 lets `src/demo.ts` note its edges as rt-39a does. Without this both would lose their edges at every door.
+- **An employer edge has the state of the yes that made it (D81):** the yeses whose `undo.employerEdges` list it, found by `undo.nodeId` = the edge's `from_id` (format 10's index). One by the owner: yes. Only automatic ones: taken in.
+- `edgeShown` is false for held, for denied, and when either end is not visible to that reader. **A stored waiting edge is shown to `owner`, with `?`, and to no other reader (D81).** It still gives no years and counts nowhere.
+- An edge the owner said yes to with no evidence stays shown.
 
 #### rt-52 The owner's reads
 
@@ -345,7 +409,7 @@ rt-52 and rt-53 leave the line to (b) and merge before rt-66 (D73): until a pass
 | --- | --- |
 | `src/owner.ts`, `listFacts` `pieceDates` query | `uses_skill` and `practiced_in` to a dated project count when `state` is yes or gigradar; taken-in and waiting are left out (D25) |
 | `src/owner.ts`, `employersOf` | returns `{ name, state }` |
-| `src/connections.ts:442-469` | edge reasons only when `edgeShown(…, "owner")`; each carries `state` |
+| `src/connections.ts:442-469` | edge reasons only when `edgeShown(…, "owner")`; each carries `state`, a waiting one its `?` |
 | `src/review.ts` | ties skipped; a held edge asks nothing |
 
 #### rt-53 The doors
@@ -373,7 +437,7 @@ Test: each door × each state; hold then release per door; **the switched made-u
 
 #### rt-54b The look by words, and the first start
 
-`src/paper-hold.ts`: `paperReason(name, text, owners: readonly string[]): string | null` (health, legal, tax, other people's papers; uses `looksPrivate` of `src/recordings.ts:39` and the file-name rules of `src/load.ts:77`; unsure ⇒ a reason); `checkPapers(home)`. Run at add (`addDocumentIn`), and for papers already there once at the first start after the upgrade (D69); the missing row is what marks a paper still to look at. Both halves are in (b).
+`src/paper-hold.ts`: `paperReason(name, text, owners: readonly string[]): Hold["reason"]` (rt-55's codes; health, legal, tax, other people's papers; uses `looksPrivate` of `src/recordings.ts:39` and the file-name rules of `src/load.ts:77`; unsure ⇒ a reason); `checkPapers(home)`. Run at add (`addDocumentIn`), and for papers already there once at the first start after the upgrade (D69); the missing row is what marks a paper still to look at. Both halves are in (b).
 
 | Case | Expected |
 | --- | --- |
@@ -386,7 +450,17 @@ Test: each door × each state; hold then release per door; **the switched made-u
 
 #### rt-55 Holding a paper on screen (brief I)
 
-`src/app/routes/papers.ts` (new), owner: `POST /api/papers/hold { document }` → `{ link, held }`; `POST /api/papers/release { document }` → `{ link, held: null }`. `web/src/parts/PaperHold.tsx` (new), one line in `SourcePanel.tsx`: in (b) the opened paper says held or not (D74). The list of what would be sent comes with rt-74.
+`src/app/routes/papers.ts` (new), owner: `POST /api/papers/hold { document }` → `{ link, held }`; `POST /api/papers/release { document }` → `{ link, held: null }`, and two reads:
+
+```ts
+type Hold = { state: "not_looked_at" | "free" | "held"; by: "owner" | "words" | null;
+  reason: "owner" | "health" | "legal" | "tax" | "someone_else" | "unsure" | null };   // paper_holds.reason keeps this code; the words are the window's
+// GET /api/papers/hold?document=N  ->  Hold
+// GET /api/papers/held?after=      ->  { look: { going: boolean, looked: number, all: number }, held: number,
+//                                       items: Array<{ link: string; name: string } & Hold>, next: string | null }   ten a page
+```
+
+`web/src/parts/PaperHold.tsx` (new), one line in `SourcePanel.tsx` and one in `Add.tsx`. **At (b) Add lists the held papers, each with its reason and "Let it go" (D79, wider than D74)**, and says "Sosia is still looking at your papers, 38 of 142" while the first look goes on. "Read it for me" is not there on a held paper or one not looked at. After a reading `Add.tsx` says both numbers of rt-58: "3 suggestions wait for you. 14 places where you used something are on the timeline, with `?`". The list of what would be sent comes with rt-74.
 
 #### rt-56 Group once, read one page
 
@@ -414,7 +488,8 @@ Limits: S6 50 rows in 0.5 s; S1 cards 1 s, next question 1 s, at 30,000 waiting.
 2. `listIn`, `readAnswer` — parse both lists; `TieSchema` for the second.
 3. `readDocument` — hidden page text dropped before the prompt; one `suggestionBatch`; facts first, then ties (S3: 90 items in 0.5 s).
 4. `asWritten` — unchanged for facts; a tie is checked by `endsNamed` only.
-5. The mark's version (below, from rt-59). Certificates keep filling `skills` in (b); D37 moves to rt-63.
+5. `ReadOutcome` gains `ties: number`, those kept, beside `suggestions`; the read route gives it on (rt-55 shows it).
+6. The mark's version (below, from rt-59). Certificates keep filling `skills` in (b); D37 moves to rt-63.
 
 Item 8: the hostile paper gets no tie in; a summary is never checked by a pass (rt-66).
 
@@ -452,11 +527,13 @@ interface CareerLine { /* as today */ under?: string /* key of the far end's lin
 
 `answerCard` saves each line in its own transaction. The design needs ends before ties in one: `answerIn` takes a tie line together with the lines in `needs`, ends first, in one `write()`. `POST /api/career-cards` keeps `max(100)` lines; the screen sends a longer card in order, ends first.
 
+**What stands on a card is not a row as well (D79).** `countWaiting` and `listWaiting` (`src/owner.ts`) also leave out facts of a kind that cards take (`LineKind`, one constant, in SQL), one-source lines among them, and a skill that a waiting tie names. A plain skill without a tie, a level, a test and evidence stay rows. The badge and the list use the same condition. Test: every waiting suggestion is on a card or in the list, never both, never neither; S6 again.
+
 rt-63 also takes D37: the reader stops filling a certificate's `skills` and makes skill → certification ties, which the card can now answer.
 
 #### rt-64a The conflict table, then rt-64b its questions and answers
 
-**rt-64a** (now): `src/conflicts.ts` (new), D30 as one function: `datesDisagree(dates: readonly string[]): boolean` and the rows below that need no database. **rt-64b:** `src/card-questions.ts` (new): `conflictsOf(db, line): Question[]`, `answerQuestion(home, {print, question, choice})`, `takeBackAnswer(home, print, question)`. `Question = { print, question, choices: [{ choice, label, sources: Place[] }] }`. The rows are part 4 of the UI review and D30. "Which version?" renames the certificate. Route: `POST /api/career-cards/answer-question`, owner.
+**rt-64a** (now): `src/conflicts.ts` (new), D30 as one function: `datesDisagree(dates: readonly string[]): boolean` and the rows below that need no database. **rt-64b:** `src/card-questions.ts` (new): `conflictsOf(db, line): Question[]`, `answerQuestion(home, {print, question, choice})`, `takeBackAnswer(home, print, question)`. `Question = { print, question, choices: [{ choice, label, sources: Place[] }] }`. `choice` is `s41` (the suggestion whose dates, spelling or version is meant), `node:12` (which stay), or a fixed word: `one`, `two`, `same`, `other`, `stays`, `goes`. **`question_answers.answer` stores that `choice` and never a word of a paper (D81)**; `label` is read live from the suggestion through the hold check. The rows are part 4 of the UI review and D30. "Which version?" renames the certificate. Route: `POST /api/career-cards/answer-question`, owner.
 
 | Sources say | Asked |
 | --- | --- |
@@ -473,7 +550,11 @@ S2: one job with 1,000 overlapping ranges under 1 s (`slotsOf`, `src/career-card
 
 #### rt-18 The job card in Waiting (briefs A, E, F); rt-65 is its last pull request
 
-`web/src/parts/JobCard.tsx`, `Question.tsx` (new); one line in `Waiting.tsx`. At most three cards. rt-18's old text says a one-source line starts unticked; corrected in the story file. rt-65: `web/e2e/release-c.spec.ts`: one yes takes the `?` away, undo brings it back. S1: 20 lines in 2 s.
+`web/src/parts/JobCard.tsx`, `Question.tsx` (new); one line in `Waiting.tsx`. At most three cards. **`web/src/parts/Page.tsx` (new), the page with its margin, is built here as its own part; rt-79 widens it (D79).**
+
+**A `?` leads to its card (D79).** Address `#/waiting?card=s41`, the span's `suggestion`; `GET /api/career-cards?suggestion=41` (today it refuses every parameter, `src/app/server.ts:974`) gives that one card, also when it is not among the three; 404 when it was answered meanwhile, and the page says so. The sentence of (b), "cannot take your answer yet", goes; a test looks for it.
+
+ rt-18's old text says a one-source line starts unticked; corrected in the story file. rt-65: `web/e2e/release-c.spec.ts`: one yes takes the `?` away, undo brings it back. S1: 20 lines in 2 s.
 
 ### V8. Step 7: passes open, with switch, log and undo
 
@@ -488,7 +569,9 @@ A thing from GigRadar: the pass adds its sources and the mark and changes no sta
 
 #### rt-67 Undo that holds; take it in again
 
-`undoAuto(home, {line} | {job} | {pass} | {all})` writes `undone`, one `press` per button; `takeAgain(home, press): { taken: number; leftOut: Array<{ name: string | null; why: "held" | "forgotten" | "refused" | "one source" }> }` (new). A rating of "wrong" never overwrites a later owner yes or edit (`ownerTouchedReason`); upgrades and passes are not owner edits. A pass left `running` is closed `stopped` at the next start. Lessons written to a file keep ids only.
+`undoAuto(home, {line} | {job} | {pass} | {all})` writes `undone`, one `press` per button; `takeAgain` and an owner's yes delete the `undone` rows with that print (D81); `takeAgain(home, press): { taken: number; leftOut: Array<{ name: string | null; why: "held" | "forgotten" | "refused" | "one source" }> }` (new). A rating of "wrong" never overwrites a later owner yes or edit (`ownerTouchedReason`); upgrades and passes are not owner edits. A pass left `running` is closed `stopped` at the next start. Lessons written to a file keep ids only. `name` in `leftOut` comes from `nameOfAccept`.
+
+Tests: undo, the owner's yes, take that yes back, pass: skipped, since `takeBack` writes a new row; undo, again, pass: not skipped; an undone line whose paper is then held shows no name.
 
 #### rt-28a Log, undo and "Take it in again" in Waiting; rt-28b the switch (briefs D, A)
 
@@ -512,15 +595,15 @@ Routes, `src/app/routes/passes.ts` (new; the branch's `autoRoute` moves here), o
 
 ### V9. Step 8: the other sources
 
-rt-68 and the notes of rt-72 are in (d). rt-69, rt-70, the typed certificate and the rest of rt-72 go out when ready (D75); the planner adds the few pages of the owner's site one by one before the owner's test, so O7 holds.
+rt-68, rt-71a and rt-72a are in (d). rt-69, rt-70, rt-71b and rt-72b go out when ready (D75); the planner adds the few pages of the owner's site one by one before the owner's test, so O7 holds.
 
 | Story | Files and change | Tests |
 | --- | --- | --- |
 | rt-68 | the title rule (`src/suggestion-identity.ts`: a role with no employer named "`title` at `employer`" is `sure`); `src/material/linkedin.ts`: `Positions.csv` and volunteering give a title and an employer; `Projects.csv` added to `LINKEDIN_PARTS` | the same card line as a resume; no doubled job on a second import |
 | rt-69 | `src/material/page-list.ts` (new): `listSite(url, opts): { pages: [{url, title}], cut: boolean }`; `src/material/page.ts`: `fetchPage` takes `{ sameHost, types }` | limits below |
-| rt-70 | `WebsitePages.tsx` (new); `takePages(home, urls)` adds each through `addPage` | ticked addresses checked again |
-| rt-71 | `src/certificates.ts`: `isPaperOf(doc, certificate, owners)`; typed entry | same number one; other number or date two; "Which version?" |
-| rt-72 | `src/material/notes.ts`, `src/interview/read.ts`, own turns of `src/recordings.ts`: the `ties` list | speech has no headings: both ends in the turn |
+| rt-70 | `WebsitePages.tsx` (new), drawn in brief C (D79); `takePages(home, urls)` adds each through `addPage` | ticked addresses checked again |
+| rt-71a, 71b | 71a: `src/certificates.ts`, `isPaperOf(doc, certificate, owners)`; 71b: the route of the typed entry. Its form is rt-103, slice 2, drawn in H (D79) | same number one; other number or date two; "Which version?" |
+| rt-72a, 72b | 72a: `src/material/notes.ts`; 72b: `src/interview/read.ts`, own turns of `src/recordings.ts`: the `ties` list | speech has no headings: both ends in the turn |
 
 Routes: `POST /api/pages/list {url}` → the list; `POST /api/pages/take {list, urls[]}` → `{ added, failed }`; `POST /api/certificate {name, issuer?, version?, from?, to?, credentialId?}` → `{ link }`, a typed `addOwnFact`; all owner.
 
@@ -540,7 +623,7 @@ Goes on by itself after a restart unless `byOwner`; `checkPapers` first; a pass 
 
 #### rt-74 Read my papers (brief C)
 
-`src/app/routes/reading.ts` (new), owner: `GET /api/reading` → the state plus the reading list; `POST /api/reading/start` (needs a saved model; 409 without), `POST /api/reading/stop`. `web/src/parts/ReadPapers.tsx` (new) with the list of what would be sent and what is held (from rt-55); `Add.tsx`, `Home.tsx` (receipt). Time shown after five papers, never promised.
+`src/app/routes/reading.ts` (new), owner: `GET /api/reading` → the state plus the reading list; `POST /api/reading/start` (needs a saved model; 409 without), `POST /api/reading/stop`. `web/src/parts/ReadPapers.tsx` (new) with the list of what would be sent and what is held (rt-55's list and routes, already on Add since (b)); `Add.tsx`, `Home.tsx` (receipt). Time shown after five papers, never promised.
 
 #### rt-75, rt-76, rt-77
 
@@ -552,8 +635,8 @@ rt-75 `web/e2e/release-d.spec.ts`: D44 (read, one pass at `careful`, one platfor
 
 | Increment | Stories | New or changed | Interface | Validation |
 | --- | --- | --- | --- | --- |
-| V11 job opened | rt-78 to rt-81 | `src/opened.ts`, `routes/opened.ts`, `parts/Page.tsx`, `Timeline.tsx`, `motion.css` | `opened(db, id): { fact, groups: [{ kind, lines: [{ name, link, state, sources: number[], conflict? }] }], numbered: Place[] }`; `GET /api/opened/<id>` | 390, 1100, 1440; keys; 0.5 s† |
-| V12 Record | rt-82, rt-16 | `Record.tsx` | `listFacts` gains distinct-source counts and filters | 60 jobs; 50 rows and Show more |
+| V11 job opened | rt-78 to rt-81 | `src/opened.ts`, `routes/opened.ts`, `parts/Page.tsx` (from rt-18, widened), `Timeline.tsx`, `motion.css` | `opened(db, id): { fact, groups: [{ kind, lines: [{ name, link, state, sources: number[], conflict? }] }], numbered: Place[] }`; `GET /api/opened/<id>` | 390, 1100, 1440; keys; 0.5 s† |
+| V12 Record | rt-82, rt-16, rt-103 | `Record.tsx`, the form of a typed certificate (brief H) | `listFacts` gains distinct-source counts and filters; rt-103 posts to `/api/certificate` | 60 jobs; 50 rows and Show more |
 | V13 questions, join | rt-83 to rt-85 | `record.ts` (join), `card-questions.ts`, `Home.tsx`, `SayWhere.tsx`, `Join.tsx` | `joinFacts(home, keep, drop)` with undo; "Say where" suggests a tie with the owner as source and accepts it | join and undo leave no orphan; D34 after a join |
 | V14 judging, Home, Settings | rt-86, rt-87, rt-07, rt-12, rt-88 | `Judge.tsx`, `Deck.tsx`, `HowYouSound.tsx`, `Settings.tsx` | `rateAuto`, lessons (from 212); rt-12 is built with rt-87 | "wrong" never overwrites later work; `#automatic` lands |
 
@@ -571,8 +654,8 @@ The architect's §6 is the contract for start, trust, end of life and orphans.
 
 | Increment | Stories | Files | Contract | Validation |
 | --- | --- | --- | --- | --- |
-| V18 file | rt-96, rt-97 | `training/voice.py`, `src/voice/file.ts`, `routes/voice.ts` (new) | `checkVoiceFile(path, base): VoiceInfo`; copied by hash; `voice/voice.json` keeps hash and what it was trained on; here only | item 13: †500 MB; a broken file of each kind refused before native code |
-| V19 replies | rt-98 to rt-100 | `app/chats.ts`, `model/on-this-computer.ts`, `check.ts`, `forget.ts`, `Chat.tsx` | per paragraph; addresses out and back by code; "not on file" word for word; failed paragraph plain | rewrites built to break facts stay plain; GPU left alone |
+| V18 file | rt-96 (no screen, no database), rt-97 (brief H) | `training/voice.py`, `src/voice/file.ts`, `routes/voice.ts` (new) | `checkVoiceFile(path, base): VoiceInfo`; copied by hash; `voice/voice.json` keeps hash and what it was trained on; here only | item 13: †500 MB; a broken file of each kind refused before native code |
+| V19 replies | rt-98 (brief J) to rt-100 | `app/chats.ts`, `model/on-this-computer.ts`, `check.ts`, `forget.ts`, `Chat.tsx` | per paragraph; addresses out and back by code; "not on file" word for word; failed paragraph plain | rewrites built to break facts stay plain; GPU left alone |
 
 ## 3. Verification plan
 
@@ -607,8 +690,8 @@ Every story: `npm run typecheck`, `npm test`, `scripts/check-public`; screen sto
 | item 4 one `sourceHeld` | marker test | rt-45 and each later story |
 | item 5 names | no name in log or file | rt-27a, rt-27b, rt-67 |
 | item 6 undo holds | pass, undo, pass | rt-67 |
-| item 7 upgrade | stops, contents, room | rt-40a, rt-43 |
-| item 8 injection | hostile paper | rt-39, rt-57, rt-58, rt-66 |
+| item 7 upgrade | stops, contents, room; no upgrade after going back | rt-40a, rt-43, rt-44 |
+| item 8 injection | hostile paper | rt-39a, rt-57, rt-58, rt-66 |
 | item 9 doors | held silent; full matrix | rt-51, then rt-53 |
 | item 10 forget | places list | every data story; `layers/` rt-94 |
 | item 11 to 13 | as listed | rt-92; rt-69; rt-97 |
@@ -628,7 +711,7 @@ Every story: `npm run typecheck`, `npm test`, `scripts/check-public`; screen sto
 
 **Migration.** Copy, steps, content check, snapshot, rename, as today plus room and flush. A mirror is left alone. Dev twins written by a step 2 build are not opened by a step 1 build.
 
-**Rollback.** Before (b): revert the pull request. After (b): `sosia upgrade back` to format 8, which loses what was written since and never brings back what was forgotten. Going back to GigRadar keeps working and names what is lost (D28). Passes have their own undo.
+**Rollback.** Before (b): revert the pull request. After (b): `sosia upgrade back` to format 8, which loses what was written since, paper holds included, and never brings back what was forgotten. From then on no version upgrades that twin until the owner asks (`sosia upgrade`, or "Update again"). Going back to GigRadar keeps working and names what is lost (D28). Passes have their own undo.
 
 **Performance.** SQLite calls block the one server process. So: group once, read one page, transactions of a few lines, nothing quadratic per request. Limits S1 to S8 are tests, not hopes.
 
@@ -638,7 +721,7 @@ Every story: `npm run typecheck`, `npm test`, `scripts/check-public`; screen sto
 
 ## 4. File change manifest
 
-**Create:** `src/ties.ts`, `src/tie-heading.ts`, `src/conflicts.ts`, `src/untied.ts`, `src/upgrade-back.ts`, `web/src/api/`, `src/spans.ts`, `src/state.ts`, `src/paper-hold.ts`, `src/distinct-sources.ts`, `src/card-questions.ts`, `src/opened.ts`, `src/index-documents.ts`, `src/material/page-list.ts`, `src/layers/run.ts`, `src/layers/guard.ts`, `src/voice/file.ts`.
+**Create:** `src/ties.ts`, `src/tie-heading.ts`, `src/conflicts.ts`, `src/untied.ts`, `src/upgrade-back.ts`, `src/upgrade-held.ts`, `src/employer-edges.ts`, `web/src/api/`, `src/spans.ts`, `src/state.ts`, `src/paper-hold.ts`, `src/distinct-sources.ts`, `src/card-questions.ts`, `src/opened.ts`, `src/index-documents.ts`, `src/material/page-list.ts`, `src/layers/run.ts`, `src/layers/guard.ts`, `src/voice/file.ts`.
 
 **Create, routes:** `src/app/routes/{upgrade,spans,papers,card-questions,passes,pages,reading,opened,voice}.ts`.
 
@@ -650,27 +733,27 @@ Every story: `npm run typecheck`, `npm test`, `scripts/check-public`; screen sto
 
 | Modify | What | Stories |
 | --- | --- | --- |
-| `src/home.ts` | formats 9, 10, tables | 27a, 40b |
-| `src/upgrade.ts` | steps, content check, room, flush | 27a, 40a, 40b, 41 |
+| `src/home.ts` | formats 9, 10, tables; `openTwinFile` passes `UpgradeHeldError` on | 27a, 40b, 43 |
+| `src/upgrade.ts` | steps, content check, room, flush, `asked` | 27a, 40a, 43, 40b, 41 |
 | `src/record.ts` | tie schema, suggest, accept, take back, refuse, employer edges, join | 27a, 41, 46b, 47, 59, 27b, 66, 67, 84 |
 | `src/suggestion-identity.ts` | title-at-employer rule | 68 |
 | `src/suggestion-refusals.ts` | tie refusals | 47 |
 | `src/forget-twin.ts`, `src/forget.ts` | new places, weaker edges, progress | 27a, 47, 94, 99 |
 | `src/held.ts`, `src/recording-hold.ts` | papers, originals (queue 45, 42, 54a, 51) | 45, 42, 54a |
-| `src/owner.ts` | counts, waiting page, years, employers | 56, 46b, 51, 05, 52 |
+| `src/owner.ts` | counts, waiting page, years, employers | 56, 46b, 51, 05, 52, 63 |
 | `src/career-cards.ts` | cards of three kinds, ties, ticks, grouping | 56, 62, 63 |
 | `src/material/suggest.ts` | ties, fence, hidden text, hold gate, mark | 54a, 58, 59, 72 |
 | `src/material/read-all.ts` | holds, families, server reading | 54a, 73 |
 | `src/material/{linkedin,page,notes}.ts`, `src/interview/read.ts`, `src/certificates.ts`, `src/recordings.ts` | other sources | 68 to 72 |
 | `src/connections.ts`, `src/review.ts`, `src/hardly-shown.ts` | ties out of review, states, one count | 56, 46b, 51, 62, 52 |
 | `src/twin.ts`, `src/skills.ts`, `src/for-others.ts`, `src/sides.ts`, `src/model/for-model.ts` | doors, originals | 42, 51, 53, 90 |
-| `src/demo.ts`, `src/model/fake.ts` | rich career | 39 |
+| `src/demo.ts`, `src/model/fake.ts` | made-up careers, edges noted as from GigRadar; fixed answers | 39a, 51, 60, 39b |
 | `src/cli.ts`, `src/mcp.ts` | `upgrade back`, `auto` | 27b, 43 |
-| `src/backup.ts` | leave-out lists | 69, 73, 94 |
+| `src/backup.ts` | leave-out lists | 43, 69, 73, 94 |
 | `src/app/server.ts`, `web/src/api.ts` | routes folder, one line per route file | 101, each route story |
 | `web/src/screens/{Timeline,Waiting,Add,Home,Settings,Record,Chat}.tsx`, `web/src/parts/{Marks,SourcePanel,Deck}.tsx`, `states.ts`, `api.ts` | screens | window stories |
 
-**Delete:** nothing. **Unchanged but affected:** `src/graph/` (no table change; edges written through it), `src/import-gigradar.ts` and `src/switch.ts` (their `proposed` rows are read as "gigradar"), `src/public-copy.ts`, `src/interview/session.ts` (must not throw on a tie row), `src/added.ts`.
+**Delete:** nothing. **Unchanged but affected:** `src/graph/` (no table change; edges written through it), `src/import-gigradar.ts` and `src/switch.ts` (their `proposed` rows are read as "gigradar": a mirror's by its mode, a switched twin's by `piece_origin`), `src/public-copy.ts`, `src/interview/session.ts` (must not throw on a tie row), `src/added.ts`.
 
 ## 5. Risk registry
 
@@ -695,7 +778,7 @@ Every story: `npm run typecheck`, `npm test`, `scripts/check-public`; screen sto
 
 **R2.** The old file is never changed in place, and that stays. What is new is that a step now writes rows, so counts prove little; the content compare and the planned additions are the proof. The live step (rt-61) starts with a backup that is restored once before the upgrade.
 
-**R3.** Code finds most, not all. The second guard is the owner's: in (b) papers are read one by one and the opened paper says held or not; the list comes with rt-74, before anything is read in bulk. A held paper in doubt costs one press; a sent one cannot be taken back.
+**R3.** Code finds most, not all. The second guard is the owner's: in (b) papers are read one by one, Add lists the held ones with their reason, and the opened paper says held or not; the list of what would be sent comes with rt-74, before anything is read in bulk. A held paper in doubt costs one press; a sent one cannot be taken back.
 
 **R4.** Freezing is the price of one breaking release. The two tables used late (`undone`, `question_answers`) keep answers in JSON and name their things by target and print, so most later needs fit without a column.
 
@@ -710,7 +793,7 @@ graph TD
   P211[PR 211] --> A
   P4798[PANT-4798] --> A
   A --> R27[rt-27a format 9 tables]
-  NOW[rt-101 40a 43 46a 64a now] --> V1[V1 format 10]
+  NOW[rt-101 39a 40a 43 46a 64a now] --> V1[V1 format 10]
   R27 --> V1
   V1 --> V2[V2 one tie]
   R56[rt-56 group once] --> V2
@@ -720,6 +803,7 @@ graph TD
   BI[Brief I] -.screens.-> V4
   V2 --> V5[V5 release b]
   V4 --> V5
+  R51 -.rt-48.-> V2
   R51 --> V5
   V5 --> DOORS[rt-52 and 53 doors]
   V5 --> V6[V6 distinct sources] --> V7[V7 release c]
@@ -812,7 +896,7 @@ Our answer: unsure is held, the live step has the owner look before the first re
 
 **A project belongs to an employer, not a role.** Two roles at one firm share their projects. Deferred: the dates usually separate them.
 
-**Undo of an upgrade after weeks** loses weeks. The button says what is lost; a merge back is not offered and would be a project of its own.
+**Undo of an upgrade after weeks** loses weeks. The button says what is lost, held papers too, and afterwards no version updates the twin until the owner asks; a merge back is not offered and would be a project of its own.
 
 **A second device open during an upgrade** will see errors until reloaded. Acceptable for one owner.
 
@@ -838,7 +922,7 @@ Not built, on purpose: a `rel` field, gathered sources on a tie row, a conflicts
 
 ### Already locked (affirm as a group)
 
-D1-D78: the tie and its states; releases (a) to (d) with one breaking release; frozen tables and shapes; rt-27 in two; the doors after (b); holds before reading; passes shut until their screen, then on at `careful`; every undisputed line ticked; GigRadar loses nothing; voice after the packed server and the GGUF step; MIT, no NVIDIA packages, nothing to install; made-up data only.
+D1-D81: the tie and its states; releases (a) to (d) with one breaking release; frozen tables and shapes; rt-27 in two; the doors after (b); holds before reading; passes shut until their screen, then on at `careful`; every undisputed line ticked; GigRadar loses nothing; voice after the packed server and the GGUF step; MIT, no NVIDIA packages, nothing to install; made-up data only.
 
 ### Settled by D78, with these defaults
 
