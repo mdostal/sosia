@@ -151,7 +151,7 @@ sosia intake list
 **Sound and video.** **Read now** starts a local job and shows the recording and minute being written out. Missing software is listed together, with this computer's setup steps and the exact twin folder. Sosia checks the twin's `tools/` folder, the app's command search path, `/opt/homebrew/bin` and `/usr/local/bin`.
 
 - On **Add**, click **Set up writing out recordings**. Nothing is downloaded until you click. Every download is pinned by address, size and SHA-256, and its licence is named on that screen. The files stay in the twin's `tools/` folder and backups leave them out.
-- **Apple silicon**: the button downloads `whisper.cpp` (MIT), the `ggml-small.bin` speech model (MIT, ~465 MB) and FFmpeg (LGPL-2.1+). Sosia builds the two programs from their official source (`scripts/build-mac-tools`). No Homebrew and no terminal.
+- **Apple silicon**: the button downloads `whisper.cpp` (MIT), the `ggml-small.bin` speech model (MIT, ~465 MB) and FFmpeg (LGPL-2.1+). Sosia builds the two programs from their official source (`scripts/build-mac-tools`) and publishes them, with FFmpeg's source, as [mac-tools-2](https://github.com/mdostal/sosia/releases/tag/mac-tools-2); their licences are kept in `tools/`. No Homebrew and no terminal.
 - **Intel Mac**: the button downloads the speech model. FFmpeg and `whisper.cpp` still take plain steps with Homebrew (`brew install ffmpeg whisper-cpp`).
 - **Linux**: the button downloads `whisper.cpp` (with its shared libraries in `tools/whisper/`), the speech model, and LGPL-2.1+ FFmpeg.
 - **Windows**: the same kinds of pinned downloads are listed. That path has not been tried on a real Windows computer, and Add says so.
