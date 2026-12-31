@@ -3,6 +3,7 @@
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
+import { linkedCertificates, linkedCertificatesFor, certificateWords, type LinkedCertificate } from "./linked-certificates.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import {
   backsDirectly,
@@ -78,7 +79,7 @@ const RANKED_AT_MOST = 4000;
 
 /** Facts are found by their own words, never by what they are, so a search for nothing but a kind ("employer", "roles") lists the facts of that kind. */
 const kindsOf = (words: readonly string[]): CareerNodeKind[] => {
-  const kinds = words.map((word) => CAREER_NODE_KINDS.find((kind) => word === kind || word === `${kind}s`));
+  const kinds = words.map((word) => ["certificate", "certificates"].includes(word) ? "certification" as const : CAREER_NODE_KINDS.find((kind) => word === kind || word === `${kind}s`));
   return kinds.every((kind) => kind !== undefined) ? [...new Set(kinds)] : [];
 };
 
@@ -138,6 +139,7 @@ export function open(db: DatabaseSync, link: string) {
     // Held evidence stays out of the fact too, wherever it hangs: on the fact, a version or an edge.
     const fact = {
       ...detail,
+      certificates: linkedCertificates(db, id),
       evidence: shown(db, detail.evidence),
       facets: facetsShown(db, id, detail.facets),
       versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence) })),
@@ -221,7 +223,7 @@ const answerOf = (s: { conflict: boolean; denied: boolean; proof: Proof; confirm
   s.conflict ? "disputed" : s.denied ? "denied by the owner" : s.proof >= 2 && s.confirmed ? "proven" : "not proven yet";
 
 /** How far one current fact stands: its proof, the owner's yes and the level said yes to. Shared by prove() and src/connections.ts. */
-function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null; aside: ReadonlySet<number> }) {
+function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { certificates: LinkedCertificate[]; attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null; aside: ReadonlySet<number> }) {
   const attached = loaded?.attached ?? listCareerEvidence({ nodeId: node.id }, { db });
   const all = loaded?.all ?? shown(db, attached);
   // What the owner chose against when two sources disagreed (src/record.ts): it still opens, and backs or denies nothing.
@@ -236,11 +238,12 @@ function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { attached: Car
   const denied = standing.filter((item) => item.stance === "denies");
   const backing = standing.filter(backsDirectly).sort((a, b) => PROOF_OF[b.sourceKind] - PROOF_OF[a.sourceKind]);
   const proving = backing.filter(counts);
-  const proof = proving.length ? PROOF_OF[proving[0]!.sourceKind] : 0;
+  const certificates = loaded?.certificates ?? linkedCertificates(db, node.id);
+  const proof = Math.max(proving.length ? PROOF_OF[proving[0]!.sourceKind] : 0, certificates.length ? 1 : 0);
   const conflict = denied.length > 0 && backing.length > 0;
   // The level the owner said yes to; a later proposal does not move it.
   const tier = (yes ? (yes.fluencyTier as FluencyTier | null) : node.fluencyTier) ?? null;
-  return { attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, tier };
+  return { certificates, attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, tier };
 }
 
 /** The ids of evidence set aside by the owner's yes. */
@@ -271,13 +274,15 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
   const yeses = new Map((db.prepare("SELECT node_id, said_at, fluency_tier FROM owner_yes").all() as Array<{ node_id: number; said_at: string; fluency_tier: string | null }>).map((row) => [row.node_id, { saidAt: row.said_at, fluencyTier: row.fluency_tier }]));
   const aside = setAside(db);
   const result = new Map<number, Standing>();
-  for (const node of nodes) {
+  const list = [...nodes];
+  const certificates = linkedCertificatesFor(db, list.map(node => node.id));
+  for (const node of list) {
     if (node.invalidatedAt) {
       result.set(node.id, WITHDRAWN);
       continue;
     }
     const own = attached.get(`node:${node.id}`) ?? [];
-    result.set(node.id, standingFrom(standingOf(db, node, { attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null, aside })));
+    result.set(node.id, standingFrom(standingOf(db, node, { certificates: certificates.get(node.id) ?? [], attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null, aside })));
   }
   return result;
 }
@@ -304,7 +309,7 @@ export function prove(db: DatabaseSync, name: string) {
   if (!node) return { skill: name, answer: "unknown" as const, mentions };
   // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
   if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
-  const { attached, all, confirmed, counts, denied, backing, setAside: chosenAgainst, proof, conflict, tier } = standingOf(db, node);
+  const { certificates, attached, all, confirmed, counts, denied, backing, setAside: chosenAgainst, proof, conflict, tier } = standingOf(db, node);
   const detail = getCareerNodeDetail(node.id, { db })!;
   return {
     skill: node.name,
@@ -316,10 +321,13 @@ export function prove(db: DatabaseSync, name: string) {
     proofMeans: PROOF_MEANS[proof],
     fresh: detail.freshness,
     confirmed,
-    evidence: [
+    certificates,
+    evidence: [...[
       ...[...backing, ...denied].map((item) => ({ item, counts: counts(item), setAside: false })),
       ...chosenAgainst.map((item) => ({ item, counts: false, setAside: true })),
     ].map(({ item, counts, setAside }) => ({ link: `sosia:evidence/${item.id}`, from: item.sourceKind, origin: originOf(db, item), says: clip(item.passage, 200), stance: item.stance, counts, setAside })),
+      ...certificates.map(certificate => ({ link: certificate.link, from: "document" as const, origin: { from: "certificate" }, says: certificateWords(certificate), stance: "affirms" as const, counts: true, setAside: false })),
+    ],
     /** Pieces kept out until the owner lets them in. Only the number is given. */
     held: attached.length - all.length,
     mentions,
@@ -400,6 +408,10 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   for (const edge of edges) if (work.has(edge.fromId) && (edge.relation === "role_at" || edge.relation === "part_of") && byId.get(edge.toId)?.kind === "employer") work.add(edge.toId);
   for (const edge of edges) if (edge.relation === "role_at" && work.has(edge.toId)) work.add(edge.fromId);
   const facts = new Set([...askedIds, ...work]);
+  for (const node of asked) for (const certificate of linkedCertificates(db, node.id)) {
+    const id = Number(certificate.link.split("/")[1]);
+    if (byId.has(id)) facts.add(id);
+  }
   for (const edge of edges) {
     if (!work.has(edge.fromId)) continue;
     const to = byId.get(edge.toId)!;
@@ -421,6 +433,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
         link: `sosia:fact/${node.id}`,
         kind: node.kind,
         name: node.name,
+        ...(node.kind === "certification" ? { issuer: plain(node.attributes.issuer), validFrom: node.validFrom, validTo: node.validTo } : {}),
         start: plain(node.attributes.start),
         end: plain(node.attributes.end),
         url: plain(node.attributes.url),

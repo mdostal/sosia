@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Record } from "../screens/Record.tsx";
+import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { Timeline } from "../screens/Timeline.tsx";
 import { fakeServer, fact, STATUS } from "./fake-server.ts";
 
@@ -39,4 +40,29 @@ it("Timeline draws a certificate at earning, never a bar to expiry, and leaves u
   expect(screen.getByText(/Glaze Chemistry Certificate/)).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Months" }));
   expect(container.querySelector("circle.job")).toBeNull();
+});
+
+it("a skill shows its linked certificate in Record and SourcePanel", async () => {
+  const certificates = [{ link: "sosia:fact/91", name: earned.name, issuer: "Ember Guild", validFrom: "2019", validTo: "2022" }];
+  fakeServer({ "/api/status": { body: { twin: STATUS } }, "/api/facts": { body: { items: [fact(95, "Kiln safety", { ...proof, certificates, fresh: { score: null } })], next: null } } });
+  const record = render(<Record open={null} view="skills" onSessionEnded={() => {}} />);
+  expect(await screen.findByText(/ran out in 2022/)).toBeTruthy();
+  expect(screen.getByText(/Ember Guild/)).toBeTruthy();
+  record.unmount();
+  fakeServer({ "/api/open": { body: { link: "sosia:fact/95", fact: { node: { id: 95, kind: "skill", name: "Kiln safety", summary: null }, evidence: [], certificates } } } });
+  render(<SourcePanel link="sosia:fact/95" onClose={() => {}} onSessionEnded={() => {}} />);
+  expect(await screen.findByText(/ran out in 2022/)).toBeTruthy();
+  expect(screen.queryByText(/Nothing on file shows it yet/)).toBeNull();
+});
+it("year-only certificates stay out of finer table and list periods and chart labels are clipped", async () => {
+  server();
+  const { container } = render(<Timeline at="2019" onSessionEnded={() => {}} />);
+  await screen.findAllByText("Kiln Safety Certificate");
+  expect(container.querySelector(".tl-job-name")?.getAttribute("clip-path")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Months" }));
+  expect(within(screen.getByRole("table")).queryByText("Kiln Safety Certificate")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "List" }));
+  expect(screen.queryByText("Kiln Safety Certificate")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Days" }));
+  expect(screen.queryByText("Kiln Safety Certificate")).toBeNull();
 });

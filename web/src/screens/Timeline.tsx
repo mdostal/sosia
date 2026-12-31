@@ -498,10 +498,10 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
               <g key={bar.fact.link} className={openEnd(bar) ? "tl-bar tl-open" : "tl-bar"}>
                 <title>{`${nameOf(bar.fact)}, ${range}`}</title>
                 <clipPath id={id}>
-                  <rect x={x1} y={y} width={Math.max(x2 - x1, 1)} height={BAR} />
+                  <rect x={x1} y={y} width={bar.fact.kind === "certification" ? Math.max(RIGHT - x1, 1) : Math.max(x2 - x1, 1)} height={BAR} />
                 </clipPath>
                 {bar.fact.kind === "certification" ? <circle className="job" cx={x1} cy={y + BAR / 2} r={6} /> : <rect className="job" x={x1} y={y} width={Math.max(x2 - x1, 1)} height={BAR} rx="4" />}
-                <text className="tl-job-name" x={x1 + 8} y={y + 20} clipPath={bar.fact.kind === "certification" ? undefined : `url(#${id})`}>
+                <text className="tl-job-name" x={x1 + 8} y={y + 20} clipPath={`url(#${id})`}>
                   {nameOf(bar.fact)}
                 </text>
               </g>
@@ -600,7 +600,7 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
                 <th scope="row">{periodName(scale, win, i)}</th>
                 <td>
                   {bars
-                    .filter((b) => b.start < p.end && (b.end === null || b.end > p.start))
+                    .filter((b) => b.start < p.end && (b.end === null || b.end > p.start) && (b.fact.kind !== "certification" || when(b.fact.validFrom)!.known >= win.needs))
                     .map((b) => nameOf(b.fact))
                     .join("; ")}
                 </td>
@@ -634,7 +634,7 @@ interface PeriodListProps {
 function PeriodList({ ribbons, bars, win, scale, units, theme, picked, onTheme, onPick }: PeriodListProps) {
   const [open, setOpen] = useState<string | null>(null);
   const periods = win.periods.map((p, i) => {
-    const did = bars.filter((b) => b.start < p.end && (b.end === null || b.end > p.start));
+    const did = bars.filter((b) => b.start < p.end && (b.end === null || b.end > p.start) && (b.fact.kind !== "certification" || when(b.fact.validFrom)!.known >= win.needs));
     const came = ribbons
       .map((t) => ({ theme: t, moments: t.moments.filter((m) => m.date !== null && when(m.date)!.known >= win.needs && when(m.date)!.t >= p.start && when(m.date)!.t < p.end) }))
       .filter((c) => c.moments.length > 0);

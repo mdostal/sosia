@@ -63,7 +63,7 @@ export { indexRecordings };
 export function indexFacts(db: DatabaseSync): void {
   db.exec(`
     INSERT INTO find_index (text, link, kind)
-      SELECT name || ' ' || COALESCE(summary, ''), 'sosia:fact/' || id, 'fact' FROM career_nodes WHERE invalidated_at IS NULL;
+      SELECT name || ' ' || COALESCE(summary, '') || CASE WHEN kind = 'certification' THEN ' certificate certificates ' || COALESCE(json_extract(attributes, '$.issuer'), '') ELSE '' END, 'sosia:fact/' || id, 'fact' FROM career_nodes WHERE invalidated_at IS NULL;
     INSERT INTO find_index (text, link, kind)
       SELECT e.passage, 'sosia:evidence/' || e.id, 'evidence' FROM career_evidence e
       WHERE e.id NOT IN (SELECT evidence_id FROM held_evidence)

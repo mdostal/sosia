@@ -4,6 +4,7 @@
 // back only when the owner asks for them on purpose (`show`).
 import type { DatabaseSync } from "node:sqlite";
 
+import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
 import { computeFreshness, getCareerNodes, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
@@ -45,6 +46,7 @@ const idOfLink = (value: number | string, kind: "fact" | "recording"): number | 
 const like = (text: string): string => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 export interface FactRow {
+  certificates?: LinkedCertificate[];
   /** Present only for a certificate; missing metadata remains unknown. */
   certificate?: { issuer: string | null; credentialId: string | null };
   link: string;
@@ -106,8 +108,8 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
     args.push(JSON.stringify([...deniedFacts(db)]));
   }
   if (opts.text?.trim()) {
-    where.push("(n.name LIKE ? ESCAPE '\\' OR COALESCE(n.summary, '') LIKE ? ESCAPE '\\')");
-    args.push(like(opts.text.trim()), like(opts.text.trim()));
+    where.push("(n.name LIKE ? ESCAPE '\\' OR COALESCE(n.summary, '') LIKE ? ESCAPE '\\' OR (n.kind = 'certification' AND COALESCE(json_extract(n.attributes, '$.issuer'), '') LIKE ? ESCAPE '\\'))");
+    args.push(like(opts.text.trim()), like(opts.text.trim()), like(opts.text.trim()));
   }
   const rows = db
     .prepare(
@@ -133,6 +135,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
   const standing = standings(db, nodes);
   const now = new Date();
   const employers = employersOf(db, nodes.map((node) => node.id));
+  const certificates = linkedCertificatesFor(db, nodes.map(node => node.id));
   const facts = rows.map((row) => {
     const stands = standing.get(row.id);
     const node = nodeOf.get(row.id);
@@ -151,13 +154,14 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       end: node?.end ?? "unknown",
       datesRead: node?.datesRead ?? false,
       ...(row.kind === "certification" ? { certificate: { issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null, credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null } } : {}),
+      certificates: (certificates.get(row.id) ?? []),
       employers: employers.get(row.id) ?? [],
       lastPracticedAt: row.last_practiced_at,
       proof,
       proofMeans: PROOF_MEANS[proof],
       answer: stands?.answer ?? (row.invalidated_at ? "withdrawn" : "not proven yet"),
       fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: node?.validTo ?? null }, now),
-      evidence: Number(row.shown),
+      evidence: Number(row.shown) + (certificates.get(row.id) ?? []).length,
       held: Number(row.held),
     };
   });
@@ -363,6 +367,7 @@ export interface AgainstRow {
 }
 
 export interface WaitingRow {
+  sources?: Array<{ source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner can say yes or no here. "proposal": it came with an import, and only waits. */
   type: "suggestion" | "proposal";
@@ -429,13 +434,14 @@ export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRo
 
   if (inSuggestions && hasTable(db, "suggestions")) {
     const from = after === undefined ? 0 : Number(after.slice(1));
-    const rows = db.prepare("SELECT id, from_source, what, passage, place, made_at FROM suggestions WHERE state = 'waiting' AND id > ? ORDER BY id LIMIT ?").all(from, limit + 1) as Array<{
+    const rows = db.prepare("SELECT id, from_source, what, passage, place, made_at, sources FROM suggestions WHERE state = 'waiting' AND id > ? ORDER BY id LIMIT ?").all(from, limit + 1) as Array<{
       id: number;
       from_source: string;
       what: string;
       passage: string;
       place: string | null;
       made_at: string;
+      sources: string;
     }>;
     const waiting = (db.prepare("SELECT id, from_source, what, passage FROM suggestions WHERE state = 'waiting'").all() as Array<{ id: number; from_source: string; what: string; passage: string }>).map((row) => ({
       ...row,
@@ -449,6 +455,11 @@ export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRo
       items.push({
         id: row.id,
         type: "suggestion",
+        sources: (JSON.parse(row.sources ?? "[]") as Array<{ source: string; passage: string; place: string | null }>).map(source => {
+          const recording = RECORDING_SOURCE.exec(source.source);
+          const held = recording ? heldOf(Number(recording[1])).held : null;
+          return { source: source.source, passage: held ? null : source.passage, place: held ? null : source.place, held, sourceName: held ? null : sourceNameOf(db, source.source) };
+        }),
         link: `sosia:suggestion/${row.id}`,
         kind: change.kind,
         label: held ? null : wording(change),
