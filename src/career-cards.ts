@@ -56,6 +56,20 @@ interface Line extends Slot { key: string; name: string; sources: Set<string>; d
 interface Group { key: string; employer: string; spellings: string[]; seen: string[]; sources: Set<string>; lines: Line[] }
 
 const hasTable = (db: DatabaseSync, table: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+
+/** Active automatically-accepted node IDs (rt-27). Facts taken in automatically do not re-appear as waiting lines. */
+function activeAutoNodeIds(db: DatabaseSync): Set<number> {
+  if (!hasTable(db, "auto_accepts")) return new Set();
+  return new Set((db.prepare("SELECT node_id FROM auto_accepts WHERE state = 'active'").all() as Array<{ node_id: number }>).map((r) => Number(r.node_id)));
+}
+
+/**
+ * Counts distinct sources from their identities. Kept in one function so a later story
+ * can refine resume-version similarity without touching callers.
+ */
+export function distinctSources(identities: Iterable<string>): number {
+  return new Set(identities).size;
+}
 const isLineKind = (kind: string): kind is LineKind => (KINDS as readonly string[]).includes(kind);
 const memo = <K, V>(make: (key: K) => V): ((key: K) => V) => {
   const known = new Map<K, V>();
@@ -158,6 +172,7 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
 
   // What is on file: every fact that waits for a yes, and the ones a suggestion could be about.
   const filed = filedFacts(db, facts, read);
+  const autoNodes = activeAutoNodeIds(db);
   const onFile = new Map<string, Map<string, Filed[]>>();
   const put = (group: string, line: string, fact: Filed): void => {
     const lines = onFile.get(group) ?? new Map<string, Filed[]>();
@@ -169,7 +184,7 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
     const group = row.kind === "employer" ? `node:${row.id}` : identity.employer;
     if (group) {
       const line = `${row.kind}|${nameKey(row.kind, row.name, group)}`;
-      if (row.confirmation_state !== "owner_confirmed" || items.get(group)?.has(line)) put(group, line, filed(row));
+      if ((row.confirmation_state !== "owner_confirmed" && !autoNodes.has(row.id)) || items.get(group)?.has(line)) put(group, line, filed(row));
       continue;
     }
     // No employer on file: it is this line only when one employer claims it and its details say so for certain.
@@ -191,7 +206,7 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
     for (const name of new Set([...said.keys(), ...known.keys()])) {
       const kind = name.slice(0, name.indexOf("|")) as LineKind;
       for (const slot of slotsOf(kind, said.get(name) ?? [], known.get(name) ?? [])) {
-        if (slot.items.length || (slot.fact && !slot.fact.confirmed)) lines.push(lineOf(slot, employer, denials.get(name) ?? []));
+        if (slot.items.length || (slot.fact && !slot.fact.confirmed && !autoNodes.has(slot.fact.row.id))) lines.push(lineOf(slot, employer, denials.get(name) ?? []));
       }
     }
     if (!lines.length) continue;
@@ -443,6 +458,77 @@ function answerIn(db: DatabaseSync, read: Reader, answer: LineAnswer, now: strin
   // A line with fact: null always makes a new fact and never silently resurrects a withdrawn or employer-less one.
   const result = acceptLineIn(db, { ids, fact: null, apart: true, change, edit: true }, now);
   return { key: line.key, state: "saved", ...result };
+}
+
+/** Generic line shape for automatic acceptance (rt-27). Other line kinds can produce the same shape. */
+export interface AutoLineCandidate {
+  key: string;
+  kind: LineKind;
+  name: string;
+  employer: string;
+  ids: number[];
+  fact: { id: number; name: string; confirmed: boolean; from: string | null; to: string | null } | null;
+  sources: number;
+  against: boolean;
+  unplaced: boolean;
+  from: DateCount[];
+  to: DateCount[];
+  passages: string[];
+  rawSources: string[];
+  suggestionDos: string[];
+}
+
+/** All waiting career-card lines, with distinct source counts and dates, for automatic acceptance. Reads only. */
+export function careerLinesForAuto(db: DatabaseSync): AutoLineCandidate[] {
+  const facts = factIdentities(db);
+  const groups = groupLines(db, reader(), facts);
+  const out: AutoLineCandidate[] = [];
+  for (const group of groups) {
+    for (const line of group.lines) {
+      if (!line.items.length) continue;
+      const said = [...line.items.flatMap((item) => item.said), ...(line.fact?.said ?? [])];
+      out.push({
+        key: line.key,
+        kind: line.kind,
+        name: line.name,
+        employer: line.employer,
+        ids: line.items.map((item) => item.id),
+        fact: line.fact ? { id: line.fact.row.id, name: line.fact.row.name, confirmed: line.fact.confirmed, from: line.fact.from, to: line.fact.to } : null,
+        sources: distinctSources(said.map((one) => one.identity)),
+        against: line.denied.length > 0,
+        unplaced: line.unplaced,
+        from: countDates(line, "from"),
+        to: countDates(line, "to"),
+        passages: said.map((one) => one.passage),
+        rawSources: said.map((one) => one.source),
+        suggestionDos: line.items.map((item) => item.change.do),
+      });
+    }
+  }
+  return out;
+}
+
+/** Accepts one career-card line in automatic mode inside an active write transaction. */
+export function acceptAutoCareerLineIn(db: DatabaseSync, key: string, now: string): { fact: number; takeBack: number[] } | null {
+  const read = reader();
+  const facts = factIdentities(db), groups = groupLines(db, read, facts);
+  const line = groups.flatMap((group) => group.lines).find((one) => one.key === key);
+  if (!line || !line.items.length) return null;
+  const { fact } = line, employer = line.kind === "employer" ? {} : { employer: line.employer };
+  const from = chosen(line, "from", undefined), to = chosen(line, "to", undefined);
+  if (!ordered({ from, to })) return null;
+  const fit = (item: Item): number => (item.change.do === "fact" ? 8 : 0) + (from && item.from === from ? 4 : 0) + (to && item.to === to ? 2 : 0) + (item.change.do === "fact" && item.change.summary ? 1 : 0);
+  const lead = [...line.items].sort((a, b) => fit(b) - fit(a) || a.id - b.id);
+  const ids = lead.map((item) => item.id), dates = { ...(from ? { from } : {}), ...(to ? { to } : {}) };
+  if (fact) {
+    const kept = { do: "fact", kind: line.kind, name: fact.row.name, ...(fact.row.summary ? { summary: fact.row.summary } : {}), ...(fact.employer ? {} : employer), ...dates } as FactChange;
+    return acceptLineIn(db, { ids, fact: fact.row.id, change: kept, edit: from !== fact.from || to !== fact.to }, now, "auto");
+  }
+  const first = lead[0]!.change, summary = first.do === "fact" ? first.summary : undefined;
+  const change: FactChange = { do: "fact", kind: line.kind, name: line.name, ...employer, ...(summary ? { summary } : {}), ...dates };
+  const same = factMatches(change, facts), group = groups.find((one) => one.lines.includes(line))!.key;
+  if (same.sure.some((row) => row.kind === "employer" || facts.byId.get(row.id)?.some((entry) => entry.identity.employer === group))) return null;
+  return acceptLineIn(db, { ids, fact: null, apart: true, change, edit: true }, now, "auto");
 }
 
 /** The date to keep. One the owner did not choose stays as it is on file; for a new fact it has to be clear. */

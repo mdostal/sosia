@@ -191,6 +191,8 @@ export function apply(db: DatabaseSync, p: Plan): void {
   for (const node of p.nodesGone) {
     ifTable("career_facets", "DELETE FROM career_facets WHERE node_id = ?", node.id);
     ifTable("owner_yes", "DELETE FROM owner_yes WHERE node_id = ?", node.id);
+    ifTable("auto_ratings", "DELETE FROM auto_ratings WHERE auto_accept_id IN (SELECT id FROM auto_accepts WHERE node_id = ?)", node.id);
+    ifTable("auto_accepts", "DELETE FROM auto_accepts WHERE node_id = ?", node.id);
     run("UPDATE career_nodes SET supersedes_id = NULL WHERE supersedes_id = ?", node.id);
     run("DELETE FROM career_nodes WHERE id = ?", node.id);
   }

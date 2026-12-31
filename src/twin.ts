@@ -3,6 +3,7 @@
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
+import { isAutoAcceptedNode } from "./auto-accept.ts";
 import { linkedCertificates, linkedCertificatesFor, certificateWords, type LinkedCertificate } from "./linked-certificates.ts";
 import { slideNumbers } from "./material/slides.ts";
 import { documentCopyOf, documentPageUrl } from "./material/text-identity.ts";
@@ -42,6 +43,8 @@ export interface Hit {
   standing: string;
   /** A fact the owner denied. */
   denied?: true;
+  /** A fact taken in automatically, not yet checked by the owner (rt-27). */
+  autoAccepted?: true;
 }
 
 const clip = (text: string, max = 400): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
@@ -66,7 +69,8 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | n
   if (kind === "fact") {
     const node = getCareerNode(id, { db });
     if (node?.invalidatedAt) return null;
-    return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState, ...(node.confirmationState !== "owner_confirmed" && standing(db, node).answer === "denied by the owner" ? { denied: true as const } : {}) };
+    const autoAccepted = node && node.confirmationState !== "owner_confirmed" && isAutoAcceptedNode(db, node.id);
+    return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState, ...(node.confirmationState !== "owner_confirmed" && standing(db, node).answer === "denied by the owner" ? { denied: true as const } : {}), ...(autoAccepted ? { autoAccepted: true as const } : {}) };
   }
   if (evidenceHold(db, id) !== null) return null;
   const row = db.prepare("SELECT source_kind, source, passage, created_at FROM career_evidence WHERE id = ?").get(id) as { source_kind: string; source: string; passage: string; created_at: string } | undefined;
@@ -153,7 +157,8 @@ export function open(db: DatabaseSync, link: string) {
       edges: detail.edges.map((edge) => ({ ...edge, other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence) })),
     };
     // The same answer prove() gives, so the window can say a disputed fact is disputed.
-    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, fact };
+    const autoAccepted = detail.node.confirmationState !== "owner_confirmed" && isAutoAcceptedNode(db, detail.node.id);
+    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, ...(autoAccepted ? { autoAccepted: true as const } : {}), fact };
   }
   if (kind === "evidence") {
     const row = db.prepare("SELECT * FROM career_evidence WHERE id = ?").get(id) as { source: string; source_kind: CareerEvidence["sourceKind"] } | undefined;

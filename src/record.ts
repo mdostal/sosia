@@ -378,7 +378,7 @@ export function withdraw(db: DatabaseSync, source: string): { withdrawn: number;
 }
 
 /** A row of the suggestions table, as src/career-cards.ts reads it too. */
-export type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string };
+export type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string; accepted_by?: "owner" | "auto" | null };
 export interface SuggestionSource { program?: string; source: string; passage: string; place: string | null; change?: Change }
 export function sourcesOf(row: SuggestionRow): SuggestionSource[] {
   const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[];
@@ -565,7 +565,7 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
   holdEvidence(db, after.filter((id) => !had.has(id)));
   reindex(db, nodeId, after);
   const undo: Undo = { seq: nextSeq(db), nodeId, node, yes: null, added: after.filter((id) => !had.has(id)), marked: [], setAside: [], change, facet: { had: before && { status: before.status, source: before.source, updatedAt: before.updatedAt } } };
-  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   return { id: row.id, link: `sosia:fact/${nodeId}` };
 }
 
@@ -626,7 +626,7 @@ function deniedCertificate(change: Change, db: DatabaseSync, facts: ReturnType<t
   return sure[0]?.key ?? freeKey({ do: "fact", kind: change.kind, name: change.name }, db);
 }
 
-function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false, onto?: Target, index = true): { id: number; link: string } {
+function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false, onto?: Target, index = true, mode: "owner" | "auto" = "owner"): { id: number; link: string } {
   change = normalizedDates(change);
   const kept = KeptChangeSchema.parse(JSON.parse(row.what));
   if (kept.do === "facet" || change.do === "facet") {
@@ -694,7 +694,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
         validTo: before ? before.valid_to as string | null : change.to ?? null,
       } : {}),
       ...(change.do === "level" || change.do === "test" ? { fluencyTier: TIER_OF[change.level] } : {}),
-      confirmationState: "owner_confirmed",
+      confirmationState: mode === "auto" ? "proposed" : "owner_confirmed",
     },
     { db, now },
   );
@@ -721,13 +721,14 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     }
     db.prepare('UPDATE career_nodes SET key=? WHERE id=?').run(holder ? freeKey(meant,db) : newKey,node.id);
   }
-  // The graph never clears a withdrawal: the owner's yes does.
-  db.prepare("UPDATE career_nodes SET invalidated_at = NULL, confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, node.id);
+  // The graph never clears a withdrawal: the owner's yes does. Automatic acceptance never sets owner_confirmed.
+  const nextState = mode === "auto" ? (before?.confirmation_state === "owner_confirmed" ? "owner_confirmed" : "proposed") : "owner_confirmed";
+  db.prepare("UPDATE career_nodes SET invalidated_at = NULL, confirmation_state = ?, updated_at = ? WHERE id = ?").run(nextState, now, node.id);
   const certificateEdges: number[] = [];
   for (const skillName of certificate?.skills ?? []) {
     const skill = one(db, "SELECT id FROM career_nodes WHERE kind = 'skill' AND key = ? AND invalidated_at IS NULL", careerNodeKey("skill", skillName));
     if (!skill || db.prepare("SELECT 1 FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = 'evidenced_by'").get(Number(skill.id), node.id)) continue;
-    const edge = linkCareerNodes({ fromId: Number(skill.id), toId: node.id, relation: "evidenced_by", confirmationState: "owner_confirmed" }, { db, now });
+    const edge = linkCareerNodes({ fromId: Number(skill.id), toId: node.id, relation: "evidenced_by", confirmationState: mode === "auto" ? "proposed" : "owner_confirmed" }, { db, now });
     certificateEdges.push(edge.id);
   }
   const on = { nodeId: node.id };
@@ -737,14 +738,16 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   for (const source of madeForYes(row) ? [] : sourcesOf(row)) {
     // The same question the lists ask: what they hide, a yes does not take in.
     if (sourceHeld(db, source.source) !== null) continue;
-    const evidence = addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, source.source), source: source.source, passage: source.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
+    const evidence = addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, source.source), source: source.source, passage: source.passage, ownerConfirmed: mode === "owner", stance: change.do === "evidence" ? change.stance : null }, { db, now });
     const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
     if (sourceProgram && !evidenceBefore.some(e => Number(e.id) === evidence.id)) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);
   }
-  const ownerEvidence = addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
-  if (program && !evidenceBefore.some(e => Number(e.id) === ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);
-  db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
-    .run(node.id, now, (db.prepare("SELECT fluency_tier FROM career_nodes WHERE id = ?").get(node.id) as { fluency_tier: string | null }).fluency_tier);
+  if (mode === "owner") {
+    const ownerEvidence = addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
+    if (program && !evidenceBefore.some(e => Number(e.id) === ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);
+    db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
+      .run(node.id, now, (db.prepare("SELECT fluency_tier FROM career_nodes WHERE id = ?").get(node.id) as { fluency_tier: string | null }).fluency_tier);
+  }
 
   // Two sources that disagree: the owner's yes picks this one. The others still open; they no longer count.
   const against = (db.prepare("SELECT id, stance FROM career_evidence WHERE target = ? AND source <> ? AND source <> ? AND id NOT IN (SELECT evidence_id FROM evidence_set_aside)").all(nodeTarget, row.from_source, `sosia:suggestion/${row.id}`) as Array<{ id: number; stance: string | null }>)
@@ -767,7 +770,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance);
   });
   const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges };
-  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = ? WHERE id = ?").run(now, JSON.stringify(undo), mode, row.id);
   return { id: row.id, link: `sosia:fact/${node.id}` };
 }
 
@@ -799,18 +802,18 @@ export interface CardLine {
  * it goes onto one fact. Only the first may set its dates; the others add their source. Gives back
  * the yeses in the order they have to be taken back; after that the twin is as it was.
  */
-export function acceptLineIn(db: DatabaseSync, line: CardLine, now: string): { fact: number; takeBack: number[] } {
+export function acceptLineIn(db: DatabaseSync, line: CardLine, now: string, mode: "owner" | "auto" = "owner"): { fact: number; takeBack: number[] } {
   const rows = line.ids.map((id) => waitingRow(db, id));
   const own = (row: SuggestionRow): Change => KeptChangeSchema.parse(JSON.parse(row.what));
   const waits = line.fact === null ? null : one(db, "SELECT * FROM career_nodes WHERE id = ?", line.fact);
   const evidenceOf = (id: number): Marked[] => many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ? ORDER BY id", `node:${id}`) as unknown as Marked[];
-  const stood = waits && waits.confirmation_state !== "owner_confirmed" ? { node: waits, yes: one(db, "SELECT * FROM owner_yes WHERE node_id = ?", line.fact), evidence: evidenceOf(line.fact!) } : null;
+  const stood = mode === "owner" && waits && waits.confirmation_state !== "owner_confirmed" ? { node: waits, yes: one(db, "SELECT * FROM owner_yes WHERE node_id = ?", line.fact), evidence: evidenceOf(line.fact!) } : null;
   if (stood) sayYesIn(db, line.fact!, now);
   // An edit rests on a suggestion of the fact itself. A line without one gets a row that holds the owner's yes.
   const edit = line.edit || line.fact === null;
   const lead = rows.find((row) => own(row).do === "fact") ?? (line.edit ? undefined : rows[0]) ?? cardRow(db, line.change, now);
   const plain = own(lead).do !== "fact";
-  const first = acceptOne(db, lead, edit && !plain ? line.change : own(lead), now, undefined, edit && !plain, undefined, false, line.fact ?? (line.apart ? "new" : undefined), false);
+  const first = acceptOne(db, lead, edit && !plain ? line.change : own(lead), now, undefined, edit && !plain, undefined, false, line.fact ?? (line.apart ? "new" : undefined), false, mode);
   const fact = Number(first.link.slice("sosia:fact/".length));
   if (stood) {
     // Both the yes to the fact and this one are taken back at once.
@@ -821,7 +824,7 @@ export function acceptLineIn(db: DatabaseSync, line: CardLine, now: string): { f
     db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(JSON.stringify(undo), lead.id);
   }
   const rest = rows.filter((row) => row.id !== lead.id);
-  for (const row of rest) acceptOne(db, row, own(row), now, undefined, false, undefined, false, fact, false);
+  for (const row of rest) acceptOne(db, row, own(row), now, undefined, false, undefined, false, fact, false, mode);
   // Once for the whole line, not again for each of its sources.
   reindex(db, fact, evidenceOf(fact).map((item) => Number(item.id)));
   return { fact, takeBack: [lead.id, ...rest.map((row) => row.id)].reverse() };
@@ -976,7 +979,7 @@ export function sayYesToFact(home: string, nodeId: number, opts: { now?: string 
 }
 
 /** sayYesToFact(), inside a write that is running. */
-function sayYesIn(db: DatabaseSync, nodeId: number, now: string): { link: string } {
+export function sayYesIn(db: DatabaseSync, nodeId: number, now: string): { link: string } {
   const node = waitingFact(db, nodeId);
   sayYes(db, node.id, { now });
   addCareerEvidence({ nodeId: node.id }, { sourceKind: "owner", source: `sosia:fact/${node.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${node.name}.`, stance: "affirms" }, { db, now });
@@ -1009,7 +1012,11 @@ function putBack(db: DatabaseSync, table: string, row: Row): void {
 
 /** Takes a yes back: every row it changed is as it was before, and the suggestion waits again. */
 export function takeBack(home: string, id: number): void {
-  write(home, (db) => {
+  write(home, (db) => takeBackIn(db, id));
+}
+
+/** takeBack(), inside a write that is running. */
+export function takeBackIn(db: DatabaseSync, id: number): void {
     const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
     if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
     if (row.state !== "yes" || !row.undo) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
@@ -1073,7 +1080,6 @@ export function takeBack(home: string, id: number): void {
     }
     reindex(db, undo.nodeId, now);
     waitAgain(db, row);
-  });
 }
 
 /** A yes taken back waits again, unless it came from an answer the owner took back meanwhile, or was made for the yes: then it goes. */
@@ -1083,7 +1089,7 @@ function waitAgain(db: DatabaseSync, row: SuggestionRow): void {
     return turn && !db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ?").get(turn.recording, turn.turn);
   });
   if (gone) db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id);
-  else db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?").run(row.id);
+  else db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL, accepted_by = NULL WHERE id = ?").run(row.id);
 }
 
 // ---- Material the owner adds (story ap-09) ----

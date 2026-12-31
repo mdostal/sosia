@@ -18,6 +18,8 @@ export interface Passage {
   who: "owner" | "other" | "document" | "entry";
   /** Where a fact or a piece of evidence came from, in words ("the twin's own entry", "LinkedIn", "a repository"). */
   from?: string;
+  /** True when the fact was taken in automatically and has not been checked by the owner (rt-27). */
+  autoAccepted?: true;
 }
 
 type ProveResult = ReturnType<typeof prove>;
@@ -81,8 +83,8 @@ const OWNER_KINDS = new Set(["answer", "owner"]);
 
 /** A fact in words: what it is, whether the owner said yes to it, and since when. */
 const STANDS: Readonly<Record<string, string>> = { owner_confirmed: "confirmed by the owner", proposed: "not confirmed by the owner yet", inferred: "not confirmed by the owner yet" };
-const factText = (title: string, standing: string, since: string | null, summary: string | null, denied = false): string =>
-  `${title} (${denied ? "denied by the owner" : (STANDS[standing] ?? standing)}${since ? `, since ${since}` : ""})${summary ? `: ${summary}` : ""}`;
+const factText = (title: string, standing: string, since: string | null, summary: string | null, denied = false, autoAccepted = false): string =>
+  `${title} (${denied ? "denied by the owner" : autoAccepted && standing !== "owner_confirmed" ? "taken in automatically, you have not checked it" : (STANDS[standing] ?? standing)}${since ? `, since ${since}` : ""})${summary ? `: ${summary}` : ""}`;
 /**
  * Only a recording was said on its date. A fact's date is when it began, which
  * its words say; a piece of evidence has only the date it was added to the
@@ -116,8 +118,8 @@ const LINK_WORDS: Readonly<Record<CareerEdgeRelation, string>> = {
 function fromHit(hit: Hit): Passage {
   // Only the owner's own turns are in the word index, so a recording hit is the owner speaking.
   const who = hit.kind === "recording" ? "owner" : hit.kind === "fact" ? ENTRY.who : OWNER_KINDS.has(hit.standing) ? "owner" : "document";
-  const text = hit.kind === "fact" ? factText(hit.title, hit.standing, hit.date, hit.text, hit.denied) : hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text;
-  return { link: hit.link, text, date: dateOf(hit.kind, hit.date), who, ...(hit.kind === "evidence" ? fromOf(hit.standing) : hit.kind === "fact" ? { from: ENTRY.from } : {}) };
+  const text = hit.kind === "fact" ? factText(hit.title, hit.standing, hit.date, hit.text, hit.denied, hit.autoAccepted) : hit.kind === "recording" ? `${hit.title}: ${hit.text}` : hit.text;
+  return { link: hit.link, text, date: dateOf(hit.kind, hit.date), who, ...(hit.kind === "evidence" ? fromOf(hit.standing) : hit.kind === "fact" ? { from: ENTRY.from } : {}), ...(hit.autoAccepted ? { autoAccepted: true as const } : {}) };
 }
 
 interface EvidenceLike {
@@ -133,7 +135,8 @@ function openPassages(result: OpenResult): Passage[] {
     // A withdrawn fact backs nothing, so there is nothing in it to quote.
     if (result.withdrawn) return [];
     const { node, evidence, versions, edges } = result.fact;
-    const passages: Passage[] = [{ link: result.link, text: factText(`${node.kind}: ${node.name}`, node.confirmationState, node.validFrom, node.summary, result.answer === "denied by the owner"), date: null, ...ENTRY }];
+    const isAuto = "autoAccepted" in result && Boolean(result.autoAccepted);
+    const passages: Passage[] = [{ link: result.link, text: factText(`${node.kind}: ${node.name}`, node.confirmationState, node.validFrom, node.summary, result.answer === "denied by the owner", isAuto), date: null, ...ENTRY, ...(isAuto ? { autoAccepted: true as const } : {}) }];
     const items = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];
     const seen = new Set<number>();
     for (const item of items) if (!seen.has(item.id) && seen.add(item.id)) passages.push(fromEvidence(item));
