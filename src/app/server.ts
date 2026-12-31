@@ -38,6 +38,7 @@ import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
+import { listNotesFolder, readTickedNotes } from "../material/notes.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
@@ -1292,6 +1293,41 @@ async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   return fail(res, 404, "not_found", "Nothing is here.");
 }
 
+const NotesListInput = z.object({ folder: z.string().trim().min(1).max(4096) }).strict();
+const NotesReadInput = z.object({ folder: z.string().trim().min(1).max(4096), notes: z.array(z.string().trim().min(1).max(4096)).max(500), program: z.string().trim().min(1).max(100).optional() }).strict();
+
+/**
+ * Story rt-20, notes other programs keep about the owner:
+ * - POST /api/notes/list {folder}: lists only titles and dates, storing nothing.
+ * - POST /api/notes/read {folder, notes, program?}: keeps ticked notes as documents and suggests what is new.
+ */
+async function notesRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  if (pathname === "/api/notes/list" && req.method === "POST") {
+    const input = NotesListInput.safeParse(await readJson(req, 64 * 1024, "the notes folder"));
+    if (!input.success) return fail(res, 400, "bad_request", "Give the notes folder's whole path.");
+    try {
+      return json(res, 200, listNotesFolder(opts.home, input.data.folder));
+    } catch (error) {
+      return fail(res, 400, "bad_request", error instanceof Error ? error.message : "That notes folder could not be opened.");
+    }
+  }
+  if (pathname === "/api/notes/read" && req.method === "POST") {
+    const input = NotesReadInput.safeParse(await readJson(req, 256 * 1024, "the ticked notes"));
+    if (!input.success) return fail(res, 400, "bad_request", "Choose the notes to read.");
+    try {
+      const db = openTwin(opts.home);
+      try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
+      return json(res, 200, readTickedNotes(opts.home, input.data));
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (error instanceof MirrorError || error instanceof BusyError) throw decisionError(error);
+      return fail(res, 400, "bad_request", error instanceof Error ? error.message : "Those notes could not be read.");
+    }
+  }
+  return fail(res, 404, "not_found", "Nothing is here.");
+}
+
 /**
  * Story rt-24, one-click setup for local speech transcription tools:
  * - GET /api/speech/setup: what is installed, what will be downloaded, from where, size, licences.
@@ -2141,6 +2177,7 @@ async function handle(
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);
+  if (pathname === "/api/notes/list" || pathname === "/api/notes/read") return notesRoute(req, res, opts, pathname);
   if (pathname === "/api/speech/setup") return speechSetupRoute(req, res, opts);
   if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
