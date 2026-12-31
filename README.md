@@ -144,10 +144,9 @@ sosia intake list
 
 **Sound and video.** **Read now** starts a local job and shows the recording and minute being written out. Missing software is listed together, with this computer's setup steps and the exact twin folder. Sosia checks the twin's `tools/` folder, the app's command search path, `/opt/homebrew/bin` and `/usr/local/bin`.
 
-- macOS: install FFmpeg and whisper.cpp with `brew install ffmpeg whisper-cpp`.
-- Linux: install FFmpeg through the system package manager (`apt install ffmpeg`, `dnf install ffmpeg`, or `pacman -S ffmpeg`). Put a compatible whisper.cpp release's `whisper-cli` executable in the twin's `tools/` folder.
-- Windows: install FFmpeg with `winget install Gyan.FFmpeg`. Unpack the Windows whisper.cpp release (including its libraries) in the twin's `tools/` folder.
-- Get a GGML `.bin` model from the [whisper.cpp model page](https://github.com/ggml-org/whisper.cpp/tree/master/models), and copy it to the exact `speech.bin` path shown in the app. Models and tools stay out of backups. Sosia downloads nothing.
+- On **Add**, click **Set up writing out recordings** to download the pinned CPU-only `whisper.cpp`, the `ggml-small.bin` multilingual speech model (MIT, ~465 MB), and LGPL-2.1+ FFmpeg into the twin's `tools/` folder (checked against pinned SHA-256 and left out of backups). Nothing is downloaded until you click.
+- **macOS**: the button downloads the speech model; FFmpeg and `whisper.cpp` currently require plain steps with Homebrew (`brew install ffmpeg whisper-cpp`).
+- **Linux / Windows**: the button downloads `whisper.cpp` (with its shared libraries in `tools/whisper/`), the speech model, and LGPL FFmpeg automatically. Models and tools stay out of backups.
 
 Only one recording is decoded at a time, including when the app and command line run together. Closing the app stops its local tools; reopening continues completed five-minute chunks. A changed file starts fresh. A permanently unreadable file is reported without retrying on every start.
 

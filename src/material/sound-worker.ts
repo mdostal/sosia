@@ -10,6 +10,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { recordingPrint, type Turn } from "../recordings.ts";
 import { BusyError } from "../lock.ts";
 import { ReadError } from "./read.ts";
+import { cleanSpeechSetupScratch } from "./speech-setup.ts";
 
 export class SoundError extends ReadError {
   readonly retryable: boolean;
@@ -72,7 +73,7 @@ export function cleanSoundScratch(home: string): string[] {
       removed.push(name);
     }
   }
-  return removed;
+  return [...removed, ...cleanSpeechSetupScratch(home)];
 }
 export const speechPath = (home: string, hash: string) => path.join(home, ".speech-" + hash + ".json");
 export function dropProgress(home: string, hash: unknown) {
@@ -257,7 +258,7 @@ export async function local(program: string, args: string[], timeout = 1800000):
 
 function executable(home: string, name: string): string | null {
   const names = process.platform === "win32" ? [name + ".exe", name] : [name];
-  const dirs = [path.join(home, "tools"), ...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean), "/opt/homebrew/bin", "/usr/local/bin"];
+  const dirs = [path.join(home, "tools"), path.join(home, "tools", "whisper"), ...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean), "/opt/homebrew/bin", "/usr/local/bin"];
   for (const dir of dirs) for (const base of names) {
     const file = path.resolve(dir, base);
     try { if (fs.statSync(file).isFile()) { fs.accessSync(file, fs.constants.X_OK); return file; } } catch {}
@@ -266,19 +267,21 @@ function executable(home: string, name: string): string | null {
 }
 export function speechTools(home: string) {
   const ffprobe = executable(home, "ffprobe"), ffmpeg = executable(home, "ffmpeg"), whisper = executable(home, "whisper-cli");
-  const model = path.join(home, "speech.bin");
+  const toolsModel = path.join(home, "tools", "speech.bin");
+  const legacyModel = path.join(home, "speech.bin");
+  const model = fs.statSync(toolsModel, { throwIfNoEntry: false })?.isFile() ? toolsModel : legacyModel;
   const hasModel = fs.statSync(model, { throwIfNoEntry: false })?.isFile();
   const missing = [
     ...(!ffprobe || !ffmpeg ? ["FFmpeg (includes the sound reader)"] : []),
     ...(!whisper ? ["whisper.cpp (the local speech reader)"] : []),
-    ...(!hasModel ? ["a local speech model at " + model] : []),
+    ...(!hasModel ? ["a local speech model at " + legacyModel] : []),
   ];
   if (missing.length) {
-    const setup = process.platform === "darwin" ? "On macOS, install FFmpeg and whisper.cpp with Homebrew: brew install ffmpeg whisper-cpp."
-      : process.platform === "win32" ? "On Windows, install FFmpeg with winget install Gyan.FFmpeg, and unpack the Windows whisper.cpp release into the tools folder."
-      : "On Linux, install FFmpeg with your system's package manager (apt install ffmpeg, dnf install ffmpeg, or pacman -S ffmpeg), and unpack a compatible whisper.cpp release into the tools folder.";
+    const setup = process.platform === "darwin"
+      ? "Click \"Set up writing out recordings\" on Add to download the speech model, and install FFmpeg and whisper.cpp with Homebrew: brew install ffmpeg whisper-cpp."
+      : "Click \"Set up writing out recordings\" on Add to download the pinned tools into " + path.join(home, "tools") + ".";
     throw new SoundError("Waiting for: " + missing.join("; ") + ". " + setup
-      + " Local tool folder: " + path.join(home, "tools") + "." + (hasModel ? "" : " Get a GGML .bin speech model from whisper.cpp's model page (https://github.com/ggml-org/whisper.cpp/tree/master/models), and save it as " + model + ".") + " Nothing is downloaded by Sosia.", true);
+      + (hasModel ? "" : " Or place a GGML .bin speech model at " + legacyModel + "."), true);
   }
   return { ffprobe: ffprobe!, ffmpeg: ffmpeg!, whisper: whisper!, model };
 }
