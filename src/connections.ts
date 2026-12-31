@@ -11,7 +11,7 @@ import { documentCopyOf, documentSourceIdentity } from "./material/text-identity
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { evidenceHolds, originOf } from "./held.ts";
+import { evidenceHolds, originOf, reasonShown } from "./held.ts";
 import { sourceHolds } from "./recording-hold.ts";
 import { standings, type Level, type Proof, type Standing } from "./twin.ts";
 
@@ -453,6 +453,7 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
     confirmation_state: ConfirmationState;
     valid_from: string | null;
   }>;
+  const holds = evidenceHolds(db), proofs = db.prepare("SELECT id, source FROM career_evidence WHERE target = ?");
   const edgeReasons = new Map<number, Reason[]>();
   for (const edge of edges) {
     if (!nodes.has(edge.from_id) || !nodes.has(edge.to_id) || edge.from_id === edge.to_id) continue;
@@ -464,7 +465,7 @@ export function connections(db: DatabaseSync, opts: Options & { of?: string } = 
     list.push({
       why: "edge",
       relation: edge.relation,
-      rationale: RATIONALE_RELATIONS.includes(edge.relation) ? edge.rationale : null,
+      rationale: RATIONALE_RELATIONS.includes(edge.relation) ? reasonShown(edge.rationale, proofs.all(`edge:${edge.id}`) as Array<{ id: number; source: string }>, holds) : null,
       confirmation: edge.confirmation_state,
       link: `sosia:fact/${edge.from_id}`,
     });

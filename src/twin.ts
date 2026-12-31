@@ -27,7 +27,7 @@ import {
 import type { SideOf } from "./model/for-model.ts";
 import { factsHiddenFromWork } from "./sides.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { evidenceHold, evidenceHolds, facetsShown, heldEvidence, originOf, shown } from "./held.ts";
+import { evidenceHold, evidenceHolds, facetsShown, heldEvidence, originOf, reasonShown, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
 import { recordingHold, recordingHoldOf, sourceHolds } from "./recording-hold.ts";
 import { ownerYes, type OwnerYes } from "./yes.ts";
@@ -152,7 +152,7 @@ export function open(db: DatabaseSync, link: string) {
       evidence: shown(db, detail.evidence, holds),
       facets: facetsShown(db, id, detail.facets, source),
       versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence, holds) })),
-      edges: detail.edges.map((edge) => ({ ...edge, other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence, holds) })),
+      edges: detail.edges.map((edge) => ({ ...edge, rationale: reasonShown(edge.rationale, edge.evidence, holds), other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence, holds) })),
     };
     // The same answer prove() gives, so the window can say a disputed fact is disputed.
     return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, fact };

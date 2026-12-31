@@ -22,6 +22,7 @@ import { letGoOfMarks } from "./hardly-shown.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock, withLock } from "./lock.ts";
+import { recordingHoldOf } from "./recording-hold.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
 import { SOSIA_CHAT, SOSIA_INTERVIEW, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
@@ -85,6 +86,9 @@ interface Source {
   interview?: string;
 }
 
+/** What a held recording is called, here and in the sentence the window makes of it. */
+const HELD_NAME = "a held recording";
+
 /** The source as the live twin has it, and the prints it is known by. */
 function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number): Source {
   if (kind === "document") {
@@ -94,7 +98,8 @@ function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number):
   }
   const row = db.prepare("SELECT * FROM episodes WHERE id = ?").get(id) as { title: string; source: string; external_id: string; content_hash?: string | null; file_path?: string | null; metadata: string } | undefined;
   if (!row) throw new ForgetError("not_found", `No recording ${id}`);
-  return { name: row.title, ...(row.source === INTERVIEW ? { interview: row.external_id } : {}), prints: [recordingPrint(row.source, row.external_id), row.content_hash ?? null, (metadataOf(row.metadata) as { audioHash?: string }).audioHash ?? null, fileHash(row.file_path)].filter((p): p is string => Boolean(p)) };
+  // The title of one that waits can itself be the private part, as in every list.
+  return { name: recordingHoldOf(db, id) === null ? row.title : HELD_NAME, ...(row.source === INTERVIEW ? { interview: row.external_id } : {}), prints: [recordingPrint(row.source, row.external_id), row.content_hash ?? null, (metadataOf(row.metadata) as { audioHash?: string }).audioHash ?? null, fileHash(row.file_path)].filter((p): p is string => Boolean(p)) };
 }
 
 /** What a scrub of one twin-shaped file takes out. */

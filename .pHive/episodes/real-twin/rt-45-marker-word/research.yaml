@@ -1,0 +1,13 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/recording-hold.ts
+  - src/held.ts
+  - src/__tests__/held-everywhere.test.ts
+notes: |-
+  Readers that give out words, by door: owner lists and open (listWaiting, listEvidence, listRecordings, readRecording, listAdded, openSource),
+  the door (find, open, prove, named, resumeFacts, bears) and its model side (forModel, lookInTwin, doorAnswer), for others, sides, the public
+  copy, skills, hardly shown, themes and connections, review by talking, career cards, search by meaning, what forgetting says, and the interview.
+  Suspected before any test: viewInterview gives a held interview's turns; whatGoes names a held recording by its title; open and connections
+  show the reason on an edge whose every proof is held, which bears() already leaves out.
