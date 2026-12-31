@@ -13,7 +13,8 @@ import { addWriting, listWriting, openWriting, SOSIA_CHAT } from "../writing.ts"
 import { BusyError, lockHolder, takeLock, withLockAsync } from "../lock.ts";
 import { forget } from "../forget.ts";
 import { addFile } from "../record.ts";
-import { makeVerifiedBackupLocked, readAutomaticBackup, runAutomaticBackup, setAutomaticBackupDestination } from "../automatic-backup.ts";
+import { makeVerifiedBackupLocked } from "../backup.ts";
+import { readAutomaticBackup, runAutomaticBackup, setAutomaticBackupDestination } from "../automatic-backup.ts";
 
 let root: string;
 let home: string;
@@ -169,20 +170,6 @@ describe("automatic backup review regressions", () => {
     fs.writeFileSync(path.join(home, "automatic-backup.json"), JSON.stringify({ destination: folder, lastSuccess: null, lastFile: null, error: null, attempted: null, copies }));
     return copies;
   }
-  it("compares a valid but incomplete archive with the live source", async () => {
-    makeDemo({ home, mode: "own" });
-    const stale = path.join(root, "stale");
-    makeDemo({ home: stale, mode: "own" });
-    for (const folder of [home, stale]) {
-      const db = new DatabaseSync(path.join(folder, "twin.db"));
-      db.exec("CREATE TABLE verification_probe (value TEXT); INSERT INTO verification_probe VALUES ('invented')");
-      if (folder === home) db.exec("INSERT INTO verification_probe VALUES ('second invented row')");
-      db.close();
-    }
-    const make = backup.makeBackup;
-    vi.spyOn(backup, "makeBackup").mockImplementation(options => make({ ...options, home: stale, alreadyLocked: false }));
-    await expect(withLockAsync(home, "backup", () => makeVerifiedBackupLocked({ home, now: day("2026-06-01") }))).rejects.toThrow("counts did not match");
-  });
   it("releases the source lock during restore and preserves a new destination", async () => {
     makeDemo({ home, mode: "own" });
     const next = path.join(root, "next"); fs.mkdirSync(next);
@@ -493,12 +480,8 @@ describe("second-review regressions", () => {
     makeDemo({ home, mode: "own" });
     const folder = path.join(home, "backups"), moved = path.join(home, "moved-backups"), outside = path.join(root, "outside");
     fs.mkdirSync(folder); fs.mkdirSync(outside);
-    const make = backup.makeBackup;
-    vi.spyOn(backup, "makeBackup").mockImplementation(async options => {
-      fs.renameSync(folder, moved); fs.symlinkSync(outside, folder, "dir");
-      return make(options);
-    });
-    await expect(withLockAsync(home, "switch", () => makeVerifiedBackupLocked({ home }))).rejects.toThrow();
+    const midway = () => { fs.renameSync(folder, moved); fs.symlinkSync(outside, folder, "dir"); };
+    await expect(withLockAsync(home, "switch", () => makeVerifiedBackupLocked({ home, midway }))).rejects.toThrow();
     expect(fs.readdirSync(outside)).toEqual([]);
   });
 

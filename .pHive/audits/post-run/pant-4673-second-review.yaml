@@ -1,0 +1,27 @@
+run_id: pant-4673-second-review
+skill: execute
+story_id: rt-11-own-now
+methodology: tdd
+gate_lift_fired: false
+backend_sources:
+  execution: sequential_delegated_agents
+  scope: four_second_review_points
+result: pull_request_updated_for_review
+pull_request: https://github.com/mdostal/sosia/pull/175
+source_head: 02e38cf
+independent_review: passed, no unresolved findings
+dev_included: 71504ce
+focused_checks:
+  second_review: 24 passed before final cleanup extension
+  backup: 12 passed
+  switch: 21 passed
+  switch_now: 75 passed
+  cleanup_and_published_retry_followup: 3 passed, 22 skipped
+  root_typecheck: passed after final correction
+  public_hygiene: passed on e89b2b9, 785 files
+full_verify: explicitly_reserved_by_owner
+limitations:
+  - Single test files only; no full suite, build or scripts/verify executed.
+  - No real twin or SOSIA_HOME accessed.
+  - Raw local test logs excluded from committed evidence; Markdown records results.
+nonsensical_defaults: []

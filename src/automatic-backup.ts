@@ -10,7 +10,7 @@ import { privateFolder, renameLocked } from "./private-folder.ts";
 
 import { BACKUP_PRIVACY_WARNING, backupDiskHasNoPermissions, checkBackupParent, privateBackupFolder, privateBackupFile } from "./backup-privacy.ts";
 
-import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
+import { cleanupBackupLeftovers, unlinked } from "./backup-leftovers.ts";
 
 const FILE = "automatic-backup.json";
 const DAY = 24 * 60 * 60 * 1000;
@@ -69,22 +69,6 @@ export function readAutomaticBackup(home: string): AutomaticBackupState {
   return { destination, lastSuccess, lastFile, error, warning };
 }
 
-/** Refuse redirects, including an ancestor changed after the owner chose a folder. */
-function unlinked(folder: string, allowMissing = false): void {
-  let current = path.parse(folder).root;
-  for (const part of folder.slice(current.length).split(path.sep).filter(Boolean)) {
-    current = path.join(current, part);
-    let stat: fs.Stats;
-    try { stat = fs.lstatSync(current); }
-    catch (error) {
-      if (allowMissing && (error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
-    }
-    // macOS exposes its system temporary directories through these fixed aliases.
-    const systemAlias = process.platform === "darwin" && current !== folder && ["/var", "/tmp", "/etc"].includes(current) && fs.realpathSync(current) === `/private${current}`;
-    if ((stat.isSymbolicLink() && !systemAlias) || (!stat.isDirectory() && !systemAlias)) throw new Error("Choose a backup folder without symbolic links.");
-  }
-}
 /** The chosen disk must exist. Never recreate an unplugged destination. */
 function destination(home: string, chosen: string): { chosen: string; folder: string; noPermissions: boolean } {
   const wanted = path.resolve(chosen);
@@ -131,42 +115,6 @@ function counts(file: string): string {
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as Array<{ name: string }>;
     return JSON.stringify(tables.map(({ name }) => [name, db.prepare(`SELECT COUNT(*) AS n FROM "${name.replaceAll('"', '""')}"`).get()!.n]));
   } finally { db.close(); }
-}
-
-/** Caller holds the source folder lock. Publish only after the throwaway restore counts equal. */
-export async function makeVerifiedBackupLocked(input: { home: string; now?: Date; to?: string }): Promise<BackupReport> {
-  const now = input.now ?? new Date();
-  const home = canonicalHome(input.home);
-  cleanupBackupLeftovers(home);
-  const target = input.to ?? path.join(home, BACKUPS_DIR, `sosia-${now.toISOString().replaceAll(":", "-")}-${randomUUID()}.sosia`);
-  unlinked(path.dirname(target), true);
-  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-  const checkTarget = guardFolder(path.dirname(target));
-  const scratch = path.join(home, `.backup-check.part-${process.pid}-${randomUUID()}`);
-  privateFolder(scratch, true);
-  const checkScratch = guardFolder(scratch);
-  const candidate = path.join(scratch, "candidate.sosia");
-  const part = `${target}.part-${process.pid}-${randomUUID()}`;
-  try {
-    const expected = counts(twinDbPath(home));
-    const report = await makeBackup({ home, now, to: candidate, alreadyLocked: true });
-    checkScratch();
-    const restored = path.join(scratch, "restored");
-    await restoreBackup({ file: candidate, home: restored, now });
-    checkScratch();
-    if (expected !== counts(twinDbPath(restored))) throw new Error("The restored backup's counts did not match.");
-    checkTarget();
-    await fs.promises.copyFile(candidate, part, fs.constants.COPYFILE_EXCL);
-    checkTarget();
-    privateBackupFile(part, false);
-    fsyncFile(part);
-    renameLocked(part, target);
-    fsyncDir(path.dirname(target));
-    return { ...report, file: target };
-  } finally {
-    try { checkTarget(); fs.rmSync(part, { force: true }); } catch { /* Do not follow a replaced destination. */ }
-    try { checkScratch(); fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* Do not follow a replaced home. */ }
-  }
 }
 
 function localDate(made: string): string {

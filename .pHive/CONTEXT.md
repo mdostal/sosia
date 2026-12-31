@@ -37,7 +37,9 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Later** — puts a card back further in the deck. It counts for nobody.
 - **Test piece** — writing kept from training (`held_back` in `writing.db`); a test card is one that does not teach. "Held" stays the word for private.
 - **Writing kit / training kit** — the two downloads: one to use a voice, one to make one.
-- **The switch** — the day Sosia owns the records instead of GigRadar.
+- **The switch** — the day Sosia owns the records instead of GigRadar. `switch now --solid` skips the two quiet weeks explicitly, makes and verifies its own backup under the folder lock and checks GigRadar’s collecting capability, and keeps fourteen days to go back.
+- **GigRadar says you confirmed this** — an imported confirmation, kept as provenance rather than the owner’s yes in Sosia. It waits for one confirmation here.
+- **Piece origin** — the program a copied piece came from, retained in format 8 after ownership so its source side still applies.
 - **The app** — the planned download: the owner's own twin with a chat and every record in view.
 - **Chat** — the owner talking to their twin through a model they chose. Kept in `chats.db`, on their computer.
 - **Choices** — what only Sosia knows about a piece: its side and, later, who may see it. Kept in `choices.db`, so an import does not wipe it.
@@ -75,6 +77,12 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 
 - [ARCHITECTURE](../docs/ARCHITECTURE.md) — design, neighbours and the move out of GigRadar.
 - [README](../README.md) — use and promises.
+
+- rt-16: Certificates import from LinkedIn and documents as separate owner-approved facts, with giver, number, earned date and expiry. Compatible missing fields and coarse dates merge only an unambiguous certificate identity, gathering sources; conflicting credentials stay distinct. Accepted evidence links show certificate details and count as proof without changing skill freshness. Numbers and their source-passage occurrences stay owner-only. Record has Certificates; Timeline uses earned-date points with the same precision in chart, table and list.
+
+New voice decks name the reader in both voice prompts and carry an intended `audience` (`work`, `friends`, or unknown). Explicit work recipients get both versions without smileys; friends keep theirs. This is an application rule, not learned style or an owner mark. Old decks and upgraded stores keep an unknown audience, and adding cards never changes cards already waiting. The owner runs `training/voice.py cards` on their own computer: generation prints aggregate counts only, without voice names, paths or writing. The audience-aware generator uses a new card-ID prefix so its cards do not collide with legacy decks of the same seed.
+
+Training pairs and singles carry the intended `audience` independently of owner `audiences` marks; a legacy or unspecified reader is null. Work smiley cleanup only removes standalone ASCII faces and whole face emoji sequences, tidying at removal sites without rewriting other text.
 
 - rt-16: Certificates import from LinkedIn and documents as separate owner-approved facts, with giver, number, earned date and expiry. Compatible missing fields and coarse dates merge only an unambiguous certificate identity, gathering sources; conflicting credentials stay distinct. Accepted evidence links show certificate details and count as proof without changing skill freshness. LinkedIn's number is taken out before the text is kept; it lives only with the certificate, for the owner. Record has Certificates; Timeline uses earned-date points with the same precision in chart, table and list.
 New voice decks name the reader in both voice prompts and carry an intended `audience` (`work`, `friends`, or unknown). Explicit work recipients get both versions without smileys; friends keep theirs. This is an application rule, not learned style or an owner mark. Old decks and upgraded stores keep an unknown audience, and adding cards never changes cards already waiting. The owner runs `training/voice.py cards` on their own computer: generation prints aggregate counts only, without voice names, paths or writing. The audience-aware generator uses a new card-ID prefix so its cards do not collide with legacy decks of the same seed.

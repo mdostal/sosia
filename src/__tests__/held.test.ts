@@ -13,6 +13,7 @@ import { createTwin, openTwin, setMeta, TWIN_FORMAT, twinDbPath } from "../home.
 import { importGigradar } from "../import-gigradar.ts";
 import { gigradarDb, OWNER } from "./held-fixture.ts";
 import { find, open, prove, status } from "../twin.ts";
+import { BusyError } from "../lock.ts";
 import { sayYes } from "../yes.ts";
 
 let dir: string, home: string, source: string;
@@ -145,13 +146,19 @@ describe("import and the switch", () => {
   it("waits for nobody: a twin locked by a writer is not replaced under it", () => {
     run();
     const writer = new DatabaseSync(twinDbPath(home));
+    const before = fs.readFileSync(twinDbPath(home));
     writer.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
     try {
-      expect(() => run()).toThrow(/locked|busy/i);
+      let caught: unknown;
+      try { run(); } catch (error) { caught = error; }
+      expect(caught).toBeInstanceOf(Error);
+      const code = (caught as { errcode?: number }).errcode;
+      expect(caught instanceof BusyError || (typeof code === "number" && [5, 6].includes(code & 255))).toBe(true);
     } finally {
       writer.exec("ROLLBACK");
       writer.close();
     }
+    expect(fs.readFileSync(twinDbPath(home))).toEqual(before);
     expect(fs.readdirSync(home)).toEqual(["twin.db"]);
   });
 
