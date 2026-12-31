@@ -258,6 +258,14 @@ LinkedIn gives its members a zip of their data. `src/material/linkedin.ts` opens
 
 One file that cannot be read fails by its own name and leaves the others. A mirror refuses before anything is opened. The window uses `GET` and `PUT /api/intake` and `POST /api/intake/sync`.
 
+### Local sound and video (rt-17)
+
+`src/material/sound.ts` probes a local file with ffprobe. Its creation time (file modification time if absent) and duration must both match a single Circleback episode within one second. Without a unique match, media use the original byte hash as the transcript external ID. Archive mode copies to `files/` and never deletes the source.
+
+FFmpeg decodes five minutes at a time to private mono WAV. whisper.cpp writes timed JSON locally using `speech.bin`. Each segment has its own anonymous label. Indexing and Add ignore global aliases for local media and use only the owner’s explicit choices. The existing privacy and owner holds still apply.
+
+A pending marker keyed by path hash survives a stop. Startup retries unchanged pending files through current folder rules. A checkpoint keyed by content hash holds completed segments and the next offset. Only a complete recording enters the database. Missing tools or model leave the file pending for Read now. Local work and the model stay out of backups.
+
 ### Repositories *(built, so-23)*
 
 `src/repositories.ts`. The owner names repositories on this computer (local checkouts) and says once which commit author is them, by email ("that is me"). Both lists are in `repositories.json` in the twin's folder, never in `twin.db`. `sosia repo sync` reads each one with `git log` and nothing else:

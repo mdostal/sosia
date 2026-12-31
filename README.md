@@ -126,6 +126,12 @@ sosia intake sync
 sosia intake list
 ```
 
+**Sound and video.** Put FFmpeg (including ffprobe) and whisper.cpp’s `whisper-cli` on the app’s PATH. Copy a local whisper.cpp GGML model into your twin folder as `speech.bin`. Sosia downloads nothing. **Read now** tells you what is missing and you can retry after installing it.
+
+Choose **Recordings** or **Anything in it** to leave originals in place. **Sound and video — keep an archive copy** (`--kind archive`) also saves a copy under `files/`. These folders accept .opus, .m4a, .mp3, .wav, .mp4, .mov, .mkv and .webm. After an interruption reopen the app or run `sosia intake sync` again.
+
+Check the original at each listed second before choosing **that is me**. Each numbered voice is one passage. The model does not identify people. Leave any mixed or uncertain passage unclaimed. Search opens your words at their time once holds clear.
+
 **Repositories** work the same way, from the command line for now. Name a repository on this computer and say which commit author is you, by email. A sync reads your commits (never anybody else's) and the names of the files they touched, never their contents, and suggests the skills they show: `src/x.ts` shows TypeScript. Each suggestion is linked to its commit (`sosia:commit/<hash>`) and waits for your yes. A refused folder wins here too, and the twin calls a repository only by the label you give it.
 
 ```sh
