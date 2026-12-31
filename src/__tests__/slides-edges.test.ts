@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { frequentWords, readHardlyShown } from "../hardly-shown.ts";
+import { frequentWords, readHardlyShown, suggestWord } from "../hardly-shown.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { ReadError, readFile } from "../material/read.ts";
 import { HIDDEN_SLIDE } from "../material/slides.ts";
@@ -13,7 +13,7 @@ import { listWaiting } from "../owner.ts";
 import { addFile, addText, listSuggestions, suggest, suggestFromLines } from "../record.ts";
 import { pieceOf } from "../sides.ts";
 import { open, readDocument } from "../twin.ts";
-import { makeOdp, makePptx, makeZip } from "./material/decks.ts";
+import { chartFrame, makeOdp, makePptx, makeZip } from "./material/decks.ts";
 
 const temps: string[] = [];
 function makeHome(): string {
@@ -87,6 +87,11 @@ describe("a link to a slide", () => {
     try {
       const words = frequentWords(db, readHardlyShown(home), {}).map((w) => w.word.toLowerCase());
       expect(words.sort()).toEqual(["damper", "feldspar"]);
+      // The word is on its slide, and says so.
+      const damper = frequentWords(db, readHardlyShown(home), {}).find((w) => w.word.toLowerCase() === "damper")!;
+      expect(damper.from.link).toMatch(/#slide=1$/);
+      expect(suggestWord(home, db, "damper")).toBe("added");
+      expect(listSuggestions(db, "waiting").map((s) => [s.source, s.place])).toEqual([[damper.from.link, "slide 1"]]);
     } finally {
       db.close();
     }
@@ -113,6 +118,48 @@ describe("what a presentation hides", () => {
     expect(odp.text.endsWith("Slide 5\nFive")).toBe(true);
   });
 
+  it("keeps a style's word to its own family, and lets the usual page style hide", async () => {
+    const page = (visibility: string) => `<style:drawing-page-properties presentation:visibility="${visibility}"/>`;
+    const usual = `<style:default-style style:family="drawing-page">${page("hidden")}</style:default-style>`;
+    // The usual style comes after a named one, and must not change it.
+    const named = `<style:style style:name="shown" style:family="drawing-page">${page("visible")}</style:style><style:style style:name="plain" style:family="drawing-page"/>`;
+    const slides = [{ lines: ["Shown"], mark: `draw:style-name="shown"` }, { lines: ["SECRET"], mark: `draw:style-name="plain"` }, { lines: ["SECRET"] }, { lines: ["Own mark"], mark: `presentation:visibility="visible"` }];
+    const styles = `<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:styles>${usual}</office:styles></office:document-styles>`;
+    const want = `Slide 1\nShown\n\nSlide 2\n${HIDDEN_SLIDE}\n\nSlide 3\n${HIDDEN_SLIDE}\n\nSlide 4\nOwn mark`;
+    expect((await readFile("a.odp", makeOdp(slides, [], named + usual))).text).toBe(want);
+    expect((await readFile("a.odp", makeOdp(slides, [{ name: "styles.xml", data: styles }], named))).text).toBe(want);
+    // The usual style of another family says nothing of pages.
+    const other = `<style:style style:name="plain" style:family="drawing-page"/><style:default-style style:family="graphic">${page("hidden")}</style:default-style>`;
+    expect((await readFile("a.odp", makeOdp([{ lines: ["Seen"], mark: `draw:style-name="plain"` }], [], other))).text).toBe("Slide 1\nSeen");
+  });
+
+  it("leaves out hidden layers and hidden shapes of an .odp", async () => {
+    const styles = `<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:master-styles><draw:layer-set><draw:layer draw:name="off" draw:display="none"/><draw:layer draw:name="paper" draw:display="printer"/><draw:layer draw:name="on" draw:display="always"/><draw:layer draw:name="plain"/></draw:layer-set></office:master-styles></office:document-styles>`;
+    const frame = (mark: string, words: string) => `<draw:frame ${mark}><draw:text-box><text:p>${words}</text:p></draw:text-box></draw:frame>`;
+    const own = `xmlns:drawooo="http://openoffice.org/2010/draw" drawooo:display`;
+    const xml = [frame(`draw:layer="off"`, "SECRET"), frame(`draw:layer="paper"`, "SECRET"), frame(`draw:layer="on"`, "On"), frame(`draw:layer="plain"`, "Plain"), frame(`${own}="none"`, "SECRET"), frame(`${own}="printer"`, "SECRET"), frame(`${own}="screen"`, "Screen"), `<draw:g draw:layer="off">${frame("", "SECRET")}</draw:g>`].join("");
+    expect((await readFile("a.odp", makeOdp([{ lines: ["One"], xml }], [{ name: "styles.xml", data: styles }]))).text).toBe("Slide 1\nOne\nOn\nPlain\nScreen");
+  });
+
+  it("leaves out a chart or diagram that only a hidden shape, a second telling or nothing shows", async () => {
+    const chart = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:cat><c:strLit><c:pt idx="0"><c:v>Wood kiln</c:v></c:pt></c:strLit></c:cat></c:chartSpace>`;
+    const read = async (frame: string) => (await readFile("c.pptx", makePptx([{ lines: ["Kilns"], chart, chartFrame: frame }]))).text;
+    const inside = (first: string, second: string) => `<mc:AlternateContent><mc:Choice Requires="p14">${first}</mc:Choice><mc:Fallback>${second}</mc:Fallback></mc:AlternateContent>`;
+    expect(await read(chartFrame())).toBe("Slide 1\nKilns\nWood kiln");
+    expect(await read(inside(chartFrame(), chartFrame()))).toBe("Slide 1\nKilns\nWood kiln");
+    expect(await read(chartFrame(` hidden="1"`))).toBe("Slide 1\nKilns");
+    expect(await read(`<p:grpSp><p:nvGrpSpPr><p:cNvPr id="3" name="g" hidden="1"/></p:nvGrpSpPr>${chartFrame()}</p:grpSp>`)).toBe("Slide 1\nKilns");
+    expect(await read(inside("<p:pic/>", chartFrame()))).toBe("Slide 1\nKilns");
+    expect(await read("")).toBe("Slide 1\nKilns");
+
+    const diagram = (mark: string) => makePptx([{ lines: ["Kilns"], shapes: `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="8" name="d"${mark}/></p:nvGraphicFramePr><a:graphic><a:graphicData><dgm:relIds xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" r:dm="rId3"/></a:graphicData></a:graphic></p:graphicFrame>` }], [
+      { name: "ppt/slides/_rels/slide1.xml.rels", data: `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>` },
+      { name: "ppt/diagrams/data1.xml", data: `<x xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:p><a:r><a:t>Dry, fire, glaze</a:t></a:r></a:p></x>` },
+    ]);
+    expect((await readFile("d.pptx", diagram(""))).text).toBe("Slide 1\nKilns\nDry, fire, glaze");
+    expect((await readFile("d.pptx", diagram(` hidden="1"`))).text).toBe("Slide 1\nKilns");
+  });
+
   it("refuses macros wherever they are, but not a click that turns the page", async () => {
     const styles = (inside: string) => `<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0">${inside}</office:document-styles>`;
     const event = (action: string) => `<office:event-listeners><presentation:event-listener script:event-name="dom:click" presentation:action="${action}"/></office:event-listeners>`;
@@ -122,6 +169,10 @@ describe("what a presentation hides", () => {
       makeOdp([{ lines: ["Hi"], xml: event("verb") }]),
       makeOdp([{ lines: ["Hi"], xml: event("execute"), mark: `presentation:visibility="hidden"` }]),
       makeOdp([{ lines: ["Hi"], xml: "<script:event-listener/>" }]),
+      makeOdp([{ lines: ["Hi"], xml: `<office:annotation>${event("execute")}</office:annotation>` }]),
+      makeOdp([{ lines: ["Hi"], xml: `<draw:frame draw:display="none"><script:event-listener/></draw:frame>` }]),
+      makeOdp([{ lines: ["Hi"] }], [{ name: "Object 1/Basic/Standard/mod.xml", data: "<x/>" }]),
+      makeOdp([{ lines: ["Hi"] }], [{ name: "Object 1/Scripts/python/mod.py", data: "x" }]),
     ];
     for (const bytes of bad) await expect(readFile("m.odp", bytes)).rejects.toThrow(/macros/);
     expect((await readFile("ok.odp", makeOdp([{ lines: ["Hi"], xml: event("next-page") }]))).text).toContain("Hi");

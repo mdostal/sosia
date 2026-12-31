@@ -16,7 +16,9 @@ export function answers(make: (url: string) => Promise<Response>): PageRequest {
   };
 }
 
-export interface PptxSlide { lines: string[]; notes?: string[]; externalRel?: string; hidden?: boolean; shapes?: string; noteShapes?: string; chart?: string }
+export interface PptxSlide { lines: string[]; notes?: string[]; externalRel?: string; hidden?: boolean; shapes?: string; noteShapes?: string; chart?: string; /** What stands on the slide for the chart; a plain visible frame when left out. */ chartFrame?: string }
+/** The frame that shows a slide's chart. */
+export const chartFrame = (mark = ""): string => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="7" name="chart"${mark}/></p:nvGraphicFramePr><a:graphic><a:graphicData><c:chart r:id="rId5"/></a:graphicData></a:graphic></p:graphicFrame>`;
 export interface OdpSlide { lines: string[]; notes?: string[]; externalHref?: string; mark?: string; xml?: string }
 
 /** Builds a minimal valid ZIP archive in memory (stored or deflated). */
@@ -89,8 +91,8 @@ export function makePptx(slides: PptxSlide[], extra: Array<{ name: string; data:
     entries.push({
       name: `ppt/slides/slide${n}.xml`,
       data: `<?xml version="1.0" encoding="UTF-8"?>
-        <p:sld${slide.hidden ? ` show="0"` : ""} xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
-          <p:cSld><p:spTree><p:sp><p:txBody>${slide.lines.map((l) => `<a:p><a:r><a:t>${l}</a:t></a:r></a:p>`).join("")}</p:txBody></p:sp>${slide.shapes ?? ""}</p:spTree></p:cSld>
+        <p:sld${slide.hidden ? ` show="0"` : ""} xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          <p:cSld><p:spTree><p:sp><p:txBody>${slide.lines.map((l) => `<a:p><a:r><a:t>${l}</a:t></a:r></a:p>`).join("")}</p:txBody></p:sp>${slide.shapes ?? ""}${slide.chart ? (slide.chartFrame ?? chartFrame()) : ""}</p:spTree></p:cSld>
         </p:sld>`,
     });
     const rels: string[] = [];
