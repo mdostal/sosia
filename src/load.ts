@@ -10,10 +10,11 @@ import { getMeta, openTwin } from "./home.ts";
 import { readIntake, realOrResolved, SEEN_FILE, within } from "./intake.ts";
 import { BusyError } from "./lock.ts";
 import { addLinkedIn, addLinkedInLoose, isLinkedInExport, linkedInPartFor, readLinkedIn, readLinkedInLoose } from "./material/linkedin.ts";
+import { parseNote } from "./material/notes.ts";
 import { MAX_FILE_BYTES, readFile, ReadError } from "./material/read.ts";
 import { privateJson } from "./material/sound-worker.ts";
 import { documentTextIdentity } from "./material/text-identity.ts";
-import { addFile, MirrorError, noteProgram, write } from "./record.ts";
+import { addFile, addFileIn, MirrorError, noteProgram, suggestIn, suggestionBatch, write } from "./record.ts";
 
 export interface LoadOptions {
   folders: string[];
@@ -33,6 +34,8 @@ export interface LoadFileEntry {
   name: string;
   kind: string;
   why?: string;
+  /** The day a note about a correction gives itself. */
+  date?: string;
 }
 
 export interface LoadReport {
@@ -49,7 +52,7 @@ export interface LoadReport {
   notReached: LoadFileEntry[];
   counts: {
     notReached: number;
-    corrections: number;
+    correctionsToLookAt: number;
     filesFound: number;
     cameIn: number;
     sameAs: number;
@@ -75,7 +78,7 @@ const HEALTH_PATTERN = /(^|[\s._-])(health|medical|patient|diagnosis|prescriptio
 const TRANSCRIPT_NAME_PATTERN = /(^|[\s._-])transcripts?([\s._-]|$)/i;
 
 /** The origin a correction note is kept with. Its wording is not the owner's own. */
-export const CORRECTIONS_PROGRAM = "notes of your corrections";
+export const CORRECTIONS_ORIGIN = "notes of your corrections";
 
 const NOT_READ = "not a kind Sosia reads";
 const keyOf = (file: string): string => createHash("sha256").update(file).digest("hex");
@@ -86,6 +89,8 @@ const isTranscriptText = (bytes: Buffer): boolean => {
   const head = bytes.subarray(0, 64 * 1024).toString("utf8").replace(/^\uFEFF/, "");
   return /^WEBVTT\b/.test(head) || /^##\s+Transcript\s*$/m.test(head);
 };
+
+const noteDateOf = (text: string): string | undefined => /^(?:date|updated|created)\s*:\s*["']?(\d{4}(?:-\d{2}(?:-\d{2})?)?)["']?\s*$/im.exec(text)?.[1];
 
 const whyNot = (error: unknown): string => {
   if (error instanceof BusyError) return "The twin is busy. Try again soon.";
@@ -228,7 +233,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
   const keep = new Set((opts.keep ?? []).map((name) => name.trim().toLowerCase()));
   const correctionRoots = (opts.corrections ?? []).map((f) => realOrResolved(path.resolve(f)));
   const isCorrection = (item: DiscoveredFile): boolean => correctionRoots.some((root) => within(item.full, root));
-  let corrections = 0;
+  let correctionsToLookAt = 0;
 
   const copyRoots = (opts.copies ?? []).map((f) => realOrResolved(path.resolve(f)));
   const isUnderCopyRoot = (dir: string): boolean => copyRoots.some((c) => within(dir, c));
@@ -335,11 +340,10 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
   const fate = new Map<string, Fate>();
   const placed = new Set<DiscoveredFile>();
   /** Every file is put in one place once, and what became of it decides about its copies. */
-  const put = (bucket: Bucket, item: DiscoveredFile, kind: string, why?: string): void => {
+  const put = (bucket: Bucket, item: DiscoveredFile, kind: string, why?: string, date?: string): void => {
     if (placed.has(item)) throw new Error("A file was counted twice in this load");
     placed.add(item);
-    bucket.push({ name: item.name, kind, ...(why ? { why } : {}) });
-    if (bucket === cameIn && isCorrection(item)) corrections += 1;
+    bucket.push({ name: item.name, kind, ...(why ? { why } : {}), ...(date ? { date } : {}) });
     // A kind Sosia cannot read is no reason to keep its text copy out; everything else left out is.
     if (!item.isCopy) fate.set(item.full, bucket === cameIn || bucket === sameAs ? "in" : bucket === leftOut && why !== NOT_READ ? "out" : "unread");
   };
@@ -583,13 +587,53 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
         continue;
       }
 
+      if (isCorrection(item)) {
+        // Kept, marked as what it is, and its corrections suggested in one step: a stop never leaves half.
+        const parsed = parseNote(read.text);
+        const noteDate = noteDateOf(read.text);
+        const hasCorrectionLine = parsed.items.some((entry) => entry.change.do === "evidence" && entry.change.stance === "denies");
+                if (look) {
+          existingHashes.add(hash);
+          if (textId) existingTextIds.add(textId);
+          { put(cameIn, item, "correction", undefined, noteDate); if (!hasCorrectionLine) correctionsToLookAt += 1; }
+        } else {
+          const added = write(home, (db) => {
+            const doc = addFileIn(db, home, { name: item.name, bytes, as: "document" }, read, { now });
+            noteProgram(db, doc.link, CORRECTIONS_ORIGIN);
+            if (parsed.items.length > 0) {
+              const batch = suggestionBatch(db);
+              for (const entry of parsed.items) {
+                const said = suggestIn(
+                  db,
+                  {
+                    source: `${doc.link}#line=${entry.line}`,
+                    change: entry.change,
+                    passage: entry.passage,
+                    place: entry.to > entry.line ? `lines ${entry.line}-${entry.to}` : `line ${entry.line}`,
+                  },
+                  { now, batch },
+                );
+                if (said === "added") waiting += 1;
+              }
+            }
+            return doc;
+          });
+          existingHashes.add(hash);
+          if (textId) existingTextIds.add(textId);
+          seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
+          writeSeen(home, seen);
+          if (added.added) { put(cameIn, item, "correction", undefined, noteDate); if (!hasCorrectionLine) correctionsToLookAt += 1; }
+          else put(sameAs, item, "correction", "already in the twin", noteDate);
+        }
+        continue;
+      }
+
       if (look) {
         existingHashes.add(hash);
         if (textId) existingTextIds.add(textId);
         put(cameIn, item, item.kind);
       } else {
         const added = await addFile(home, { name: item.name, bytes, as: "document" }, { now });
-        if (added.added && isCorrection(item)) write(home, (db) => noteProgram(db, added.link, CORRECTIONS_PROGRAM));
         existingHashes.add(hash);
         if (textId) existingTextIds.add(textId);
         seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
@@ -626,7 +670,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
     notReached,
     counts: {
       notReached: notReached.length,
-      corrections,
+      correctionsToLookAt,
       filesFound,
       cameIn: cameIn.length,
       sameAs: sameAs.length,
@@ -657,7 +701,7 @@ export function formatShareableReport(report: LoadReport): string {
   lines.push(`Left out: ${c.leftOut}`);
   lines.push(`Could not be read: ${c.couldNotRead}`);
   if (c.notReached > 0) lines.push(`Not reached yet: ${c.notReached}`);
-  if (c.corrections > 0) lines.push(`Corrections to look at: ${c.corrections}`);
+  if (c.correctionsToLookAt > 0) lines.push(`Corrections to look at: ${c.correctionsToLookAt}`);
   if (c.refusedFolders > 0) lines.push(`Refused folders: ${c.refusedFolders}`);
   if (c.missingFolders > 0) lines.push(`Missing folders: ${c.missingFolders}`);
   if (report.mode === "load") lines.push(`Waiting for owner's yes: ${c.waiting}`);

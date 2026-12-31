@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { makeOwnTwin as createOwnTwin } from "../first-run.ts";
 import { openTwin } from "../home.ts";
 import { SEEN_FILE } from "../intake.ts";
-import { formatShareableReport, loadFolders } from "../load.ts";
+import { CORRECTIONS_ORIGIN, formatShareableReport, loadFolders } from "../load.ts";
 import { readGigradarFeed } from "../material/gigradar-profile.ts";
 import { createHash } from "node:crypto";
 
@@ -202,19 +202,49 @@ describe("rt-23 bulk load", () => {
     expect(report.leftOut).toMatchObject([{ name: "family-health.txt", why: "on the leave-out list" }]);
   });
 
-  it("keeps notes of corrections with their own origin and confirms nothing", async () => {
+  it("loads --corrections with origin 'notes of your corrections', date, denies suggestions, and correctionsToLookAt", async () => {
     const home = makeOwnTwin();
-    const folder = tempDir("sosia-load-corr-");
-    fs.mkdirSync(path.join(folder, "rules"));
-    fs.writeFileSync(path.join(folder, "resume.txt"), "Kiln lead from 2019.");
-    fs.writeFileSync(path.join(folder, "rules", "dates.md"), "The kiln job began in 2020, not 2019.");
-    const report = await loadFolders(home, { folders: [folder], corrections: [path.join(folder, "rules")] });
-    expect(report.counts).toMatchObject({ filesFound: 2, cameIn: 2, corrections: 1 });
+    const corrections = tempDir("sosia-load-corr-");
+
+    fs.writeFileSync(
+      path.join(corrections, "fix-k8s.md"),
+      "---\ndate: 2024-05-12\n---\n# Correction note\nCorrects: skill: Kubernetes\nOlder resume overstated Kubernetes depth.\n",
+    );
+    fs.writeFileSync(
+      path.join(corrections, "fix-k8s-dup.md"),
+      "---\ndate: 2024-05-12\n---\n# Correction note\nCorrects: skill: Kubernetes\nOlder resume overstated Kubernetes depth.\n",
+    );
+    fs.writeFileSync(
+      path.join(corrections, "general-note.md"),
+      "# Unstructured note\nRemember to double-check the 2021 dates.\n",
+    );
+
+    const confirmedBefore = confirmedFactCount(home);
+    const report = await loadFolders(home, { folders: [], corrections: [corrections] });
+
+    expect(report.counts.filesFound).toBe(3);
+    expect(report.counts.cameIn).toBe(2); // fix-k8s.md + general-note.md
+    expect(report.counts.sameAs).toBe(1); // fix-k8s-dup.md
+    expect(report.counts.correctionsToLookAt).toBe(1); // general-note.md
+    expect(report.counts.waiting).toBeGreaterThan(0);
+    expect(confirmedFactCount(home)).toBe(confirmedBefore);
+    expect(report.cameIn.find((e) => e.name.startsWith("fix-k8s"))?.date).toBe("2024-05-12");
+
+    // Origin is "notes of your corrections", and never written to writing.db
     const db = openTwin(home);
     try {
-      expect(db.prepare("SELECT d.name, o.program, o.said_yes FROM piece_origin o JOIN documents d ON o.piece = 'sosia:document/' || d.id").all()).toEqual([{ name: "dates.md", program: "notes of your corrections", said_yes: 0 }]);
-    } finally { db.close(); }
-    expect(confirmedFactCount(home)).toBe(0);
+      const origins = db.prepare("SELECT program FROM piece_origin").all() as Array<{ program: string }>;
+      expect(origins.length).toBe(2);
+      expect(origins.every((o) => o.program === CORRECTIONS_ORIGIN)).toBe(true);
+    } finally {
+      db.close();
+    }
+    expect(fs.existsSync(path.join(home, "writing.db"))).toBe(false);
+
+    const shareable = formatShareableReport(report);
+    expect(shareable).toContain("Corrections to look at: 1");
+    expect(shareable).not.toContain("fix-k8s");
+    expect(shareable).not.toContain("general-note");
   });
 
   it("resumes after being stopped and stores nothing twice", async () => {
