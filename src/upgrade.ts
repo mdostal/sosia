@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { CAREER_EVIDENCE_KINDS } from "./graph/schema.ts";
 import { holdEvidence } from "./held.ts";
-import { assertTwin, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { assertTwin, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { indexFacts } from "./import-gigradar.ts";
 import { takeLock } from "./lock.ts";
 import { find, open, prove, status } from "./twin.ts";
@@ -21,7 +21,7 @@ import { find, open, prove, status } from "./twin.ts";
 export type UpgradeStop = "copied" | "upgraded" | "checked" | "snapshot";
 
 /** One step per format: takes a twin of format N, in a transaction, to N + 1. */
-export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>> = {
+export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record<string, number> | void>> = {
   // 2 (so-18): which evidence is held, and the owner's yes with its date. A mirror copies the yes, not its date,
   // so owner_yes starts empty; held evidence is worked out again and taken out of search.
   1: (db) => {
@@ -56,9 +56,29 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
     for (const sql of extras) db.exec(sql);
     if (counter) db.prepare("INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES ('career_evidence', ?)").run(Math.max(Number(counter.seq), Number((db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM career_evidence").get() as { n: number }).n)));
   },
+  // 7: all passages gathered into one certificate question.
+  6: (db) => {
+    if (!(db.prepare("PRAGMA table_info(suggestions)").all() as Array<{ name: string }>).some((column) => column.name === "sources")) {
+      db.exec("ALTER TABLE suggestions ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'");
+    }
+  },
   // 5 (so-24): where a career interview stands. Starts empty.
   4: (db) => {
     db.exec(INTERVIEW_TABLES);
+  },
+  // 6 (rt-15): retain what a local reader knows about a picture-only PDF.
+  5: (db) => {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('documents') WHERE name = 'read_note'").get()) {
+      db.exec("ALTER TABLE documents ADD COLUMN read_note TEXT CHECK (read_note IS NULL OR read_note = 'pictures only')");
+    }
+  },
+  // 8: piece provenance and identity for a checked backup. Ownership is unchanged.
+  7: (db) => {
+    db.exec(ORIGIN_TABLE);
+    if (!getMeta(db, "twin_id")) {
+      setMeta(db, "twin_id", randomBytes(16).toString("hex"));
+      return {twin_meta: 1};
+    }
   },
 };
 
@@ -138,7 +158,9 @@ export function upgradeTwin(home: string, opts: { now?: Date; stop?: (step: Upgr
         for (let format = from; format < TWIN_FORMAT; format++) {
           const step = UPGRADE_STEPS[format];
           if (!step) throw new Error(`This Sosia cannot upgrade a twin of format ${format}`);
-          step(db);
+          // A step declares its intended additions; unexpected changes still fail the count check.
+          const additions = step(db);
+          for (const [table, count] of Object.entries(additions ?? {})) before.set(table, (before.get(table) ?? 0) + count);
         }
         db.exec(`PRAGMA user_version = ${TWIN_FORMAT}`);
         db.exec("COMMIT");

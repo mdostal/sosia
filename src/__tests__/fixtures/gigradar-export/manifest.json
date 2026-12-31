@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "writtenAt": "2026-12-31T10:00:00.000Z",
+  "files": [
+    {
+      "hash": "c4f95b498ed9141e190bdab494668a653de6b4d29f2543815b6c5b35275cafd2",
+      "name": "ines-made-up-resume.pdf",
+      "kind": "resume"
+    }
+  ],
+  "recordings": [
+    "kiln-call"
+  ]
+}

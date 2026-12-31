@@ -1,0 +1,77 @@
+tests:
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "keeps imported links, takes a final import and opens the fourteen day way back"
+    acceptance_criteria: "Given a made-up GigRadar database, when the step runs, then every link that opened before opens after, and sides give the same answers."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "preserves source sides on imported recordings while new own facts have no imported origin"
+    acceptance_criteria: "Given a made-up GigRadar database, when the step runs, then every link that opened before opens after, and sides give the same answers."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "settled %s interviews do not block the step"
+    acceptance_criteria: "Given a made-up GigRadar database, when the step runs, then every link that opened before opens after, and sides give the same answers."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "an interview still waiting refuses before changing the mirror"
+    acceptance_criteria: "Given a made-up GigRadar database, when the step runs, then every link that opened before opens after, and sides give the same answers."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "normal import still refuses an own twin"
+    acceptance_criteria: "Given a made-up GigRadar database, when the step runs, then every link that opened before opens after, and sides give the same answers."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "hourly import skips an own twin without needing the source"
+    acceptance_criteria: "Given a made-up GigRadar database, when the step runs, then every link that opened before opens after, and sides give the same answers."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "refuses %s and leaves the mirror unchanged"
+    acceptance_criteria: "Given no backup, an old one, no sign, or no word from the owner, when asked, then it refuses, says which, and nothing changed."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "refuses a %s capability without changing the twin"
+    acceptance_criteria: "Given no backup, an old one, no sign, or no word from the owner, when asked, then it refuses, says which, and nothing changed."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "lowers imported confirmation, retains its provenance, and accepts one owner yes"
+    acceptance_criteria: "Given a fact GigRadar marked confirmed, when the twin is own, then it is not confirmed, and says \"GigRadar says you confirmed this\"; one tap makes it confirmed."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "reopens wholly mirror or own after a crash at %s"
+    acceptance_criteria: "Given a crash at any point, when opened again, then the twin is wholly a mirror or wholly own."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "going back within fourteen days restores the mirror and names and keeps own additions"
+    acceptance_criteria: "Given 14 days have not passed, when the owner goes back, then the mirror is as it was and what was written since is named and kept."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "opening a format five twin migrates to six and keeps a readable format five copy"
+    acceptance_criteria: "Given a format 5 twin, when opened, then it steps to 6 with a copy kept."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "survives actual SIGKILL at %s and can finish or roll back"
+    acceptance_criteria: "Given a crash at any point, when opened again, then the twin is wholly a mirror or wholly own."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "a format five refusal for %s preserves active bytes without migrating"
+    acceptance_criteria: "Given no backup, an old one, no sign, or no word from the owner, when asked, then it refuses, says which, and nothing changed."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "opens every imported link class before and after ownership with unchanged recording content"
+    acceptance_criteria: "Given a made-up GigRadar database, when the step runs, then every link that opened before opens after, and sides give the same answers."
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "forgotten source recordings stay excluded through the final import"
+    acceptance_criteria: "Given a made-up GigRadar database, when the step runs, then every link that opened before opens after, and sides give the same answers."
+    type: integration
+  - file: web/src/__tests__/record.test.tsx
+    test_name: "shows GigRadar's confirmation as attributed words until one owner yes (rt-11)"
+    acceptance_criteria: 'Given a fact GigRadar marked confirmed, when the twin is own, then it is not confirmed, and says "GigRadar says you confirmed this"; one tap makes it confirmed.'
+    type: integration
+  - file: src/__tests__/switch-now.test.ts
+    test_name: "downgrades imported edges and evidence while preserving unconfirmed skill version provenance"
+    acceptance_criteria: 'Given a fact GigRadar marked confirmed, when the twin is own, then it is not confirmed, and says "GigRadar says you confirmed this"; one tap makes it confirmed.'
+    type: integration
+external_gates:
+  - acceptance_criteria: "Given the finished work, when scripts/verify runs, then it ends with VERIFY OK."
+    command: scripts/verify
+    status: deferred-to-dragon

@@ -1,0 +1,76 @@
+id: rt-20-notes-about-me
+epic: real-twin
+title: Notes other programs keep about the owner
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-11-own-now
+- rt-13-feed-from-gigradar
+description: 'A memory program beside Sosia (the first is Mnemosyne) keeps notes that say things about the owner: jobs, trainings, decisions, corrections. An adapter reads a folder of Markdown notes, lists their titles, and the owner ticks which are about them. A ticked note is kept as a document and gives suggestions with their origin. A note that says it corrects something is shown beside the piece it corrects. Nothing is ticked beforehand. A folder can be marked as never read (for example family notes), and then its titles are not listed either. Sosia reads the folder only and never writes to it.
+
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner''s yes.'
+acceptance_criteria:
+- Given a folder of made-up notes, when opened, then only titles and dates are listed, and nothing is stored until one is ticked.
+- Given a folder marked never read, when the notes are listed, then no title of it appears.
+- Given a ticked note, when read, then its suggestions wait for the owner and open at the line.
+- Given a note that corrects an earlier one, when both are ticked, then the correction stands beside the piece, and neither is taken away.
+- Given the same note twice or a changed note, when read again, then only what is new is suggested.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: ui-design
+  description: Delegate to /design for the screen parts (atomic external call). In the words and tokens of the rt-04 drawing; the owner's yes comes before the screen is built. Everything without a screen can go first, as its own pull request.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+  - ui-design
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/material/linkedin.ts
+    purpose: An adapter that makes suggestions.
+  - path: src/record.ts
+    purpose: Suggestions with their origin, and refusals.
+files_to_modify:
+- file: src/material/notes.ts
+  change: 'new: the adapter'
+- file: web/src
+  change: the list with ticks, in Add
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/full-load.md
+  relevant_excerpt: Family health never goes in. Mail and call transcripts stay private.

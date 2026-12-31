@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { makeDemo } from "../demo.ts";
 import { openTwin } from "../home.ts";
-import { findPassage, partsOf, readAnswer, readDocument } from "../material/suggest.ts";
+import { asWritten, findPassage, partsOf, readAnswer, readDocument } from "../material/suggest.ts";
 import { fakeModel } from "../model/fake.ts";
 import { accept, addFile, addText, listSuggestions, MirrorError, refuse, suggestFromLines } from "../record.ts";
 import { DOCUMENTS } from "./material/make.ts";
@@ -214,5 +214,131 @@ describe("reading the answer", () => {
     expect(findPassage("one\ntwo three\nfour", "two   three four")).toEqual({ from: 2, to: 3 });
     expect(findPassage("one\ntwo", "two three")).toBeNull();
     expect(findPassage("one", "   ")).toBeNull();
+  });
+});
+
+describe("the employer and the dates of what was read", () => {
+  const TEXT = "Kiln  &\nClay Works, Bramble\nLead potter, March 2019 to Aug \u201921\nThrew the winter series.";
+  it("stay when the document has them, and go when the model made them up", () => {
+    const role = { do: "fact", kind: "role", name: "Lead potter" } as const;
+    expect(asWritten({ ...role, employer: "Kiln & Clay Works", from: "2019-03", to: "2021-08" }, TEXT)).toEqual({ ...role, employer: "Kiln & Clay Works", from: "2019-03", to: "2021-08" });
+    expect(asWritten({ ...role, employer: "Northwind Labs", from: "2018", to: "2022" }, TEXT)).toEqual(role);
+    expect(asWritten({ do: "fact", kind: "skill", name: "Throwing", employer: "Kiln & Clay Works" }, TEXT)).toEqual({ do: "fact", kind: "skill", name: "Throwing" });
+    expect(asWritten({ do: "level", kind: "skill", name: "Throwing", level: "expert" }, TEXT)).toEqual({ do: "level", kind: "skill", name: "Throwing", level: "expert" });
+  });
+
+  it("makes two jobs of one title at two employers", async () => {
+    const home = twin();
+    const text = "Kiln Works\nPotter, 2015 to 2018\n\nClay House\nPotter, 2019 to 2021";
+    const added = addText(home, { name: "jobs.txt", text }, { now: NOW });
+    const job = (employer: string, from: string, passage: string) => ({ do: "fact", kind: "role", name: "Potter", employer, from, passage });
+    const model = fakeModel([answer([job("Kiln Works", "2015", "Potter, 2015 to 2018"), job("Clay House", "2019", "Potter, 2019 to 2021")])]);
+    const outcome = await readDocument(home, added.id, model, { now: NOW });
+    expect(model.asked[0]).toContain('"employer" is the company');
+    expect(outcome.suggestions.map((s) => s.change)).toMatchObject([{ employer: "Kiln Works", from: "2015" }, { employer: "Clay House", from: "2019" }]);
+  });
+});
+
+describe("asWritten, case by case", () => {
+  const role = (more: object) => ({ do: "fact", kind: "role", name: "Potter", ...more }) as Parameters<typeof asWritten>[0];
+  const kept = (text: string, more: object) => { const { do: _do, kind: _kind, name: _name, ...rest } = asWritten(role(more), text) as Record<string, unknown>; return rest; };
+
+  it.each([
+    ["Built metadata pipelines and modular APIs for farming.", "Meta"],
+    ["Built metadata pipelines and modular APIs for farming.", "ARM"],
+    ["Built metadata pipelines and modular APIs for farming.", "API"],
+    ["Built complex systems.", "X"],
+    ["Anything.", "***"],
+  ])("a name inside another word is no employer: %s %s", (text, employer) => expect(kept(text, { employer })).toEqual({}));
+
+  it.each([
+    ["O\u2019Kiln Media", "O'Kiln Media"],
+    ["O'Kiln Media", "O\u2019Kiln Media"],
+    ["Bramble\u2013Lark, potters", "Bramble-Lark"],
+    ["At Pott\u00e9 in 2019", "Potte"],
+    ["At Potte in 2019", "Pott\u00e9"],
+    ["North\u00adwind Labs", "Northwind Labs"],
+    ["North-\nwind Labs", "Northwind Labs"],
+    ["KILN  &\nCLAY WORKS", "Kiln & Clay Works"],
+  ])("the same name written another way stays: %s", (text, employer) => expect(kept(text, { employer })).toEqual({ employer }));
+
+  it.each([
+    ["Potter, 2019 to 2021.", { from: "2019-07-04", to: "2021-12-25" }, { from: "2019", to: "2021" }],
+    ["Potter, '19 to \u201921.", { from: "1919", to: "1921" }, {}],
+    ["Potter, '19 to \u201921.", { from: "2019", to: "2021" }, { from: "2019", to: "2021" }],
+    ["Potter since '98.", { from: "1998" }, { from: "1998" }],
+    ["Loved '90s ceramics.", { from: "1990" }, {}],
+    ["Potter, 2019\u201321", { from: "2019", to: "2021" }, { from: "2019", to: "2021" }],
+    ["Potter, 2019-21", { from: "2019", to: "2021" }, { from: "2019", to: "2021" }],
+    ["Potter, 2009\u201311", { from: "2009", to: "2011" }, { from: "2009", to: "2011" }],
+    ["Potter since 2009-11", { from: "2009-11", to: "2011" }, { from: "2009-11" }],
+    ["Potter, 03/19 - 08/21", { from: "2019-03", to: "2021-08" }, { from: "2019-03", to: "2021-08" }],
+    ["Potter, 03/2019 to 8.2021", { from: "2019-03", to: "2021-08" }, { from: "2019-03", to: "2021-08" }],
+    ["Potter, \uff12\uff10\uff11\uff19", { from: "2019" }, { from: "2019" }],
+    ["March \u2013 August 2019", { from: "2019-03", to: "2019-08" }, { from: "2019-03", to: "2019-08" }],
+    ["Sept. 4th, 2019", { from: "2019-09-04" }, { from: "2019-09-04" }],
+    ["4 September 2019", { from: "2019-09-05" }, { from: "2019-09" }],
+    ["Marketing and junior work, 2019", { from: "2019-03", to: "2019-06" }, { from: "2019", to: "2019" }],
+    ["One: 2015 to 2018. Two: 2019 to 2021.", { from: "2021", to: "2015" }, {}],
+    ["Order 120195", { from: "2019" }, {}],
+    ["Potter, 2019-08", { from: "2019-08-08" }, { from: "2019-08" }],
+    ["Potter, 03/2019", { from: "2019-03-03" }, { from: "2019-03" }],
+    ["Potter, 2019-08-05", { from: "2019-08-08" }, { from: "2019-08" }],
+    ["Potter, 15/08/2019", { from: "2019-08-08" }, { from: "2019-08" }],
+    ["Potter, 15/08/2019", { from: "2019-08-15" }, { from: "2019-08-15" }],
+    ["Potter, 03/19 - 08/21", { from: "2019-03-21" }, { from: "2019-03" }],
+    ["Potter, March 2019 \u2013 Aug \u201921", { from: "2019-03-21", to: "2021-08" }, { from: "2019-03", to: "2021-08" }],
+    ["Potter, March 2019 \u2013 August 2021", { from: "2019-08", to: "2021-03" }, { from: "2019", to: "2021" }],
+    ["Potter, March 2019\u201321", { from: "2019-03", to: "2021-03" }, { from: "2019-03", to: "2021" }],
+    ["Work may include glazing in 2021.", { from: "2021-05" }, { from: "2021" }],
+    ["Since May 2021", { from: "2021-05" }, { from: "2021-05" }],
+    ["It may 2021", { from: "2021-05" }, { from: "2021" }],
+    ["Potter, 2019, September 15", { from: "2019-09-15" }, { from: "2019-09-15" }],
+    ["March 3 to August 9, 2019", { from: "2019-03-03", to: "2019-08-09" }, { from: "2019-03-03", to: "2019-08-09" }],
+    ["Mar.2019-Aug.2021", { from: "2019-03", to: "2021-08" }, { from: "2019-03", to: "2021-08" }],
+    ["MARCH 2019 - PRESENT", { from: "2019-03" }, { from: "2019-03" }],
+    ["Jan 2019 - Feb 2020 March 2021", { from: "2020-03" }, { from: "2020" }],
+    ["Slide 3\nMarch 2019", { from: "2019-03-03" }, { from: "2019-03" }],
+    ["Managed a team of 12\nJune 2021", { from: "2021-06-12" }, { from: "2021-06" }],
+    ["Lead potter, 2019\nMay lead workshops", { from: "2019-05" }, { from: "2019" }],
+    ["Junior Potter, 03/19\nMay 2021 - Present", { from: "2019-03", to: "2021-05-19" }, { from: "2019-03", to: "2021-05" }],
+    ["2019-03\nApril 2020", { from: "2019-03", to: "2020-04-03" }, { from: "2019-03", to: "2020-04" }],
+    ["1. Jan 2020", { from: "2020-01-01" }, { from: "2020-01" }],
+    ["Q1 March 2019", { from: "2019-03-01" }, { from: "2019-03" }],
+    ["Python 3.11 March 2021", { from: "2021-03-11" }, { from: "2021-03" }],
+    ["Python 3.11.12", { from: "2012-03-11" }, {}],
+    ["React 16.8.20", { from: "2020" }, {}],
+    ["Build 7.1.19.5", { from: "2019" }, {}],
+    ["Page 1/12, rated 9/10", { from: "2012", to: "2010" }, {}],
+    ["A 1920x1080 screen, ISO 9001", { from: "1920", to: "9001" }, {}],
+    ["03/2019-08/2021", { from: "2019-03", to: "2021-08" }, { from: "2019-03", to: "2021-08" }],
+    ["03/01/2019-08/15/2021", { from: "2019-03-01", to: "2021-08-15" }, { from: "2019-03-01", to: "2021-08-15" }],
+    ["2019-03-Present", { from: "2019-03" }, { from: "2019-03" }],
+    ["2019-03 - 2021-08", { from: "2019-03", to: "2021-08" }, { from: "2019-03", to: "2021-08" }],
+    ["15-Mar-2019", { from: "2019-03-15" }, { from: "2019-03-15" }],
+    ["Mar 15,2019", { from: "2019-03-15" }, { from: "2019-03-15" }],
+    ["1 March \u2013 15 August 2019", { from: "2019-03-01", to: "2019-08-15" }, { from: "2019-03-01", to: "2019-08-15" }],
+    ["1999\u201301", { from: "1999", to: "2001" }, { from: "1999", to: "2001" }],
+    ["Lead Potter, 2019-21.", { to: "2021" }, { to: "2021" }],
+    ["B.A. Ceramics, 1999\u201301.", { from: "1999", to: "2001" }, { from: "1999", to: "2001" }],
+    ["Apprentice Potter, 2009 - 11.", { from: "2009", to: "2011" }, { from: "2009", to: "2011" }],
+    ["Lead Potter, 2019\u201321; Glazer, 2015\u201318.", { from: "2018", to: "2021" }, { from: "2018", to: "2021" }],
+    ["Opened in March. 2020 - 2022 Potter", { from: "2020-03" }, { from: "2020" }],
+    ["Opened in March\n\n2020 - 2022", { from: "2020-03" }, { from: "2020" }],
+    ["Jun. 2019 to Sept. 2021.", { from: "2019-06", to: "2021-09" }, { from: "2019-06", to: "2021-09" }],
+    ["2009 - 11", { from: "2009", to: "2011" }, { from: "2009", to: "2011" }],
+    ["Kiln Works2019Present", { from: "2019" }, { from: "2019" }],
+    ["Potter, March\n2019", { from: "2019-03" }, { from: "2019-03" }],
+    ["2015-2018", { from: "2015", to: "2018" }, { from: "2015", to: "2018" }],
+    ["2015\u20132018", { from: "2015", to: "2018" }, { from: "2015", to: "2018" }],
+  ])("dates in %s", (text, said, want) => expect(kept(text, said)).toEqual(want));
+
+  it("a certificate has a giver, not an employer", () => {
+    const change = { do: "fact", kind: "certification", name: "Kiln Safety", from: "2019" } as const;
+    expect(asWritten({ ...change, employer: "Kiln Works" }, "Kiln Works. Kiln Safety, earned 2019")).toEqual(change);
+  });
+
+  it("a skill gets no dates", () => {
+    expect(asWritten({ do: "fact", kind: "skill", name: "Firing", from: "2019", to: "2022" }, "Certificate, earned 2019, expires 2022")).toEqual({ do: "fact", kind: "skill", name: "Firing" });
   });
 });

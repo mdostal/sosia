@@ -4,6 +4,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { NAV } from "../parts/Frame.tsx";
 import { readRoute } from "../route.ts";
 import { Add } from "../screens/Add.tsx";
@@ -99,6 +100,26 @@ describe("the Add screen", () => {
     expect(within(added).queryByRole("button", { name: "Read and mark" })).toBeNull();
   });
 
+  it("identifies a retained scan as pictures only in Add", async () => {
+    fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": { body: { items: [doc(2, "scan.pdf", { note: "pictures only", lineCount: 0 })] } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    const added = await screen.findByRole("list", { name: "Added lately" });
+    expect(within(added).getByText("Pictures only")).toBeTruthy();
+    expect(within(added).getByText(/The file is kept.*holds pictures only/)).toBeTruthy();
+    expect(within(added).queryByRole("button", { name: "Read and mark" })).toBeNull();
+    expect(within(added).queryByText("No text")).toBeNull();
+  });
+
+  it("identifies a retained scan as pictures only when its source is opened", async () => {
+    fakeServer({ "/api/open": { body: { link: "sosia:document/2", name: "scan.pdf", note: "pictures only", lineCount: 0, lines: [] } } });
+    render(<SourcePanel link="sosia:document/2" onClose={() => {}} onSessionEnded={() => {}} />);
+    expect(await screen.findByText(/The file is kept.*holds pictures only/)).toBeTruthy();
+    expect(screen.queryByText(/found no text in it/)).toBeNull();
+  });
+
   it("takes a LinkedIn export and says what waits for a yes (ap-22)", async () => {
     fakeServer({
       "/api/added": { body: { items: [] } },
@@ -157,6 +178,43 @@ describe("the Add screen", () => {
     expect(await screen.findByText("Suggested. It waits for your yes in Waiting.")).toBeTruthy();
     const post = calls.find((call) => call.url.pathname === "/api/documents/3/suggest")!;
     expect(body(post.init)).toEqual({ from: 2, to: 3, change: { do: "fact", kind: "skill", name: "Glaze mixing" } });
+  });
+
+  it("opens marked lines of a presentation at their slide, and every line is its own (rt-19)", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const lines = ["Slide 1", "Kilns", "", "Slide 2", "Glaze mixing", "Cone ten"].map((text, i) => ({ link: `sosia:document/3#slide=${i < 3 ? 1 : 2}`, line: i + 1, slide: i < 3 ? 1 : 2, here: i === 3, text }));
+    fakeServer({
+      "/api/added": { body: { items: [doc(3, "talk.pptx", { lineCount: 6 })] } },
+      "/api/documents/3": { body: { link: "sosia:document/3", name: "talk.pptx", date: "2026-12-01T10:00:00Z", note: null, lineCount: 6, lines } },
+      "/api/open": (url) =>
+        url.searchParams.get("link") === "sosia:evidence/30"
+          ? { body: { link: "sosia:evidence/30", held: null, origin: null, evidence: { source: "sosia:document/3#slide=2", source_kind: "document", passage: "Glaze mixing" } } }
+          : { body: { link: "sosia:document/3#slide=2", held: null, name: "talk.pptx", date: "2026-12-01T10:00:00Z", note: null, lineCount: 6, lines: lines.slice(3) } },
+    });
+    const { unmount } = render(<Add onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Read and mark" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Line 5" }));
+    expect(screen.getByRole("link", { name: "Open at slide 2" }).getAttribute("href")).toBe(`#/record?open=${encodeURIComponent("sosia:document/3#slide=2")}`);
+    unmount();
+    const evidence = render(<SourcePanel link="sosia:evidence/30" onClose={() => {}} onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("link", { name: "Open the document at this slide" })).toBeTruthy();
+    evidence.unmount();
+    render(<SourcePanel link="sosia:document/3#slide=2" onClose={() => {}} onSessionEnded={() => {}} />);
+    expect(await screen.findByText("Cone ten")).toBeTruthy();
+    expect(errors.mock.calls.filter((call) => /same key/.test(String(call[0])))).toEqual([]);
+    errors.mockRestore();
+  });
+
+  it("shows the words of a page that is fetched again (rt-19)", async () => {
+    const url = "https://example.org/craft";
+    fakeServer({
+      "/api/added": { body: { items: [doc(3, url, { url })] } },
+      "/api/documents/page": { body: { as: "document", link: "sosia:document/4", id: 4, name: url, url, fetchedAt: "2026-12-31T10:00:00Z", added: true, lines: 1, pages: null, note: null, text: "Woodblock carving" } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Fetch again" }));
+    expect(await screen.findByText("Woodblock carving")).toBeTruthy();
+    expect(screen.getByText("New version kept (1 line).")).toBeTruthy();
   });
 
   it("has the owner's model read a document: what it suggests waits for a yes, and what is not in it is dropped", async () => {

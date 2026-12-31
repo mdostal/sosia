@@ -10,6 +10,7 @@
 // so does one whose words changed since the owner chose. Unnamed clients are
 // put as "a client" in every word that goes. Nothing is written without the
 // owner's yes to the plan as it is now, and nothing is sent anywhere.
+import { certificateDetails } from "./linked-certificates.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -26,12 +27,13 @@ import {
   setPublicAbout,
   sourceSeen,
 } from "./choices.ts";
-import { scrubText, unnamedClients } from "./for-others.ts";
+import { scrubText, seenLimit, unnamedClients } from "./for-others.ts";
 import { originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
-import { fromGigradar, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
-import { PROOF_MEANS, PROOF_OF, type Proof, deniedFacts, prove } from "./twin.ts";
+import { fromGigradar, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
+import { getCareerNode } from "./graph/index.ts";
+import { PROOF_MEANS, PROOF_OF, type Proof, deniedFacts, proveNode } from "./twin.ts";
 
 export const PUBLIC_APPLICATION_ID = 0x534f5350; // "SOSP"
 export const PUBLIC_FORMAT = 1;
@@ -116,7 +118,7 @@ export interface Plan {
   skills: PublicSkill[];
   pieces: PublicPiece[];
   /** How many pieces stay out, and why. Only numbers. */
-  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number };
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number; outsideWork: number };
   /** Skills and facts that would go once the owner says yes to them. */
   waiting: PlanItem[];
   /** What differs from the last copy made; null before the first. */
@@ -229,7 +231,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const unnamed = unnamedClients(db, choices);
   const scrub = (text: string): string => scrubText(text, unnamed);
   const owner = ownerNames(db);
-  const out: Plan["out"] = { private: 0, described: 0, unmarked: 0, changed: 0, held: 0, unnamedClient: 0, unconfirmed: 0 };
+  const out: Plan["out"] = { private: 0, described: 0, unmarked: 0, changed: 0, held: 0, unnamedClient: 0, unconfirmed: 0, outsideWork: 0 };
   const waiting: PlanItem[] = [];
   out.held =
     Number((db.prepare("SELECT count(*) AS n FROM held_evidence").get() as { n: number }).n) +
@@ -245,6 +247,11 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   for (const link of allPieces(db)) {
     const info = infoOf(db, link, mirror);
     if (!info) continue;
+    // Whoever reads the copy may ask for work: what is marked outside work goes only when the owner let it into a side about work.
+    if (hiddenFromWork(db, choices, link)) {
+      out.outsideWork += 1;
+      continue;
+    }
     const mark = markOf(info, pieceSeen(choices, link), bySource);
     if (mark === "public") marked.set(link, info);
     else out[mark] += 1;
@@ -304,18 +311,21 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
         wait({ link, title, words: start(row.summary ?? ""), from: FROM.facts! });
         continue;
       }
-      const words = scrub(row.summary ?? "");
-      found.push({ link, kind: "fact", title, words, date: null, from: FROM.facts!, where: null, skills: [], people: peopleIn([title, words], clientNames.filter((name) => !unnamed.includes(name)), owner, things) });
+      const details = certificateDetails(db, id);
+      const words = scrub([row.summary, details?.words].filter(Boolean).join("; "));
+      found.push({ link, kind: "fact", title, words, date: details?.date ?? null, from: FROM.facts!, where: null, skills: [], people: peopleIn([title, words], clientNames.filter((name) => !unnamed.includes(name)), owner, things) });
     }
   }
   const byLink = new Map(found.map((piece) => [piece.link, piece]));
 
   // Then the skills a public piece backs; their proof counts only public pieces.
+  const visible = seenLimit(db, choices);
   const skills: PublicSkill[] = [];
   const nodes = db.prepare(`SELECT id, kind, name FROM career_nodes WHERE invalidated_at IS NULL AND kind IN (${SKILL_KINDS.map(() => "?").join(", ")}) ORDER BY name, id`).all(...SKILL_KINDS) as Array<{ id: number; kind: string; name: string }>;
   for (const node of nodes) {
     const link = `sosia:fact/${node.id}`;
-    const r = prove(db, node.name);
+    if (visible(link) === "private" || hiddenFromWork(db, choices, link)) continue;
+    const r = proveNode(db, node.name, getCareerNode(node.id, { db }));
     if (r.answer !== "proven" && r.answer !== "not proven yet") continue;
     if (r.link !== link) continue;
     const backing = r.evidence.filter((item) => byLink.has(item.link) && item.counts && !item.setAside && item.stance !== "denies");
@@ -528,6 +538,12 @@ export function makeCopy(home: string, opts: { yes: string; to?: string; now?: s
   }
 }
 
+/** Resolve directory aliases without following a redirected copy file itself. */
+function copyLocation(file: string): string {
+  try { return path.join(fs.realpathSync(path.dirname(file)), path.basename(file)); }
+  catch { return path.resolve(file); }
+}
+
 /**
  * The copies outside the folder that hold one of these, asked before it is
  * forgotten: the owner will have to replace them (PANT-4348). The copy in the
@@ -536,11 +552,11 @@ export function makeCopy(home: string, opts: { yes: string; to?: string; now?: s
 export function copiesHolding(home: string, links: readonly string[]): CopyState[] {
   if (!links.length || !fs.existsSync(path.join(home, "choices.db"))) return [];
   const gone = new Set(links);
-  const own = path.resolve(publicPath(home));
+  const own = copyLocation(publicPath(home));
   const choices = openChoices(home);
   try {
     return publicCopies(choices)
-      .filter((copy) => copy.file !== own)
+      .filter((copy) => copyLocation(copy.file) !== own)
       .map((copy) => ({ copy, goes: [...copy.pieces, ...copy.skills].filter(([link]) => gone.has(link)).length }))
       .filter(({ goes }) => goes > 0)
       .map(({ copy, goes }) => ({ file: copy.file, madeAt: copy.madeAt, state: "replace" as const, goes, new: 0, missing: !fs.existsSync(copy.file) }));
@@ -561,7 +577,7 @@ export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState
   return withBoth(home, (db, choices) => {
     const records = publicCopies(choices);
     const file = path.resolve(publicPath(home));
-    const own = records.find((item) => item.file === file);
+    const own = records.find((item) => copyLocation(item.file) === copyLocation(file));
     if (own && fs.existsSync(file)) {
       const { content } = contentOf(db, choices);
       const keepPiece = new Map(own.pieces);
@@ -577,9 +593,9 @@ export function shrinkCopy(home: string, opts: { now?: string } = {}): CopyState
       };
       const madeAt = opts.now ?? new Date().toISOString();
       writeFile(file, shrunk, madeAt);
-      record(choices, file, shrunk, madeAt);
+      record(choices, own.file, shrunk, madeAt);
     }
-    return planFrom(db, choices).plan.copies.filter((copy) => copy.file !== file && copy.state === "replace");
+    return planFrom(db, choices).plan.copies.filter((copy) => copyLocation(copy.file) !== copyLocation(file) && copy.state === "replace");
   });
 }
 

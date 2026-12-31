@@ -211,12 +211,12 @@ describe("format 5", () => {
   it("an older twin gains the interviews table, keeps its rows, and can be interviewed", () => {
     const home = weaver(root);
     const db = new DatabaseSync(twinDbPath(home));
-    db.exec("DROP TABLE interviews; PRAGMA user_version = 4");
+    db.exec("DROP TABLE interviews; DROP TABLE IF EXISTS piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 4");
     const before = JSON.stringify(db.prepare("SELECT * FROM career_nodes").all());
     db.close();
     expect(twinFormat(home)).toBe(4);
-    expect(upgradeTwin(home, { now: new Date(NOW) })).toMatchObject({ from: 4, to: 5 });
-    expect(TWIN_FORMAT).toBe(5);
+    expect(upgradeTwin(home, { now: new Date(NOW) })).toMatchObject({ from: 4, to: TWIN_FORMAT });
+    expect(TWIN_FORMAT).toBeGreaterThanOrEqual(5);
     expect(read(home, (twin) => JSON.stringify(twin.prepare("SELECT * FROM career_nodes").all()))).toBe(before);
     expect(view(home, start(home)).question).not.toBeNull();
   });

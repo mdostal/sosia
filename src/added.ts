@@ -6,7 +6,8 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { getMeta } from "./home.ts";
-import { choicesOf } from "./index-recordings.ts";
+import { choicesOf, metadataOf } from "./index-recordings.ts";
+import { documentPageUrl } from "./material/text-identity.ts";
 import { isOwner } from "./recordings.ts";
 
 export interface AddedDocument {
@@ -14,9 +15,11 @@ export interface AddedDocument {
   link: string;
   id: number;
   name: string;
+  /** The address a fetched web page came from, or null/undefined for files. */
+  url?: string | null;
   addedAt: string;
   /** "no text": the file is kept, but nothing could be read out of it. */
-  note: "no text" | null;
+  note: "no text" | "pictures only" | null;
   lineCount: number;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
@@ -31,7 +34,7 @@ export interface AddedRecording {
   /** Why it waits, or null when the owner's turns are searchable. */
   held: string | null;
   /** The speakers in it, and which of them are the owner. */
-  speakers: Array<{ name: string; owner: boolean }>;
+  speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;
   /** The owner said it is not private, or holds it: they can say otherwise. */
   released: boolean;
   heldByOwner: boolean;
@@ -64,18 +67,20 @@ function onTheMap(db: DatabaseSync, link: string): string[] {
 export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { items: Added[] } {
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 50), 1), 200);
   const items: Added[] = [];
-  const documents = db.prepare("SELECT id, name, text, added_at FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; name: string; text: string; added_at: string }>;
+  const documents = db.prepare("SELECT id, hash, name, text, added_at, read_note FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; hash: string; name: string; text: string; read_note: "pictures only" | null; added_at: string }>;
   const counts = db.prepare("SELECT state, count(*) AS n FROM suggestions WHERE from_source LIKE ? GROUP BY state");
   for (const row of documents) {
     const link = `sosia:document/${row.id}`;
+    const url = documentPageUrl(db, row.hash);
     const by = Object.fromEntries((counts.all(`${link}#%`) as Array<{ state: string; n: number }>).map((count) => [count.state, count.n]));
     items.push({
       kind: "document",
       link,
       id: Number(row.id),
       name: row.name,
+      ...(url ? { url } : {}),
       addedAt: row.added_at,
-      note: row.text.trim() ? null : "no text",
+      note: row.text.trim() ? null : row.read_note ?? "no text",
       lineCount: row.text.trim() ? row.text.split("\n").length : 0,
       suggestions: { waiting: Number(by.waiting ?? 0), kept: Number(by.yes ?? 0) },
       onTheMap: onTheMap(db, link),
@@ -84,10 +89,11 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
   const names = ownerNames(db);
   const recordings = db.prepare("SELECT id, title, metadata, ingested_at FROM episodes WHERE source = 'transcript' ORDER BY ingested_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; title: string; metadata: string; ingested_at: string }>;
   const held = db.prepare("SELECT reason FROM held_recordings WHERE recording_id = ?");
-  const speakers = db.prepare("SELECT speaker FROM passages WHERE recording_id = ? GROUP BY speaker ORDER BY min(seq)");
+  const speakers = db.prepare("SELECT speaker, min(at_seconds) AS at FROM passages WHERE recording_id = ? GROUP BY speaker ORDER BY min(seq)");
   for (const row of recordings) {
     const choices = choicesOf(row.metadata);
-    const own = [...names, ...(choices.ownerSpeakers ?? [])];
+    const media = metadataOf(row.metadata).localMedia === true;
+    const own = [...(media ? [] : names), ...(choices.ownerSpeakers ?? [])];
     const link = `sosia:recording/${row.id}`;
     items.push({
       kind: "recording",
@@ -96,7 +102,7 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
       name: row.title,
       addedAt: row.ingested_at,
       held: (held.get(row.id) as { reason: string } | undefined)?.reason ?? null,
-      speakers: (speakers.all(row.id) as Array<{ speaker: string | null }>).filter((turn) => turn.speaker).map((turn) => ({ name: turn.speaker!, owner: isOwner(turn.speaker!, own) })),
+      speakers: (speakers.all(row.id) as Array<{ speaker: string | null; at: number | null }>).filter((turn) => turn.speaker).map((turn) => ({ name: turn.speaker!, owner: isOwner(turn.speaker!, own), ...(media && turn.at !== null ? { atSeconds: turn.at } : {}) })),
       released: choices.notPrivate === true,
       heldByOwner: choices.heldByOwner === true,
       onTheMap: onTheMap(db, link),

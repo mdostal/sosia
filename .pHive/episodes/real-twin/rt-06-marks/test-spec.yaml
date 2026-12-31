@@ -1,0 +1,6 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31T02:52:52Z"
+artifacts:
+  - src/__tests__/voice-fits.test.ts
+  - src/__tests__/app-voice.test.ts

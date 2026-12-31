@@ -11,12 +11,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
 import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup.ts";
+import { dropSkillMarks } from "./neighbours.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
+import { assertSoundIdle, cancelSoundPrints, cleanSoundScratch, dropProgress, soundStatus } from "./material/sound-worker.ts";
+import { letGoOfMarks } from "./hardly-shown.ts";
+import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
-import { takeLock } from "./lock.ts";
+import { takeLock, withLock } from "./lock.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
 import { SOSIA_CHAT, SOSIA_INTERVIEW, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
@@ -87,9 +92,9 @@ function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number):
     if (!row) throw new ForgetError("not_found", `No document ${id}`);
     return { name: row.name, prints: [row.hash, sha256(row.text), fileHash(row.file)].filter((p): p is string => Boolean(p)) };
   }
-  const row = db.prepare("SELECT * FROM episodes WHERE id = ?").get(id) as { title: string; source: string; external_id: string; content_hash?: string | null; file_path?: string | null } | undefined;
+  const row = db.prepare("SELECT * FROM episodes WHERE id = ?").get(id) as { title: string; source: string; external_id: string; content_hash?: string | null; file_path?: string | null; metadata: string } | undefined;
   if (!row) throw new ForgetError("not_found", `No recording ${id}`);
-  return { name: row.title, ...(row.source === INTERVIEW ? { interview: row.external_id } : {}), prints: [recordingPrint(row.source, row.external_id), row.content_hash ?? null, fileHash(row.file_path)].filter((p): p is string => Boolean(p)) };
+  return { name: row.title, ...(row.source === INTERVIEW ? { interview: row.external_id } : {}), prints: [recordingPrint(row.source, row.external_id), row.content_hash ?? null, (metadataOf(row.metadata) as { audioHash?: string }).audioHash ?? null, fileHash(row.file_path)].filter((p): p is string => Boolean(p)) };
 }
 
 /** What a scrub of one twin-shaped file takes out. */
@@ -215,11 +220,24 @@ function isSqlite(file: string): boolean {
 
 function backupsIn(home: string): string[] {
   const dir = path.join(home, BACKUPS_DIR);
-  if (!fs.existsSync(dir)) return [];
-  return fs
-    .readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".sosia"))
-    .map((entry) => path.join(dir, entry.name))
+  try {
+    if (!fs.lstatSync(dir).isDirectory()) throw new Error("The backup folder must not be a link; nothing was forgotten.");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  const folders = [dir];
+  const automatic = path.join(dir, "automatic");
+  // This is a local backup too. Never follow a link to a disk outside the twin.
+  try {
+    if (!fs.lstatSync(automatic).isDirectory()) throw new Error("The backup folder must not be a link; nothing was forgotten.");
+    folders.push(automatic);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return folders.flatMap(folder => fs.readdirSync(folder, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith(".sosia"))
+    .map(entry => path.join(folder, entry.name)))
     .filter(isSqlite);
 }
 
@@ -407,6 +425,18 @@ export function whatGoes(home: string, link: string): WhatGoes {
   return survey(home, link).goes;
 }
 
+/** The app joins its own recording work before calling synchronous forget(). */
+export async function prepareSoundForget(home: string, link: string): Promise<void> {
+  const target = parse(link);
+  // Nothing is read here: forget() makes its own checks before an older twin is even upgraded.
+  if (target.kind !== "recording" || !soundStatus(home).running) return;
+  const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
+  let prints: Set<string>;
+  try { prints = new Set(sourceIn(db, target.kind, target.id).prints); }
+  finally { db.close(); }
+  await cancelSoundPrints(home, prints);
+}
+
 /**
  * Forgets one source everywhere in the folder and keeps it from coming back.
  * Returns what went. Works on a mirror: the piece is taken out here and stays
@@ -414,15 +444,39 @@ export function whatGoes(home: string, link: string): WhatGoes {
  */
 export function forget(home: string, link: string, opts: { now?: string } = {}): WhatGoes {
   parse(link);
+  home = fs.realpathSync(home);
+  // Refuse a redirected backup tree before even an upgrade can change the twin.
+  backupsIn(home);
   const left = unfinishedRestores(home);
   if (left.length) throw new Error(`A restore was stopped before it finished; nothing was forgotten. ${left[0]!.say}`);
+  // Do not upgrade or forget while an active backup still holds plaintext.
+  withLock(home, "forget", () => { assertSoundIdle(home, "own"); cleanupBackupLeftovers(home, { requireIdle: true }); });
   // An older twin is upgraded first, under its own lock, so its snapshot is there to be cleaned too.
   openTwin(home).close();
   const at = opts.now ?? new Date().toISOString();
   const release = takeLock(home, "forget");
   try {
     return busyAsBusyError(home, () => {
+      // Recheck under the mutation lock: a copy may have started after the upgrade.
+      assertSoundIdle(home, "own");
+      cleanupBackupLeftovers(home, { requireIdle: true });
       const { goes, work, kind } = survey(home, link);
+      assertSoundIdle(home, new Set(work.prints));
+      cleanSoundScratch(home);
+      for (const name of fs.readdirSync(home)) {
+        const match = /^\.speech-([a-f0-9]{64})\.json$/.exec(name);
+        if (match && (work.prints.has(match[1]!) || work.prints.has(recordingPrint("transcript", match[1]!)))) dropProgress(home, match[1]);
+        if (/^\.pending-sound-[a-f0-9]{64}$/.test(name)) {
+          const file = path.join(home, name);
+          let hash: string | undefined;
+          try { hash = (JSON.parse(fs.readFileSync(file, "utf8")) as { hash?: string }).hash; }
+          catch { fs.rmSync(file, { force: true }); continue; }
+          if (hash && (work.prints.has(hash) || work.prints.has(recordingPrint("transcript", hash)))) {
+            dropProgress(home, hash);
+            fs.rmSync(file, { force: true });
+          }
+        }
+      }
       // The prints first: if anything below stops half way, the source still never comes back.
       if (kind !== "writing" && kind !== "draft") {
         const choices = openChoices(home);
@@ -435,6 +489,7 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
         const check = new DatabaseSync(twinFile, { readOnly: true });
         try {
           assertTwin(check, twinFile);
+          letGoOfMarks(home, check, work.links);
         } finally {
           check.close();
         }
@@ -453,6 +508,7 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
           choices.close();
         }
       }
+      dropSkillMarks(home);
       for (const file of snapshotsIn(home)) scrubTwinFile(file, work.prints);
       for (const file of backupsIn(home)) scrubBackup(home, file, work, at);
       const copies = shrinkCopy(home, { now: at });

@@ -325,6 +325,8 @@ export interface CareerTemporalInput {
 }
 
 export interface CareerNodeInput extends CareerTemporalInput {
+  /** Internal identity, separate from the human-readable name (certificates and employer-scoped work). */
+  identityKey?: string;
   kind: CareerNodeKind;
   name: string;
   summary?: string | null;
@@ -366,7 +368,8 @@ export function upsertCareerNode(input: CareerNodeInput, opts: WriteOpts = {}): 
   const name = input.name.trim();
   if (!name) throw new Error("A career node needs a name");
   checkTemporal(input);
-  const key = careerNodeKey(input.kind, name);
+  if (input.identityKey !== undefined && !input.identityKey.trim()) throw new Error("An identity key must be nonempty");
+  const key = input.identityKey ?? careerNodeKey(input.kind, name);
   const givenFrom = readDate(input.validFrom, "validFrom");
   const givenTo = readDate(input.validTo, "validTo");
   const givenPractice = readDate(input.lastPracticedAt, "lastPracticedAt");

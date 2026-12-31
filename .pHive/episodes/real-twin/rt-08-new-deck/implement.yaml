@@ -1,0 +1,7 @@
+step_id: implement
+status: completed
+artifacts:
+  - .pHive/episodes/real-twin/rt-08-new-deck/implementation.md
+  - training/voice.py
+  - src/voice/cards.ts
+  - src/voice/store.ts

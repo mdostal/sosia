@@ -171,6 +171,7 @@ function Ready({ plan, onSaveAbout, onWrite }: { plan: PublicPlan; onSaveAbout: 
           <li>{count(plan.out.changed, "piece that changed since you chose", "pieces that changed since you chose")}</li>
           <li>{count(plan.out.held, "piece that is held", "pieces that are held")}</li>
           <li>{count(plan.out.unnamedClient, "client you have not said may be named", "clients you have not said may be named")}</li>
+          {Boolean(plan.out.outsideWork) && <li>{count(plan.out.outsideWork!, "piece about life outside work", "pieces about life outside work")}</li>}
           <li>{count(plan.out.unconfirmed, "skill or fact you have not said yes to", "skills and facts you have not said yes to")}</li>
         </ul>
         {plan.waiting.length > 0 && (

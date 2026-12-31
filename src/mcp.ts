@@ -12,6 +12,7 @@
 // only, unless it gives the owner's own token (SOSIA_OWNER_TOKEN), as the owner's chat does. None of this is a wall:
 // a program the owner runs as the owner can read twin.db itself.
 import fs from "node:fs";
+import { skillsFor } from "./skills.ts";
 import { DraftInput, ResultInput, neighbourDraft, neighbourDraftResult } from "./neighbour-drafts.ts";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -27,7 +28,7 @@ import { toneRules, type ToneRules } from "./draft/tone.ts";
 import { askForOthers, forOthers, namesUnnamedClient, publicOnly, scrubText, seenLimit, unnamedClients, withoutWords, type OthersAnswer, type OthersAsk } from "./for-others.ts";
 import { isOwnerToken, namesOn, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
-import { open, prove, status } from "./twin.ts";
+import { open, prove, status, statusWithin } from "./twin.ts";
 import { ChangeSchema, suggest } from "./record.ts";
 import { BusyError } from "./lock.ts";
 import { installedVersion } from "./app/update.ts";
@@ -71,6 +72,17 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
   if (opts.as !== undefined && (opts.forOthers || sideId !== undefined)) throw new Error("--as answers one neighbour; it does not go with --for-others or a side.");
   if (opts.as !== undefined) {
     const server = othersServer(home, neighbourGate(home, opts.as, opts.token));
+    server.registerTool("twin_skills", {
+      description: "Load shared skills or changes since a completed mark. Requires skills permission. On mark_unknown restart with null and replace only after every page succeeds.",
+      inputSchema: { since: z.string().max(200).nullable().optional(), page: z.string().max(200).nullable().optional() },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }, input => {
+      const neighbour = letIn(home, opts.as!, opts.token, "skills");
+      if ("error" in neighbour) return asText(neighbour);
+      const result = skillsFor(home, neighbour, input);
+      noteAsked(home, neighbour.id, "skills: " + ("error" in result ? result.error : "answered"));
+      return asText(result);
+    });
     suggestTest(server, home, opts.as, opts.token);
     const safe = async (work: () => unknown) => {
       try { return asText(await work()); }
@@ -123,16 +135,18 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
       ownerOr({ tool: "open", link }, () =>
         answer((db, side) => {
           const result = open(db, link);
-          return result ? forModel({ tool: "open", result }, side) : { error: "Nothing is stored under that link" };
+          return result && side?.(link) !== "hidden" ? forModel({ tool: "open", result }, side) : { error: "Nothing is stored under that link" };
         }),
       ),
   );
   server.registerTool(
     "twin_prove",
     { description: `What can be proven about one skill: level, proof 0 to 3, freshness, whether the owner confirmed it, and the evidence. "unknown" never means no. ${PRIVATE}`, inputSchema: { skill: z.string().min(1) }, annotations },
-    ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel({ tool: "prove", result: prove(db, skill) }, side))),
+    ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel({ tool: "prove", result: prove(db, skill, side), requestedSkill: skill }, side))),
   );
-  server.registerTool("twin_status", { description: "How much is in the twin and what is missing.", inputSchema: {}, annotations }, () => ownerOr({ tool: "status" }, () => answer((db) => forModel({ tool: "status", result: status(db) }))));
+  server.registerTool("twin_status", { description: "How much is in the twin and what is missing.", inputSchema: {}, annotations }, () => ownerOr({ tool: "status" }, () => answer((db, side) => {
+    return forModel({ tool: "status", result: side ? statusWithin(db, side) : status(db) });
+  })));
   // The chat's own model only answers: it gets the four reads (claude-here.ts stops at any other tool).
   if (opts.readsOnly) return server;
   server.registerTool(

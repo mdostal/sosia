@@ -5,8 +5,10 @@
 // Nothing here makes a fact: marked lines become a suggestion that waits for a yes.
 import { useCallback, useEffect, useState } from "react";
 
-import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedRecording, type OpenedDocument, type ReadByModel } from "../api.ts";
+import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedPage, type AddedRecording, type OpenedDocument, type ReadByModel } from "../api.ts";
 import { Folders } from "../parts/Folders.tsx";
+import { NotesFolder } from "../parts/NotesFolder.tsx";
+import { SpeechSetup } from "../parts/SpeechSetup.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { openHref, recordingHref } from "../route.ts";
 import { heldSays } from "../parts/Turns.tsx";
@@ -38,6 +40,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [sent, setSent] = useState<Sent[]>([]);
   const [list, setList] = useState<List>({ state: "loading" });
   const [pasting, setPasting] = useState(false);
+  const [addingPage, setAddingPage] = useState(false);
   const [over, setOver] = useState(false);
 
   const ended = useCallback(
@@ -94,7 +97,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
       >
         <div>
           <h2>Drop files here</h2>
-          <p>Papers, notes, documents, transcripts, a LinkedIn export. PDF, Word, text, or LinkedIn's zip.</p>
+          <p>Papers, talks, notes, documents, transcripts, a LinkedIn export. PDF, Word (.doc and .docx), slides (.pptx and .odp), OpenDocument, RTF, HTML, text, or LinkedIn's zip.</p>
         </div>
         {/* The browser's own input takes the keyboard and the screen reader; the label is what shows. */}
         <span className="file-pick">
@@ -103,7 +106,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
             className="visually-hidden"
             type="file"
             multiple
-            accept=".pdf,.docx,.txt,.md,.vtt,.srt,.zip,application/pdf,text/plain,application/zip"
+            accept=".pdf,.docx,.doc,.odt,.pptx,.odp,.rtf,.html,.htm,.txt,.md,.vtt,.srt,.zip,application/pdf,text/plain,application/zip"
             onChange={(event) => {
               const files = [...(event.target.files ?? [])];
               event.target.value = "";
@@ -152,6 +155,10 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
           <b>Paste text</b>
           <span>A document, or a transcript of a talk.</span>
         </button>
+        <button type="button" className="way" aria-expanded={addingPage} onClick={() => setAddingPage(!addingPage)}>
+          <b>Add a web page</b>
+          <span>One of your own public pages, by its address.</span>
+        </button>
         <a href="#/waiting">
           <b>Answer questions</b>
           <span>What waits for your yes or no.</span>
@@ -162,8 +169,11 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
         </a>
       </div>
       {pasting && <Paste onAdded={load} ended={ended} />}
+      {addingPage && <AddPageForm onAdded={load} ended={ended} />}
 
+      <SpeechSetup ended={ended} />
       <Folders onRead={load} ended={ended} />
+      <NotesFolder onRead={load} ended={ended} />
 
       <h2>Added lately</h2>
       {list.state === "loading" && <p role="status">Opening…</p>}
@@ -226,6 +236,57 @@ function Paste({ onAdded, ended }: { onAdded: () => void; ended: (error: unknown
   );
 }
 
+/** Fetches one public https page by the address the owner typed, showing its text before anything is suggested. */
+function AddPageForm({ onAdded, ended }: { onAdded: () => void; ended: (error: unknown) => boolean }) {
+  const [url, setUrl] = useState("");
+  const [state, setState] = useState<{ busy: boolean; said: string | null; failed: boolean; fetched: AddedPage | null }>({ busy: false, said: null, failed: false, fetched: null });
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setState({ busy: true, said: null, failed: false, fetched: null });
+    try {
+      const fetched = await send<AddedPage>("POST", "/api/documents/page", { url: url.trim() });
+      const summary = fetched.added
+        ? `${plural(fetched.lines, "line")} read from ${fetched.url} (${fetched.fetchedAt.slice(0, 10)}).`
+        : `Already here: ${fetched.url} has not changed since ${fetched.fetchedAt.slice(0, 10)}.`;
+      setState({ busy: false, said: summary, failed: false, fetched });
+      onAdded();
+    } catch (error) {
+      if (ended(error)) return;
+      setState({ busy: false, said: said(error, "Sosia could not fetch that address."), failed: true, fetched: null });
+    }
+  };
+
+  return (
+    <form className="paste" onSubmit={submit} aria-label="Add a web page">
+      <label>
+        Web address (https://)
+        <input type="url" value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://..." maxLength={2048} required />
+      </label>
+      <p className="soft">Sosia fetches only this address over https, never local addresses, and follows no links.</p>
+      <button type="submit" className="btn mo-press" disabled={state.busy || !url.trim()}>
+        {state.busy ? "Fetching…" : "Fetch page"}
+      </button>
+      {state.said && <p role={state.failed ? "alert" : "status"}>{state.said}</p>}
+      {state.fetched && (
+        <FetchedText page={state.fetched} />
+      )}
+    </form>
+  );
+}
+
+/** What came back from a web page: its address, the date and its words. */
+function FetchedText({ page }: { page: AddedPage }) {
+  return (
+    <div className="page-preview">
+      <p className="soft">
+        {page.url} · {page.fetchedAt.slice(0, 10)}
+      </p>
+      <pre>{page.text}</pre>
+    </div>
+  );
+}
+
 /** What the model's reading came to, in the screen's words. */
 function readSays(read: Extract<ReadByModel, { ok: true }>): string {
   const kept = read.suggestions.length;
@@ -239,6 +300,8 @@ function readSays(read: Extract<ReadByModel, { ok: true }>): string {
 function DocumentRow({ item, onChanged, ended }: { item: AddedDocument; onChanged: () => void; ended: (error: unknown) => boolean }) {
   const [open, setOpen] = useState(false);
   const [reading, setReading] = useState<{ busy: boolean; said: string | null; failed: boolean }>({ busy: false, said: null, failed: false });
+  const [fetching, setFetching] = useState(false);
+  const [fetched, setFetched] = useState<AddedPage | null>(null);
   const { waiting, kept } = item.suggestions;
 
   // The owner's model reads it and suggests; nothing it says is a fact until the owner says yes.
@@ -254,13 +317,35 @@ function DocumentRow({ item, onChanged, ended }: { item: AddedDocument; onChange
       setReading({ busy: false, said: said(error, "Sosia could not have this read."), failed: true });
     }
   };
+
+  const fetchAgain = async () => {
+    if (!item.url) return;
+    setFetching(true);
+    setFetched(null);
+    setReading({ busy: false, said: null, failed: false });
+    try {
+      const page = await send<AddedPage>("POST", "/api/documents/page", { url: item.url });
+      setReading({
+        busy: false,
+        said: page.added ? `New version kept (${plural(page.lines, "line")}).` : "No change since the last fetch.",
+        failed: false,
+      });
+      setFetched(page);
+      onChanged();
+    } catch (error) {
+      if (ended(error)) return;
+      setReading({ busy: false, said: said(error, "Sosia could not fetch that address."), failed: true });
+    } finally {
+      setFetching(false);
+    }
+  };
   return (
     <li className="f">
       <b>{item.name}</b>
       <span>
         {item.note ? (
           <>
-            <Mark tone="ask">No text</Mark> The file is kept, but Sosia found no text in it.
+            <Mark tone="ask">{item.note === "pictures only" ? "Pictures only" : "No text"}</Mark> {item.note === "pictures only" ? "The file is kept. It holds pictures only; Sosia cannot read their words yet." : "The file is kept, but Sosia found no text in it."}
           </>
         ) : waiting + kept > 0 ? (
           `${plural(waiting + kept, "suggestion")}, ${kept.toLocaleString("en")} kept`
@@ -278,10 +363,16 @@ function DocumentRow({ item, onChanged, ended }: { item: AddedDocument; onChange
             <button type="button" className="lk" disabled={reading.busy} onClick={readIt}>
               {reading.busy ? "Reading…" : "Read it for me"}
             </button>
+            {item.url && (
+              <button type="button" className="lk" disabled={fetching} onClick={fetchAgain}>
+                {fetching ? "Fetching…" : "Fetch again"}
+              </button>
+            )}
           </>
         )}
       </span>
       {reading.said && <p role={reading.failed ? "alert" : "status"}>{reading.said}</p>}
+      {fetched && <FetchedText page={fetched} />}
       {open && <Lines id={item.id} name={item.name} ended={ended} />}
     </li>
   );
@@ -334,12 +425,13 @@ function Lines({ id, name, ended }: { id: number; name: string; ended: (error: u
   if (whole.state === "loading") return <p role="status">Opening…</p>;
   if (whole.state === "failed") return <p role="alert">Sosia could not open this document.</p>;
   const { doc } = whole;
+  const first = doc.lines.find((line) => line.line === from);
   return (
     <div className="doc-lines">
       <p className="soft">Mark a line, or a first and a last line, then say what they show.</p>
       <ol aria-label={`The lines of ${name}`}>
         {doc.lines.map((line) => (
-          <li key={line.link} value={line.line}>
+          <li key={line.line} value={line.line}>
             <label className={marked(line.line) ? "marked" : undefined}>
               <input type="checkbox" checked={marked(line.line)} onChange={() => mark(line.line)} aria-label={`Line ${line.line}`} />
               <span>{line.text}</span>
@@ -357,8 +449,8 @@ function Lines({ id, name, ended }: { id: number; name: string; ended: (error: u
           <button type="submit" className="btn mo-press" disabled={!skill.trim()}>
             Suggest it
           </button>
-          <a className="mo-link" href={openHref(`sosia:document/${id}#line=${from}`)}>
-            Open at line {from}
+          <a className="mo-link" href={openHref(first?.link ?? `sosia:document/${id}#line=${from}`)}>
+            Open at {first?.slide ? `slide ${first.slide}` : `line ${from}`}
           </a>
         </form>
       )}
@@ -393,16 +485,18 @@ function RecordingRow({ item, onChanged, ended }: { item: AddedRecording; onChan
       <span>{item.held ? <Mark tone="held">{heldSays(item.held)}</Mark> : <Mark tone="ok">Searchable</Mark>}</span>
       <span className="choices">
         {item.onTheMap.length > 0 && <span>On the map: {item.onTheMap.join(", ")}</span>}
-        {!named && item.speakers.length > 0 && <span className="soft">Which of these is you?</span>}
-        {item.speakers.map((speaker) =>
+        {item.speakers[0]?.atSeconds !== undefined
+          ? <a className="mo-link" href={recordingHref(item.id)}>Read the passages and choose your voice</a>
+          : !named && item.speakers.length > 0 && <span className="soft">Which of these is you?</span>}
+        {item.speakers[0]?.atSeconds === undefined && item.speakers.map((speaker) =>
           speaker.owner ? (
             <button key={speaker.name} type="button" className="btn mo-press" disabled={busy} onClick={() => choose("unname", { speaker: speaker.name })}>
               {speaker.name} is not me
             </button>
           ) : (
-            !named && (
+            (!named || speaker.atSeconds !== undefined) && (
               <button key={speaker.name} type="button" className="btn mo-press" disabled={busy} onClick={() => choose("speaker", { speaker: speaker.name })}>
-                {speaker.name}: that is me
+                {speaker.name}{speaker.atSeconds !== undefined && ` at ${speaker.atSeconds}s`}: that is me
               </button>
             )
           ),

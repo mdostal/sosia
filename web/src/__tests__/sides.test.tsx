@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { pieceWhere } from "../parts/PieceSides.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { readRoute } from "../route.ts";
 import { Chat } from "../screens/Chat.tsx";
@@ -77,6 +78,48 @@ describe("sides", () => {
     await userEvent.click(within(add).getByRole("button", { name: "Add this side" }));
     const post = calls.find((c) => c.init.method === "POST")!;
     expect(body(post.init)).toEqual({ name: "Home", tone: "Warm" });
+  });
+
+  it("says what a side is about, and keeps its tone while doing so", async () => {
+    const { calls } = fakeServer({ "/api/sides": { body: { ...VIEW, sides: [{ ...WORK, asks: null }, { ...HOBBY, asks: "outside" }] } }, "/api/sides/1": { body: {} } });
+    render(<Sides onSessionEnded={() => {}} />);
+    expect(await screen.findByText("About life outside work")).toBeTruthy();
+    await userEvent.click(screen.getAllByRole("button", { name: /^Change/ })[0]!);
+    const about = screen.getByLabelText("This side is about") as HTMLSelectElement;
+    expect(about.value).toBe("");
+    await userEvent.selectOptions(about, "work");
+    await userEvent.click(within(about.closest("form")!).getByRole("button", { name: "Save" }));
+    expect(body(calls.find((c) => c.init.method === "PUT")!.init)).toEqual({ name: "Work", tone: "Short, plain, no jokes", asks: "work" });
+  });
+
+  it("lists what was let in whatever its mark, and takes that back", async () => {
+    const { calls } = fakeServer({ "/api/sides": { body: { ...VIEW, letIn: [{ link: "sosia:fact/4", title: "Glaze mixing", crosses: [1] }] } }, "/api/sides/cross": { body: { ...VIEW, letIn: [] } } });
+    render(<Sides onSessionEnded={() => {}} />);
+    const part = (await screen.findByRole("heading", { name: "Let in, whatever its mark" })).closest("section")!;
+    await userEvent.click(within(part).getByRole("button", { name: "Work may see it" }));
+    expect(body(calls.find((c) => c.url.pathname === "/api/sides/cross")!.init)).toEqual({ link: "sosia:fact/4", side: 1, yes: false });
+  });
+
+  it("marks a skill outside work in its source panel, says where that keeps it out, and lets it in", async () => {
+    let marked = false;
+    let yes = false;
+    const mark = () => ({ link: "sosia:fact/4", title: "Glaze mixing", text: "", side: null, from: null, sourceSide: null, again: false, skill: true, life: marked ? "outside" : null, keptOutOf: marked ? [1] : [], crosses: yes ? [1] : [] });
+    const { calls } = fakeServer({
+      "/api/open": { body: { link: "sosia:fact/4", visibility: "private", withdrawn: false, fact: { node: { id: 4, kind: "skill", name: "Glaze mixing", summary: null, attributes: { sinceWords: "since 2009" } }, evidence: [] } } },
+      "/api/facts/life": () => ((marked = true), { body: {} }),
+      "/api/sides/piece": () => ({ body: { sides: [WORK, HOBBY], ...mark() } }),
+      "/api/sides/cross": () => ((yes = true), { body: {} }),
+    });
+    render(<SourcePanel link="sosia:fact/4" onClose={() => {}} onSessionEnded={() => {}} />);
+    const part = (await screen.findByRole("heading", { name: "Work or outside work" })).closest("section")!;
+    expect((within(part).getByLabelText("Not said") as HTMLInputElement).checked).toBe(true);
+    await userEvent.click(within(part).getByLabelText("Outside work"));
+    expect(await within(part).findByText("Saved: Outside work.")).toBeTruthy();
+    expect(body(calls.find((c) => c.url.pathname === "/api/facts/life")!.init)).toEqual({ id: 4, life: "outside" });
+    expect(await screen.findByText(/keeps it out of Work, unless you let it in/)).toBeTruthy();
+    expect(pieceWhere([WORK, HOBBY], { ...REPO_PIECE, keptOutOf: [1] })).toBe("In Work, as its source. Its mark keeps it out of Work, unless you let it in.");
+    await userEvent.click(screen.getByRole("button", { name: "Work may see this piece" }));
+    expect(body(calls.find((c) => c.url.pathname === "/api/sides/cross")!.init)).toEqual({ link: "sosia:fact/4", side: 1, yes: true });
   });
 
   it("gives a whole source a side, and a waiting piece its own", async () => {

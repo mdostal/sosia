@@ -1,0 +1,28 @@
+run_id: pant-4673-review-fixes
+skill: execute
+story_id: rt-11-own-now
+methodology: tdd
+gate_lift_fired: false
+backend_sources:
+  execution: sequential_delegated_agents
+  scope: seven_owner_review_fixes
+result: pull_request_updated_for_review
+pull_request: https://github.com/mdostal/sosia/pull/175
+review: passed
+focused_backend_tests:
+  initial: 218 passed, 3 failed on dependency format expectations
+  corrected_two_file_rerun: 19 passed
+  selection_total: 221
+affected_web_tests: 42/42
+typechecks: root and web passed
+public_hygiene: passed, 762 files
+full_verify: reserved_by_owner
+dependencies:
+  dev: ad347a0
+  pr_169: c6621ee
+  pr_171: 796dc39
+limitations:
+  - Owner retains scripts/verify; no VERIFY OK or gate-summary claimed.
+  - Dependency PRs 169 and 171 remain open; their heads are merged into this feature branch.
+  - External scheduler rollout is outside this checkout.
+nonsensical_defaults: []

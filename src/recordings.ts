@@ -54,8 +54,31 @@ const STAMP = String.raw`(\d{1,2}(?::\d{2}){1,2})(?:[.,]\d+)?`;
 const PLAIN_TURN = new RegExp(String.raw`^(?:\[?${STAMP}\]?\s+)?([\p{L}\p{N}][\p{L}\p{N} .'’()-]{0,39}?):\s+(.+)$`, "u");
 /** A WebVTT or SRT cue's times. */
 const CUE = new RegExp(String.raw`^${STAMP}\s+-->\s+${STAMP}`);
-/** A WebVTT voice: `<v Speaker>words`. */
-const VOICE = /^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:<\/v>)?$/;
+/** A WebVTT voice: `<v Speaker>words`, with or without `</v>` at its end. */
+const VOICE_START = /^<v(?:\.[^\s>]+)?\s/;
+function voiceOf(line: string): { speaker: string; text: string } | null {
+  const start = VOICE_START.exec(line);
+  if (!start) return null;
+  const end = line.indexOf(">", start[0].length);
+  if (end < 0) return null;
+  const speaker = line.slice(start[0].length, end).trim();
+  return speaker ? { speaker, text: line.slice(end + 1).replace(/<\/v>$/, "") } : null;
+}
+
+function stripTags(text: string): string {
+  const parts: string[] = [];
+  let at = 0;
+  for (;;) {
+    const start = text.indexOf("<", at);
+    if (start < 0) { parts.push(text.slice(at)); break; }
+    const end = text.indexOf(">", start + 1);
+    if (end < 0) { parts.push(text.slice(at)); break; }
+    parts.push(text.slice(at, start));
+    if (end === start + 1) parts.push("<>");
+    at = end + 1;
+  }
+  return parts.join("");
+}
 
 /**
  * The turns of a transcript the owner adds, whatever program wrote it: the
@@ -83,9 +106,9 @@ export function readTranscript(text: string): Turn[] {
       last = turns[turns.length - 1] ?? null;
       continue;
     }
-    const voice = VOICE.exec(line);
+    const voice = voiceOf(line);
     if (voice) {
-      add(voice[1]!.trim(), voice[2]!.replace(/<[^>]+>/g, "").trim());
+      add(voice.speaker, stripTags(voice.text).trim());
       continue;
     }
     const turn = PLAIN_TURN.exec(line);
@@ -95,7 +118,7 @@ export function readTranscript(text: string): Turn[] {
       add(turn[2]!.trim(), turn[3]!.trim());
       continue;
     }
-    if (last) last.text += ` ${line.replace(/<[^>]+>/g, "")}`;
+    if (last) last.text += ` ${stripTags(line)}`;
   }
   return turns.filter((turn) => turn.text.trim()).map((turn) => ({ ...turn, text: turn.text.trim() }));
 }
@@ -114,4 +137,12 @@ export function writeTranscript(turns: readonly Turn[]): string {
 /** The print a recording is known by wherever it comes from (so-16): its program and its id there. */
 export function recordingPrint(source: string, externalId: string): string {
   return createHash("sha256").update(`recording\0${source}\0${externalId}`).digest("hex");
+}
+
+/** Circleback gives the start and the full length in seconds. A last
+ * utterance isn't a length. Allow a second for container rounding. */
+export function sameCall(start: string, duration: unknown, media: { date: string; duration: number }): boolean {
+  return typeof duration === "number" && duration > 0 &&
+    Math.abs(Date.parse(start) - Date.parse(media.date)) <= 1000 &&
+    Math.abs(duration - media.duration) <= 1;
 }

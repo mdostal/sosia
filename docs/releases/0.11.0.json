@@ -1,0 +1,9 @@
+{
+  "summary": "The downloaded app can answer the programs you connect, and a Mac sets up recordings with one button.",
+  "changes": [
+    "A program you connect can now start the downloaded app itself: it answers without opening a window. Neighbours shows the full command for this computer, with a button to copy it.",
+    "On an Apple silicon Mac, the parts that turn recordings into words are set up with one button, without a terminal.",
+    "Sosia started from another app no longer mistakes that app for itself when it is added to your menu or opened at login."
+  ],
+  "breaks": []
+}

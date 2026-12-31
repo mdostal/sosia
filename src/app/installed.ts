@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
-import { assertTwin, twinDbPath } from "../home.ts";
+import { assertTwin, twinDbPath, twinHome } from "../home.ts";
 import { status } from "../twin.ts";
 
 async function choose(exe: string, mac: boolean, signal: AbortSignal) {
@@ -62,13 +62,31 @@ function agent(exe: string) {
 </dict></plist>\n`;
 }
 
+/** This copy's own AppImage. A terminal or an editor that is an AppImage hands its APPDIR on too, so the shell must be inside it. */
+function ownImage(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
+  if (platform !== "linux" || !env.APPDIR || !env.APPIMAGE || !env.SOSIA_EXEC) return undefined;
+  const real = (file: string) => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
+  return real(env.SOSIA_EXEC).startsWith(real(env.APPDIR) + path.sep) ? env.APPIMAGE : undefined;
+}
+/** The file that starts this installed copy: the AppImage itself, else the shell. Undefined for a checkout or npm. */
+const programOf = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined => ownImage(env, platform) ?? (env.SOSIA_EXEC || undefined);
+
+/**
+ * How another program on this computer starts `sosia mcp` (PANT-4750). A download has no `sosia` command, so an installed
+ * copy names its own file. The folder is said only when that program would otherwise look in another one.
+ */
+export function mcpCommand(home: string, env: NodeJS.ProcessEnv = process.env, platform = process.platform): { command: string; env: Record<string, string> } {
+  const usual = twinHome({ ...env, SOSIA_HOME: undefined });
+  return { command: programOf(env, platform) ?? "sosia", env: path.resolve(home) === path.resolve(usual) ? {} : { SOSIA_HOME: path.resolve(home) } };
+}
+
 export function installed(env: NodeJS.ProcessEnv, platform = process.platform, picker = choose) {
   const config = env.SOSIA_CONFIG!;
   const shell = env.SOSIA_EXEC!;
   const mac = platform === "darwin";
   const linux = platform === "linux";
-  const image = linux && env.APPDIR && env.APPIMAGE;
-  const exe = image || shell;
+  const image = ownImage(env, platform);
+  const exe = programOf(env, platform)!;
   const remembered = path.join(config, "folder");
   const icon = path.join(config, "menu.png");
   const user = env.HOME!;

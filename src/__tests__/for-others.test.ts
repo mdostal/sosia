@@ -73,6 +73,24 @@ describe("a new piece (AC 1)", () => {
 });
 
 describe("what is public today (AC 2)", () => {
+  it("does not reveal a private skill's renamed canonical name when asked using its old name", () => {
+    const { home, db, choices } = demo();
+    const writer = new DatabaseSync(path.join(home, "twin.db"));
+    try {
+      const node = upsertCareerNode({ kind: "skill", name: "Cloud weaving" }, { db: writer });
+      writer.prepare("UPDATE career_nodes SET name = ? WHERE id = ?").run("Private cloud craft", node.id);
+      chooseSeen(db, choices, `sosia:fact/${node.id}`, "private");
+      const answer = askForOthers(db, choices, { tool: "prove", skill: "Cloud weaving" });
+      expect(answer.answer?.answer).toBe("unknown");
+      expect(JSON.stringify(answer)).not.toContain("Private cloud craft");
+      expect([undefined, "Cloud weaving"]).toContain(answer.answer?.skill);
+    } finally {
+      writer.close();
+      db.close();
+      choices.close();
+    }
+  });
+
   it("a site, a profile or a repository is public on first read, and nothing else is", () => {
     const { db, choices } = demo();
     expect(seenOf(db, choices, `sosia:evidence/${evidenceId(db, "source_kind = 'repo'")}`)).toMatchObject({ seen: "public", from: "first read" });
@@ -105,11 +123,17 @@ describe("what is public today (AC 2)", () => {
     choices.close();
   });
 
-  it("a skill has no choice of its own: its name and proof may be told, its pieces each have theirs", () => {
+  it("a skill starts described, can be made private, and can return to its default", () => {
     const { db, choices } = demo();
     const skill = Number((db.prepare("SELECT id FROM career_nodes WHERE kind = 'skill' AND name = 'SQL'").get() as { id: number }).id);
-    expect(seenOf(db, choices, `sosia:fact/${skill}`)).toMatchObject({ skill: true });
-    expect(() => chooseSeen(db, choices, `sosia:fact/${skill}`, "private")).toThrow(ChoiceError);
+    expect(seenOf(db, choices, `sosia:fact/${skill}`)).toMatchObject({ skill: true, seen: "described", from: "skill" });
+    chooseSeen(db, choices, `sosia:fact/${skill}`, "private");
+    expect(seenOf(db, choices, `sosia:fact/${skill}`)).toMatchObject({ skill: true, seen: "private", from: "piece" });
+    expect(askForOthers(db, choices, { tool: "prove", skill: "SQL" }).answer?.answer).toBe("unknown");
+    chooseSeen(db, choices, `sosia:fact/${skill}`, "described");
+    expect(seenOf(db, choices, `sosia:fact/${skill}`)).toMatchObject({ seen: "described", from: "piece" });
+    chooseSeen(db, choices, `sosia:fact/${skill}`, null);
+    expect(seenOf(db, choices, `sosia:fact/${skill}`)).toMatchObject({ seen: "described", from: "skill" });
     expect(() => chooseSeen(db, choices, "sosia:evidence/9999", "public")).toThrow(ChoiceError);
     db.close();
     choices.close();
@@ -293,8 +317,9 @@ describe("choices.db, format 2", () => {
     expect((read.prepare("SELECT name FROM sides").all() as Array<{ name: string }>).map((row) => row.name)).toEqual(["Work"]);
     expect(read.prepare("SELECT count(*) AS n FROM source_seen").get()).toEqual({ n: 0 });
     expect(read.prepare("SELECT count(*) AS n FROM public_copies").get()).toEqual({ n: 0 });
+    expect(read.prepare("SELECT count(*) AS n FROM side_asks").get()).toEqual({ n: 0 });
     read.close();
-    expect(CHOICES_FORMAT).toBe(4);
+    expect(CHOICES_FORMAT).toBe(5);
   });
 });
 

@@ -17,7 +17,7 @@ type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state:
 
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
-export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onForgotten }: { link: string; onForgotten?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
+export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onForgotten, onChanged }: { link: string; onForgotten?: () => void; onChanged?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -40,6 +40,8 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onF
     };
   }, [link, onSessionEnded]);
 
+  /** Marking a fact changes which sides may see it, so that part reads again. */
+  const [marks, setMarks] = useState(0);
   const confirmation = useRef<HTMLParagraphElement>(null);
   useEffect(() => heading.current?.focus(), []);
   useEffect(() => confirmation.current?.focus(), [loaded.state]);
@@ -75,22 +77,105 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onF
       )}
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
       {loaded.state === "open" && <Body link={link} found={loaded.found} onSessionEnded={onSessionEnded} />}
+      {loaded.state === "open" && !mirror && loaded.found.fact && !loaded.found.withdrawn && MARKED.has(loaded.found.fact.node.kind) && (
+        <LifeMark
+          key={`life ${link}`}
+          id={loaded.found.fact.node.id}
+          life={loaded.found.fact.node.attributes?.life}
+          sinceWords={loaded.found.fact.node.attributes?.sinceWords}
+          onChanged={() => {
+            setMarks((n) => n + 1);
+            onChanged?.();
+          }}
+          onSessionEnded={onSessionEnded}
+        />
+      )}
       {loaded.state === "open" && <WhoMaySeeIt key={link} link={link} onSessionEnded={onSessionEnded} />}
-      {loaded.state === "open" && <ItsSide key={`side ${link}`} link={link} onSessionEnded={onSessionEnded} />}
+      {loaded.state === "open" && <ItsSide key={`side ${link} ${marks}`} link={link} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && sourceOf(link, loaded.found) && <ForgetIt onForgotten={forgotten} key={`forget ${link}`} source={sourceOf(link, loaded.found)!} onSessionEnded={onSessionEnded} />}
     </aside>
+  );
+}
+
+const MARKED = new Set(["skill", "concept", "methodology", "project"]);
+type Life = "work" | "outside" | "both" | null;
+const LIVES: Array<{ life: Life; label: string }> = [
+  { life: "work", label: "Work" },
+  { life: "outside", label: "Outside work" },
+  { life: "both", label: "Both" },
+  { life: null, label: "Not said" },
+];
+
+/**
+ * Whether a skill or a project is work, outside work or both, and since when
+ * (rt-21). Only the owner says it. Marked outside work, it stays out of
+ * resumes, job answers and every side about work.
+ */
+function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: number; life: unknown; sinceWords: unknown; onChanged: () => void; onSessionEnded: () => void }) {
+  const [mark, setMark] = useState<Life>(LIVES.find((one) => one.life === life)?.life ?? null);
+  const [said, setSaid] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const name = useId();
+  const save = async (what: { life: Life } | { since: string | null }, done: string) => {
+    setProblem(null);
+    setSaid("");
+    try {
+      await send("POST", "/api/facts/life", { id, ...what });
+      if ("life" in what) setMark(what.life);
+      setSaid(done);
+      onChanged();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      setProblem(error instanceof ApiError ? error.message : "Sosia could not keep that.");
+    }
+  };
+  return (
+    <section className="source-body seen-it" aria-labelledby={`${name}-h`}>
+      <h3 id={`${name}-h`}>Work or outside work</h3>
+      <fieldset>
+        <legend className="soft">Outside work stays out of resumes, job answers and your sides about work.</legend>
+        {LIVES.map((one) => (
+          <label key={one.label} className="seen-level">
+            <input type="radio" name={name} checked={mark === one.life} onChange={() => void save({ life: one.life }, `Saved: ${one.label}.`)} />
+            <span>{one.label}</span>
+          </label>
+        ))}
+      </fieldset>
+      <form
+        className="pick"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const words = (event.currentTarget.elements.namedItem("since") as HTMLInputElement).value.trim();
+          void save({ since: words || null }, words ? "Saved, as your own word." : "Since when is not said any more.");
+        }}
+      >
+        <label htmlFor={`${name}-since`}>Since when</label>
+        <input id={`${name}-since`} name="since" defaultValue={typeof sinceWords === "string" ? sinceWords : ""} maxLength={200} placeholder="since 2009" autoComplete="off" />
+        <span className="rw-do">
+          <button type="submit" className="btn mo-press">
+            Save since when
+          </button>
+        </span>
+      </form>
+      {problem && <p role="alert">{problem}</p>}
+      <p aria-live="polite" aria-atomic="true" className="soft">
+        {said}
+      </p>
+    </section>
   );
 }
 
 function Body({ link, found, onSessionEnded }: { link: string; found: Opened; onSessionEnded: () => void }) {
   const [, kind, id, unit, place] = LINK.exec(link) ?? [];
   if (found.fact) {
-    const { node, evidence } = found.fact;
+    const { node, evidence, certificates = [] } = found.fact;
     return (
       <div className="source-body">
         <p className="soft">{node.kind}</p>
         <h3>{node.name}</h3>
         {node.summary && <p>{node.summary}</p>}
+        {node.kind === "certification" && <p>Giver: {typeof node.attributes?.issuer === "string" ? node.attributes.issuer : "Not on file"} · Number: {found.fact.certificate?.credentialId ?? "Not on file"} · Earned {node.validFrom ?? "date not on file"} · {node.validTo ? `ran out in ${node.validTo}` : "Expiry not on file"}</p>}
+        {certificates.length > 0 && <ul aria-label="Certificates on file">{certificates.map(c => <li key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</li>)}</ul>}
         {found.withdrawn && <Mark tone="no">Withdrawn</Mark>}
         {found.answer === "disputed" && (
           <>
@@ -98,13 +183,14 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
             <p>These sources disagree: some say it, some say it is not so. It backs nothing until you settle it.</p>
           </>
         )}
-        {evidence.length === 0 ? (
+        {evidence.length === 0 && certificates.length === 0 ? (
           <p className="soft">Nothing on file shows it yet. That does not mean no.</p>
         ) : (
           <ul className="passages" aria-label="Where it comes from">
             {evidence.map((piece) => (
               <li key={piece.id}>
                 <blockquote className="mo-exact">{piece.passage}</blockquote>
+                {piece.context?.map((context, i) => <p key={i} className="soft">{context}</p>)}
                 <p className="soft">
                   {piece.sourceKind}: {piece.source}
                   {piece.stance === "denies" ? " · says it is not so" : ""}
@@ -131,14 +217,15 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
     return (
       <div className="source-body">
         <p className="soft">Evidence</p>
+        {found.context?.map((context, i) => <p key={i} className="soft">{context}</p>)}
         <blockquote className="mo-exact">{found.evidence.passage}</blockquote>
         <p className="soft">
           {found.evidence.source_kind}: {found.evidence.source}
         </p>
-        {/^sosia:document\/\d+#line=\d+$/.test(found.evidence.source) && (
+        {/^sosia:document\/\d+#(?:line|slide)=\d+$/.test(found.evidence.source) && (
           <p>
             <a className="mo-link" href={openHref(found.evidence.source)}>
-              Open the document at this line
+              Open the document at this {found.evidence.source.includes("#slide=") ? "slide" : "line"}
             </a>
           </p>
         )}
@@ -159,11 +246,11 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         {found.name && <h3>{found.name}</h3>}
         {found.date && <p className="soft">Added {day(found.date)}</p>}
         {found.note ? (
-          <p>The file is kept, but Sosia found no text in it.</p>
+          <p>{found.note === "pictures only" ? "The file is kept. It holds pictures only; Sosia cannot read their words yet." : "The file is kept, but Sosia found no text in it."}</p>
         ) : (
           <ol className="doc-at" aria-label="Where it is written">
             {found.lines.map((line) => (
-              <li key={line.link} value={line.line} className={line.here ? "here" : undefined} aria-current={line.here ? "true" : undefined}>
+              <li key={line.line} value={line.line} className={line.here ? "here" : undefined} aria-current={line.here ? "true" : undefined}>
                 {line.text}
               </li>
             ))}
@@ -243,8 +330,8 @@ function HeldRecording({ id, turn, date, reason, onSessionEnded }: { id: string;
 
 /**
  * Who may see this piece, for anybody but the owner (so-03): its level and
- * where that comes from, and the owner's choice. A skill has no level of its
- * own; a client is asked "May we name them?". If Sosia cannot tell, nothing
+ * where that comes from, and the owner's choice. A skill starts described;
+ * a client is asked "May we name them?". If Sosia cannot tell, nothing
  * shows: the rest of the source still opens.
  */
 function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: () => void }) {
@@ -281,12 +368,9 @@ function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: (
   return (
     <section className="source-body seen-it" aria-labelledby={`${name}-h`}>
       <h3 id={`${name}-h`}>Who may see it</h3>
-      {answer.skill ? (
-        <p className="soft">{seenFrom(answer)}</p>
-      ) : (
-        <fieldset>
+      <fieldset>
           <legend className="soft">For anybody but you. {seenFrom(answer)}</legend>
-          {SEEN_LEVELS.map((level) => (
+          {SEEN_LEVELS.filter(level => !answer.skill || level.seen !== "public").map((level) => (
             <label key={level.seen} className="seen-level">
               <input
                 type="radio"
@@ -301,12 +385,11 @@ function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: (
             </label>
           ))}
           {answer.from === "piece" && (
-            <button type="button" className="btn mo-press" onClick={() => void choose("/api/seen/pieces", { link, seen: null }, "This piece follows its source again.")}>
-              Follow its source
+            <button type="button" className="btn mo-press" onClick={() => void choose("/api/seen/pieces", { link, seen: null }, answer.skill ? "This skill may be described again." : "This piece follows its source again.")}>
+              {answer.skill ? "Use the skill default" : "Follow its source"}
             </button>
           )}
         </fieldset>
-      )}
       {answer.client && (
         <p>
           <button
@@ -330,7 +413,7 @@ function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: (
 
 /**
  * The piece's side (so-17): its own, or its source's, and the other sides the
- * owner lets see it. A skill belongs to every side. With no side made yet, or
+ * owner lets see it. A skill belongs to every side its mark allows. With no side made yet, or
  * if Sosia cannot tell, nothing shows: the rest of the source still opens.
  */
 function ItsSide({ link, onSessionEnded }: { link: string; onSessionEnded: () => void }) {

@@ -209,7 +209,28 @@ function Ready({ view, change }: { view: SidesView; change: Change }) {
             </section>
           )}
 
-          {view.pieces.length > 0 && sides.length > 1 && (
+          {(view.letIn?.length ?? 0) > 0 && (
+            <section aria-labelledby="sides-let-in">
+              <h2 id="sides-let-in">Let in, whatever its mark</h2>
+              <small className="soft">These are marked work or outside work. You let them into a side about the other.</small>
+              <ul className="rws">
+                {view.letIn!.map((piece) => (
+                  <li key={piece.link} className="rw">
+                    <b>{piece.title}</b>
+                    <span className="rw-do">
+                      {piece.crosses.map((side) => (
+                        <button key={side} type="button" className="o on mo-press" aria-pressed onClick={() => void change(() => send("POST", "/api/sides/cross", { link: piece.link, side, yes: false }), `${piece.title} stays out of ${nameOf(sides, side)}.`)}>
+                          {nameOf(sides, side)} may see it
+                        </button>
+                      ))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {(sides.length > 1 ? view.pieces.length > 0 : view.pieces.some((piece) => piece.crosses.length > 0)) && (
             <section aria-labelledby="sides-cross">
               <h2 id="sides-cross">Seen from another side</h2>
               <small className="soft">A piece stays in its side. Say yes to let another side see it.</small>
@@ -225,7 +246,7 @@ function Ready({ view, change }: { view: SidesView; change: Change }) {
                     </span>
                     <span className="rw-do">
                       {sides
-                        .filter((s) => s.id !== piece.side)
+                        .filter((s) => s.id !== piece.side || piece.crosses.includes(s.id))
                         .map((s) => {
                           const yes = piece.crosses.includes(s.id);
                           return (
@@ -360,7 +381,7 @@ function SidePick({ label, sides, value, onPick }: { label: string; sides: Side[
   );
 }
 
-function SideForm({ name, tone, button, onSave, children }: { name: string; tone: string; button: string; onSave: (name: string, tone: string) => Promise<boolean>; children?: React.ReactNode }) {
+function SideForm({ name, tone, asks, button, onSave, children }: { name: string; tone: string; button: string; asks?: Side["asks"]; onSave: (name: string, tone: string, asks: Side["asks"]) => Promise<boolean>; children?: React.ReactNode }) {
   const id = useId();
   const [busy, setBusy] = useState(false);
   return (
@@ -374,7 +395,8 @@ function SideForm({ name, tone, button, onSave, children }: { name: string; tone
         const newTone = (fields.namedItem("tone") as HTMLTextAreaElement).value.trim();
         if (!newName) return;
         setBusy(true);
-        void onSave(newName, newTone).then((ok) => {
+        const about = (fields.namedItem("asks") as HTMLSelectElement | null)?.value;
+        void onSave(newName, newTone, about === "work" || about === "outside" ? about : null).then((ok) => {
           setBusy(false);
           if (ok && !name) form.reset();
         });
@@ -385,6 +407,17 @@ function SideForm({ name, tone, button, onSave, children }: { name: string; tone
       <label htmlFor={`${id}-tone`}>Its tone rules</label>
       <textarea id={`${id}-tone`} name="tone" defaultValue={tone} maxLength={2000} rows={3} />
       <p className="soft">How your twin talks in this side, for example: short, plain, no jokes.</p>
+      {asks !== undefined && (
+        <>
+          <label htmlFor={`${id}-asks`}>This side is about</label>
+          <select id={`${id}-asks`} name="asks" defaultValue={asks ?? ""}>
+            <option value="">Not said</option>
+            <option value="work">Work</option>
+            <option value="outside">Life outside work</option>
+          </select>
+          <p className="soft">What you marked outside work stays out of a side about work, and out of this one until you say what it is about.</p>
+        </>
+      )}
       <span className="rw-do">
         <button type="submit" className="btn mo-press" disabled={busy}>
           {button}
@@ -405,6 +438,7 @@ function SideRow({ side, change }: { side: Side; change: Change }) {
     <li className="rw">
       <span>
         <b>{side.name}</b>
+        {side.asks && <span className="soft">About {side.asks === "work" ? "work" : "life outside work"}</span>}
         <ToneRules tone={side.tone} />
       </span>
       {!editing && (
@@ -416,9 +450,10 @@ function SideRow({ side, change }: { side: Side; change: Change }) {
         <SideForm
           name={side.name}
           tone={side.tone}
+          asks={side.asks ?? null}
           button="Save"
-          onSave={async (name, tone) => {
-            const ok = await change(() => send("PUT", `/api/sides/${side.id}`, { name, tone }), `${name} is saved.`);
+          onSave={async (name, tone, asks) => {
+            const ok = await change(() => send("PUT", `/api/sides/${side.id}`, { name, tone, asks }), `${name} is saved.`);
             if (ok) setEditing(false);
             return ok;
           }}

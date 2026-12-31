@@ -151,7 +151,11 @@ export interface Freshness {
 
 export type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner" | "withdrawn";
 
+export interface LinkedCertificate { link: string; name: string; issuer: string | null; validFrom: string | null; validTo: string | null }
 export interface FactRow {
+  certificates?: LinkedCertificate[];
+  /** Present only for a certificate; missing metadata remains unknown. */
+  certificate?: { issuer: string | null; credentialId: string | null };
   link: string;
   kind: string;
   name: string;
@@ -159,6 +163,8 @@ export interface FactRow {
   level: string | null;
   confirmation: string;
   confirmed: boolean;
+  /** Imported confirmation awaiting the owner’s yes in Sosia. */
+  saidByGigradar?: boolean;
   withdrawn: boolean;
   validFrom: string | null;
   validTo: string | null;
@@ -175,6 +181,10 @@ export interface FactRow {
   fresh: Freshness;
   evidence: number;
   held: number;
+  life?: "work" | "outside" | "both" | null;
+  lifeWords?: string;
+  years?: number | null;
+  practiceWords?: string | null;
 }
 
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */
@@ -252,12 +262,12 @@ export interface RecordingTurn {
 /** A whole recording. A held one gives no title or words until it is asked for with show. */
 export type Recording =
   | { link: string; source: string; date: string; held: string; turns: null }
-  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string };
+  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean };
 
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** What a yes writes (record.ts ChangeSchema). */
 export type Change =
-  | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string }
+  | { do: "fact"; kind: string; name: string; employer?: string | null; summary?: string; from?: string; to?: string; issuer?: string; credentialId?: string; skills?: string[] }
   | { do: "level"; kind: string; name: string; level: Level }
   | { do: "test"; kind: string; name: string; level: Level; test: string }
   | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" }
@@ -277,6 +287,9 @@ export interface AgainstRow {
 }
 
 export interface WaitingRow {
+  matches?: Array<{link:string;name:string;employer:string|null;from:string|null;to:string|null;summary?:string|null;confirmed?:boolean}>;
+  existing?: { confirmed?: boolean; name: string; employer?: string | null; summary: string | null; from: string | null; to: string | null };
+  sources?: Array<{ change?: Change; source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner says yes or no here. "proposal": it came with an import and only waits. */
   type: "suggestion" | "proposal";
@@ -325,14 +338,17 @@ export interface Accepted {
 export type Origin = { from: "recording"; link: string } | { from: "episode"; source: string } | { from: string; link?: undefined; source?: undefined };
 
 export interface Opened {
+  context?: string[];
   link: string;
   withdrawn?: boolean;
   /** A fact's answer, the same as prove()'s. */
   answer?: Answer;
   held?: string | null;
   fact?: {
-    node: { id: number; kind: string; name: string; summary: string | null };
-    evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;
+    certificate?: { issuer: string | null; credentialId: string | null };
+    node: { id: number; kind: string; name: string; summary: string | null; validFrom?: string | null; validTo?: string | null; attributes?: Record<string, unknown> };
+    certificates?: LinkedCertificate[];
+    evidence: Array<{ context?: string[]; id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;
   };
   evidence?: { source: string; source_kind: string; passage: string } | null;
   origin?: Origin | null;
@@ -344,7 +360,7 @@ export interface Opened {
   name?: string;
   note?: string | null;
   lineCount?: number;
-  lines?: Array<{ link: string; line: number; here: boolean; text: string }>;
+  lines?: Array<{ link: string; line: number; slide?: number; here: boolean; text: string }>;
 }
 
 /** What forgetting a source takes with it (so-16), shown before anything goes. */
@@ -546,6 +562,8 @@ export interface Side {
   id: number;
   name: string;
   tone: string;
+  /** What the owner said the side is about; null or left out while not said. */
+  asks?: "work" | "outside" | null;
 }
 
 /** GET /api/sides (src/sides.ts): the sides, whole sources, pieces waiting for a side, and choices to look at again. */
@@ -569,7 +587,7 @@ export interface SeenView {
 }
 
 /** What a neighbour may ask for (src/neighbours.ts). */
-export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "suggest" | "draft";
+export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "suggest" | "draft" | "skills";
 
 /** A program that may ask the twin through sosia mcp --as (ap-07). The token is never in here. */
 export interface Neighbour {
@@ -597,6 +615,8 @@ export interface SidesView {
   waiting: number;
   waitingPieces: Array<{ link: string; title: string; text: string; source: string }>;
   pieces: Array<{ link: string; title: string; side: number; from: "piece" | "source"; crosses: number[] }>;
+  /** Marked skills and projects let into a side their mark keeps them out of. */
+  letIn?: Array<{ link: string; title: string; life: "work" | "outside" | "both"; crosses: number[] }>;
   again: Array<{ link: string; title: string; side: number; what: "side" | "crossing" }>;
 }
 
@@ -611,6 +631,9 @@ export interface PieceSide {
   again: boolean;
   skill: boolean;
   crosses: number[];
+  life?: "work" | "outside" | "both" | null;
+  /** The sides its mark keeps it out of, unless the owner lets it in. */
+  keptOutOf?: number[];
 }
 
 /** GET /api/sides/sources/:source: a page of one source's pieces. */
@@ -664,8 +687,9 @@ export interface AddedDocument {
   link: string;
   id: number;
   name: string;
+  url?: string | null;
   addedAt: string;
-  note: "no text" | null;
+  note: "no text" | "pictures only" | null;
   lineCount: number;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
@@ -677,12 +701,26 @@ export interface AddedRecording {
   name: string;
   addedAt: string;
   held: string | null;
-  speakers: Array<{ name: string; owner: boolean }>;
+  speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;
   released: boolean;
   heldByOwner: boolean;
   onTheMap: string[];
 }
 export type AddedItem = AddedDocument | AddedRecording;
+
+export type AddedPage = {
+  as: "document";
+  link: string;
+  id: number;
+  name: string;
+  url: string;
+  fetchedAt: string;
+  added: boolean;
+  lines: number;
+  pages: null;
+  note: null;
+  text: string;
+};
 
 /** What adding one file or one paste gave back. */
 export type Added =
@@ -716,18 +754,18 @@ export interface OpenedDocument {
   date: string;
   note: string | null;
   lineCount: number;
-  lines: Array<{ link: string; line: number; here: boolean; text: string }>;
+  lines: Array<{ link: string; line: number; slide?: number; here: boolean; text: string }>;
 }
 
 /** The folders Sosia reads new material from, and the folders it never opens (so-09). */
-export type FolderKind = "any" | "recordings" | "documents" | "mail";
+export type FolderKind = "any" | "recordings" | "archive" | "documents" | "mail";
 export interface IntakeLists {
   folders: Array<{ path: string; as: FolderKind }>;
   refuse: string[];
 }
 /** What one "Read now" came to (POST /api/intake/sync). */
 export interface SyncReport {
-  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null }>;
+  added: Array<{ name: string; as: "recording" | "document" | "mail"; link: string | null; id: number | null; added: boolean; held: string | null; state: string | null; note?: "no text" | "pictures only" | null }>;
   unchanged: number;
   refused: number;
   links: number;
@@ -735,6 +773,23 @@ export interface SyncReport {
   skipped: number;
   failed: Array<{ name: string; why: string }>;
   missing: number;
+}
+
+/** Notes from another program (story rt-20): opaque IDs, titles and dates only until ticked. */
+export interface NoteListing {
+  id: string;
+  title: string;
+  date: string;
+}
+export interface NotesFolderList {
+  notes: NoteListing[];
+}
+export interface ReadNotesOutcome {
+  program: string;
+  read: Array<{ id: string; title: string; link: string; documentId: number; added: boolean; suggested: number; seen: number }>;
+  skipped: Array<{ id: string; title: string; reason: string }>;
+  suggested: number;
+  seen: number;
 }
 
 /** GET /api/public (src/public-copy.ts): what a public copy would hold, what stays out, and the copies already made (ap-30). */
@@ -790,7 +845,7 @@ export interface PublicPlan {
   about: PublicAbout;
   skills: PublicSkill[];
   pieces: PublicPiece[];
-  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number };
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number; outsideWork?: number };
   /** Skills and facts that would go once the owner says yes to them. */
   waiting: PublicItem[];
   changes: {
@@ -806,6 +861,8 @@ export interface PublicPlan {
 
 /** A card in the hand of How you sound (src/voice/cards.ts OpenCard). */
 export interface VoiceCard {
+  /** Missing or null on old decks means unknown. */
+  audience?: "work" | "friends" | null;
   card: number;
   to: string;
   about: string;
@@ -901,3 +958,36 @@ export type SiteView = { address: string; token: true } | null;
 export type SiteQuestion = { id: string; chat: string | null; question: string; at: string };
 export type SiteMessage = { id: string; chat: string | null; name: string | null; reach: string; text: string; at: string };
 export type SiteWaiting = { questions: SiteQuestion[]; messages: SiteMessage[] };
+
+export interface IntakeStatus {
+  running: boolean;
+  file: string | null;
+  at: number;
+  report: SyncReport | null;
+  error: string | null;
+}
+
+export interface SpeechSetupItem {
+  id: "whisper" | "model" | "ffmpeg";
+  name: string;
+  url: string;
+  source: string;
+  sizeBytes: number;
+  licence: string;
+  sha256: string;
+  installed: boolean;
+}
+
+export interface SpeechSetupStatus {
+  ready: boolean;
+  platform: string;
+  arch: string;
+  toolsDir: string;
+  items: SpeechSetupItem[];
+  totalBytes: number;
+  manualSteps: string[];
+  notTried: string | null;
+  running: boolean;
+  stage: string | null;
+  error: string | null;
+}

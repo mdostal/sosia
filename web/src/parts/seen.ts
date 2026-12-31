@@ -12,7 +12,7 @@ export const seenLabel = (seen: Seen): string => SEEN_LEVELS.find((level) => lev
 /** Where a piece's level comes from, in a few words. */
 export function seenFrom(answer: SeenAnswer): string {
   if (answer.again) return "Its words changed since you chose, so it is private until you look again.";
-  if (answer.from === "skill") return "A skill's name and proof may be told. Each piece behind it has its own level.";
+  if (answer.from === "skill") return "A skill's name and proof may be told until you make it private. Each piece behind it has its own level.";
   if (answer.from === "piece") return "You chose this for this piece.";
   if (answer.from === "source") return "It follows the choice for its whole source.";
   return answer.seen === "public" ? "It was public where it came from, so it is public until you say otherwise." : "New pieces are private until you say otherwise.";

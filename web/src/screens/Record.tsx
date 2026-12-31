@@ -15,6 +15,7 @@ const VIEWS = [
   { id: "roles", label: "Roles" },
   { id: "employers", label: "Employers" },
   { id: "projects", label: "Projects" },
+  { id: "certificates", label: "Certificates" },
   { id: "other", label: "Other" },
   { id: "facts", label: "All facts" },
   { id: "evidence", label: "Evidence" },
@@ -24,8 +25,8 @@ const VIEWS = [
 type ViewId = (typeof VIEWS)[number]["id"];
 
 /** Every kind of fact the graph holds without a tab of its own: the Other tab browses them all (PANT-4042). */
-const OTHER_KINDS = ["client", "domain", "deployment", "outcome", "education", "coursework", "concept", "methodology", "certification", "milestone"] as const;
-const KIND_WORDS: Record<string, string> = { methodology: "Way of working" };
+const OTHER_KINDS = ["client", "domain", "deployment", "outcome", "education", "coursework", "concept", "methodology", "milestone"] as const;
+const KIND_WORDS: Record<string, string> = { methodology: "Way of working", certification: "Certificate" };
 
 const KINDS = [
   { value: "", label: "Everything" },
@@ -202,7 +203,7 @@ export function Record({ open: asked, view: askedView = null, sort: askedSort = 
           <p className="soft footnote">“Not on file” does not mean no. It means nothing in the twin says it yet.</p>
         </div>
       )}
-      {open && <SourcePanel link={open} onForgotten={refresh} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open} onForgotten={refresh} onChanged={refresh} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
@@ -293,6 +294,7 @@ function View({ view, onOpen, failed, ...tools }: { view: ViewId; onOpen: OnOpen
   if (view === "roles") return <Facts kind="role" label="Roles" onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "employers") return <Facts kind="employer" label="Employers" onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "projects") return <Facts kind="project" label="Projects" onOpen={onOpen} failed={failed} {...tools} />;
+  if (view === "certificates") return <Facts kind="certification" label="Certificates" onOpen={onOpen} failed={failed} {...tools} />;
   if (view === "other") return <Facts kind={OTHER_KINDS.join(",")} label="Other facts" showKind onOpen={onOpen} failed={failed} {...tools} />;
   // Every fact of every kind: what Home's count of facts counts, so its tile opens here (PANT-4401).
   if (view === "facts") return <Facts label="All facts" showKind onOpen={onOpen} failed={failed} {...tools} />;
@@ -322,7 +324,7 @@ function Loading<T>({ rows, more, children }: { rows: Rows<T>; more: (() => void
 }
 
 const yesOf = (fact: FactRow): string =>
-  fact.withdrawn || fact.answer === "withdrawn" ? "Withdrawn" : fact.confirmed ? "Yes" : fact.answer === "denied by the owner" ? "Denied by you" : "Not yet";
+  fact.withdrawn || fact.answer === "withdrawn" ? "Withdrawn" : fact.confirmed ? "Yes" : fact.answer === "denied by the owner" ? "Denied by you" : fact.saidByGigradar ? "GigRadar says you confirmed this" : "Not yet";
 
 const lastUsed = (fact: FactRow): string => {
   if (fact.fresh.score === null) return "Not on file";
@@ -340,19 +342,25 @@ const ProofCell = ({ fact }: { fact: FactRow }) => (
         <Mark tone="ask">Disputed</Mark>
       </>
     )}
+    {/* Only where there is one: a column of "None on file" would say nothing. */}
+    {fact.certificates?.map((c) => <p key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</p>)}
   </td>
 );
+
+/** The kinds that may be work, outside work or both. */
+const LIVED = new Set(["skill", "concept", "methodology", "project"]);
 
 const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
   <th scope="row">
     <button type="button" className="cell-button mo-press" onClick={(e) => onOpen(fact.link, e.currentTarget)}>
       {fact.name}
     </button>
+    {LIVED.has(fact.kind) && fact.lifeWords && <p className="soft">{fact.lifeWords}{fact.years != null ? ` ${fact.years} ${fact.years === 1 ? "year" : "years"}.` : ""}{fact.practiceWords ? ` ${fact.practiceWords}` : ""}</p>}
   </th>
 );
 
 const LEVEL_ORDER: readonly Level[] = ["entry", "intermediate", "advanced", "expert"];
-const YES_ORDER: Record<string, number> = { Withdrawn: 0, "Denied by you": 1, "Not yet": 2, Yes: 3 };
+const YES_ORDER: Record<string, number> = { Withdrawn: 0, "Denied by you": 1, "Not yet": 2, "GigRadar says you confirmed this": 2, Yes: 3 };
 /** What a column sorts by. Null is not on file: it goes last whichever way the sort runs, never counted as least. */
 const SORTS = {
   level: (fact: FactRow) => (fact.level ? LEVEL_ORDER.indexOf(fact.level as Level) : null),
@@ -369,15 +377,15 @@ function sortOf(sort: string | null): Sorted {
 }
 
 function arrange(items: FactRow[], sorted: Sorted, notYet: boolean): FactRow[] {
-  const shown = notYet ? items.filter((fact) => yesOf(fact) === "Not yet") : items;
-  if (!sorted) return shown;
+  const shown = notYet ? items.filter((fact) => !fact.confirmed && !fact.withdrawn && fact.answer !== "withdrawn" && fact.answer !== "denied by the owner") : items;
+  if (!sorted) return [...shown].sort((a, b) => a.name.localeCompare(b.name));
   const by = SORTS[sorted.key];
   return [...shown].sort((a, b) => {
     const x = by(a);
     const y = by(b);
     if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
     const order = x < y ? -1 : x > y ? 1 : 0;
-    return sorted.up ? order : -order;
+    return order === 0 ? a.name.localeCompare(b.name) : sorted.up ? order : -order;
   });
 }
 
@@ -455,7 +463,7 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
   );
 }
 
-const span = (fact: FactRow): string => (fact.validFrom || fact.validTo || fact.end === "ongoing" ? `${fact.validFrom ?? "?"} – ${fact.validTo ?? (fact.end === "ongoing" ? "still going" : "end not on file")}` : "Not on file");
+const span = (fact: FactRow): string => fact.kind === "certification" ? `Earned ${fact.validFrom ?? "date not on file"}; expiry ${fact.validTo ?? "not on file"}` : (fact.validFrom || fact.validTo || fact.end === "ongoing" ? `${fact.validFrom ?? "?"} – ${fact.validTo ?? (fact.end === "ongoing" ? "still going" : "end not on file")}` : "Not on file");
 
 function Facts({ kind, label, showKind = false, onOpen, failed, ...tools }: { kind?: string; label: string; showKind?: boolean; onOpen: OnOpen; failed: Failed } & Tools) {
   const { rows, more, arranged } = useFacts(kind, tools, failed);
@@ -476,6 +484,7 @@ function Facts({ kind, label, showKind = false, onOpen, failed, ...tools }: { ki
                     <tr>
                       <th scope="col">Name</th>
                       {showKind && <th scope="col">Kind</th>}
+                      {kind === "certification" && <><th scope="col">Giver</th><th scope="col">Number</th></>}
                       <th scope="col">When</th>
                       <SortHead id="proof" label="Proof" {...tools} />
                       <SortHead id="yes" label="Your yes" {...tools} />
@@ -486,6 +495,7 @@ function Facts({ kind, label, showKind = false, onOpen, failed, ...tools }: { ki
                       <tr key={fact.link}>
                         <NameCell fact={fact} onOpen={onOpen} />
                         {showKind && <td data-label="Kind">{kindWords(fact.kind)}</td>}
+                        {kind === "certification" && <><td data-label="Giver">{fact.certificate?.issuer ?? "Not on file"}</td><td data-label="Number">{fact.certificate?.credentialId ?? "Not on file"}</td></>}
                         <td data-label="When">{span(fact)}</td>
                         <ProofCell fact={fact} />
                         <td data-label="Your yes">{yesOf(fact)}</td>

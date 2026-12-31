@@ -1,0 +1,12 @@
+step_id: review
+status: failed
+timestamp: "2026-12-31T04:55:30Z"
+skill_invoked: skills/review/SKILL.md
+change_verdict: needs_revision
+implementation_verdict: passed
+full_gate: pending_dragon
+acceptance_evidenced: 4
+acceptance_total: 5
+blocking_reason: "Full scripts/verify evidence prohibited on hive; required from dragon before acceptance. No remaining code findings."
+artifacts:
+  - .pHive/episodes/real-twin/rt-08-new-deck/review.md

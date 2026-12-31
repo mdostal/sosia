@@ -9,12 +9,18 @@
 // earlier one from this document when it would change the same thing, on
 // whatever line the model found it, so a no is never asked again because the
 // model quoted another sentence or worded it another way.
+import type { DatabaseSync } from "node:sqlite";
+
 import { z } from "zod";
 
+import { readWrittenDate } from "../graph/dates.ts";
+import { comparePartialDates } from "../graph/store.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
-import { getMeta, openTwin } from "../home.ts";
+import { getMeta, openTwin, setMeta } from "../home.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
-import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggest, type Change } from "../record.ts";
+import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggestIn, type Change, write } from "../record.ts";
+import { dateAmong, datesInText } from "./dates-in-text.ts";
+import { placeOf } from "./slides.ts";
 
 /** How much text one question carries; a longer document is asked about in parts. */
 export const PART_CHARS = 12_000;
@@ -55,6 +61,8 @@ export function readingPrompt(name: string, text: string, part: { at: number; of
     `Suggest at most ${MAX_PER_PART} facts, the best proven first. For each, copy the passage it rests on exactly as it stands in the document: one or a few whole sentences.`,
     `"kind" is one of: ${CAREER_NODE_KINDS.join(", ")}.`,
     '"do" is "fact" (the owner has or did it; "summary" may say it in a few words), "level" (with "level": entry, intermediate, advanced or expert) or "evidence" (with "stance": affirms or denies).',
+    'For a role, a project or an outcome, "name" is only its title or what it is called, and "employer" is the company it was at, as the document writes it, also when that stands in a heading above. For a role or an employer add "from" and "to" as the document writes them. Leave out what is not written; never guess.',
+    'Certificates use kind "certification", with "issuer", "credentialId", "from" (earned), "to" (expired), and "skills" (names it backs), only when written. Preserve date precision; omit every unknown field. A certificate never sets skill dates or levels.',
     'Answer with JSON only, nothing else: {"suggestions":[{"do":"fact","kind":"skill","name":"...","passage":"..."}]}. If it shows nothing, answer {"suggestions":[]}.',
   ]
     .filter(Boolean)
@@ -102,12 +110,54 @@ export function readAnswer(answer: string): { items: Array<{ change: Change; pas
       continue;
     }
     const { passage, ...rest } = item.data;
+    if (rest.do === "fact") {
+      for (const field of ["from", "to"] as const) {
+        const date = readWrittenDate(rest[field]);
+        if (date && "at" in date) rest[field] = date.at;
+        else delete rest[field];
+      }
+    }
     const change = FromDocument.safeParse(rest);
     if (!change.success || !passage.trim()) {
       dropped++;
       continue;
     }
-    items.push({ change: change.data, passage });
+    const kept = change.data;
+    if (kept.do === "fact" && kept.kind === "certification") {
+      // A credential number or an unrelated year is not a certificate date.
+      // Keep only dates explicitly introduced as earning or expiry in the quote.
+      const dates = { from: new Set<string>(), to: new Set<string>() };
+      const labels = {
+        from: /\b(?:earned|issued|awarded|obtained|completed|started|issue date|start date)(?:\s+by\s+[^.;()\n]+?\s+(?:on|in)|\s+(?:on|in))?\s*[:=-]?\s*$/i,
+        to: /\b(?:expires|expired|expiry(?: date)?|expiration(?: date)?|valid (?:until|through|to)|finished|end(?: date)?)(?:\s+(?:on|in))?\s*[:=-]?\s*$/i,
+      };
+      // A compact certificate date range is explicit dating too, unlike a
+      // solitary year which might instead be a credential or exam number.
+      for (const range of passage.matchAll(/(?:,|—|;)\s*(\d{4})\s*[–—-]\s*(\d{4})(?=$|[\s.,;)])/g)) {
+        dates.from.add(range[1]!);
+        dates.to.add(range[2]!);
+      }
+      const text = passage.replace(/:(?=\d)/g, ": ");
+      const tokens = [...text.matchAll(/\S+/g)];
+      for (let i = 0; i < tokens.length; i++) {
+        const before = text.slice(0, tokens[i]!.index);
+        for (let n = 1; n <= 4; n++) {
+          const read = readWrittenDate(tokens.slice(i, i + n).map((token) => token[0]).join(" ").replace(/^[,;:(]+|[.,;:)]+$/g, ""));
+          if (!read || !("at" in read)) continue;
+          for (const field of ["from", "to"] as const) if (labels[field].test(before)) dates[field].add(read.at);
+        }
+      }
+      for (const field of ["from", "to"] as const) {
+        const read = readWrittenDate(kept[field]);
+        if (read && "at" in read && dates[field].has(read.at)) kept[field] = read.at;
+        else delete kept[field];
+      }
+      if (kept.from && kept.to && comparePartialDates(kept.from, kept.to) > 0) {
+        delete kept.from;
+        delete kept.to;
+      }
+    }
+    items.push({ change: kept, passage });
   }
   return { items, dropped };
 }
@@ -164,21 +214,68 @@ export function findPassage(text: string, passage: string): { from: number; to: 
   return { from: lineOf[at]!, to: lineOf[at + want.length - 1]! };
 }
 
+/** What belongs to an employer. */
+const AT_AN_EMPLOYER: ReadonlySet<Change["kind"]> = new Set(["role", "project", "outcome"]);
+/** What was true from and to a date. A certificate's dates are read from its own passage (readAnswer); a skill has none. */
+const HAS_DATES: ReadonlySet<Change["kind"]> = new Set(["role", "employer", "client", "project", "education"]);
+
+/** The words of a text, whatever its accents, quotes, dashes and capitals. */
+const wordsOf = (text: string): string => ` ${(text.replace(/\u00ad/g, "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ")} `;
+
+/** Whether a name stands in a text as whole words, also when a line breaks inside one. */
+function names(text: string, name: string): boolean {
+  const want = wordsOf(name);
+  return want.trim() !== "" && (wordsOf(text).includes(want) || wordsOf(text.replace(/\p{Pd}\s*\n\s*/gu, "")).includes(want));
+}
+
+/** The dates of the text asked about last: every suggestion of a document asks about the same one. */
+let lastRead: { text: string; dates: Set<string> } | null = null;
+function dateIn(text: string, date: string): string | null {
+  if (lastRead?.text !== text) lastRead = { text, dates: datesInText(text) };
+  return dateAmong(lastRead.dates, date);
+}
+
+/** The suggestion without an employer or a date that the document does not have: a model may fill in what it thinks it knows. */
+export function asWritten(change: Change, text: string): Change {
+  if (change.do !== "fact") return change;
+  const { employer, from, to, ...rest } = change;
+  // Its dates were checked against its own passage (readAnswer).
+  if (change.kind === "certification") return { ...rest, ...(from ? { from } : {}), ...(to ? { to } : {}) };
+  let start = from && HAS_DATES.has(change.kind) ? dateIn(text, from) : null;
+  let end = to && HAS_DATES.has(change.kind) ? dateIn(text, to) : null;
+  if (start && end && comparePartialDates(start, end) > 0) start = end = null;
+  return {
+    ...rest,
+    ...(employer && AT_AN_EMPLOYER.has(change.kind) && names(text, employer) ? { employer } : {}),
+    ...(start ? { from: start } : {}),
+    ...(end ? { to: end } : {}),
+  };
+}
+
 /** The fingerprints of what was suggested from this source before, on any of its lines or turns, whatever was decided. */
 export function suggestedBefore(home: string, base: string): Set<string> {
   const db = openTwin(home);
   try {
-    const rows = db.prepare("SELECT what FROM suggestions WHERE from_source = ? OR from_source LIKE ?").all(base, `${base}#%`) as Array<{ what: string }>;
-    const prints = new Set<string>();
-    for (const row of rows) {
-      const change = KeptChangeSchema.safeParse(JSON.parse(row.what));
-      if (change.success) prints.add(fingerprint({ source: base, change: change.data }));
-    }
-    return prints;
+    return suggestedBeforeIn(db, base);
   } finally {
     db.close();
   }
 }
+
+function suggestedBeforeIn(db: DatabaseSync, base: string): Set<string> {
+  const rows = db.prepare("SELECT what FROM suggestions WHERE from_source = ? OR from_source LIKE ?").all(base, `${base}#%`) as Array<{ what: string }>;
+  const prints = new Set<string>();
+  for (const row of rows) {
+    const change = KeptChangeSchema.safeParse(JSON.parse(row.what));
+    if (change.success) prints.add(fingerprint({ source: base, change: change.data }));
+  }
+  return prints;
+}
+
+const READ_MARK = "read-by-model:";
+
+/** Whether the owner's model read this document to its end before. */
+export const wasRead = (db: DatabaseSync, hash: string): boolean => getMeta(db, `${READ_MARK}${hash}`) !== null;
 
 /**
  * The owner's model reads one document and suggests. Throws a DecisionError
@@ -187,19 +284,26 @@ export function suggestedBefore(home: string, base: string): Set<string> {
  */
 export async function readDocument(home: string, document: number, reader: ModelClient, opts: { signal?: AbortSignal; now?: string } = {}): Promise<ReadOutcome> {
   const db = openTwin(home);
-  let row: { name: string; text: string } | undefined;
+  let row: { name: string; text: string; hash: string } | undefined;
   try {
     if (getMeta(db, "mode") !== "own") throw new MirrorError();
-    row = db.prepare("SELECT name, text FROM documents WHERE id = ?").get(document) as { name: string; text: string } | undefined;
+    row = db.prepare("SELECT name, text, hash FROM documents WHERE id = ?").get(document) as { name: string; text: string; hash: string } | undefined;
   } finally {
     db.close();
   }
-  if (!row) throw new DecisionError("not_found", `There is no document ${document}`);
+  const gone = (): DecisionError => new DecisionError("not_found", `There is no document ${document}`);
+  if (!row) throw gone();
+  const { hash } = row;
+  // By its content: a forgotten document's number can be given to the next one.
+  const isThere = (twin: DatabaseSync): boolean => twin.prepare("SELECT 1 FROM documents WHERE id = ? AND hash = ?").get(document, hash) !== undefined;
+  const stillThere = (): boolean => { const twin = openTwin(home); try { return isThere(twin); } finally { twin.close(); } };
   const outcome: ReadOutcome = { document, suggestions: [], dropped: 0, repeats: 0, unreadable: 0, asked: 0 };
   const parts = partsOf(row.text);
+  const lines = row.text.split("\n");
   const found: Array<{ change: Change; passage: string; from: number; to: number }> = [];
   for (const [i, part] of parts.entries()) {
     if (opts.signal?.aborted) throw new ModelError("failed", "The reading was stopped.");
+    if (i > 0 && !stillThere()) throw gone();
     outcome.asked++;
     const answer = await reader.ask(readingPrompt(row.name, part, { at: i + 1, of: parts.length }), opts.signal ? { signal: opts.signal } : {});
     const read = readAnswer(answer);
@@ -211,27 +315,34 @@ export async function readDocument(home: string, document: number, reader: Model
     for (const item of read.items) {
       const where = findPassage(row.text, item.passage);
       if (!where) outcome.dropped++;
-      else found.push({ ...item, passage: item.passage.trim(), ...where });
+      else found.push({ ...item, change: asWritten(item.change, row.text), passage: item.passage.trim(), ...where });
     }
   }
   // Best proof first: the longer passage of two that change the same thing, then the order the model gave.
   const order = found.map((item, i) => ({ item, i })).sort((a, b) => b.item.passage.length - a.item.passage.length || a.i - b.i);
   const base = `sosia:document/${document}`;
-  const before = suggestedBefore(home, base);
   const kept: Array<{ i: number; s: Suggested }> = [];
-  for (const { item, i } of order) {
-    const print = fingerprint({ source: base, change: item.change });
-    if (before.has(print)) {
-      outcome.repeats++;
-      continue;
+  // All in one step with the look whether the document is still there: nothing of a forgotten one is written, and a stop leaves all or nothing.
+  write(home, (twin) => {
+    if (!isThere(twin)) throw gone();
+    const before = suggestedBeforeIn(twin, base);
+    for (const { item, i } of order) {
+      const print = fingerprint({ source: base, change: item.change });
+      if (before.has(print)) {
+        outcome.repeats++;
+        continue;
+      }
+      before.add(print);
+      const { at, place } = placeOf(row.name, lines, item.from, item.to);
+      const s: Suggested = { source: `${base}${at}`, change: item.change, passage: item.passage, place };
+      const said = suggestIn(twin, s, opts.now ? { now: opts.now } : {});
+      if (said === "added") kept.push({ i, s });
+      else if (said === "seen") outcome.repeats++;
+      else outcome.dropped++;
     }
-    before.add(print);
-    const s: Suggested = { source: `${base}#line=${item.from}`, change: item.change, passage: item.passage, place: item.from === item.to ? `line ${item.from}` : `lines ${item.from}-${item.to}` };
-    const said = suggest(home, s, opts.now ? { now: opts.now } : {});
-    if (said === "added") kept.push({ i, s });
-    else if (said === "seen") outcome.repeats++;
-    else outcome.dropped++;
-  }
+    // Remembered only when every part was understood.
+    if (!outcome.unreadable) setMeta(twin, `${READ_MARK}${hash}`, opts.now ?? new Date().toISOString());
+  });
   outcome.suggestions = kept.map(({ s }) => s);
   return outcome;
 }

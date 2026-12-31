@@ -10,13 +10,21 @@ import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./c
 import { demoHome, makeDemo } from "./demo.ts";
 import { forget, whatGoes } from "./forget.ts";
 import { openTwin, twinDbPath, twinHome } from "./home.ts";
-import { importGigradar } from "./import-gigradar.ts";
+import { importGigradar, importGigradarHourly } from "./import-gigradar.ts";
+import { readGigradarFeed } from "./material/gigradar-profile.ts";
 import { addFolder, allowFolder, FOLDER_KINDS, type FolderKind, readIntake, refuseFolder, removeFolder, syncIntake } from "./intake.ts";
+import { formatShareableReport, loadFolders } from "./load.ts";
+import { readAll } from "./material/read-all.ts";
+import { claudeClient } from "./model/claude-here.ts";
+import { modelClient } from "./model/client.ts";
+import { readModel } from "./model/config.ts";
 import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
 import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
 import { makeCopy, planCopy, setAbout } from "./public-copy.ts";
-import { switchBack, switchCheck, switchOver, switchState } from "./switch.ts";
+import { saySince, setLifeMark } from "./record.ts";
+import { openChoices, setSideAsks } from "./choices.ts";
+import { switchBack, switchCheck, switchNow, switchOver, switchState } from "./switch.ts";
 import { bears, named, open, prove, resumeFacts, status } from "./twin.ts";
 import { addDeckFile, cardCounts } from "./voice/cards.ts";
 import { openVoice } from "./voice/store.ts";
@@ -24,6 +32,7 @@ import { twinFormat, upgradeTwin } from "./upgrade.ts";
 import { installedVersion, look, readUpdateKey, setUpdates, updatesOn } from "./app/update.ts";
 
 const USAGE = `sosia import gigradar --db <gigs.db> --owner "<name>" [--owner "<other spelling>"]
+sosia feed <folder>   reads a GigRadar export (gigradar export --for-sosia) and empties the folder; nothing in it is confirmed
 sosia find <words> [--kind fact|evidence|recording]   by words, and by meaning when the instance is set
 sosia meaning use <address> [--token-file <file>]   search by meaning through Sosia's own Mnemosyne instance on this computer
 sosia meaning off | sync | status | layers   layers prints the layer file to install the instance with
@@ -33,6 +42,9 @@ sosia named <text>     the skills a text (a job listing) names, each as prove gi
 sosia resume <text>    the facts behind a resume for a text (a job listing): what it names and the work behind it
 sosia bears <skill>    the transferable experience that bears on one skill or domain, with the owner's reason; never direct
 sosia status
+sosia life <id> work|outside|both|clear   the owner's mark on that fact, never guessed
+sosia since <id> <words>|clear   the owner's own words for since when, with the date checked apart from last use
+sosia side-asks <id> work|outside|clear   what a side is about; its name says nothing. While not said, what is outside work only stays out
 sosia check [--cases <file>] [--save]   the held-back answers check; the set is <home>/held-back.json, --save keeps the scores as the baseline
 sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-up person to try things on
 sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
@@ -48,8 +60,11 @@ sosia public write <print> [--to <file>]   writes the copy you said yes to, its 
 sosia public name | offers | reach <words>   what the copy says about you: your name, what you offer, how to reach you
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
 sosia intake list | sync   the folders new material is read from, and the ones never read; sync takes what is new in them
-sosia intake add <folder> [--kind any|recordings|documents|mail] | remove <folder>   names a folder to read, or stops reading it
+sosia intake add <folder> [--kind any|recordings|archive|documents|mail] | remove <folder>   names a folder to read, or stops reading it
 sosia intake refuse <folder> | allow <folder>   a folder never read, nor anything under it, whatever else is named
+sosia load <folder...> [--look] [--copies <folder>] [--corrections <folder>] [--keep <file name>] [--leave-out <name-or-folder>] [--leave-out-file <file>] [--share]   loads a lot at once, resumes after stop, never says yes for the owner; --look stores nothing, --share prints counts only with no names
+sosia read [--look] [--max <number>]   your model reads every document it has not read yet and suggests what it finds, for your yes; stop it any time, it goes on
+                         where it was; --look sends nothing and says how many questions that is
 sosia repo list | sync   the repositories the owner's commits are read from; sync suggests the skills their newest commits show
 sosia repo add <folder> [--label <name>] | remove <folder>   names a repository on this computer, and what the twin calls it
 sosia repo me <email> | not-me <email>   says which commit author is the owner, in every repository, or takes it back
@@ -58,6 +73,8 @@ sosia backup [--to <file>]   writes the whole folder but the model key, the owne
 sosia restore <file> [--replace]   puts a backup back, on this computer or another; --replace keeps the twin there aside, whole
 sosia switch [state]     whether the twin owns its records, and until when the way back is open
 sosia switch check --db <gigs.db>   compares every count and link with GigRadar and reads its two quiet weeks; changes nothing
+sosia switch now --db <gigs.db> --solid [--backup <destination>] --gigradar <directory> | --gigradar-never-asked   become own now, skipping two quiet weeks; fourteen days to go back;
+                         never-asked is for an older GigRadar whose database shows it never asked Sosia anything (no question, no difference, not who owns the records): it does not notice the switch and keeps collecting
 sosia switch go --db <gigs.db> --solid   the twin owns its records from now on; only when the owner calls Sosia solid and the check passes
 sosia switch back [--yes]   within two weeks: names everything written since the switch; --yes keeps it aside and GigRadar owns again
 sosia upgrade            upgrades a twin from an older Sosia: a copy is upgraded and checked, the old one is kept as a snapshot
@@ -172,7 +189,17 @@ async function check(home: string, casesFile: string | undefined, save: boolean)
 /** The folders new material lands from (so-09). */
 async function intake(home: string, action: string | undefined, folder: string | undefined, kind: string | undefined): Promise<unknown> {
   if (action === "list") return readIntake(home);
-  if (action === "sync") return syncIntake(home);
+  if (action === "sync") {
+    const controller = new AbortController();
+    const interrupt = () => { process.exitCode = 130; controller.abort(); };
+    const terminate = () => { process.exitCode = 143; controller.abort(); };
+    process.on("SIGINT", interrupt);
+    process.on("SIGTERM", terminate);
+    try { return await syncIntake(home, { signal: controller.signal, retryFailures: true }); }
+    catch (error) { if (!controller.signal.aborted) throw error; }
+    finally { process.off("SIGINT", interrupt); process.off("SIGTERM", terminate); }
+    return;
+  }
   if (!folder) throw new Error(USAGE);
   const whole = path.resolve(folder);
   if (action === "add") {
@@ -208,10 +235,14 @@ function publicCopy(home: string, rest: string[], to: string | undefined): unkno
   throw new Error(USAGE);
 }
 
-function switchCommand(home: string, action = "state", db: string | undefined, solid: boolean, yes: boolean): unknown {
+async function switchCommand(home: string, action = "state", db: string | undefined, solid: boolean, yes: boolean, backup?: string, gigradar?: string, neverAsked = false): Promise<unknown> {
   if (action === "state") return switchState(home);
   if (action === "back") return switchBack({ home, yes });
   if (!db) throw new Error(USAGE);
+  if (action === "now") {
+    if ((gigradar !== undefined) === neverAsked) throw new Error("Name either the --gigradar program directory or --gigradar-never-asked; --backup optionally names the new backup destination");
+    return switchNow({home, source: db, solid, backup, gigradar, neverAsked});
+  }
   if (action === "go") return switchOver({ home, source: db, solid });
   if (action !== "check") throw new Error(USAGE);
   const found = switchCheck({ home, source: db });
@@ -232,7 +263,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, backup: { type: "string" }, gigradar: { type: "string" }, "gigradar-never-asked": { type: "boolean" }, hourly: { type: "boolean" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" }, look: { type: "boolean" }, max: { type: "string" }, share: { type: "boolean" }, copies: { type: "string", multiple: true }, corrections: { type: "string", multiple: true }, keep: { type: "string", multiple: true }, "leave-out": { type: "string", multiple: true }, "leave-out-file": { type: "string" } } });
   const [command, ...rest] = positionals;
   if (values.help) return usageFor(command);
   if (command === "demo") {
@@ -247,11 +278,59 @@ async function main(): Promise<unknown> {
   if (command === "mcp") {
     // Tokens come from the environment only: a command line is seen by every program on the computer.
     const { SOSIA_TOKEN: token, SOSIA_OWNER_TOKEN: ownerToken } = process.env;
+    // On Windows the packaged program stays between the caller and this one; when it is killed, this ends too.
+    (await import("./app/parent.ts")).exitWithParent(process.env, () => process.exit(0));
     return (await import("./mcp.ts")).serve(home, values.side === undefined ? undefined : Number(values.side), { forOthers: values["for-others"] === true, readsOnly: values["reads-only"] === true, ...(values.as !== undefined && { as: values.as }), ...(token && { token }), ...(ownerToken && { ownerToken }) });
   }
   if (command === "app") return (await import("./app/launch.ts")).launch({ home, background: values.background === true });
   if (command === "update") return update(home, rest[0]);
   if (command === "intake") return intake(home, rest[0], rest[1], values.kind);
+  if (command === "load") {
+    if (!rest.length && !values.copies && !values.corrections) throw new Error(usageFor("load"));
+    const controller = new AbortController();
+    const interrupt = () => { process.exitCode = 130; controller.abort(); };
+    const terminate = () => { process.exitCode = 143; controller.abort(); };
+    process.on("SIGINT", interrupt);
+    process.on("SIGTERM", terminate);
+    try {
+      const report = await loadFolders(home, {
+        folders: rest,
+        ...(values.copies ? { copies: values.copies } : {}),
+        ...(values.corrections ? { corrections: values.corrections } : {}),
+        ...(values.keep ? { keep: values.keep } : {}),
+        ...(values["leave-out"] ? { leaveOut: values["leave-out"] } : {}),
+        ...(values["leave-out-file"] ? { leaveOutFile: values["leave-out-file"] } : {}),
+        look: values.look === true,
+        signal: controller.signal,
+      });
+      return values.share ? formatShareableReport(report) : report;
+    } finally {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", terminate);
+    }
+  }
+  if (command === "read") {
+    const max = values.max === undefined ? undefined : Number(values.max);
+    if (rest.length || (max !== undefined && (!Number.isSafeInteger(max) || max < 1))) throw new Error(usageFor("read"));
+    if (values.look) return readAll(home, null);
+    const setting = readModel(home);
+    if (!setting) throw new Error("No model is chosen yet. Choose one in Sosia's settings.");
+    // A long page takes a model more than the minute one question in the window gets.
+    const reader = setting.provider === "claude" ? claudeClient(setting, { timeoutMs: 240_000 }) : modelClient(setting);
+    const controller = new AbortController();
+    const interrupt = () => { process.exitCode = 130; controller.abort(); };
+    const terminate = () => { process.exitCode = 143; controller.abort(); };
+    process.on("SIGINT", interrupt);
+    process.on("SIGTERM", terminate);
+    try {
+      const report = await readAll(home, reader, { ...(max ? { max } : {}), signal: controller.signal, onProgress: (now) => process.stderr.write(`read ${now.read}, left ${now.left}, suggested ${now.suggested}, failed ${now.failed}\n`) });
+      if (report.stopped && !process.exitCode) process.exitCode = 1;
+      return report;
+    } finally {
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", terminate);
+    }
+  }
   if (command === "repo") return repo(home, rest[0], rest[1], values.label);
   if (command === "check") return check(home, values.cases, values.save ?? false);
   if (command === "meaning") return meaning(home, rest[0], rest[1], values["token-file"]);
@@ -268,12 +347,26 @@ async function main(): Promise<unknown> {
     return { goes: forget(home, rest[0]), forgotten: true };
   }
   if (command === "public") return publicCopy(home, rest, values.to);
-  if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false);
+  if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false, values.backup, values.gigradar, values["gigradar-never-asked"]);
   if (command === "upgrade") {
     const done = upgradeTwin(home);
     return done ? { upgraded: true, ...done } : { upgraded: false, format: twinFormat(home) };
   }
-  if (command === "import" && rest[0] === "gigradar" && values.db) return importGigradar({ source: values.db, home, ownerNames: values.owner ?? [] });
+  if (command === "import" && rest[0] === "gigradar" && values.db) return (values.hourly ? importGigradarHourly : importGigradar)({ source: values.db, home, ownerNames: values.owner ?? [] });
+  if (command === "feed" && rest[0]) return readGigradarFeed(home, path.resolve(rest[0]));
+  if (command === "life" && rest[0]) {
+    const mark = rest[1];
+    if (mark !== "work" && mark !== "outside" && mark !== "both" && mark !== "clear") throw new Error("Say work, outside, both or clear.");
+    return setLifeMark(home, Number(rest[0]), mark === "clear" ? null : mark);
+  }
+  if (command === "since" && rest[0] && rest[1]) return saySince(home, Number(rest[0]), rest[1] === "clear" ? null : rest.slice(1).join(" "));
+  if (command === "side-asks" && rest[0]) {
+    const asks = rest[1];
+    if (asks !== "work" && asks !== "outside" && asks !== "clear") throw new Error("Say work, outside or clear.");
+    const choices = openChoices(home);
+    try { setSideAsks(choices, Number(rest[0]), asks === "clear" ? null : asks); return { id: Number(rest[0]), asks: asks === "clear" ? null : asks }; }
+    finally { choices.close(); }
+  }
   const reads: Record<string, (db: ReturnType<typeof openTwin>) => unknown> = {
     find: (db) => {
       const { kind } = values;

@@ -11,7 +11,7 @@ import { RESTORE_NOT_FINISHED } from "../backup.ts";
 import { makeDemo } from "../demo.ts";
 import { openTwin, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { BusyError, takeLock } from "../lock.ts";
-import { accept, addDocument, fingerprint, listSuggestions, refuse, suggest, takeBack, type NewSuggestion } from "../record.ts";
+import { accept, addOwnFact, addDocument, fingerprint, listSuggestions, refuse, suggest, takeBack, type NewSuggestion } from "../record.ts";
 import { find, open, prove, status } from "../twin.ts";
 
 let root: string;
@@ -79,11 +79,11 @@ describe("a suggestion", () => {
     const before = answers(home);
     const doc = notes(home);
     expect(suggest(home, laser(doc))).toBe("added");
-    expect(suggest(home, fortran(doc))).toBe("added");
+    expect(suggest(home, fortran(doc))).toBe("seen");
     expect(suggest(home, terraform)).toBe("added");
     expect(suggest(home, { source: doc, change: { do: "level", kind: "skill", name: "TypeScript", level: "expert" }, passage: "Shop notes, spring." })).toBe("added");
     expect(suggest(home, { source: doc, change: { do: "evidence", kind: "skill", name: "SQL", stance: "denies" }, passage: "Shop notes, spring." })).toBe("added");
-    expect(waiting(home)).toHaveLength(5);
+    expect(waiting(home)).toHaveLength(4);
     expect(answers(home)).toEqual(before);
   });
 
@@ -124,16 +124,18 @@ describe("a yes", () => {
     read(home, (db) => expect(prove(db, "TypeScript")).toMatchObject({ level: "expert", answer: "proven" }));
   });
 
-  it("proves a withdrawn skill again", () => {
+  it("only an explicit owner entry brings a withdrawn skill back", () => {
     const home = twin();
     read(home, (db) => expect(prove(db, "Fortran").answer).toBe("withdrawn"));
     const doc = notes(home);
-    suggest(home, fortran(doc));
-    accept(home, [idOf(home, fortran(doc))], { now: NOW });
+    expect(suggest(home, fortran(doc))).toBe("seen");
+    const own = addOwnFact(home, { do: "fact", kind: "skill", name: "Fortran" }, { now: NOW });
     read(home, (db) => {
       expect(prove(db, "Fortran")).toMatchObject({ answer: "proven", confirmed: true });
       expect(find(db, "fortran").some((hit) => hit.link.startsWith("sosia:fact/"))).toBe(true);
     });
+    takeBack(home, own.id);
+    read(home, db => expect(prove(db, "Fortran").answer).toBe("withdrawn"));
   });
 
   it("on a disputed skill picks one source: the other no longer counts but still opens", () => {
@@ -165,8 +167,8 @@ describe("a yes", () => {
     const states = read(home, (db) => listSuggestions(db).map((row) => [row.id, row.state]));
     expect(states).toEqual(expect.arrayContaining([[yes, "yes"], [no, "no"]]));
     // A refuse that is not waiting stops the whole decision, and nothing changes.
-    suggest(home, fortran(REPO));
-    const other = idOf(home, fortran(REPO));
+    suggest(home, laser(REPO));
+    const other = idOf(home, laser(REPO));
     const before = rows(home);
     expect(() => accept(home, [other], { refuse: [no], now: NOW })).toThrow(/decided/);
     expect(rows(home)).toEqual(before);
@@ -247,7 +249,6 @@ describe("a no", () => {
 describe("a yes taken back", () => {
   for (const [what, make] of [
     ["a new skill", (doc: string) => laser(doc)],
-    ["a withdrawn skill", (doc: string) => fortran(doc)],
     ["a disputed skill", () => terraform],
     ["a level", (doc: string): NewSuggestion => ({ source: doc, change: { do: "level", kind: "skill", name: "TypeScript", level: "expert" }, passage: "Shop notes, spring." })],
     ["a denial", (doc: string): NewSuggestion => ({ source: doc, change: { do: "evidence", kind: "skill", name: "SQL", stance: "denies" }, passage: "Shop notes, spring." })],
@@ -308,10 +309,8 @@ describe("a yes taken back", () => {
     const home = twin();
     const doc = notes(home);
     const level: NewSuggestion = { source: doc, change: { do: "level", kind: "skill", name: "Fortran", level: "intermediate" }, passage: "Fortran came back for the jig maths." };
-    suggest(home, fortran(doc));
+    const first = addOwnFact(home, { do: "fact", kind: "skill", name: "Fortran" }, { now: NOW }).id;
     suggest(home, level);
-    const first = idOf(home, fortran(doc));
-    accept(home, [first], { now: NOW });
     accept(home, [idOf(home, level)], { now: "2026-07-02T10:00:00.000Z" });
     expect(() => takeBack(home, first)).toThrow(/later/);
     takeBack(home, idOf(home, level));
@@ -321,9 +320,9 @@ describe("a yes taken back", () => {
 });
 
 describe("the format", () => {
-  it("is 5, with the suggestions, the documents, evidence that is a test and interviews", () => {
+  it("is at least 5, with the suggestions, the documents, evidence that is a test and interviews", () => {
     const home = twin();
-    expect(TWIN_FORMAT).toBe(5);
+    expect(TWIN_FORMAT).toBeGreaterThanOrEqual(5);
     const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
     try {
       const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name);

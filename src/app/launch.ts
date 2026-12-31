@@ -6,6 +6,8 @@
 // browser is handed the file's path, so no code or key is ever in a command
 // line. A packaged browser may not be able to read that page, so the terminal
 // also shows a short code to type in, which works once too.
+import { stopSound } from "../material/sound-worker.ts";
+import { stopSpeechSetup } from "../material/speech-setup.ts";
 import { privateFolder } from "../private-folder.ts";
 import { randomBytes, randomInt } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -109,6 +111,16 @@ export async function launch(input: { home: string; background?: boolean; env?: 
   const port = restartPort(env);
   let visible = true;
   let finishRestart: ((accepted: boolean) => void) | undefined;
+  const closeOnEof = desktop && env.SOSIA_CLOSE_ON_EOF === "1";
+  let eof = false;
+  let stopOnEof: (() => void) | undefined;
+  const ended = () => { eof = true; stopOnEof?.(); };
+  const detachEof = () => { process.stdin.off("end", ended); process.stdin.off("close", ended); if (closeOnEof) process.stdin.pause(); };
+  if (closeOnEof) {
+    process.stdin.once("end", ended);
+    process.stdin.once("close", ended);
+    process.stdin.resume();
+  }
   const presence = restartSupported ? createInterface({ input: process.stdin }) : undefined;
   presence?.on("line", (line) => {
     if (line === "SOSIA_DESKTOP_RESTART_ACCEPTED") finishRestart?.(true);
@@ -133,7 +145,7 @@ export async function launch(input: { home: string; background?: boolean; env?: 
     localName: "sosia",
     localNamesDir: registryDir(env),
     onTraded: (which) => which === "page" && page?.remove(),
-  }).catch((error: unknown) => { presence?.close(); throw error; });
+  }).catch((error: unknown) => { presence?.close(); detachEof(); throw error; });
   if (desktop) {
     // The shell reads this line from the pipe and opens its own window; see desktop.ts.
     process.stdout.write(`${readyLine(server.url, session.pageCode)}\n`);
@@ -159,14 +171,22 @@ export async function launch(input: { home: string; background?: boolean; env?: 
       if (stopping) return;
       stopping = true;
       unwatch();
+      detachEof();
       presence?.close();
       page?.remove();
-      // Under the shell, a window closed or a shell killed leaves no Sosia behind: close, or end anyway.
-      if (desktop) setTimeout(() => process.exit(0), HARD_STOP_MS).unref();
-      server.close().then(resolve, resolve);
+      // Begin close now, but give local sound children their TERM/KILL grace
+      // before the desktop's short last-resort process exit can orphan them.
+      const finished = () => { process.off("SIGINT", stop); process.off("SIGTERM", stop); resolve(); };
+      const closed = server.close().then(finished, finished);
+      void Promise.allSettled([stopSound(), stopSpeechSetup()]).then(() => {
+        if (desktop) setTimeout(() => process.exit(0), HARD_STOP_MS).unref();
+        return closed;
+      });
     };
     const unwatch = exitWithParent(env, stop);
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
+    stopOnEof = stop;
+    if (closeOnEof && (eof || process.stdin.readableEnded)) stop();
   });
 }

@@ -2,7 +2,7 @@
 // private, may be described, or public. A piece takes its level from its own
 // choice, or else from the narrowest source with one, or else from how it was
 // first read: a website, a profile or a repository is public already, and
-// everything else starts private. A skill's name and proof may always be
+// everything else starts private. A skill's name and proof start described unless the owner makes it private; they may be
 // told; its pieces each keep their own level.
 //
 // - public: the words come back, each with its link.
@@ -19,6 +19,7 @@
 //
 // This is about anybody but the owner. What the owner's own model sees is
 // forModel() in model/for-model.ts, with its side (so-17).
+import { certificateWords, certificateDetails } from "./linked-certificates.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
@@ -54,8 +55,9 @@ interface Resolved {
 }
 
 function resolve(info: PieceInfo, own: { seen: Seen; print: string } | null, bySource: Map<string, Seen>): Resolved {
-  if (info.skill) return { seen: "described", from: "skill", again: false };
+  if (info.ownerOnly) return { seen: "private", from: "first read", again: false };
   if (own) return own.print === info.print ? { seen: own.seen, from: "piece", again: false } : { seen: "private", from: "piece", again: true };
+  if (info.skill) return { seen: "described", from: "skill", again: false };
   for (const source of [...info.sources].reverse()) {
     const seen = bySource.get(source);
     if (seen) return { seen, from: "source", again: false };
@@ -103,10 +105,11 @@ export function seenLimit(db: DatabaseSync, choices: DatabaseSync): SeenLimit {
   };
 }
 
-/** Says who may see one piece, as its words are now; null lets it follow its source again. A skill has no level of its own. */
+/** Says who may see one piece, as its words are now; null lets it follow its source again. Skills start described and may be made private. */
 export function chooseSeen(db: DatabaseSync, choices: DatabaseSync, link: string, seen: Seen | null): void {
   const { piece, info } = pieceFor(db, link);
-  if (info.skill) throw new ChoiceError("A skill's name and proof may always be told; each of its pieces has its own choice.");
+  if (info.ownerOnly) throw new ChoiceError("Original documents and pending suggestions stay private.");
+  if (info.skill && seen === "public") throw new ChoiceError("A skill may be private or described, not public: each of its pieces has its own choice.");
   setPieceSeen(choices, piece, seen, info.print);
 }
 
@@ -150,17 +153,17 @@ export function othersView(db: DatabaseSync, choices: DatabaseSync): OthersView 
   const mirror = fromGigradar(db);
   const bySource = sourceSeen(choices);
   const counts = new Map<Source, number>();
-  let total = 0;
+  let gigradarCount = 0;
   for (const piece of pieces(db)) {
     const info = infoOf(db, piece, mirror);
     if (!info) continue;
-    total += 1;
+    if (info.sources.includes("gigradar")) gigradarCount += 1;
     const narrow = info.sources.at(-1)!;
     counts.set(narrow, (counts.get(narrow) ?? 0) + 1);
   }
-  if (mirror) counts.set("gigradar", total);
+  if (gigradarCount > 0) counts.set("gigradar", gigradarCount);
   const sources = (Object.keys(SOURCES) as Source[])
-    .filter((source) => mirror || source !== "gigradar")
+    .filter((source) => source !== "gigradar" || mirror || gigradarCount > 0 || bySource.has("gigradar"))
     .map((source) => {
       const chosen = bySource.get(source);
       return { source, label: SOURCES[source], seen: chosen ?? (PUBLIC_TODAY.has(source) ? "public" : "private"), from: chosen ? ("you" as const) : ("first read" as const), count: counts.get(source) ?? 0 };
@@ -215,7 +218,7 @@ export interface OthersAnswer {
 export type OthersCall =
   | { tool: "find"; result: readonly Hit[] }
   | { tool: "open"; result: ReturnType<typeof open> }
-  | { tool: "prove"; result: ReturnType<typeof prove> }
+  | { tool: "prove"; result: ReturnType<typeof prove>; requestedSkill?: string }
   | { tool: "status"; result: ReturnType<typeof status> };
 
 const OWNER_KINDS = new Set(["answer", "owner"]);
@@ -245,8 +248,14 @@ function sortHits(db: DatabaseSync, hits: readonly Hit[], limit: SeenLimit): Pic
   const passages: Passage[] = [];
   const described: Described[] = [];
   for (const hit of hits) {
-    const seen = hit.kind === "fact" && SKILL_KINDS.has(hit.title.split(":")[0]!) ? "public" : limit(hit.link);
-    if (seen === "public") passages.push(hitPassage(hit));
+    const allowed = limit(hit.link);
+    const seen = allowed !== "private" && hit.kind === "fact" && SKILL_KINDS.has(hit.title.split(":")[0]!) ? "public" : allowed;
+    if (seen === "public") {
+      const passage = hitPassage(hit);
+      const details = hit.kind === "fact" ? certificateDetails(db, Number(pieceOf(hit.link)?.split("/")[1])) : null;
+      if (details) { if (details.words) passage.text += `; ${details.words}`; passage.date = details.date; }
+      passages.push(passage);
+    }
     else if (seen === "described" && !described.some((item) => item.link === pieceOf(hit.link))) described.push(describe(db, hit.link));
   }
   return { passages, described };
@@ -268,12 +277,20 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
     const { node, evidence, versions, edges } = result.fact;
     const skill = SKILL_KINDS.has(node.kind);
     const state = result.withdrawn ? "withdrawn" : node.confirmationState;
+    if (limit(result.link) === "private") return none;
     if (!skill) {
       const seen = limit(result.link);
       if (seen === "private") return none;
       if (seen === "described") return { passages: [], described: [describe(db, result.link)] };
     }
     passages.push({ link: result.link, text: `${node.kind}: ${node.name} (${state})${node.summary && !skill ? `: ${node.summary}` : ""}`, date: node.validFrom, who: "document" });
+    const details = certificateDetails(db, node.id);
+    if (details?.words) passages[0]!.text += `; ${details.words}`;
+    for (const certificate of result.fact.certificates) {
+      const seen = limit(certificate.link);
+      if (seen === "public") passages.push({ link: certificate.link, text: certificateWords(certificate), date: certificate.validFrom, who: "document" });
+      else if (seen === "described") described.push(describe(db, certificate.link));
+    }
     const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];
     const done = new Set<number>();
     for (const item of items) {
@@ -302,7 +319,12 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
   return none;
 }
 
-function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: SeenLimit): OthersAnswer {
+/** What may be said about one skill under these limits, client names still in it: forOthers() takes them out. */
+export function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: SeenLimit, requestedSkill = ""): OthersAnswer {
+  // A lookup by an old name can resolve to a newly private name. Only echo
+  // the caller's own text here, never the canonical name stored in the twin.
+  if (result.answer !== "unknown" && limit(result.link) === "private")
+    return { answer: { skill: requestedSkill, answer: "unknown", say: NOT_KNOWN }, passages: [], described: [] };
   const mentions = sortHits(db, result.mentions, limit);
   if (result.answer === "unknown") return { answer: { skill: result.skill, answer: "unknown", say: NOT_KNOWN }, ...mentions };
   if (result.answer === "withdrawn") return { answer: { skill: result.skill, link: result.link, answer: "withdrawn", level: null, proof: 0, proofMeans: PROOF_MEANS[0], confirmed: false, say: NOT_KNOWN }, ...mentions };
@@ -326,7 +348,7 @@ function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: See
 }
 
 /** Narrows what may be seen to one side: anything that is not of it is private. Skills are of every side. */
-const withinSide = (limit: SeenLimit, side: SideOf): SeenLimit => (link) => (side(link) === "here" ? limit(link) : "private");
+export const withinSide = (limit: SeenLimit, side: SideOf): SeenLimit => (link) => (side(link) === "here" ? limit(link) : "private");
 
 /** What somebody else may see of one door answer, with every unnamed client's name taken out; with a side, of that side only. */
 export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersCall, side?: SideOf): OthersAnswer {
@@ -340,11 +362,13 @@ export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersC
       answer = openFor(db, call.result, limit);
       break;
     case "prove":
-      answer = proveFor(db, call.result, limit);
+      answer = proveFor(db, call.result, limit, call.requestedSkill);
       break;
-    case "status":
-      answer = { status: { skills: call.result.skills, skillsWithLevel: call.result.skillsWithLevel }, passages: [], described: [] };
+    case "status": {
+      const skills = (db.prepare("SELECT id, fluency_tier FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL").all() as Array<{ id: number; fluency_tier: string | null }>).filter(row => limit(`sosia:fact/${row.id}`) !== "private");
+      answer = { status: { skills: skills.length, skillsWithLevel: skills.filter(row => row.fluency_tier !== null && row.fluency_tier !== "rusty").length }, passages: [], described: [] };
       break;
+    }
   }
   return scrub(answer, unnamedClients(db, choices));
 }
@@ -374,7 +398,7 @@ export function askForOthers(db: DatabaseSync, choices: DatabaseSync, ask: Other
     }
     case "prove":
       if (namesUnnamedClient(db, choices, ask.skill)) return { answer: { skill: scrubText(ask.skill, unnamedClients(db, choices)), answer: "unknown", say: NOT_KNOWN }, passages: [], described: [] };
-      return forOthers(db, choices, { tool: "prove", result: prove(db, ask.skill) }, side);
+      return forOthers(db, choices, { tool: "prove", result: prove(db, ask.skill, side), requestedSkill: ask.skill }, side);
     case "status":
       return forOthers(db, choices, { tool: "status", result: status(db) }, side);
   }

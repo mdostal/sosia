@@ -26,12 +26,13 @@ const squeeze = (text: string): string => ` ${keyTokens(foldText(text)).join(" "
 const QUOTE_MIN = 24;
 
 export interface Plan {
-  documents: Array<{ id: number; file: string | null; text: string }>;
+  documents: Array<{ id: number; hash: string; file: string | null; text: string }>;
   episodes: Array<{ id: number; file: string | null; body: string }>;
   /** The source links, here: `sosia:document/<id>`, `sosia:recording/<id>`. */
   links: string[];
   evidence: Set<number>;
   suggestions: number[];
+  retainedSuggestions: Array<{id:number; sources:string; nodeId:number; seq?:number}>;
   nodesGone: Array<{ id: number; name: string }>;
   weaker: Array<{ id: number; name: string }>;
   edgesGone: number[];
@@ -56,11 +57,12 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   const links = [...documents.map((row) => `sosia:document/${row.id}`), ...episodes.map((row) => `sosia:recording/${row.id}`)];
   const episodeSources = new Set(episodes.map((row) => `episode:${row.source}:${row.external_id}`));
   const result: Plan = {
-    documents: documents.map((row) => ({ id: Number(row.id), file: row.file, text: row.text })),
+    documents: documents.map((row) => ({ id: Number(row.id), hash: row.hash, file: row.file, text: row.text })),
     episodes: episodes.map((row) => ({ id: Number(row.id), file: row.file_path ?? null, body: row.body })),
     links,
     evidence: new Set(),
     suggestions: [],
+    retainedSuggestions: [],
     nodesGone: [],
     weaker: [],
     edgesGone: [],
@@ -81,9 +83,16 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   };
 
   if (hasTable(db, "suggestions")) {
-    result.suggestions = (db.prepare("SELECT id, from_source FROM suggestions").all() as Array<{ id: number; from_source: string }>)
-      .filter((row) => links.some((link) => startsWith(row.from_source, link)))
-      .map((row) => Number(row.id));
+    const sourceColumn = hasColumn(db, "suggestions", "sources") ? "sources" : "'[]' AS sources";
+    for (const row of db.prepare(`SELECT id, state, from_source, undo, ${sourceColumn} FROM suggestions`).all() as Array<{id:number;state:string;from_source:string;undo:string|null;sources:string}>) {
+      const sources=JSON.parse(row.sources) as Array<{source:string;change?:unknown}>;
+      const gone=(source:string)=>links.some(link=>startsWith(source,link));
+      if(!gone(row.from_source) && !sources.some(s=>gone(s.source))) continue;
+      const left=sources.filter(s=>!gone(s.source));
+      const undo=row.undo ? JSON.parse(row.undo) : null;
+      if(row.state==='yes' && left.length && left.every(s=>s.change) && undo?.nodeId) result.retainedSuggestions.push({id:Number(row.id),sources:JSON.stringify(left),nodeId:undo.nodeId,seq:undo.seq});
+      else result.suggestions.push(Number(row.id));
+    }
   }
   const ownerEvidence = new Set(result.suggestions.map((id) => `sosia:suggestion/${id}`));
   const rows = db.prepare("SELECT id, target, source, passage FROM career_evidence").all() as Array<{ id: number; target: string; source: string; passage: string }>;
@@ -147,6 +156,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   const ifTable = (table: string, sql: string, ...values: Array<string | number>): void => {
     if (hasTable(db, table)) run(sql, ...values);
   };
+  for (const link of goneLinks(p)) ifTable("piece_origin", "DELETE FROM piece_origin WHERE piece = ?", link);
   for (const id of p.evidence) {
     run("DELETE FROM career_evidence WHERE id = ?", id);
     ifTable("held_evidence", "DELETE FROM held_evidence WHERE evidence_id = ?", id);
@@ -166,6 +176,11 @@ export function apply(db: DatabaseSync, p: Plan): void {
       if (left === null) run("DELETE FROM career_facets WHERE node_id = ? AND facet = ?", undo.nodeId, undo.change.facet!);
       else run("UPDATE career_facets SET value = ?, source = ? WHERE node_id = ? AND facet = ?", left, !gone(at.source) ? at.source : undo.facet.had && !gone(undo.facet.had.source) ? undo.facet.had.source : `sosia:fact/${undo.nodeId}`, undo.nodeId, undo.change.facet!);
     }
+  }
+  for(const row of p.retainedSuggestions) {
+    const first=JSON.parse(row.sources)[0];
+    // Keep only surviving source context, never a snapshot that could restore forgotten words.
+    run("UPDATE suggestions SET from_source=?,what=?,passage=?,place=?,sources=?,undo=? WHERE id=?",first.source,JSON.stringify(first.change),first.passage,first.place,row.sources,JSON.stringify({nodeId:row.nodeId,seq:row.seq,forgotten:true}),row.id);
   }
   for (const id of p.suggestions) {
     ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE suggestion_id = ?", id);
@@ -190,7 +205,11 @@ export function apply(db: DatabaseSync, p: Plan): void {
     if (hasTable(db, "consolidation_proposals") && hasColumn(db, "consolidation_proposals", "episode_id")) run("DELETE FROM consolidation_proposals WHERE episode_id = ?", episode.id);
     run("DELETE FROM episodes WHERE id = ?", episode.id);
   }
-  for (const document of p.documents) run("DELETE FROM documents WHERE id = ?", document.id);
+  for (const document of p.documents) {
+    // A page's address and a copy's mark are kept under the document's hash: they go with it.
+    for (const mark of ["page-url:", "gigradar-copy:", "read-by-model:"]) ifTable("twin_meta", "DELETE FROM twin_meta WHERE key = ?", `${mark}${document.hash}`);
+    run("DELETE FROM documents WHERE id = ?", document.id);
+  }
   if (hasTable(db, "career_facets") && hasColumn(db, "career_facets", "source")) for (const link of p.links) run("DELETE FROM career_facets WHERE source = ? OR substr(source, 1, ?) = ?", link, link.length + 1, `${link}#`);
   if (hasTable(db, "find_index")) {
     const drop = db.prepare("DELETE FROM find_index WHERE link = ?");

@@ -34,11 +34,39 @@ The tests make up their own people and twins in temporary folders. [CONTRIBUTING
 ```sh
 export SOSIA_HOME=/path/to/a/private/folder
 node src/cli.ts import gigradar --db /path/to/gigs.db --owner "Your Name"   # as the transcripts spell it
+node src/cli.ts feed /path/to/gigradar-export   # after the twin owns its records; nothing in the folder is confirmed
 node src/cli.ts find "kiln controller"
 node src/cli.ts open "sosia:recording/1#turn=1"
 node src/cli.ts prove Soldering
 node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
+
+To load years of old papers at once, and let the model you chose read them:
+
+```sh
+node src/cli.ts load /path/to/old-papers --look --leave-out private   # stores nothing; says what would come in and what not, and why
+node src/cli.ts load /path/to/old-papers --leave-out private          # stop it any time; it goes on where it was
+node src/cli.ts read --look      # how many questions that is for your model; sends nothing
+node src/cli.ts read --max 10    # ten papers; what it finds waits for your yes
+```
+
+The feed waits in **Waiting**, grouped by employer with **Show more** for later pages. Existing words and dates stay unchanged on Yes; **Change it first** makes an explicit edit. Refused facts and forgotten sources stay out. Export writers follow the [format-1 contract](docs/neighbours.md#gigradar-export-hand-over-format-1).
+
+On **Add**, you can also open a folder of Markdown notes from another program (such as Mnemosyne): Sosia lists only titles and dates, stores nothing until you tick which notes are about you, respects folders marked never read with zero trace, and shows corrections beside the piece they correct.
+
+To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), and use the GigRadar installation that advertises continued collecting:
+
+
+```sh
+node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar /path/to/gigradar
+node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar-never-asked   # an older GigRadar that never asked Sosia anything
+node src/cli.ts switch back          # names what was written since
+node src/cli.ts switch back --yes    # within fourteen days; keeps those writes in a separate copy
+```
+
+`now` explicitly skips the two quiet weeks. It requires the owner's `--solid` and a successful GigRadar `npm run --silent sosia:capabilities` response. An older GigRadar has no such response; if it never asked Sosia anything it does not notice the switch, and `--gigradar-never-asked` takes its place (it refuses when GigRadar's database shows otherwise). Evidence whose target GigRadar had removed stays as it is and is named in `brokenBefore`. Under the folder lock it creates its own backup immediately before the final import, restores it privately inside the twin folder and verifies every SQLite database plus counts and hashes against the live files. The backup defaults to `backups/`; optional `--backup <destination>` chooses a new output archive. A final import and link checks precede the atomic switch. Imported confirmations become proposals: “GigRadar says you confirmed this” until the owner confirms each fact in Sosia. The older `switch go` keeps its quiet-period checks.
+
+An hourly job should run `node src/cli.ts import gigradar --hourly --db /path/to/gigs.db --owner "Your Name"`. It successfully skips an own twin before accessing GigRadar's database. Normal import still refuses an own twin. This command does not install or update a system scheduler; existing jobs must adopt it separately.
 
 `find` searches by words. To search by meaning too, give Sosia a Mnemosyne instance of its own on this computer. Nothing goes to any other address, and the instance's embedder must run here (none, or Ollama):
 
@@ -107,7 +135,11 @@ To have the window judged the way release judges it, start it with the made-up d
 
 ### Adding documents and recordings
 
-**Add** in the window takes files you drop or choose: PDF, Word (`.docx`) or text, transcripts, and a LinkedIn export. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. A PDF with no text in it, such as a scan, is kept and the window says so. **Paste text** takes a document or a transcript you paste.
+**Add** in the window takes files you drop or choose: PDF, Word (`.doc` and `.docx`), OpenDocument (`.odt`), slides (`.pptx` and `.odp`), RTF, saved HTML pages or text, transcripts, and a LinkedIn export. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. Different files with the same extracted words are both kept, but they count as one source on the map and in frequent-word suggestions. A PDF with pictures and no readable words is kept and says **Pictures only**; a blank PDF says **No text**. Old Word body text, headers, footers and textboxes are read; RTF and OpenDocument headers and footers are kept too. No outside program is needed, macros never run, and links in saved pages are never fetched. Locked, damaged, overly large or deeply nested files are refused; older Word variants outside the supported Word 97–2007 format need to be saved as `.docx` or PDF. **Paste text** takes a document or a transcript you paste.
+
+Slides come in with their speaker's notes, and a line of them opens at its slide (`#slide=<n>`). A slide or shape hidden in the presentation, and reviewers' remarks, are not read; a hidden slide keeps its number and says it was left out. A presentation with macros is refused.
+
+**Add a web page** fetches one public page of yours by the `https://` address you type, and shows you the text it got. It asks that address and nothing else: no links, pictures or scripts, no proxy, and never an address inside your own network. **Fetch again** keeps a changed page beside the old one; both count as one source.
 
 Nothing in a document becomes true on its own. Open it with **Read and mark**, mark a line or a first and last line, and say which skill they show: that is a suggestion, and it waits for your yes in **Waiting** like any other. Once you say yes, its evidence opens the document at that line.
 
@@ -115,7 +147,7 @@ Nothing in a document becomes true on its own. Open it with **Read and mark**, m
 
 A transcript becomes a recording, with the same holds as an import: it is held when it may be private or when no speaker carries your name. When it says "Speaker 1", press **that is me** beside the one who is you, and your words become searchable. **It is not private** releases a recording held for that reason; **Hold it** holds it again, whatever else is true. A mirror refuses all of this: GigRadar owns the twin.
 
-**A LinkedIn export.** LinkedIn lets you download a zip of your data (Settings, Data privacy, Get a copy of your data). Drop that zip on **Add**. Sosia reads only your positions, skills, education and publications from it, and each one waits for your yes in **Waiting**, opening at its line. Messages and contacts are never read: those are other people's. The zip is not kept, only those four parts' lines. A newer export later suggests only what is new.
+**A LinkedIn export.** LinkedIn lets you download a zip of your data (Settings, Data privacy, Get a copy of your data). Drop that zip on **Add**. Sosia reads only your positions, skills, education, publications and certificates from it, and each one waits for your yes in **Waiting**, opening at its line. Messages and contacts are never read: those are other people's. The zip is not kept, only those five parts' lines. A newer export later suggests only what is new. Certificates keep their giver, credential number, earned date and expiry when written. They have their own Certificates tab in Record and points on the timeline; an expired certificate stays earned and never changes skill freshness. A skill shows its linked certificates as proof on file, including giver, earned date and when it ran out. Credential-number fields stay in your own window (Record, SourcePanel and Waiting). On LinkedIn import, only the certificate-number column is replaced with `[kept with the certificate]` before its text is stored; the original number is kept as owner metadata. Other words, including numbers written in ordinary documents or resumes, remain unchanged and follow the normal visibility rules.
 
 **Folders** on the Add screen reads new material from folders you name, so you do not add each file by hand. Name a folder by its whole path and say what it holds (anything, recordings, documents or mail), and name the folders Sosia must never open. **Read now** takes what is new: transcripts become recordings with the same holds, documents are added as above, and mail you sent becomes your own writing. A refused folder is never opened, even inside one you named, and links are not followed. The same from the command line:
 
@@ -125,6 +157,20 @@ sosia intake refuse /path/to/Recordings/Private
 sosia intake sync
 sosia intake list
 ```
+
+**Sound and video.** **Read now** starts a local job and shows the recording and minute being written out. Missing software is listed together, with this computer's setup steps and the exact twin folder. Sosia checks the twin's `tools/` folder, the app's command search path, `/opt/homebrew/bin` and `/usr/local/bin`.
+
+- On **Add**, click **Set up writing out recordings**. Nothing is downloaded until you click. Every download is pinned by address, size and SHA-256, and its licence is named on that screen. The files stay in the twin's `tools/` folder and backups leave them out.
+- **Apple silicon**: the button downloads `whisper.cpp` (MIT), the `ggml-small.bin` speech model (MIT, ~465 MB) and FFmpeg (LGPL-2.1+). Sosia builds the two programs from their official source (`scripts/build-mac-tools`) and publishes them, with FFmpeg's source, as [mac-tools-2](https://github.com/mdostal/sosia/releases/tag/mac-tools-2); their licences are kept in `tools/`. No Homebrew and no terminal.
+- **Intel Mac**: the button downloads the speech model. FFmpeg and `whisper.cpp` still take plain steps with Homebrew (`brew install ffmpeg whisper-cpp`).
+- **Linux**: the button downloads `whisper.cpp` (with its shared libraries in `tools/whisper/`), the speech model, and LGPL-2.1+ FFmpeg.
+- **Windows**: the same kinds of pinned downloads are listed. That path has not been tried on a real Windows computer, and Add says so.
+
+Only one recording is decoded at a time, including when the app and command line run together. Closing the app stops its local tools; reopening continues completed five-minute chunks. A changed file starts fresh. A permanently unreadable file is reported without retrying on every start.
+
+Choose **Recordings** or **Anything in it** to leave originals in place. **Sound and video — keep an archive copy** (`--kind archive`) also saves a copy under `files/`. These folders accept .opus, .m4a, .mp3, .wav, .mp4, .mov, .mkv and .webm. After an interruption reopen the app or run `sosia intake sync` again.
+
+Open the recording from Add. Check the original at each listed second before choosing **That is me** beside a passage. Twenty passages are shown at a time, with **Show more** for the rest. Each numbered voice is one passage. The model does not identify people. Leave any mixed or uncertain passage unclaimed. Search opens your words at their time once holds clear. A Circleback call is reused only when its time, length and opening words agree and it has no other sound file; uncertain matches stay separate.
 
 **Repositories** work the same way, from the command line for now. Name a repository on this computer and say which commit author is you, by email. A sync reads your commits (never anybody else's) and the names of the files they touched, never their contents, and suggests the skills they show: `src/x.ts` shows TypeScript. Each suggestion is linked to its commit (`sosia:commit/<hash>`) and waits for your yes. A refused folder wins here too, and the twin calls a repository only by the label you give it.
 
@@ -203,7 +249,12 @@ What you type in a chat joins your writing (`writing.db`, kind `chat`) to teach 
 
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
 
+
+New voice decks name the reader in both voice prompts and carry an intended `audience` (`work`, `friends`, or unknown). Explicit work recipients get both versions without smileys; friends keep theirs. This is an application rule, not learned style or an owner mark. Old decks and upgraded stores keep an unknown audience, and adding cards never changes cards already waiting. The owner runs `training/voice.py cards` on their own computer: generation prints aggregate counts only, without voice names, paths or writing. The audience-aware generator uses a new card-ID prefix so its cards do not collide with legacy decks of the same seed.
+
 `sosia voice cards add <deck file>` takes a deck of cards about how you sound (as `training/voice.py cards` writes it) into `voice.db` beside your twin, prints only how many cards came in, and deletes the file. Adding the same deck again adds nothing. Once cards are in, **How you sound** shows up in the window's menu. Each card is a hand of two versions of the same note; the front one is readable, and a tap, the arrow keys or the back card's tab brings the other forward. Throw the front one up (or press ↑, or "Version 1 is me") to say it sounds like you. You answer five cards at a time: which of two versions sounds like you, neither, later, or your own words (Fix it). Every answer is kept the moment you give it (if a save fails, the card stays and says so, with Try again), so closing the window loses nothing, and undo or a change never erases what was there. Which voice wrote which version is shown only when the five are done.
+
+The cards API also keeps independent marks for **work** and **friends** on each version. A mark means that version is a good example for that audience, whatever you picked; taking it back means “not said”. Marks never finish a card or change pick counts. A marked losing version prevents a preference pair and is left out of the round's turned-down lesson. Test cards never teach. The window's mark switches come separately.
 
 Settings has **How cards are shown**, once there are cards: Hand of cards (the default), Both on one card (both versions on one card: show one, throw away the one less like you, or Neither), One card yes or no (one version at a time: Sounds like me, Not me, Later; both versions of a note come in the same round where they fit, and a single one stays single), or Mix it up (a different way each round). A change counts from the next round, never in the middle of one. Home shows a small card, **How you sound**, while there are cards to answer, and says where you stopped. The end of a round shows one true thing counted from your own answers in it, with its numbers, or nothing at all.
 
@@ -222,7 +273,9 @@ The switch happens only when every count and link matches, GigRadar asked Sosia 
 
 ### Backing up and moving
 
-Your twin is the only copy, so keep a backup somewhere else.
+Your twin is the only copy, so keep a backup somewhere else. While the app is open, an own twin gets an automatic backup once a day. Settings → Automatic backups shows the last checked copy and its folder, and lets you choose an existing folder on another disk. Sosia writes inside a private `Sosia backups` child folder without changing the chosen folder’s permissions. Keep that disk connected; a missing folder or full disk is reported there. A disk that cannot enforce private file permissions is allowed, with a plain warning in Settings. A mirror is only backed up when you ask.
+
+Automatic copies are restored into a throwaway folder and every twin table is counted against the live twin counts captured when the copy began before success is reported. In each backup folder, copies from the last seven distinct local calendar days and the first remaining copy of each local calendar month stay; the schedule never removes backups you made yourself. The newest checked copy always stays, and copies dated in the future take no retention slot. The app opens before its first backup starts, and closing cancels an unfinished copy without waiting for a stalled destination. The last good copy stays safe. After a crash, Sosia clears its abandoned temporary copies on restart; forgetting a source asks you to try again while another backup is still using a temporary copy. The switch to an own twin also requires a fresh, checked backup.
 
 ```sh
 node src/cli.ts backup                 # writes backups/sosia-<time>.sosia in the twin's folder
@@ -247,7 +300,7 @@ Import, restore, backup and upgrade take one lock on the folder (`sosia.lock`), 
 
 Work, a hobby and private life are **sides** of the same twin, never twins of their own. **Settings → Your sides** lists them; **Change your sides** opens the Sides screen, where you name a side, write its tone rules, give a whole source its side (old and new pieces from it land there) and give a side to the pieces that wait for one.
 
-- **Skills cross.** What you can do is one record, so work can use what a hobby taught you. When the proof sits in another side, the answer says so and names no piece.
+- **Skills cross.** What you can do is one record, so work can use what a hobby taught you, unless you mark it. Open a skill or a project and choose **Work**, **Outside work** or **Both**. **This side is about**, on the Sides screen, says which sides are about work. What you marked outside work then stays out of a side about work, and out of a side that has not said what it is about, until you let it in there. It also stays out of resumes, job answers and your public copy. Asked from such a side, your twin answers as if it had never heard of it, and says so to nobody, not even as a count. No mark means that has not been said. When the proof sits in another side, the answer says so and names no piece. Years come from what you did, or from your own word ("since 2009"), never from a job title.
 - **Pieces only with your yes.** A piece stays in the side it came from. Another side sees it only after you say yes there, and its link still shows where it came from. A piece with no side stays out of every side until you give it one.
 - **Look again.** When an import changes a piece's words, its side and every yes for it stop counting until you choose again.
 
@@ -271,6 +324,8 @@ Other programs, such as GigRadar, Cardea or Suada, can ask your twin what you le
 ```sh
 SOSIA_TOKEN=<its token> sosia mcp --as "Its name"
 ```
+
+With a download there is no `sosia` command: the app's own file takes its place, and Neighbours shows the full command to copy.
 
 A neighbour switched off, or asking for what it may not, gets nothing and is told why. It only ever sees what others may see (**Who may see it**). Turn on **Every program gives a name** and a program that gives none gets only public pieces.
 
@@ -303,3 +358,7 @@ MIT, see [LICENSE](LICENSE). Help is welcome: [CONTRIBUTING.md](CONTRIBUTING.md)
 | Teal | `#0d5257` | `#20696c` | the twin |
 
 The rest is in [the brand guide](.pHive/brand/brand-guide.html) and [brand-system.yaml](.pHive/brand/brand-system.yaml). They are right; a copy anywhere else may be old.
+
+Named neighbours can load shared skills with `twin_skills` after the owner enables
+**Skills** in Settings → Neighbours. The `sosia.skills/1` contract supports complete
+loads, paginated changes and private withdrawals; see [the tested example](docs/neighbours.md#a-learner-loading-skills).

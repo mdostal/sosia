@@ -64,7 +64,16 @@ const last = tags.at(-1);
 if (last && compareVersions(version, last.slice(1)) <= 0) fail(`package.json says ${version}, which is not newer than ${last}`);
 const subjects = (from, to) => git("log", "--format=%s", from ? `${from}..${to}` : to).split("\n").filter(Boolean);
 const breakingVersions = tags.filter((tag, i) => subjects(tags[i - 1], tag).some((s) => BREAKING_SUBJECT.test(s))).map((t) => t.slice(1));
-const { kind, changes, breaks } = describeCommits(subjects(last, "HEAD"));
+const { kind, changes: subjectsSaid, breaks: subjectsBreak } = describeCommits(subjects(last, "HEAD"));
+// The commits alone decide whether a release is breaking. What the owner reads comes from docs/releases/<version>.json.
+const wordsFile = path.join("docs", "releases", `${version}.json`);
+if (!fs.existsSync(path.join(root, wordsFile))) fail(`write ${wordsFile} first: { "summary", "changes": [...], "breaks": [...] }, in plain words for the owner`);
+const words = JSON.parse(fs.readFileSync(path.join(root, wordsFile), "utf8"));
+const plain = (line) => typeof line === "string" && line.trim() !== "" && line.length <= 300 && !/PANT-|#\d|^[a-z]+(\([^)]*\))?!?:/.test(line);
+if (!plain(words.summary) || !Array.isArray(words.changes) || !words.changes.length || !Array.isArray(words.breaks) || ![...words.changes, ...words.breaks].every(plain)) fail(`${wordsFile} needs a summary, changes and breaks: short plain sentences, without ticket numbers or commit prefixes`);
+if (kind === "breaking" ? !words.breaks.length : words.breaks.length) fail(`the commits make this release ${kind}, and "breaks" in ${wordsFile} does not match`);
+const changes = words.changes;
+const breaks = words.breaks.map((line) => ({ area: "behaviour", what: subjectsBreak.map((b) => b.what).join("; "), plain: line }));
 if (kind === "breaking") breakingVersions.push(version);
 
 // The forty questions (ap-13) cost money, so they run by hand; a release needs a pass on this very source.
@@ -111,7 +120,7 @@ const manifest = {
   version,
   kind,
   commit: git("rev-parse", "HEAD"),
-  summary: changes[0] ?? "Small fixes.",
+  summary: words.summary,
   changes,
   breaks,
   min_from: values["min-from"] ?? "0.1.0",
@@ -125,6 +134,8 @@ fs.writeFileSync(path.join(out, MANIFEST), bytes);
 fs.writeFileSync(path.join(out, SIGNATURE), signature);
 console.log(`v${version}, ${kind}: ${path.relative(root, out)}`);
 for (const line of changes) console.log(`- ${line}`);
+for (const { plain: line } of breaks) console.log(`- Breaking: ${line}`);
+console.log(`From ${subjectsSaid.length} changes in the commits; check that none the owner would notice is missing.`);
 
 if (values.publish) {
   const tag = `v${version}`;
