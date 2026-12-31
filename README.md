@@ -41,6 +41,15 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
 
+To load years of old papers at once, and let the model you chose read them:
+
+```sh
+node src/cli.ts load /path/to/old-papers --look --leave-out private   # stores nothing; says what would come in and what not, and why
+node src/cli.ts load /path/to/old-papers --leave-out private          # stop it any time; it goes on where it was
+node src/cli.ts read --look      # how many questions that is for your model; sends nothing
+node src/cli.ts read --max 10    # ten papers; what it finds waits for your yes
+```
+
 The feed waits in **Waiting**, grouped by employer with **Show more** for later pages. Existing words and dates stay unchanged on Yes; **Change it first** makes an explicit edit. Refused facts and forgotten sources stay out. Export writers follow the [format-1 contract](docs/neighbours.md#gigradar-export-hand-over-format-1).
 
 On **Add**, you can also open a folder of Markdown notes from another program (such as Mnemosyne): Sosia lists only titles and dates, stores nothing until you tick which notes are about you, respects folders marked never read with zero trace, and shows corrections beside the piece they correct.
