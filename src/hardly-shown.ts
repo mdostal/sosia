@@ -13,11 +13,13 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
 import { themes, type Moment } from "./connections.ts";
+import { evidenceHolds } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { isSlideMark, slideNumbers } from "./material/slides.ts";
 import { documentCopyOf, documentPageUrl, documentSourceIdentity } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
+import { sourceHolds } from "./recording-hold.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
 
@@ -211,17 +213,17 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices, side?: Sid
     if (!words.has(source)) words.set(source, keyTokens(foldText(source.text)));
     return words.get(source)!;
   };
-  const held = hasTable(db, "held_evidence") ? "AND e.id NOT IN (SELECT evidence_id FROM held_evidence)" : "";
+  const holds = evidenceHolds(db);
   const rows = db
     .prepare(
       `SELECT e.id, e.target, e.source, e.source_kind, e.passage, v.skill_id
        FROM career_evidence e LEFT JOIN career_skill_versions v ON e.target = 'version:' || v.id
-       WHERE (e.stance IS NULL OR e.stance != 'denies') ${held} ORDER BY e.id`,
+       WHERE (e.stance IS NULL OR e.stance != 'denies') ORDER BY e.id`,
     )
     .all() as Array<{ id: number; target: string; source: string; source_kind: string; passage: string; skill_id: number | null }>;
   const byEvidence = new Map<string, PublicSource>();
   for (const row of rows) {
-    if (side?.(`sosia:evidence/${row.id}`) === "hidden") continue;
+    if (holds(row) !== null || side?.(`sosia:evidence/${row.id}`) === "hidden") continue;
     const owner = ownerOf(row.target, row.skill_id);
     // Evidence read from a public document is shown there.
     const doc = /^sosia:document\/(\d+)/.exec(row.source);
@@ -357,10 +359,10 @@ interface WordSource {
 function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }): Generator<WordSource> {
   const ok = (link: string) => (!opts.seen || opts.seen(link) === "public") && (!opts.side || inSight(opts.side(link)));
   if (hasTable(db, "passages")) {
-    const held = hasTable(db, "held_recordings") ? "AND recording_id NOT IN (SELECT recording_id FROM held_recordings)" : "";
-    for (const row of db.prepare(`SELECT recording_id, seq, text FROM passages WHERE own = 1 ${held} ORDER BY recording_id, seq`).iterate() as Iterable<{ recording_id: number; seq: number; text: string }>) {
+    const holds = sourceHolds(db);
+    for (const row of db.prepare(`SELECT recording_id, seq, text FROM passages WHERE own = 1 ORDER BY recording_id, seq`).iterate() as Iterable<{ recording_id: number; seq: number; text: string }>) {
       const link = `sosia:recording/${row.recording_id}#turn=${row.seq}`;
-      if (ok(link)) yield { key: `sosia:recording/${row.recording_id}`, link, text: row.text };
+      if (holds(link) === null && ok(link)) yield { key: `sosia:recording/${row.recording_id}`, link, text: row.text };
     }
   }
   // A document is never a piece another may see: it counts for the owner only.

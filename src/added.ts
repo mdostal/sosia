@@ -8,6 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { getMeta } from "./home.ts";
 import { choicesOf, metadataOf } from "./index-recordings.ts";
 import { documentPageUrl } from "./material/text-identity.ts";
+import { recordingHoldOf } from "./recording-hold.ts";
 import { isOwner } from "./recordings.ts";
 
 export interface AddedDocument {
@@ -88,7 +89,6 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
   }
   const names = ownerNames(db);
   const recordings = db.prepare("SELECT id, title, metadata, ingested_at FROM episodes WHERE source = 'transcript' ORDER BY ingested_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; title: string; metadata: string; ingested_at: string }>;
-  const held = db.prepare("SELECT reason FROM held_recordings WHERE recording_id = ?");
   const speakers = db.prepare("SELECT speaker, min(at_seconds) AS at FROM passages WHERE recording_id = ? GROUP BY speaker ORDER BY min(seq)");
   for (const row of recordings) {
     const choices = choicesOf(row.metadata);
@@ -101,7 +101,7 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
       id: Number(row.id),
       name: row.title,
       addedAt: row.ingested_at,
-      held: (held.get(row.id) as { reason: string } | undefined)?.reason ?? null,
+      held: recordingHoldOf(db, row.id),
       speakers: (speakers.all(row.id) as Array<{ speaker: string | null; at: number | null }>).filter((turn) => turn.speaker).map((turn) => ({ name: turn.speaker!, owner: isOwner(turn.speaker!, own), ...(media && turn.at !== null ? { atSeconds: turn.at } : {}) })),
       released: choices.notPrivate === true,
       heldByOwner: choices.heldByOwner === true,
