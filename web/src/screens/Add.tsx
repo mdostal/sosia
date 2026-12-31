@@ -269,14 +269,21 @@ function AddPageForm({ onAdded, ended }: { onAdded: () => void; ended: (error: u
       </button>
       {state.said && <p role={state.failed ? "alert" : "status"}>{state.said}</p>}
       {state.fetched && (
-        <div className="page-preview">
-          <p className="soft">
-            {state.fetched.url} · {state.fetched.fetchedAt.slice(0, 10)}
-          </p>
-          <pre>{state.fetched.text}</pre>
-        </div>
+        <FetchedText page={state.fetched} />
       )}
     </form>
+  );
+}
+
+/** What came back from a web page: its address, the date and its words. */
+function FetchedText({ page }: { page: AddedPage }) {
+  return (
+    <div className="page-preview">
+      <p className="soft">
+        {page.url} · {page.fetchedAt.slice(0, 10)}
+      </p>
+      <pre>{page.text}</pre>
+    </div>
   );
 }
 
@@ -294,6 +301,7 @@ function DocumentRow({ item, onChanged, ended }: { item: AddedDocument; onChange
   const [open, setOpen] = useState(false);
   const [reading, setReading] = useState<{ busy: boolean; said: string | null; failed: boolean }>({ busy: false, said: null, failed: false });
   const [fetching, setFetching] = useState(false);
+  const [fetched, setFetched] = useState<AddedPage | null>(null);
   const { waiting, kept } = item.suggestions;
 
   // The owner's model reads it and suggests; nothing it says is a fact until the owner says yes.
@@ -313,14 +321,16 @@ function DocumentRow({ item, onChanged, ended }: { item: AddedDocument; onChange
   const fetchAgain = async () => {
     if (!item.url) return;
     setFetching(true);
+    setFetched(null);
     setReading({ busy: false, said: null, failed: false });
     try {
-      const fetched = await send<AddedPage>("POST", "/api/documents/page", { url: item.url });
+      const page = await send<AddedPage>("POST", "/api/documents/page", { url: item.url });
       setReading({
         busy: false,
-        said: fetched.added ? `New version kept (${plural(fetched.lines, "line")}).` : "No change since the last fetch.",
+        said: page.added ? `New version kept (${plural(page.lines, "line")}).` : "No change since the last fetch.",
         failed: false,
       });
+      setFetched(page);
       onChanged();
     } catch (error) {
       if (ended(error)) return;
@@ -362,6 +372,7 @@ function DocumentRow({ item, onChanged, ended }: { item: AddedDocument; onChange
         )}
       </span>
       {reading.said && <p role={reading.failed ? "alert" : "status"}>{reading.said}</p>}
+      {fetched && <FetchedText page={fetched} />}
       {open && <Lines id={item.id} name={item.name} ended={ended} />}
     </li>
   );
@@ -414,12 +425,13 @@ function Lines({ id, name, ended }: { id: number; name: string; ended: (error: u
   if (whole.state === "loading") return <p role="status">Opening…</p>;
   if (whole.state === "failed") return <p role="alert">Sosia could not open this document.</p>;
   const { doc } = whole;
+  const first = doc.lines.find((line) => line.line === from);
   return (
     <div className="doc-lines">
       <p className="soft">Mark a line, or a first and a last line, then say what they show.</p>
       <ol aria-label={`The lines of ${name}`}>
         {doc.lines.map((line) => (
-          <li key={line.link} value={line.line}>
+          <li key={line.line} value={line.line}>
             <label className={marked(line.line) ? "marked" : undefined}>
               <input type="checkbox" checked={marked(line.line)} onChange={() => mark(line.line)} aria-label={`Line ${line.line}`} />
               <span>{line.text}</span>
@@ -437,8 +449,8 @@ function Lines({ id, name, ended }: { id: number; name: string; ended: (error: u
           <button type="submit" className="btn mo-press" disabled={!skill.trim()}>
             Suggest it
           </button>
-          <a className="mo-link" href={openHref(`sosia:document/${id}#line=${from}`)}>
-            Open at line {from}
+          <a className="mo-link" href={openHref(first?.link ?? `sosia:document/${id}#line=${from}`)}>
+            Open at {first?.slide ? `slide ${first.slide}` : `line ${from}`}
           </a>
         </form>
       )}

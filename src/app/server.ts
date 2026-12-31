@@ -42,7 +42,7 @@ import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
-import { addPage, type PageFetch, type PageLookup } from "../material/page.ts";
+import { addPage, type PageRequest, type PageLookup } from "../material/page.ts";
 import { stopSound } from "../material/sound-worker.ts";
 import { speechSetupStatus, startSpeechSetup, stopSpeechSetup } from "../material/speech-setup.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
@@ -1133,7 +1133,7 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
     if (pathname === "/api/documents/page") {
       const input = PageInput.safeParse(await readJson(req, 16 * 1024, "a web address"));
       if (!input.success) return fail(res, 400, "bad_request", "Type a web address starting with https://.");
-      return json(res, 200, await addPage(opts.home, input.data.url, { ...(opts.pageFetch ? { fetch: opts.pageFetch } : {}), ...(opts.pageLookup ? { lookup: opts.pageLookup } : {}) }));
+      return json(res, 200, await addPage(opts.home, input.data.url, { ...(opts.pageRequest ? { request: opts.pageRequest } : {}), ...(opts.pageLookup ? { lookup: opts.pageLookup } : {}) }));
     }
     const lines = DOCUMENT_LINES.exec(pathname);
     if (lines) {
@@ -2244,7 +2244,7 @@ export interface ServerOptions {
   /** In place of the global fetch for the owner's website (ap-31), for tests. */
   siteFetch?: typeof globalThis.fetch;
   /** In place of global fetch/lookup for the owner's own web pages (rt-19), for tests. */
-  pageFetch?: PageFetch;
+  pageRequest?: PageRequest;
   pageLookup?: PageLookup;
   /** In place of the global fetch for models, for tests. */
   fetch?: typeof globalThis.fetch;

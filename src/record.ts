@@ -29,6 +29,7 @@ import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } fr
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock } from "./lock.ts";
 import { readFile, ReadError, type Read } from "./material/read.ts";
+import { placeOf, slideNumbers } from "./material/slides.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import type { Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
@@ -297,9 +298,14 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
     if (commit[2] && (Number(commit[2]) < 1 || Number(commit[2]) > row.text.split("\n").length)) return "refused";
   }
   if (doc) {
-    const row = db.prepare("SELECT text FROM documents WHERE id = ?").get(Number(doc[1])) as { text: string } | undefined;
+    const row = db.prepare("SELECT name, text FROM documents WHERE id = ?").get(Number(doc[1])) as { name: string; text: string } | undefined;
     if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
-    if (doc[2] && (Number(doc[2]) < 1 || Number(doc[2]) > row.text.split("\n").length)) return "refused";
+    if (doc[2]) {
+      // The place must be one that opens: a slide of a presentation, or a line of any document.
+      const lines = row.text.split("\n");
+      const last = /#slide=/.test(doc[0]) ? (slideNumbers(row.name, lines)?.at(-1) ?? 0) : lines.length;
+      if (Number(doc[2]) < 1 || Number(doc[2]) > last) return "refused";
+    }
   }
   if (change.do === "fact" && change.kind === "certification") {
     if (change.from && change.to && change.from.slice(0, Math.min(change.from.length, change.to.length)) > change.to.slice(0, Math.min(change.from.length, change.to.length))) throw new Error("Certificate earned date must not be after its expiry date");
@@ -1145,8 +1151,8 @@ export function holdRecording(home: string, recording: number | string) {
 
 /**
  * The owner marks lines of a document and says what they show: one
- * suggestion, from `sosia:document/<id>#line=<first>`, so the evidence it
- * becomes opens the document at those lines. It waits for the owner's yes
+ * suggestion, from `sosia:document/<id>#line=<first>` (`#slide=<n>` in a
+ * presentation), so the evidence it becomes opens the document there. It waits for the owner's yes
  * like any other.
  */
 export function suggestFromLines(home: string, input: { document: number; from: number; to?: number; change: Change }, opts: { now?: string } = {}): "added" | "seen" | "refused" {
@@ -1154,14 +1160,15 @@ export function suggestFromLines(home: string, input: { document: number; from: 
   const to = Math.trunc(input.to ?? input.from);
   if (!(from >= 1) || to < from) return "refused";
   const db = openTwin(home);
-  let text: string | undefined;
+  let row: { name: string; text: string } | undefined;
   try {
-    text = (db.prepare("SELECT text FROM documents WHERE id = ?").get(input.document) as { text: string } | undefined)?.text;
+    row = db.prepare("SELECT name, text FROM documents WHERE id = ?").get(input.document) as { name: string; text: string } | undefined;
   } finally {
     db.close();
   }
-  const lines = text?.split("\n") ?? [];
-  if (to > lines.length) return "refused";
+  const lines = row?.text.split("\n") ?? [];
+  if (!row || to > lines.length) return "refused";
   const passage = lines.slice(from - 1, to).join("\n");
-  return suggest(home, { source: `sosia:document/${input.document}#line=${from}`, change: input.change, passage, place: from === to ? `line ${from}` : `lines ${from}-${to}` }, opts);
+  const { at, place } = placeOf(row.name, lines, from, to);
+  return suggest(home, { source: `sosia:document/${input.document}${at}`, change: input.change, passage, place }, opts);
 }
