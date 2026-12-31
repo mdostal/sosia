@@ -190,7 +190,7 @@ export async function switchNow(input: {
   const now = input.now ?? new Date();
   if (!Number.isFinite(now.getTime())) throw new Error("The switch needs a valid time");
   return withLock(input.home, "switch", () => {
-    const current = new DatabaseSync(twinDbPath(input.home), {readOnly: true});
+    const current = new DatabaseSync(twinDbPath(input.home), {readOnly: true, timeout: BUSY_WAIT_MS});
     let ownerNames: string[];
     let oldLinks: string[];
     try {
@@ -218,7 +218,7 @@ export async function switchNow(input: {
     try {
       buildForSwitch({home: input.home, source: input.source, ownerNames, now: now.toISOString()}, (file, read) => {
         input.stop?.("imported");
-        const db = new DatabaseSync(file);
+        const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
         try {
           if (read.interviews.openProposals) throw new Error("GigRadar still holds open interview proposals; finish them first");
           const links = brokenLinks(db, [...oldLinks, ...(read.differences ?? []).map(d => d.link)]);
@@ -278,7 +278,7 @@ export async function switchNow(input: {
       if (!published) {
         // A failure while closing the old connection can follow a successful rename.
         // Never remove the way back of a file already published.
-        const active = new DatabaseSync(twinDbPath(input.home), {readOnly: true});
+        const active = new DatabaseSync(twinDbPath(input.home), {readOnly: true, timeout: BUSY_WAIT_MS});
         try {
           if (getMeta(active, "switch_snapshot") !== snapshot) fs.rmSync(snapshotFile, {force: true});
         } finally { active.close(); }
@@ -318,6 +318,8 @@ function nameRow(table: string, row: Record<string, unknown>): string {
   switch (table) {
     case "piece_origin":
       return n("piece");
+    case "career_edges":
+      return `sosia:edge/${n("id")}`;
     case "career_nodes":
       return `sosia:fact/${n("id")}`;
     case "career_skill_versions":
@@ -345,7 +347,7 @@ function nameRow(table: string, row: Record<string, unknown>): string {
   }
 }
 
-const RECORD_TABLES = "type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'find_index%' AND name <> 'twin_meta'";
+const RECORD_TABLES = "type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'find_index%' AND name <> 'twin_meta' AND name <> 'piece_origin'";
 
 /** Every row added, changed or removed in `now` since `before`, named. The search index and the twin's own settings follow from the rest. */
 function writtenSince(before: DatabaseSync, now: DatabaseSync): string[] {
@@ -354,6 +356,14 @@ function writtenSince(before: DatabaseSync, now: DatabaseSync): string[] {
     const out = new Map<string, { row: Record<string, unknown>; key: string }>();
     if (!hasTable(db, table)) return out;
     for (const row of db.prepare(`SELECT rowid AS __rowid, * FROM ${quote(table)}`).all() as Array<Record<string, unknown>>) {
+      if (db === before && hasTable(now, "piece_origin")) {
+        const kinds: Record<string, string> = { career_nodes: "fact", career_edges: "edge", career_skill_versions: "version", career_evidence: "evidence", episodes: "recording" };
+        const kind = kinds[table];
+        if (kind && now.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' AND said_yes = 1").get(`sosia:${kind}/${String(row.id)}`)) {
+          if (row.confirmation_state === "owner_confirmed") row.confirmation_state = "proposed";
+          if (row.owner_confirmed === 1) row.owner_confirmed = 0;
+        }
+      }
       out.set(String(row.__rowid), { row, key: JSON.stringify(row, (_k, v: unknown) => (typeof v === "bigint" ? `${v}n` : v instanceof Uint8Array ? Buffer.from(v).toString("base64") : v)) });
     }
     return out;

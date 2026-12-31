@@ -150,17 +150,17 @@ export function othersView(db: DatabaseSync, choices: DatabaseSync): OthersView 
   const mirror = fromGigradar(db);
   const bySource = sourceSeen(choices);
   const counts = new Map<Source, number>();
-  let total = 0;
+  let gigradarCount = 0;
   for (const piece of pieces(db)) {
     const info = infoOf(db, piece, mirror);
     if (!info) continue;
-    total += 1;
+    if (info.sources.includes("gigradar")) gigradarCount += 1;
     const narrow = info.sources.at(-1)!;
     counts.set(narrow, (counts.get(narrow) ?? 0) + 1);
   }
-  if (mirror) counts.set("gigradar", total);
+  if (gigradarCount > 0) counts.set("gigradar", gigradarCount);
   const sources = (Object.keys(SOURCES) as Source[])
-    .filter((source) => mirror || source !== "gigradar")
+    .filter((source) => source !== "gigradar" || mirror || gigradarCount > 0 || bySource.has("gigradar"))
     .map((source) => {
       const chosen = bySource.get(source);
       return { source, label: SOURCES[source], seen: chosen ?? (PUBLIC_TODAY.has(source) ? "public" : "private"), from: chosen ? ("you" as const) : ("first read" as const), count: counts.get(source) ?? 0 };

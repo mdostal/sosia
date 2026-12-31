@@ -5,9 +5,10 @@
 import { renameLocked } from "./private-folder.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { assertTwin, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts";
+import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts";
 import { forgottenIn } from "./choices.ts";
 import { keepForgottenOut } from "./forget-twin.ts";
 import { holdEvidence } from "./held.ts";
@@ -89,18 +90,20 @@ function replace(building: string, file: string, afterRename?: () => void): void
     fs.rmSync(building);
     return;
   }
-  const current = new DatabaseSync(file);
-  try {
-    current.exec("BEGIN EXCLUSIVE");
-    assertReplaceable(current, file);
-    if (process.platform !== "win32") {
-      fs.renameSync(building, file);
-      afterRename?.();
+  busyAsBusyError(path.dirname(file), () => {
+    const current = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+    try {
+      current.exec("BEGIN EXCLUSIVE");
+      assertReplaceable(current, file);
+      if (process.platform !== "win32") {
+        fs.renameSync(building, file);
+        afterRename?.();
+      }
+    } finally {
+      if (current.isTransaction) current.exec("ROLLBACK");
+      current.close();
     }
-  } finally {
-    if (current.isTransaction) current.exec("ROLLBACK");
-    current.close();
-  }
+  });
   // Windows cannot replace an open SQLite file. The folder lock still
   // excludes a switch to owner mode after the check above.
   if (process.platform === "win32") {

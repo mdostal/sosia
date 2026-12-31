@@ -182,7 +182,7 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
   const counts = new Map<Source, number>();
   const waitingPieces: SidesView["waitingPieces"] = [];
   let waiting = 0;
-  let total = 0;
+  let gigradarCount = 0;
   const info = new Map<string, PieceInfo | null>();
   const infoFor = (piece: string) => {
     if (!info.has(piece)) info.set(piece, infoOf(db, piece, mirror));
@@ -191,7 +191,7 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
   for (const piece of pieces(db)) {
     const found = infoOf(db, piece, mirror);
     if (!found) continue;
-    total += 1;
+    if (found.sources.includes("gigradar")) gigradarCount += 1;
     const narrow = found.sources.at(-1)!;
     counts.set(narrow, (counts.get(narrow) ?? 0) + 1);
     const answer = resolve(found, pieceSide(choices, piece), bySource);
@@ -199,7 +199,7 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
     waiting += 1;
     if (waitingPieces.length < list) waitingPieces.push({ link: piece, title: found.title, text: found.text, source: SOURCES[narrow] });
   }
-  if (mirror) counts.set("gigradar", total);
+  if (gigradarCount > 0) counts.set("gigradar", gigradarCount);
   const sources = (Object.keys(SOURCES) as Source[]).filter((source) => counts.get(source)).map((source) => ({ source, label: SOURCES[source], side: bySource.get(source) ?? null, count: counts.get(source)! }));
 
   const crossed = crossings(choices);

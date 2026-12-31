@@ -262,6 +262,7 @@ describe("the record", () => {
     expect(await screen.findByText("GigRadar says you confirmed this")).toBeTruthy();
     view.unmount();
     view = render(<Waiting onSessionEnded={() => {}} />);
+    expect(await screen.findByText("GigRadar says you confirmed this")).toBeTruthy();
     await userEvent.click(await screen.findByRole("button",{name:"Yes, Saddle stitching"}));
     expect(await screen.findByRole("link",{name:"See it on the record"})).toBeTruthy();
     expect(calls.filter(call => call.url.pathname === "/api/facts/yes")).toHaveLength(1);
@@ -1138,6 +1139,21 @@ describe("the record's tables (PANT-4405)", () => {
     view = at("-yes");
     expect(names(await skills())).toEqual(["Wheel truing", "Saddle stitching", "Enamel badges"]);
     view.unmount();
+  });
+
+  it("review 6: Only not yet includes GigRadar-attributed facts awaiting the owner", async () => {
+    fakeServer(opens({"/api/facts":page([...SKILLS,fact(4,"Loom tuning",{saidByGigradar:true,confirmed:false,proof:0,proofMeans:"only mentioned",answer:"not proven yet",fresh:fresh(null)})])}));
+    history.replaceState(null,"","/#/record"); render(<App />); await skills();
+    await userEvent.click(screen.getByRole("button",{name:"Only not yet"}));
+    expect(names(await skills())).toEqual(["Loom tuning","Saddle stitching"]);
+  });
+
+  it("review 6: Your yes sorts attributed facts with other facts awaiting the owner in both directions", async () => {
+    fakeServer(opens({"/api/facts":page([...SKILLS,fact(4,"Loom tuning",{saidByGigradar:true,confirmed:false,proof:0,proofMeans:"only mentioned",answer:"not proven yet",fresh:fresh(null)})])}));
+    history.replaceState(null,"","/#/record?sort=yes"); let view=render(<App />);
+    expect(names(await skills())).toEqual(["Enamel badges","Loom tuning","Saddle stitching","Wheel truing"]); view.unmount();
+    history.replaceState(null,"","/#/record?sort=-yes"); view=render(<App />);
+    expect(names(await skills())).toEqual(["Wheel truing","Loom tuning","Saddle stitching","Enamel badges"]);
   });
 
   it("shows only what has no yes yet, and keeps it in the address", async () => {

@@ -1,11 +1,13 @@
 epic_id: real-twin
 created: 2026-12-31T04:17:41.114595+00:00
 constraints:
-  - Only rt-11-own-now; CLI only.
+  - Only rt-11-own-now and its seven owner review fixes; existing Record/Waiting words included.
   - Made-up fixtures only; never access SOSIA_HOME or real twins.
   - Focused verification on hive; full verify deferred to dragon.
   - Parent owns integration and platform delivery.
 decisions:
   - Use story-defined research/test-spec/implement/review/integrate sequence.
-  - Expose switchNow with explicit backup and gigradar capability directory.
+  - Owner review supersedes explicit backup prerequisite: switchNow creates and verifies its own locked backup; optional backup destination.
   - Add repository-scoped hourly guard; external scheduler rollout is outside checkout.
+  - Owner reserves format 6 for old documents and format 7 for certificates; switch provenance is format 8.
+  - Review fixes follow failing-first tests, implementation, and independent review; scripts/verify remains with owner.

@@ -352,7 +352,7 @@ const NameCell = ({ fact, onOpen }: { fact: FactRow; onOpen: OnOpen }) => (
 );
 
 const LEVEL_ORDER: readonly Level[] = ["entry", "intermediate", "advanced", "expert"];
-const YES_ORDER: Record<string, number> = { Withdrawn: 0, "Denied by you": 1, "Not yet": 2, Yes: 3 };
+const YES_ORDER: Record<string, number> = { Withdrawn: 0, "Denied by you": 1, "Not yet": 2, "GigRadar says you confirmed this": 2, Yes: 3 };
 /** What a column sorts by. Null is not on file: it goes last whichever way the sort runs, never counted as least. */
 const SORTS = {
   level: (fact: FactRow) => (fact.level ? LEVEL_ORDER.indexOf(fact.level as Level) : null),
@@ -369,15 +369,15 @@ function sortOf(sort: string | null): Sorted {
 }
 
 function arrange(items: FactRow[], sorted: Sorted, notYet: boolean): FactRow[] {
-  const shown = notYet ? items.filter((fact) => yesOf(fact) === "Not yet") : items;
-  if (!sorted) return shown;
+  const shown = notYet ? items.filter((fact) => !fact.confirmed && !fact.withdrawn && fact.answer !== "withdrawn" && fact.answer !== "denied by the owner") : items;
+  if (!sorted) return [...shown].sort((a, b) => a.name.localeCompare(b.name));
   const by = SORTS[sorted.key];
   return [...shown].sort((a, b) => {
     const x = by(a);
     const y = by(b);
     if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
     const order = x < y ? -1 : x > y ? 1 : 0;
-    return sorted.up ? order : -order;
+    return order === 0 ? a.name.localeCompare(b.name) : sorted.up ? order : -order;
   });
 }
 

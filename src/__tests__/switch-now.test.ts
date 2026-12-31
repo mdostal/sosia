@@ -1,18 +1,23 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { upsertCareerNode, addCareerEvidence, linkCareerNodes, upsertSkillVersion } from '../graph/index.ts';
 import { importGigradar, importGigradarHourly } from '../import-gigradar.ts';
-import { makeBackup } from '../backup.ts';
-import { openTwin, getMeta } from '../home.ts';
+import { makeBackup, checkSwitchBackup } from '../backup.ts';
+import { openTwin, getMeta, BUSY_WAIT_MS } from '../home.ts';
 import { switchNow, switchBack, switchState } from '../switch.ts';
 import { sayYesToFact } from '../record.ts';
 import { listFacts } from '../owner.ts';
 import { openChoices, addSide, setSourceSide } from '../choices.ts';
-import { sideOf } from '../sides.ts';
+import { sideOf, sidesView, sourcePieces } from '../sides.ts';
+import { othersView, chooseSourceSeen, seenOf } from '../for-others.ts';
+import { addWriting, openWriting } from '../writing.ts';
+import { BusyError } from '../lock.ts';
 import { forget } from '../forget.ts';
 import { open } from '../twin.ts';
 
@@ -51,6 +56,100 @@ function activeBytes(home: string) {
 }
 
 describe('rt-11 own now', () => {
+  it('review 1: creates a fresh optional-destination backup including mutations after an old archive', async () => {
+    const f = await fixture(); const old = readFileSync(f.backup);
+    const source = new DatabaseSync(f.source); upsertCareerNode({kind:'skill',name:'Glazing'},{db:source}); source.close();
+    importGigradar({home:f.home,source:f.source,ownerNames:['Robin Vale'],now:now.toISOString()});
+    forget(f.home,'sosia:recording/1',{now:now.toISOString()});
+    const writing = openWriting(f.home); addWriting(writing,{source:'sosia-chat',id:'fresh',kind:'chat',writtenAt:now.toISOString(),text:'I set the kiln temperature by hand.'}); writing.close();
+    const destination = join(f.root,'new-switch-backup.sosia');
+    await switchNow({...f,backup:destination,solid:true,now});
+    expect(readFileSync(f.backup)).toEqual(old);
+    const archive = new DatabaseSync(destination,{readOnly:true});
+    try {
+      for(const [name,query] of [['twin.db',"SELECT count(*) AS n FROM career_nodes WHERE name='Glazing'"],['choices.db','SELECT count(*) AS n FROM forgotten'],['writing.db',"SELECT count(*) AS n FROM writing WHERE source='sosia-chat'"]]) {
+        const row = archive.prepare('SELECT data FROM files WHERE path=?').get(name)!;
+        const extracted = join(f.root,'checked-'+name); writeFileSync(extracted,row.data as Uint8Array);
+        const db = new DatabaseSync(extracted,{readOnly:true});
+        try {expect(Number(db.prepare(query!).get()!.n),name).toBeGreaterThan(0);} finally {db.close();}
+      }
+    } finally {archive.close();}
+  });
+
+  it('review 1: no backup argument creates its own archive under the folder lock', async () => {
+    const f = await fixture(); const {backup: _old,...input} = f;
+    await switchNow({...input,solid:true,now});
+    const archives = readdirSync(join(f.home,'backups')).filter(name=>name.endsWith('.sosia'));
+    expect(archives).toHaveLength(1);
+    expect(state(f.home).mode).toBe('own');
+  });
+
+  it.each(['choices.db','chats.db','writing.db','voice.db','nested/other.db'])('review 1: rejects corrupt archived SQLite %s even with matching manifest hashes', async (name) => {
+    const f = await fixture(); const bytes=activeBytes(f.home);
+    const corrupt=Buffer.from('SQLite format 3\0CORRUPT SIDECAR');
+    const archive=new DatabaseSync(f.backup);
+    archive.prepare('INSERT OR REPLACE INTO files(path,kind,mode,size,sha256,data) VALUES(?,?,?,?,?,?)').run(name,'file',384,corrupt.length,createHash('sha256').update(corrupt).digest('hex'),corrupt); archive.close();
+    const db=openTwin(f.home);const id=getMeta(db,'twin_id');db.close();
+    expect(()=>checkSwitchBackup(f.backup,id,now,f.home)).toThrow(/backup|damaged|database/i);
+    expect(activeBytes(f.home)).toEqual(bytes);
+  });
+
+  it('review 1: verification scratch stays private inside home', async () => {
+    const f=await fixture();const db=openTwin(f.home);const id=getMeta(db,'twin_id');db.close();
+    const calls:string[]=[];const original=fs.mkdtempSync;
+    const spy=vi.spyOn(fs,'mkdtempSync').mockImplementation(((prefix:string,...rest:unknown[])=>{calls.push(String(prefix));return original(prefix,...rest as []);}) as typeof fs.mkdtempSync);
+    try {checkSwitchBackup(f.backup,id,now,f.home);} finally {spy.mockRestore();}
+    expect(calls.length).toBeGreaterThan(0);
+    for(const directory of calls) expect(directory.startsWith(f.home+'/'),directory).toBe(true);
+  });
+
+  it('review 3: origin-backed GigRadar controls stay counted and editable after ownership', async () => {
+    const f = await fixture(); let choices = openChoices(f.home);
+    const side = addSide(choices,{name:'Work',tone:'Clear'});
+    setSourceSide(choices,'gigradar',side.id); chooseSourceSeen(choices,'gigradar','described'); choices.close();
+    await switchNow({...f,solid:true,now});
+    const db = openTwin(f.home); choices = openChoices(f.home);
+    try {
+      const count = sourcePieces(db,choices,'gigradar').count;
+      expect(count).toBeGreaterThan(0);
+      expect(sidesView(db,choices).sources.find(row=>row.source==='gigradar')).toMatchObject({count,side:side.id});
+      expect(othersView(db,choices).sources.find(row=>row.source==='gigradar')).toMatchObject({count,seen:'described',from:'you'});
+      setSourceSide(choices,'gigradar',null); chooseSourceSeen(choices,'gigradar','private');
+      expect(sideOf(db,choices,'sosia:recording/1').side).toBeNull();
+      expect(seenOf(db,choices,'sosia:recording/1')).toMatchObject({seen:'private',from:'source'});
+    } finally {db.close();choices.close();}
+  });
+
+  it('review 4: an immediate way-back preview has no phantom writes', async () => {
+    const f = await fixture(); await switchNow({...f,solid:true,now});
+    expect(switchBack({home:f.home,now}).writtenSince).toEqual([]);
+  });
+
+  it('review 4: names actual post-switch fact and edge writes once', async () => {
+    const f = await fixture(); await switchNow({...f,solid:true,now});
+    const db = new DatabaseSync(join(f.home,'twin.db'));
+    const added = upsertCareerNode({kind:'project',name:'Fixture kiln'},{db});
+    const edge = linkCareerNodes({fromId:added.id,toId:f.skill,relation:'uses_skill'},{db}); db.close();
+    expect(switchBack({home:f.home,now}).writtenSince.sort()).toEqual([`sosia:fact/${added.id}`,`sosia:edge/${edge.id}`].sort());
+  });
+
+  it('review 4: an owner reconfirmation after the switch is a real named write', async () => {
+    const f = await fixture(); await switchNow({...f,solid:true,now});
+    sayYesToFact(f.home,f.skill,{now:now.toISOString()});
+    expect(switchBack({home:f.home,now}).writtenSince).toEqual([`sosia:fact/${f.skill}`]);
+  });
+
+  it('review 5: a held SQLite reader waits then reports BusyError without changing active bytes', async () => {
+    const f = await fixture(); const bytes = activeBytes(f.home);
+    const reader = new DatabaseSync(join(f.home,'twin.db'),{readOnly:true});
+    reader.exec('BEGIN; SELECT * FROM twin_meta');
+    const started = performance.now(); let caught: unknown;
+    try {await switchNow({...f,solid:true,now});} catch(error) {caught=error;} finally {reader.exec('ROLLBACK');reader.close();}
+    expect(caught).toBeInstanceOf(BusyError);
+    expect(performance.now()-started).toBeGreaterThanOrEqual(BUSY_WAIT_MS-100);
+    expect(activeBytes(f.home)).toEqual(bytes);
+  },20000);
+
   it('keeps imported links, takes a final import and opens the fourteen day way back', async () => {
     const f = await fixture();
     const source = new DatabaseSync(f.source);
@@ -65,18 +164,11 @@ describe('rt-11 own now', () => {
     } finally {db.close();}
   });
 
-  it.each(['consent','missing backup','stale backup','future backup','corrupt backup','wrong twin backup','missing sign'])(
+  it.each(['consent','missing sign'])(
     'refuses %s and leaves the mirror unchanged', async (reason) => {
       const f = await fixture(); let solid = true;
       if (reason === 'consent') solid = false;
-      if (reason === 'missing backup') f.backup = join(f.root,'absent');
       if (reason === 'missing sign') f.gigradar = join(f.root,'absent-program');
-      if (reason === 'stale backup' || reason === 'future backup') {
-        f.backup = join(f.root,'bad-time');
-        f.backup = (await makeBackup({home:f.home,to:f.backup,now:new Date(now.getTime() + (reason === 'stale backup' ? -3600001 : 60000))})).file;
-      }
-      if (reason === 'corrupt backup') {f.backup = join(f.root,'broken'); writeFileSync(f.backup,'not a backup');}
-      if (reason === 'wrong twin backup') {const other = await fixture(); f.backup = other.backup;}
       const before = state(f.home); const bytes = activeBytes(f.home);
       await expect(switchNow({...f,solid,now})).rejects.toThrow(/owner|solid|backup|hour|fresh|GigRadar|collect|capabilit|sign|future|twin/i);
       expect(activeBytes(f.home)).toEqual(bytes);
@@ -153,7 +245,7 @@ describe('rt-11 own now', () => {
 
   it('opening a format five twin migrates to six and keeps a readable format five copy', async () => {
     const f = await fixture(); let db = new DatabaseSync(join(f.home,'twin.db'));
-    db.exec('DROP TABLE IF EXISTS piece_origin; PRAGMA user_version=5'); db.close();
+    db.exec("DROP TABLE IF EXISTS piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version=5"); db.close();
     db = openTwin(f.home);
     try {expect(db.prepare('PRAGMA user_version').get()).toMatchObject({user_version:6});}
     finally {db.close();}
@@ -202,13 +294,13 @@ describe('rt-11 own now', () => {
     expect(state(f.home).mode).toBe('mirror');
   });
 
-  it.each(['consent','backup','capability','waiting'])('a format five refusal for %s preserves active bytes without migrating', async (reason) => {
+  it.each(['consent','capability','waiting'])('a format five refusal for %s preserves active bytes without migrating', async (reason) => {
     const f = await fixture(); const db = new DatabaseSync(join(f.home,'twin.db'));
-    db.exec('DROP TABLE IF EXISTS piece_origin; PRAGMA user_version=5'); db.close();
+    db.exec("DROP TABLE IF EXISTS piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version=5"); db.close();
     if(reason==='capability') capability(f.gigradar,'console.log("broken")');
     if(reason==='waiting') {const source=new DatabaseSync(f.source);source.exec("CREATE TABLE interview_proposals (id INTEGER PRIMARY KEY, session_id INTEGER, status TEXT NOT NULL); INSERT INTO interview_proposals VALUES(1,1,'waiting')");source.close();}
     const bytes = activeBytes(f.home);
-    await expect(switchNow({...f,solid:reason!=='consent',backup:reason==='backup'?join(f.root,'absent'):f.backup,now})).rejects.toThrow();
+    await expect(switchNow({...f,solid:reason!=='consent',backup:f.backup,now})).rejects.toThrow();
     expect(activeBytes(f.home)).toEqual(bytes);
     const raw = new DatabaseSync(join(f.home,'twin.db'),{readOnly:true});
     try {expect(raw.prepare('PRAGMA user_version').get()).toMatchObject({user_version:5});} finally {raw.close();}
