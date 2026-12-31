@@ -28,6 +28,7 @@ import { neighbourForToken, noteAsked } from "../neighbours.ts";
 import { findKeys, letKeyGo, portunusCommand, PortunusError } from "../portunus.ts";
 
 import { connections, themes } from "../connections.ts";
+import { LIFE_MARKS } from "../graph/life.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
@@ -39,7 +40,7 @@ import { installRelease, installedVersion, look as lookForRelease, packageKindOf
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
-import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { addPage, type PageRequest, type PageLookup } from "../material/page.ts";
@@ -424,7 +425,7 @@ function openChoicesForRequest(home: string): DatabaseSync {
 const sideId = z.number().int().positive();
 const SIDE_INPUT = {
   add: z.object({ name: z.string().max(200), tone: z.string().max(4000).optional() }),
-  change: z.object({ name: z.string().max(200).optional(), tone: z.string().max(4000).optional() }),
+  change: z.object({ name: z.string().max(200).optional(), tone: z.string().max(4000).optional(), asks: z.enum(["work", "outside"]).nullable().optional() }),
   source: z.object({ source: z.string().max(40), side: sideId.nullable() }),
   piece: z.object({ link: z.string().max(500), side: sideId.nullable() }),
   cross: z.object({ link: z.string().max(500), side: sideId, yes: z.boolean() }),
@@ -457,7 +458,7 @@ async function sidesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
       db.close();
     }
   };
-  const view = () => (fs.existsSync(twinDbPath(opts.home)) ? withTwin((db) => sidesView(db, choices)) : { sides: listSides(choices), sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
+  const view = () => (fs.existsSync(twinDbPath(opts.home)) ? withTwin((db) => sidesView(db, choices)) : { sides: listSides(choices), sources: [], waiting: 0, waitingPieces: [], pieces: [], letIn: [], again: [] });
   try {
     if (pathname === "/api/sides" && req.method === "GET") return json(res, 200, view());
     if (pathname === "/api/sides/piece" && req.method === "GET") {
@@ -951,16 +952,29 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
 }
 
 const FactDecision = z.object({ id: z.number().int().positive() }).strict();
+/** What is left out stays as it is; null takes it back to not said. */
+const FactMark = z.object({ id: z.number().int().positive(), life: z.enum(LIFE_MARKS).nullable().optional(), since: z.string().trim().min(1).max(200).nullable().optional() }).strict();
 
 /**
  * POST /api/facts/{yes,no} (PANT-4410): the owner's yes or no to one fact that
  * waits, through record.ts only. A yes confirms it as it stands; a no
- * withdraws it, and it never comes back. A mirror is never written to.
+ * withdraws it, and it never comes back. POST /api/facts/life (rt-21): the
+ * owner's mark on a skill or a project, and since when they do it. A mirror is never written to.
  */
 async function factsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
   const which = pathname.slice("/api/facts/".length);
-  if (req.method !== "POST" || (which !== "yes" && which !== "no")) return fail(res, 404, "not_found", "Nothing is here.");
+  if (req.method !== "POST" || (which !== "yes" && which !== "no" && which !== "life")) return fail(res, 404, "not_found", "Nothing is here.");
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  if (which === "life") {
+    const said = FactMark.safeParse(await readJson(req, 4096, "a mark"));
+    if (!said.success) return fail(res, 400, "bad_request", "That is not a mark.");
+    const { id, ...says } = said.data;
+    try {
+      return json(res, 200, sayOfFact(opts.home, id, defined(says)));
+    } catch (error) {
+      throw decisionError(error);
+    }
+  }
   const parsed = FactDecision.safeParse(await readJson(req, 4096, "a decision"));
   if (!parsed.success) return fail(res, 400, "bad_request", "That is not a decision on one fact.");
   const { id } = parsed.data;
@@ -1177,7 +1191,7 @@ async function addRoute(req: IncomingMessage, res: ServerResponse, opts: ServerO
 }
 
 const QUESTION_STEPS = {
-  start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional() }).strict(),
+  start: z.object({ depth: z.enum(["early_career", "mid_career", "staff_exec"]).optional(), topic: z.enum(["outside"]).optional() }).strict(),
   answer: z.object({ text: z.string().trim().min(1).max(ANSWER_MAX_CHARS), pasted: z.boolean().optional(), moveOn: z.boolean().optional(), about: z.object({ kind: z.enum(CAREER_NODE_KINDS).optional(), name: z.string().trim().min(1).max(200) }).strict().optional() }).strict(),
   skip: z.object({}).strict(),
   "skip-chapter": z.object({}).strict(),
@@ -1223,8 +1237,8 @@ async function questionsRoute(req: IncomingMessage, res: ServerResponse, opts: S
   };
   try {
     if (which === "start") {
-      const { depth } = input.data as z.infer<typeof QUESTION_STEPS.start>;
-      return json(res, 200, view(startInterview(opts.home, depth ? { depth } : {})));
+      const { depth, topic } = input.data as z.infer<typeof QUESTION_STEPS.start>;
+      return json(res, 200, view(startInterview(opts.home, { ...(depth ? { depth } : {}), ...(topic ? { topic } : {}) })));
     }
     if (which === "read") {
       const recording = (input.data as z.infer<typeof QUESTION_STEPS.read>).recording ?? current();
@@ -2183,7 +2197,7 @@ async function handle(
   if (pathname === "/api/drafts/check" && req.method === "POST") return draftRoute(req, res, opts);
   if (pathname.startsWith("/api/suggestions/")) return suggestionsRoute(req, res, opts, pathname);
   if (pathname === "/api/questions" || pathname.startsWith("/api/questions/")) return questionsRoute(req, res, opts, pathname);
-  if (pathname === "/api/facts/yes" || pathname === "/api/facts/no") return factsRoute(req, res, opts, pathname);
+  if (pathname === "/api/facts/yes" || pathname === "/api/facts/no" || pathname === "/api/facts/life") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);

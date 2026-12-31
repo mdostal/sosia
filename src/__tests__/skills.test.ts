@@ -237,7 +237,7 @@ describe("twin_skills sosia.skills/1", () => {
     shown(raku, { source: "https://example.invalid/no-raku", passage: "Never fired raku.", stance: "denies" });
     const does: Record<string, () => void> = {
       "Glaze maths is renamed, Raku firing is made private, Slip casting is joined into Kiln control": () => {
-        db.prepare("UPDATE career_nodes SET name = 'Glaze chemistry' WHERE id = ?").run(glaze.id);
+        db.prepare("UPDATE career_nodes SET name = 'Glaze chemistry', attributes = ? WHERE id = ?").run(JSON.stringify({ life: "outside" }), glaze.id);
         privateSkill(raku.id);
         invalidateCareerNode(slip.id, { supersededBy: kiln.id }, { db });
       },

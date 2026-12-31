@@ -17,7 +17,7 @@ type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state:
 
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
-export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onForgotten }: { link: string; onForgotten?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
+export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onForgotten, onChanged }: { link: string; onForgotten?: () => void; onChanged?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -40,6 +40,8 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onF
     };
   }, [link, onSessionEnded]);
 
+  /** Marking a fact changes which sides may see it, so that part reads again. */
+  const [marks, setMarks] = useState(0);
   const confirmation = useRef<HTMLParagraphElement>(null);
   useEffect(() => heading.current?.focus(), []);
   useEffect(() => confirmation.current?.focus(), [loaded.state]);
@@ -75,10 +77,91 @@ export function SourcePanel({ link, mirror = false, onClose, onSessionEnded, onF
       )}
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
       {loaded.state === "open" && <Body link={link} found={loaded.found} onSessionEnded={onSessionEnded} />}
+      {loaded.state === "open" && !mirror && loaded.found.fact && !loaded.found.withdrawn && MARKED.has(loaded.found.fact.node.kind) && (
+        <LifeMark
+          key={`life ${link}`}
+          id={loaded.found.fact.node.id}
+          life={loaded.found.fact.node.attributes?.life}
+          sinceWords={loaded.found.fact.node.attributes?.sinceWords}
+          onChanged={() => {
+            setMarks((n) => n + 1);
+            onChanged?.();
+          }}
+          onSessionEnded={onSessionEnded}
+        />
+      )}
       {loaded.state === "open" && <WhoMaySeeIt key={link} link={link} onSessionEnded={onSessionEnded} />}
-      {loaded.state === "open" && <ItsSide key={`side ${link}`} link={link} onSessionEnded={onSessionEnded} />}
+      {loaded.state === "open" && <ItsSide key={`side ${link} ${marks}`} link={link} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && sourceOf(link, loaded.found) && <ForgetIt onForgotten={forgotten} key={`forget ${link}`} source={sourceOf(link, loaded.found)!} onSessionEnded={onSessionEnded} />}
     </aside>
+  );
+}
+
+const MARKED = new Set(["skill", "concept", "methodology", "project"]);
+type Life = "work" | "outside" | "both" | null;
+const LIVES: Array<{ life: Life; label: string }> = [
+  { life: "work", label: "Work" },
+  { life: "outside", label: "Outside work" },
+  { life: "both", label: "Both" },
+  { life: null, label: "Not said" },
+];
+
+/**
+ * Whether a skill or a project is work, outside work or both, and since when
+ * (rt-21). Only the owner says it. Marked outside work, it stays out of
+ * resumes, job answers and every side about work.
+ */
+function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: number; life: unknown; sinceWords: unknown; onChanged: () => void; onSessionEnded: () => void }) {
+  const [mark, setMark] = useState<Life>(LIVES.find((one) => one.life === life)?.life ?? null);
+  const [said, setSaid] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const name = useId();
+  const save = async (what: { life: Life } | { since: string | null }, done: string) => {
+    setProblem(null);
+    setSaid("");
+    try {
+      await send("POST", "/api/facts/life", { id, ...what });
+      if ("life" in what) setMark(what.life);
+      setSaid(done);
+      onChanged();
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
+      setProblem(error instanceof ApiError ? error.message : "Sosia could not keep that.");
+    }
+  };
+  return (
+    <section className="source-body seen-it" aria-labelledby={`${name}-h`}>
+      <h3 id={`${name}-h`}>Work or outside work</h3>
+      <fieldset>
+        <legend className="soft">Outside work stays out of resumes, job answers and your sides about work.</legend>
+        {LIVES.map((one) => (
+          <label key={one.label} className="seen-level">
+            <input type="radio" name={name} checked={mark === one.life} onChange={() => void save({ life: one.life }, `Saved: ${one.label}.`)} />
+            <span>{one.label}</span>
+          </label>
+        ))}
+      </fieldset>
+      <form
+        className="pick"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const words = (event.currentTarget.elements.namedItem("since") as HTMLInputElement).value.trim();
+          void save({ since: words || null }, words ? "Saved, as your own word." : "Since when is not said any more.");
+        }}
+      >
+        <label htmlFor={`${name}-since`}>Since when</label>
+        <input id={`${name}-since`} name="since" defaultValue={typeof sinceWords === "string" ? sinceWords : ""} maxLength={200} placeholder="since 2009" autoComplete="off" />
+        <span className="rw-do">
+          <button type="submit" className="btn mo-press">
+            Save since when
+          </button>
+        </span>
+      </form>
+      {problem && <p role="alert">{problem}</p>}
+      <p aria-live="polite" aria-atomic="true" className="soft">
+        {said}
+      </p>
+    </section>
   );
 }
 
@@ -330,7 +413,7 @@ function WhoMaySeeIt({ link, onSessionEnded }: { link: string; onSessionEnded: (
 
 /**
  * The piece's side (so-17): its own, or its source's, and the other sides the
- * owner lets see it. A skill belongs to every side. With no side made yet, or
+ * owner lets see it. A skill belongs to every side its mark allows. With no side made yet, or
  * if Sosia cannot tell, nothing shows: the rest of the source still opens.
  */
 function ItsSide({ link, onSessionEnded }: { link: string; onSessionEnded: () => void }) {

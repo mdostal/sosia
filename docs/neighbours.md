@@ -231,7 +231,7 @@ Sosia gives; the text beside `now` says what the owner did before that call.
     "now": "Glaze maths is renamed, Raku firing is made private, Slip casting is joined into Kiln control",
     "arguments": {"since": "MARK-1", "page": null},
     "answer": {"format": "sosia.skills/1", "mark": "MARK-2", "next": null, "skills": [
-      {"link": "sosia:fact/2", "state": "present", "name": "Glaze chemistry", "otherNames": [], "kind": "concept", "life": null, "how": [], "lastUsed": null, "level": null, "proof": 3, "proofMeans": "there is something to show", "confirmed": false, "disputed": false, "usedWith": ["sosia:fact/1"]},
+      {"link": "sosia:fact/2", "state": "present", "name": "Glaze chemistry", "otherNames": [], "kind": "concept", "life": "outside", "how": [], "lastUsed": null, "level": null, "proof": 3, "proofMeans": "there is something to show", "confirmed": false, "disputed": false, "usedWith": ["sosia:fact/1"]},
       {"link": "sosia:fact/4", "state": "withdrawn"},
       {"link": "sosia:fact/5", "state": "withdrawn", "joinedInto": "sosia:fact/1"}
     ] }
@@ -252,7 +252,7 @@ an unknown list is empty:
 | `state` | `present` or `withdrawn` |
 | `name`, `otherNames` | the name, and other names the owner's record gives it |
 | `kind` | `skill`, `concept` or `method` |
-| `life` | always null in this version |
+| `life` | `work`, `outside`, `both`, or null. Null means the owner has not said. A change of mark is a change: the next page after `since` includes that skill. |
 | `how` | any of `job`, `project`, `course`, `certificate`, `self-taught`, `hobby`, `talk` |
 | `lastUsed` | a date as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, or null |
 | `level` | `entry`, `intermediate`, `advanced`, `expert`, or null |

@@ -181,6 +181,10 @@ export interface FactRow {
   fresh: Freshness;
   evidence: number;
   held: number;
+  life?: "work" | "outside" | "both" | null;
+  lifeWords?: string;
+  years?: number | null;
+  practiceWords?: string | null;
 }
 
 /** One source at one time: one recording, or one document. A null date is undated, never guessed. */
@@ -558,6 +562,8 @@ export interface Side {
   id: number;
   name: string;
   tone: string;
+  /** What the owner said the side is about; null or left out while not said. */
+  asks?: "work" | "outside" | null;
 }
 
 /** GET /api/sides (src/sides.ts): the sides, whole sources, pieces waiting for a side, and choices to look at again. */
@@ -609,6 +615,8 @@ export interface SidesView {
   waiting: number;
   waitingPieces: Array<{ link: string; title: string; text: string; source: string }>;
   pieces: Array<{ link: string; title: string; side: number; from: "piece" | "source"; crosses: number[] }>;
+  /** Marked skills and projects let into a side their mark keeps them out of. */
+  letIn?: Array<{ link: string; title: string; life: "work" | "outside" | "both"; crosses: number[] }>;
   again: Array<{ link: string; title: string; side: number; what: "side" | "crossing" }>;
 }
 
@@ -623,6 +631,9 @@ export interface PieceSide {
   again: boolean;
   skill: boolean;
   crosses: number[];
+  life?: "work" | "outside" | "both" | null;
+  /** The sides its mark keeps it out of, unless the owner lets it in. */
+  keptOutOf?: number[];
 }
 
 /** GET /api/sides/sources/:source: a page of one source's pieces. */
@@ -834,7 +845,7 @@ export interface PublicPlan {
   about: PublicAbout;
   skills: PublicSkill[];
   pieces: PublicPiece[];
-  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number };
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number; outsideWork?: number };
   /** Skills and facts that would go once the owner says yes to them. */
   waiting: PublicItem[];
   changes: {

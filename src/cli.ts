@@ -17,6 +17,8 @@ import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRe
 import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
 import { makeCopy, planCopy, setAbout } from "./public-copy.ts";
+import { saySince, setLifeMark } from "./record.ts";
+import { openChoices, setSideAsks } from "./choices.ts";
 import { switchBack, switchCheck, switchNow, switchOver, switchState } from "./switch.ts";
 import { bears, named, open, prove, resumeFacts, status } from "./twin.ts";
 import { addDeckFile, cardCounts } from "./voice/cards.ts";
@@ -35,6 +37,9 @@ sosia named <text>     the skills a text (a job listing) names, each as prove gi
 sosia resume <text>    the facts behind a resume for a text (a job listing): what it names and the work behind it
 sosia bears <skill>    the transferable experience that bears on one skill or domain, with the owner's reason; never direct
 sosia status
+sosia life <id> work|outside|both|clear   the owner's mark on that fact, never guessed
+sosia since <id> <words>|clear   the owner's own words for since when, with the date checked apart from last use
+sosia side-asks <id> work|outside|clear   what a side is about; its name says nothing. While not said, what is outside work only stays out
 sosia check [--cases <file>] [--save]   the held-back answers check; the set is <home>/held-back.json, --save keeps the scores as the baseline
 sosia demo [--home <empty folder>] [--mode own|mirror]   makes a twin of a made-up person to try things on
 sosia writing add        reads one JSON piece per line: {source, id, kind, writtenAt, title, text, thread}
@@ -292,6 +297,19 @@ async function main(): Promise<unknown> {
   }
   if (command === "import" && rest[0] === "gigradar" && values.db) return (values.hourly ? importGigradarHourly : importGigradar)({ source: values.db, home, ownerNames: values.owner ?? [] });
   if (command === "feed" && rest[0]) return readGigradarFeed(home, path.resolve(rest[0]));
+  if (command === "life" && rest[0]) {
+    const mark = rest[1];
+    if (mark !== "work" && mark !== "outside" && mark !== "both" && mark !== "clear") throw new Error("Say work, outside, both or clear.");
+    return setLifeMark(home, Number(rest[0]), mark === "clear" ? null : mark);
+  }
+  if (command === "since" && rest[0] && rest[1]) return saySince(home, Number(rest[0]), rest[1] === "clear" ? null : rest.slice(1).join(" "));
+  if (command === "side-asks" && rest[0]) {
+    const asks = rest[1];
+    if (asks !== "work" && asks !== "outside" && asks !== "clear") throw new Error("Say work, outside or clear.");
+    const choices = openChoices(home);
+    try { setSideAsks(choices, Number(rest[0]), asks === "clear" ? null : asks); return { id: Number(rest[0]), asks: asks === "clear" ? null : asks }; }
+    finally { choices.close(); }
+  }
   const reads: Record<string, (db: ReturnType<typeof openTwin>) => unknown> = {
     find: (db) => {
       const { kind } = values;

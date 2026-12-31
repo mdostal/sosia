@@ -269,7 +269,7 @@ describe("the sides view", () => {
     const work = addSide(choices, { name: "Work", tone: "Plain." });
     setSourceSide(choices, "repo", work.id);
     const view = sidesView(db, choices);
-    expect(view.sides).toEqual([{ id: work.id, name: "Work", tone: "Plain." }]);
+    expect(view.sides).toEqual([{ id: work.id, name: "Work", tone: "Plain.", asks: null }]);
     const repo = view.sources.find((source) => source.source === "repo");
     expect(repo).toMatchObject({ label: "Repositories", side: work.id });
     expect(repo!.count).toBeGreaterThan(0);

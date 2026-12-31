@@ -7,7 +7,7 @@ import { certificateIdentity, employerOf, factChoices, factIdentities, factMatch
 import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
-import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
+import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { CHECKED_SOURCES, metadataOf } from "./index-recordings.ts";
@@ -78,6 +78,12 @@ export interface FactRow {
   /** Evidence on the fact itself that may be shown, and how many pieces are held. */
   evidence: number;
   held: number;
+  /** The owner's mark, or null when not said. Never guessed. */
+  life: LifeMark | null;
+  lifeWords: string;
+  /** Years from what was done, or the owner's own word. Null when not on file. A job title does not set this. */
+  years: number | null;
+  practiceWords: string | null;
 }
 
 /** The employers of each fact, in one read. A withdrawn link or employer names nobody. */
@@ -139,6 +145,17 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
   const now = new Date();
   const employers = employersOf(db, nodes.map((node) => node.id));
   const certificates = linkedCertificatesFor(db, nodes.map(node => node.id));
+  const pieceDates = new Map<number, Array<{ from: string | null; to: string | null }>>();
+  if (nodes.length) {
+    const ids = JSON.stringify(nodes.map(n => n.id));
+    const dated = [
+      ...db.prepare(`SELECT e.from_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
+        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ id: number; from_at: string | null; to_at: string | null }>,
+      ...db.prepare(`SELECT e.to_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
+        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ id: number; from_at: string | null; to_at: string | null }>,
+    ];
+    for (const row of dated) pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
+  }
   const facts = rows.map((row) => {
     const stands = standing.get(row.id);
     const node = nodeOf.get(row.id);
@@ -167,6 +184,9 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       fresh: computeFreshness({ fluencyTier: row.fluency_tier, lastPracticedAt: row.last_practiced_at, validTo: node?.validTo ?? null }, now),
       evidence: Number(row.shown) + (certificates.get(row.id) ?? []).length,
       held: Number(row.held),
+      life: lifeOf(node?.attributes),
+      lifeWords: lifeWords(lifeOf(node?.attributes)),
+      ...((mark) => ({ years: mark.years, practiceWords: mark.words }))(practiceSpan({ validFrom: node?.validFrom ?? null, validTo: node?.validTo ?? null, lastPracticedAt: row.last_practiced_at, attributes: node?.attributes ?? {} }, pieceDates.get(row.id) ?? [], now.toISOString())),
     };
   });
   return page(facts, limit, (fact) => Number(fact.link.split("/")[1]));

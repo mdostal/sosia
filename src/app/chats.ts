@@ -11,6 +11,8 @@ import { DatabaseSync } from "node:sqlite";
 import { checkClaims, type Claim, type Conversation, type Said } from "../model/chat.ts";
 import { forModel } from "../model/for-model.ts";
 import { open } from "../twin.ts";
+import { openChoices } from "../choices.ts";
+import { sideLimit } from "../sides.ts";
 
 export const CHATS_APPLICATION_ID = 0x534f5343; // "SOSC"
 /** The format this Sosia writes. A newer one is refused, and nothing is changed; format 1 is brought up to it. */
@@ -239,11 +241,22 @@ export function deleteChat(db: DatabaseSync, id: string): boolean {
 }
 
 /** Whether a link still gives the model a passage now: not gone, not held. */
-export function stillReads(twin: DatabaseSync, link: string): boolean {
+export function stillReads(twin: DatabaseSync, link: string, sideId?: number): boolean {
   try {
     const result = open(twin, link);
     if (!result) return false;
-    return forModel({ tool: "open", result }).passages.some((passage) => passage.link === link);
+    const file = (twin.prepare("PRAGMA database_list").all() as Array<{ file: string }>)[0]?.file;
+    let limit;
+    let choices;
+    if (sideId !== undefined && file) {
+      choices = openChoices(path.dirname(file), { readOnly: true });
+      limit = sideLimit(twin, choices, sideId);
+    }
+    try {
+      return forModel({ tool: "open", result }, limit).passages.some((passage) => passage.link === link);
+    } finally {
+      choices?.close();
+    }
   } catch {
     return false;
   }
@@ -256,7 +269,7 @@ export function stillReads(twin: DatabaseSync, link: string): boolean {
  * back through the chat. The kept chat itself is not changed.
  */
 export function goOn(twin: DatabaseSync, kept: Conversation): Conversation {
-  const gone = new Set(kept.sent.filter((link) => !stillReads(twin, link)));
+  const gone = new Set(kept.sent.filter((link) => !stillReads(twin, link, kept.side)));
   const side = kept.side === undefined ? {} : { side: kept.side };
   if (!gone.size) return { id: kept.id, said: [...kept.said], sent: [...kept.sent], ...side };
   const cites = (piece: string) => [...gone].some((link) => piece.includes(link));

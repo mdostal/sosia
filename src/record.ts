@@ -20,7 +20,7 @@ import { unfinishedRestores } from "./backup.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
-import { addCareerEvidence, careerNodeKey, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier } from "./graph/index.ts";
+import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier, type LifeMark } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
 import { CAREER_FACETS, CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { holdEvidence } from "./held.ts";
@@ -854,6 +854,35 @@ function waitingFact(db: DatabaseSync, nodeId: number): { id: number; name: stri
   return { id: Number(node.id), name: node.name };
 }
 
+const MARKED = new Set(["skill", "project", "concept", "methodology"]);
+const LIFE_KEYS = ["life", "since", "sinceOwn", "sinceWords"] as const;
+
+/**
+ * What the owner says of one skill or project, in one write: its mark (null: not said), and since when they do it
+ * (null: not said). Their words and the date read from them are kept apart, and are no last use.
+ */
+export function sayOfFact(home: string, nodeId: number, says: { life?: LifeMark | null; since?: string | null }, opts: { now?: string } = {}): { link: string } {
+  const said = says.since?.trim();
+  const today = (opts.now ?? new Date().toISOString()).slice(0, 10);
+  let since: Record<string, unknown> = {};
+  if (says.since !== undefined && says.since !== null) {
+    const date = checkedDate(/(?<!\d)\d{4}(?:-\d{2}(?:-\d{2})?(?!\d))?(?!\d)/.exec(said!)?.[0] ?? "");
+    if (!date || date < "1900" || date > today) throw new DecisionError("decided", "Say a year that has begun, such as 2009");
+    since = { since: date, sinceOwn: true, sinceWords: said };
+  }
+  return write(home, (db) => {
+    const node = getCareerNode(nodeId, { db });
+    if (!node || node.invalidatedAt) throw new DecisionError("not_found", "That fact is not here");
+    if (!MARKED.has(node.kind)) throw new DecisionError("decided", "Only a skill or a project takes this mark");
+    const gone = [...(says.life !== undefined ? ["life"] : []), ...(says.since !== undefined ? ["since", "sinceOwn", "sinceWords"] : [])];
+    const attributes = { ...Object.fromEntries(Object.entries(node.attributes).filter(([key]) => !gone.includes(key))), ...(says.life ? { life: says.life } : {}), ...since };
+    db.prepare("UPDATE career_nodes SET attributes = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(attributes), new Date().toISOString(), node.id);
+    return { link: `sosia:fact/${node.id}` };
+  });
+}
+export const setLifeMark = (home: string, nodeId: number, life: LifeMark | null): { link: string } => sayOfFact(home, nodeId, { life });
+export const saySince = (home: string, nodeId: number, since: string | null): { link: string } => sayOfFact(home, nodeId, { since });
+
 /**
  * The owner's yes to a fact that waits (one a document or an import put in
  * the record without their yes). It covers the fact as it stands: its level
@@ -938,6 +967,15 @@ export function takeBack(home: string, id: number): void {
     db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(undo.nodeId);
     if (undo.yes) putBack(db, "owner_yes", undo.yes);
     if (undo.node) {
+      const live = db.prepare("SELECT attributes FROM career_nodes WHERE id = ?").get(undo.nodeId) as { attributes: string } | undefined;
+      const kept = live ? JSON.parse(live.attributes) as Record<string, unknown> : {};
+      const raw = undo.node.attributes;
+      const restored = typeof raw === "string" ? JSON.parse(raw) as Record<string, unknown> : raw && typeof raw === "object" ? { ...(raw as Record<string, unknown>) } : {};
+      for (const key of LIFE_KEYS) {
+        if (key in kept) restored[key] = kept[key];
+        else delete restored[key];
+      }
+      undo.node.attributes = JSON.stringify(restored);
       const { id: nodeId, ...fields } = undo.node;
       const columns = Object.keys(fields);
       db.prepare(`UPDATE career_nodes SET ${columns.map((c) => `"${c}" = ?`).join(", ")} WHERE id = ?`).run(...columns.map((c) => fields[c] ?? null), nodeId ?? undo.nodeId);

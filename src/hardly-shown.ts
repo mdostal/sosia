@@ -153,6 +153,9 @@ function markOf(choices: HardlyShownChoices, id: number, versions: readonly numb
   return versions.map((version) => choices.public[`sosia:document/${version}`]).findLast((mark) => mark !== undefined);
 }
 
+/** A piece that waits for a side still counts here, as only its link and date are told; one of another side, or a hidden one, does not. */
+const inSight = (where: ReturnType<SideOf>): boolean => where === "here" || where === "unsided";
+
 interface PublicSource {
   link: string;
   kind: PublicKind;
@@ -170,7 +173,7 @@ const ownerOf = (target: string, skill: number | null): number | null => (target
  * evidence that is not held. An older export, or an older version of a web page, is what it said then, not a
  * second place to be shown.
  */
-function publicSources(db: DatabaseSync, choices: HardlyShownChoices): PublicSource[] {
+function publicSources(db: DatabaseSync, choices: HardlyShownChoices, side?: SideOf): PublicSource[] {
   const found: PublicSource[] = [];
   const byDocument = new Map<number, PublicSource>();
   const olderExports = new Set<number>();
@@ -218,6 +221,7 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices): PublicSou
     .all() as Array<{ id: number; target: string; source: string; source_kind: string; passage: string; skill_id: number | null }>;
   const byEvidence = new Map<string, PublicSource>();
   for (const row of rows) {
+    if (side?.(`sosia:evidence/${row.id}`) === "hidden") continue;
     const owner = ownerOf(row.target, row.skill_id);
     // Evidence read from a public document is shown there.
     const doc = /^sosia:document\/(\d+)/.exec(row.source);
@@ -301,15 +305,16 @@ export interface HardlyShown {
 }
 
 /** Strong skills that a public source on file does not name. With no public source, it says it cannot know yet. */
-export function strongButHidden(db: DatabaseSync, choices: HardlyShownChoices, visible?: (link: string) => boolean): Pick<HardlyShown, "known" | "say" | "offer" | "publicSources" | "skills"> {
-  const sources = publicSources(db, choices);
+export function strongButHidden(db: DatabaseSync, choices: HardlyShownChoices, visible?: (link: string) => boolean, side?: SideOf): Pick<HardlyShown, "known" | "say" | "offer" | "publicSources" | "skills"> {
+  const sources = publicSources(db, choices, side);
   if (!sources.length) return { known: false, say: CANNOT_KNOW, offer: ADD_ONE, publicSources: [], skills: [] };
   const ref = (s: PublicSource): SourceRef => ({ link: s.link, kind: s.kind, name: s.name });
   const words = sources.map((s) => keyTokens(foldText(s.text)));
   const away = new Set(choices.shown);
   const skills: HardlyShownSkill[] = [];
   const visibleMoments = visible ? new Map(themes(db, { visible }).map((t) => [t.link, t.moments])) : null;
-  for (const theme of themes(db)) {
+  // What is hidden from this side counts for nothing here, not even to make a skill strong.
+  for (const theme of themes(db, side ? { visible: (link) => side(link) !== "hidden" } : {})) {
     if (theme.kind !== "skill" || !theme.strong || away.has(theme.link)) continue;
     const id = Number(theme.link.split("/")[1]);
     const name = keyTokens(foldText(theme.name));
@@ -350,7 +355,7 @@ interface WordSource {
 
 /** The owner's own sources: their turns in recordings that are not held, and documents (not commits). */
 function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }): Generator<WordSource> {
-  const ok = (link: string) => (!opts.seen || opts.seen(link) === "public") && (!opts.side || opts.side(link) !== "elsewhere");
+  const ok = (link: string) => (!opts.seen || opts.seen(link) === "public") && (!opts.side || inSight(opts.side(link)));
   if (hasTable(db, "passages")) {
     const held = hasTable(db, "held_recordings") ? "AND recording_id NOT IN (SELECT recording_id FROM held_recordings)" : "";
     for (const row of db.prepare(`SELECT recording_id, seq, text FROM passages WHERE own = 1 ${held} ORDER BY recording_id, seq`).iterate() as Iterable<{ recording_id: number; seq: number; text: string }>) {
@@ -376,10 +381,11 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
 }
 
 /** Words that are on file, or that name a person: never offered. */
-function notOffered(db: DatabaseSync, choices: HardlyShownChoices, more: readonly string[]): Set<string> {
+function notOffered(db: DatabaseSync, choices: HardlyShownChoices, more: readonly string[], side?: SideOf): Set<string> {
   const out = new Set<string>(choices.refused);
   const add = (text: string) => keyTokens(foldText(text)).forEach((t) => out.add(t));
-  for (const row of db.prepare("SELECT name FROM career_nodes").all() as Array<{ name: string }>) add(row.name);
+  // A word left out because of something this side may not see would say that it is there.
+  for (const row of db.prepare("SELECT id, name FROM career_nodes").all() as Array<{ id: number; name: string }>) if (side?.(`sosia:fact/${row.id}`) !== "hidden") add(row.name);
   try {
     for (const name of JSON.parse(getMeta(db, "owner_names") ?? "[]") as string[]) add(name);
   } catch {
@@ -404,7 +410,7 @@ function asWritten(text: string, key: string): string {
  * refused here, or a suggestion of it the owner said no to, never comes back. Nothing here writes.
  */
 export function frequentWords(db: DatabaseSync, choices: HardlyShownChoices, opts: { seen?: SeenLimit; side?: SideOf; leaveOut?: readonly string[]; limit?: number } = {}): FrequentWord[] {
-  const skip = notOffered(db, choices, opts.leaveOut ?? []);
+  const skip = notOffered(db, choices, opts.leaveOut ?? [], opts.side);
   const said = new Map<string, "waiting" | "yes" | "no">();
   for (const s of listSuggestions(db)) {
     if (s.change.do !== "fact" || !["skill", "methodology", "concept"].includes(s.change.kind)) continue;
@@ -428,7 +434,8 @@ export function frequentWords(db: DatabaseSync, choices: HardlyShownChoices, opt
   for (const [key, { sources, first }] of counts) {
     if (sources.size < WORD_SOURCES_MIN) continue;
     const state = said.get(key);
-    if (state === "no" || state === "yes") continue;
+    // What a yes made is in `skip` by its name, unless this side may not see it.
+    if (state === "no" || (state === "yes" && !opts.side)) continue;
     words.push({ word: asWritten(first.passage, key), sources: sources.size, from: first, state: state === "waiting" ? "waiting" : "new" });
   }
   words.sort((a, b) => b.sources - a.sources || a.word.localeCompare(b.word));
@@ -438,8 +445,8 @@ export function frequentWords(db: DatabaseSync, choices: HardlyShownChoices, opt
 /** Both lists, for the owner. In a chat fixed to one side, moments and words from another side stay out. */
 export function hardlyShown(db: DatabaseSync, choices: HardlyShownChoices, opts: { side?: SideOf } = {}): HardlyShown {
   const { side } = opts;
-  const strong = strongButHidden(db, choices, side ? (link) => side(link) !== "elsewhere" : undefined);
-  if (side) strong.skills = strong.skills.map((s) => ({ ...s, moments: s.moments.filter((m) => side(m.link) !== "elsewhere") }));
+  const strong = strongButHidden(db, choices, side ? (link) => inSight(side(link)) : undefined, side);
+  if (side) strong.skills = strong.skills.filter((s) => side(s.link) === "here").map((s) => ({ ...s, moments: s.moments.filter((m) => inSight(side(m.link))) }));
   return { ...strong, rule: `Strong, and not named in a public source on file. A word needs ${WORD_SOURCES_MIN} of your sources.`, words: frequentWords(db, choices, side ? { side } : {}) };
 }
 
@@ -478,12 +485,12 @@ export function othersHardlyShown(
   choices: HardlyShownChoices,
   look: { seen: SeenLimit; side?: SideOf; words: boolean; clients: readonly string[]; scrub: (text: string) => string },
 ): OthersHardlyShown {
-  const mine = strongButHidden(db, choices, (link) => look.seen(link) === "public" && (!look.side || look.side(link) !== "elsewhere"));
+  const mine = strongButHidden(db, choices, (link) => look.seen(link) === "public" && (!look.side || inSight(look.side(link))), look.side);
   if (!mine.known) return { known: false, say: CANNOT_KNOW, skills: [] };
   const clientWords = new Set(look.clients.flatMap((c) => keyTokens(foldText(c))));
   const kinds = (refs: SourceRef[]) => [...new Set(refs.map((r) => r.kind))];
   const skills = mine.skills
-    .filter(s => look.seen(s.link) !== "private")
+    .filter(s => look.seen(s.link) !== "private" && (!look.side || look.side(s.link) === "here"))
     .filter((s) => !keyTokens(foldText(s.name)).some((t) => clientWords.has(t)))
     .map((s) => ({
       link: s.link,
@@ -491,7 +498,7 @@ export function othersHardlyShown(
       proof: s.proof,
       shownIn: kinds(s.shownIn),
       missingFrom: kinds(s.missingFrom),
-      moments: s.moments.filter((m) => look.seen(m.link) === "public" && (!look.side || look.side(m.link) !== "elsewhere")).map((m) => ({ link: m.link, date: m.date })),
+      moments: s.moments.filter((m) => look.seen(m.link) === "public" && (!look.side || inSight(look.side(m.link)))).map((m) => ({ link: m.link, date: m.date })),
     }));
   const out: OthersHardlyShown = { known: true, say: null, skills };
   if (look.words) {
