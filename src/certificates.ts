@@ -7,7 +7,7 @@ export interface CertificateIdentity {
   from?: string;
   to?: string;
 }
-const words = (value: string): string => value.normalize("NFKC").toLowerCase().replace(/\b(?:certificate|certification|certified)\b/g, "certification").match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+const words = (value: string): string => value.normalize("NFKC").toLowerCase().replace(/_/g, " ").replace(/\b(?:certificate|certification|certified)\b/g, "certification").match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
 const number = (value: string): string => value.normalize("NFKC").trim().toLowerCase();
 const dateCompatible = (a?: string, b?: string): boolean => !a || !b || a.startsWith(b) || b.startsWith(a);
 export function sameCertificate(a: CertificateIdentity, b: CertificateIdentity): boolean {
@@ -28,4 +28,12 @@ export function exactCertificate<T extends CertificateIdentity>(a: T, b: Certifi
 }
 export function certificateKey(c: CertificateIdentity): string {
   return `certificate:${JSON.stringify([words(c.name), words(c.issuer ?? ""), number(c.credentialId ?? ""), c.from ?? "", c.to ?? ""])}`;
+}
+
+/** A refusal covers only the same detail or less; new detail needs a new yes. */
+export function certificateCovers(known: CertificateIdentity, incoming: CertificateIdentity): boolean {
+  return sameCertificate(known, incoming) && (["issuer", "credentialId", "from", "to"] as const).every((field) => {
+    const next = incoming[field], old = known[field];
+    return !next || (!!old && ((field !== "from" && field !== "to") || old.startsWith(next)));
+  });
 }

@@ -105,10 +105,11 @@ export function readAnswer(answer: string): { items: Array<{ change: Change; pas
       continue;
     }
     const { passage, ...rest } = item.data;
-    if (rest.do === "fact" && rest.kind === "certification") {
+    if (rest.do === "fact") {
       for (const field of ["from", "to"] as const) {
         const date = readWrittenDate(rest[field]);
         if (date && "at" in date) rest[field] = date.at;
+        else delete rest[field];
       }
     }
     const change = FromDocument.safeParse(rest);

@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { z } from "zod";
 
-import { certificateKey, sameCertificate, exactCertificate, type CertificateIdentity } from "./certificates.ts";
+import { certificateKey, certificateCovers, sameCertificate, exactCertificate, type CertificateIdentity } from "./certificates.ts";
 import { unfinishedRestores } from "./backup.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
@@ -50,9 +50,11 @@ export const ChangeSchema = z.discriminatedUnion("do", [
 ]);
 /** What a suggestion can hold: those, and the owner's own words on one facet of a thing, from an answer in an interview (so-24). Only src/interview/session.ts makes these. */
 export const KeptChangeSchema = z.discriminatedUnion("do", [
-  ...ChangeSchema.options,
+  ChangeSchema.options[0].extend({ from: z.string().optional(), to: z.string().optional() }),
+  ChangeSchema.options[1], ChangeSchema.options[2], ChangeSchema.options[3],
   z.object({ do: z.literal("facet"), kind, name, facet: z.enum(CAREER_FACETS), value: z.string().trim().min(1).max(20_000) }).strict(),
 ]);
+const NewKeptChangeSchema = z.discriminatedUnion("do", [...ChangeSchema.options, KeptChangeSchema.options[4]]);
 export type Change = z.infer<typeof KeptChangeSchema>;
 
 export interface NewSuggestion {
@@ -76,7 +78,19 @@ export interface Suggestion {
   state: SuggestionState;
   madeAt: string;
   decidedAt: string | null;
-  sources?: Array<{ source: string; passage: string; place: string | null }>;
+  sources?: SuggestionSource[];
+}
+
+/** Interpret old written dates without rewriting the kept suggestion. */
+function normalizedDates(change: Change): Change {
+  if (change.do !== "fact") return change;
+  const result = { ...change };
+  for (const field of ["from", "to"] as const) {
+    const read = readWrittenDate(result[field]);
+    if (read && "at" in read) result[field] = read.at;
+    else delete result[field];
+  }
+  return result;
 }
 
 /** The level the owner says, as the graph keeps it. */
@@ -205,7 +219,7 @@ export function addDocument(home: string, input: { name: string; text: string; f
  */
 export function suggest(home: string, s: NewSuggestion, opts: { now?: string } = {}): "added" | "seen" | "refused" {
   // Checked before the twin is opened, so a change that is no change is an error whatever the twin is.
-  const change = KeptChangeSchema.parse(s.change);
+  const change = NewKeptChangeSchema.parse(s.change);
   try {
     return write(home, (db) => suggestIn(db, { ...s, change }, opts));
   } catch (error) {
@@ -216,7 +230,7 @@ export function suggest(home: string, s: NewSuggestion, opts: { now?: string } =
 
 /** suggest(), inside a write that is running. */
 export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: string } = {}): "added" | "seen" | "refused" {
-  const change = KeptChangeSchema.parse(s.change);
+  const change = NewKeptChangeSchema.parse(s.change);
   const passage = s.passage.trim();
   if (!passage || !s.source.trim()) return "refused";
   if (change.kind === "certification" && change.do !== "fact" && changeKey(change, db) === null) return "refused";
@@ -243,26 +257,10 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   if (change.do === "fact" && change.kind === "certification") {
     if (change.from && change.to && change.from.slice(0, Math.min(change.from.length, change.to.length)) > change.to.slice(0, Math.min(change.from.length, change.to.length))) throw new Error("Certificate earned date must not be after its expiry date");
     const rows = db.prepare("SELECT * FROM suggestions ORDER BY id").all() as unknown as SuggestionRow[];
-    const matches = rows.filter((row) => { const old = KeptChangeSchema.parse(JSON.parse(row.what)); return old.do === "fact" && old.kind === "certification" && sameCertificate(old, change); });
-    const waiting = matches.filter((row) => row.state === "waiting");
-    const known = activeCertificates(db).filter((node) => sameCertificate(node, change));
-    // Compatibility is not transitive: a name-only item cannot choose between
-    // two issuers, renewals or numbered credentials.
-    if (waiting.length === 1 && known.length <= 1 && (!known[0] || sameCertificate(JSON.parse(waiting[0]!.what), known[0]))) {
-      const row = waiting[0]!;
-      const old = KeptChangeSchema.parse(JSON.parse(row.what));
-      if (old.do !== "fact") throw new Error("Expected a certificate fact");
-      const merged = exactCertificate(old, change);
-      if (old.skills || change.skills) merged.skills = [...new Set([...(old.skills ?? []), ...(change.skills ?? [])])];
-      const sources = sourcesOf(row);
-      if (!sources.some((item) => item.source === s.source.trim() && item.passage === passage)) sources.push({ source: s.source.trim(), passage, place: s.place ?? null });
-      db.prepare("UPDATE suggestions SET what = ?, sources = ? WHERE id = ?").run(JSON.stringify(merged), JSON.stringify(sources), row.id);
-      return "seen";
-    }
-    // A no stays a no. An already-approved source stays approved, but a new
-    // source asks for its own yes before it can enrich an existing record.
-    if (matches.some((row) => row.state === "no") || matches.some((row) => row.state === "yes" && sourcesOf(row).some((item) => item.source === s.source.trim() && item.passage === passage))) return "seen";
-    print = createHash("sha256").update(JSON.stringify([print, s.source.trim()])).digest("hex");
+    const matches = rows.filter((row) => { const old = KeptChangeSchema.parse(JSON.parse(row.what)); return old.do === "fact" && old.kind === "certification" && sameCertificate(normalizedDates(old) as CertificateIdentity, change); });
+    // A no covers its own detail, not every later credential with that name.
+    if (matches.some((row) => row.state === "no" && certificateCovers(normalizedDates(KeptChangeSchema.parse(JSON.parse(row.what))) as CertificateIdentity, change)) || matches.some((row) => row.state === "yes" && sourcesOf(row).some((item) => item.source === s.source.trim() && item.passage === passage))) return "seen";
+    return regroupCertificates(db, rows.filter((row) => row.state === "waiting"), { source: s.source.trim(), passage, place: s.place ?? null, change }, opts.now ?? new Date().toISOString());
   }
   const added = db
     .prepare("INSERT INTO suggestions (from_source, what, passage, place, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint) DO NOTHING")
@@ -279,9 +277,56 @@ export function withdraw(db: DatabaseSync, source: string): { withdrawn: number;
 }
 
 type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string };
-function sourcesOf(row: SuggestionRow): Array<{ source: string; passage: string; place: string | null }> {
-  const stored = JSON.parse(row.sources ?? "[]") as Array<{ source: string; passage: string; place: string | null }>;
-  return stored.length ? stored : [{ source: row.from_source, passage: row.passage, place: row.place }];
+interface SuggestionSource { source: string; passage: string; place: string | null; change?: Change }
+function sourcesOf(row: SuggestionRow): SuggestionSource[] {
+  const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[];
+  return stored.length ? stored : [{ source: row.from_source, passage: row.passage, place: row.place, change: KeptChangeSchema.parse(JSON.parse(row.what)) }];
+}
+
+/** Reconsider only undecided sources: a sparse source must not choose a giver
+ * just because that giver arrived first. Original source changes let it split
+ * back out when a second incompatible credential arrives later. */
+function regroupCertificates(db: DatabaseSync, waiting: SuggestionRow[], incoming: SuggestionSource & { change: Extract<Change, { do: "fact" }> }, now: string): "added" | "seen" {
+  type Part = SuggestionSource & { change: Extract<Change, { do: "fact" }>; row?: SuggestionRow };
+  const rows = waiting.filter((row) => {
+    const c = KeptChangeSchema.parse(JSON.parse(row.what));
+    return c.do === "fact" && c.kind === "certification" && sameCertificate({ name: c.name }, { name: incoming.change.name });
+  });
+  const parts: Part[] = rows.flatMap((row) => sourcesOf(row).map((source) => ({ ...source, change: (source.change ?? KeptChangeSchema.parse(JSON.parse(row.what))) as Part["change"], row })));
+  if (parts.some((part) => part.source === incoming.source && part.passage === incoming.passage && certificateCovers(part.change, incoming.change))) return "seen";
+  parts.push(incoming);
+  const precision = (part: Part) => [part.change.issuer, part.change.credentialId, part.change.from, part.change.to].reduce<number>((n, field) => n + (field ? 100 + field.length : 0), 0);
+  parts.sort((a, b) => precision(b) - precision(a) || certificateKey(a.change).localeCompare(certificateKey(b.change)) || a.source.localeCompare(b.source));
+  const groups: Array<{ change: Part["change"]; parts: Part[] }> = [];
+  for (const part of parts) {
+    const change = normalizedDates(part.change) as Part["change"];
+    const matches = groups.filter((group) => sameCertificate(normalizedDates(group.change) as CertificateIdentity, change));
+    const known = activeCertificates(db).filter((node) => sameCertificate(node, change));
+    if (matches.length === 1 && known.length <= 1 && (!known[0] || sameCertificate(matches[0]!.change, known[0]))) {
+      const group = matches[0]!;
+      group.change = exactCertificate(normalizedDates(group.change) as Part["change"], change);
+      if (group.change.skills || change.skills) group.change.skills = [...new Set([...(group.change.skills ?? []), ...(change.skills ?? [])])];
+      group.parts.push(part);
+    } else groups.push({ change: part.change, parts: [part] });
+  }
+  const used = new Set<number>();
+  let added = false;
+  for (const group of groups) {
+    // Keep a stable waiting id when its source still belongs to this group.
+    const row = group.parts.map((part) => part.row).find((row) => row && !used.has(row.id));
+    const first = group.parts.find((part) => part.source === row?.from_source) ?? group.parts[0]!;
+    const sources = group.parts.map(({ row: _row, ...source }) => source);
+    const print = createHash("sha256").update(JSON.stringify([certificateKey(group.change), first.source, first.passage])).digest("hex");
+    if (row) {
+      used.add(row.id);
+      db.prepare("UPDATE suggestions SET from_source = ?, what = ?, passage = ?, place = ?, sources = ?, fingerprint = ? WHERE id = ?").run(first.source, JSON.stringify(group.change), first.passage, first.place, JSON.stringify(sources), print, row.id);
+    } else {
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, place, sources, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(first.source, JSON.stringify(group.change), first.passage, first.place, JSON.stringify(sources), print, now);
+    }
+    if (group.parts.includes(incoming)) added = group.parts.length === 1;
+  }
+  for (const row of rows) if (!used.has(row.id)) db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id);
+  return added ? "added" : "seen";
 }
 const toSuggestion = (row: SuggestionRow): Suggestion => ({
   id: row.id,
@@ -412,6 +457,7 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
 const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
 
 function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string): { id: number; link: string } {
+  change = normalizedDates(change);
   const kept = KeptChangeSchema.parse(JSON.parse(row.what));
   if (kept.do === "facet" || change.do === "facet") {
     // The owner's own words have no other wording than the one they typed.

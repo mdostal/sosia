@@ -223,7 +223,7 @@ export function addLinkedIn(home: string, input: { name: string; bytes: Uint8Arr
   const db = openTwin(home);
   let before: Set<string>;
   try {
-    before = new Set(listSuggestions(db).map((s) => sameAs(s.change, s.passage)));
+    before = new Set(listSuggestions(db).flatMap((s) => (s.sources ?? [{ passage: s.passage }]).map((source) => sameAs(s.change, source.passage))));
   } finally {
     db.close();
   }
