@@ -1,0 +1,7 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31T18:32:21Z"
+artifacts:
+  - src/__tests__/upgrade-check.test.ts
+notes: |-
+  Written from the criteria and seen to fail before the code: 18 failed, 7 passed.

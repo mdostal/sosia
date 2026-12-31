@@ -32,7 +32,7 @@ import { readFile, ReadError, type Read } from "./material/read.ts";
 import { placeOf, slideNumbers } from "./material/slides.ts";
 import { type Holds, sourceHeld, sourceHolds } from "./recording-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
-import { levelOf, tierOnFile, type Level } from "./twin.ts";
+import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
 
 import { SCOPED, suggestionBucket, sameSuggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
@@ -340,7 +340,7 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
     }
   }
   if (change.do === "fact" && change.kind === "certification") {
-    if (change.from && change.to && change.from.slice(0, Math.min(change.from.length, change.to.length)) > change.to.slice(0, Math.min(change.from.length, change.to.length))) throw new Error("Certificate earned date must not be after its expiry date");
+    if (change.from && change.to && change.from.slice(0, Math.min(change.from.length, change.to.length)) > change.to.slice(0, Math.min(change.from.length, change.to.length))) throw new QuestionError("Certificate earned date must not be after its expiry date");
     const rows = opts.batch?.certificates.get(certificateNameKey(change.name)) ?? (opts.batch ? [] : db.prepare("SELECT * FROM suggestions WHERE json_extract(what, '$.kind') = 'certification' ORDER BY id").all() as unknown as SuggestionRow[]);
     const matches = rows.filter((row) => { const old = KeptChangeSchema.parse(JSON.parse(row.what)); return old.do === "fact" && old.kind === "certification" && sameCertificate(normalizedDates(old) as CertificateIdentity, change); });
     // A no covers its own detail, not every later credential with that name.

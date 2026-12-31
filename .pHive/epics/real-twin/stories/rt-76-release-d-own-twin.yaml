@@ -1,0 +1,104 @@
+id: rt-76-release-d-own-twin
+epic: real-twin
+title: Release (d) on the owner's own twin
+status: pending
+tracker_id: PANT-4871
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-75-release-d-check
+description: |-
+  Release (d) on the owner's own twin: updated, all papers read, one pass, and the counts written down, so that the owner tests on their own career. The planner does this with the owner's yes to the release, step by step, and stops at the first step that does not hold.
+
+  In this order:
+  1. Make a backup and check it: restore it into a folder of its own under /pantheon/scratch and compare the counts. Without this, no further step.
+  2. Update to release (d). Write down the counts of `sosia status` before and after: they are equal.
+  3. See that holding papers works: the first look is finished, the list on Add shows how many are held and why, and one paper held by hand and let go again changes the number to be sent. IF THIS DOES NOT HOLD, STOP: no paper is read.
+  4. Let the owner look at the list of what would be sent. They hold what they want held.
+  5. Take the few pages of the owner's website one by one, by their addresses (rt-70 is not there yet).
+  6. Press "Read my papers". Write down the time for five papers, then let it run. Look twice a day whether it goes on, and at the plan's limit.
+  7. After the reading one pass follows, at careful. Write down how many it took in and how many wait.
+  8. Open the timeline, Record, Waiting and the log once each. Look only whether the places are filled.
+
+  Do:
+  - write the result into .pHive/epics/real-twin/docs/release-d-own-twin.md: dates, counts, states, times; no names
+  - undo the pass by its button if a count is not plausible, and find out why on the made-up career
+  - remove the restored copy at the end
+
+  Do not change:
+  - the owner's decisions: no yes, no no, no answer to a question is given for them
+  - a held paper: none is let go by the planner
+  - the way back: the snapshots and backups of the update stay
+
+  Rules for this story: it is done by the planner on the owner's own computer, not by a builder. Every live step comes after a backup that was checked. Only counts, places and states are written down: never a name, a firm, a line or a word of a paper, neither here nor in a pull request, an issue or a chat with an agent. No agent opens the real twin; the planner uses the app and its commands. Scratch goes under /pantheon/scratch.
+
+  Side by side: nothing runs beside it on that twin: no builder, no load, no other update.
+acceptance_criteria:
+- Given the backup, when it is restored into a folder of its own, then its counts equal those of the twin.
+- Given the update, then the counts of facts, evidence, suggestions and recordings are the same before and after.
+- Given a paper is held by hand, then the number to be sent is one less; given holding does not work, then the story stops here and says so.
+- Given the owner has seen the list, then their yes to the reading is written down with its date.
+- Given the owner's website, then its pages are on file, counted, each taken by its address.
+- Given the reading is done, then read, held, close versions and failed add up to the number of papers.
+- Given one pass at careful, then the log holds its lines, and the number of the owner's own yeses did not change.
+- Given the result file, when it is read, then it holds counts, places, states and times only, and scripts/check-public passes.
+steps:
+- id: prepare
+  description: Read the notes of release (b) on the own twin (rt-61) and the changelog of (d). Ask the owner for their yes to the release, with what will happen and how long it may take.
+  agent: planner
+- id: backup
+  description: Step 1. Nothing else before it holds.
+  agent: planner
+  depends_on:
+  - prepare
+- id: update
+  description: Steps 2 and 3. Stop when holding does not work.
+  agent: planner
+  depends_on:
+  - backup
+- id: read
+  description: Steps 4 to 6, after the owner has seen the list.
+  agent: planner
+  depends_on:
+  - update
+- id: pass
+  description: Steps 7 and 8.
+  agent: planner
+  depends_on:
+  - read
+- id: write-up
+  description: The result file with counts only; scripts/check-public; draft pull request to dev.
+  agent: planner
+  depends_on:
+  - pass
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: docs/install.md
+    purpose: backup, restore and update
+  - path: CHANGELOG.md
+    purpose: what (d) changes
+  - path: .pHive/epics/real-twin/docs/career-request.md
+    purpose: D48, D60, D75
+files_to_modify:
+- file: .pHive/epics/real-twin/docs/release-d-own-twin.md
+  change: 'new: counts, places, states, times'
+design_decisions:
+- Papers are read only when holding works, and after the owner has seen what goes out (D48, D69).
+- Before the owner's test the planner takes the few pages of the owner's site one by one (D75).
+- Live steps come after a backup; only counts are written down (rule of the epic for own twins).
+cross_cutting:
+- concern: documentation
+  action: The result file. If a step was unclear, docs/install.md is made clearer, with made-up examples.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The plan's limit may stretch the reading over days. That is said to the owner before, and never promised otherwise.
+- A pass is a change to many facts. It can be undone with one press, and the backup of step 1 stands behind it.
+- A count can point at a person too (a number of papers of one kind). Leave out what is not needed.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '"rt-76 live, counts only."'
+- path: .pHive/epics/real-twin/docs/career-vertical-plan.md
+  relevant_excerpt: '"Live (rt-76): backup, the few pages of the owner''s site taken one by one (D75), read all, one pass, counts only."'

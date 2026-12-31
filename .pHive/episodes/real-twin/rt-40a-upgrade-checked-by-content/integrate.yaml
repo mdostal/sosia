@@ -1,0 +1,7 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31T18:32:21Z"
+artifacts:
+  - src/upgrade.ts
+notes: |-
+  Branch merged with origin/dev; draft pull request to dev. An independent review and the full gate come next.

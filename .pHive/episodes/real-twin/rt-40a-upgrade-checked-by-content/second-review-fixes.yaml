@@ -1,0 +1,15 @@
+step_id: second-review-fixes
+status: completed
+timestamp: "2026-12-31T19:20:27Z"
+artifacts:
+  - src/twin-problem.ts
+  - src/mcp.ts
+  - src/skills.ts
+  - src/app/server.ts
+  - src/upgrade.ts
+  - web/src/screens/Recording.tsx
+  - src/__tests__/door-errors.test.ts
+notes: |-
+  A program at the door hears a plain sentence, never a folder; the full error goes to stderr. The tests were seen to fail first.
+  Two more places gave out a folder and are closed: the list of tools, and a suggestion after a restore that was stopped.
+  The lock is taken again right after the snapshot is flushed; only names a step wrote down count in UPGRADE_CHANGES.

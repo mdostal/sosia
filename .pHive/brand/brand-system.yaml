@@ -128,6 +128,10 @@ controls:
   marks:
     - "A mark is a word with its shape before it, in a pill: radius full, 1.5px outline in its own colour, text xs bold, padding 0 and 8px. Every mark has this one size, wherever it stands."
     - "Done: done on done_pale. Not known yet: ink on you_pale. Stopped: stopped on stopped_pale. Held: soft, dashed outline, no fill."
+    - "Taken in (automatically, because the sources agree): twin_text on twin_field, with a square whose right half is filled. The left half is the owner's and still open. Never a tick, never mustard. On a twin fill: on_twin, no fill."
+    - "Which one? (the sources give different years or names) and Sources disagree (one says yes, one says no): the same pill as Not known yet; the words say which it is."
+    - "Says no (a source) and You said no (the owner): ink on lift, outline in edge, with a cross. Not the red-brown: nothing went wrong."
+    - "Alone, where there is no room for a word: the shape by itself, 16 px, named for a screen reader. Half square in twin_text, sharp corners, on whole pixels. Question mark in a disc of you_pale with a 1.5px ink outline. Cross in ink. Held: a short dashed pill lying down, soft; in its pill the same shape stands before the word. What has the owner's yes has no mark."
 personality:
   statement: "Your double, with good manners: it knows you well and always says where it got it."
   tone: "warm, exact, a little playful"

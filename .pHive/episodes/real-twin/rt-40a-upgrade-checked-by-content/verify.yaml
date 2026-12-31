@@ -1,0 +1,9 @@
+step_id: verify
+status: completed
+timestamp: "2026-12-31T18:32:21Z"
+artifacts:
+  - src/__tests__/upgrade-check.test.ts
+notes: |-
+  Each criterion checked against its test. Seven deliberate breakages of src/upgrade.ts: six were caught; the seventh showed a special case for empty keys did nothing, and it was removed.
+  Compare on 30,000 made-up suggestions (15 MB): 109 to 169 ms.
+  12 related test files (165 passed, 2 skipped) and 9 more (222 passed); typecheck and check-public pass. The full suite is left to the gate.

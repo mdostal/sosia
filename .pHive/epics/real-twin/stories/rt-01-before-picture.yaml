@@ -1,7 +1,7 @@
 id: rt-01-before-picture
 epic: real-twin
 title: The faults on made-up data, and Ariadne's first pass
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 repo: sosia

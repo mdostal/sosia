@@ -1,0 +1,135 @@
+id: rt-50-what-you-worked-with
+epic: real-twin
+title: '"What you worked with" on today''s timeline'
+status: pending
+tracker_id: PANT-4842
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-48-spans
+- rt-49-marks-words-explanation
+- rt-31-brief-b-years-and-trays
+- rt-39a-small-made-up-career
+parallel_allowed: false
+description: |-
+  The first thing the owner sees of the new career: a group "What you worked with" on today's timeline, with a bar for each job a technology was used in. Drawn by briefs A (rt-30) and B (rt-31); data from /api/spans (rt-48).
+
+  web/src/parts/YearsOfUse.tsx (new) and one line in web/src/screens/Timeline.tsx. SHOWN = 5 by talk count is not used by this group.
+  - One row per technology. First one for each dated job that has any, then most years of use; 12 rows wide, 8 on a phone, then "All". More jobs than rows: earliest first.
+  - A skill with a tie leaves "What came up" below.
+  - Bars: filled or outline as the span says; "?" for what waits.
+  - Under the heading: "Sosia found these in your papers. `?` means: not yet, you have not said yes. This version cannot take your answer yet."
+  - When undrawn is not 0, one line under the group, for example "12 more belong to a job whose years are not on file, so they are not drawn."; it opens the names of /api/spans/undrawn in place.
+  - A press on a bar opens the paper of the span. In the panel: "Is this wrong? Hold the paper, and what was found in it goes from here."
+  - An empty group's button says "Read a paper" and leads to Add.
+  The trays (rt-05) are release (c), not this story.
+
+  Do:
+  - build the group; take states and words from rt-49
+  - the screen rule, word for word: Drawn by brief A and B; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write. The states of its row: full, few, empty before a paper, empty after, all waiting, disputed years, some without years, a copy of GigRadar, error
+
+  Do not change:
+  - the rest of the timeline: jobs, scales, themes, the list view
+  - no drawn timeline yet (slice 2)
+  - no way to say yes or no to a tie
+
+  Run:
+  - npm run typecheck -w web && npm test -w web
+  - npm run build:web && npm run e2e -w web -- timeline.spec.ts years.spec.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: web/src/screens/Timeline.tsx and api types are shared with later screen stories. Waits for rt-48, rt-49, rt-31 and rt-39a.
+acceptance_criteria:
+- Given the made-up career with waiting ties of Ledgerline to both jobs, when the timeline is opened at 1440 and at 390, then one row "Ledgerline" has an outline bar with "?" in 2009-2012 and one in 2012-2016, and none at the year of the talk about it.
+- Given 34 made-up technologies, when opened wide, then 12 rows show, each dated job that has any first; "All" shows the rest.
+- Given a span without years, then the line about undrawn ones shows its number and opens the names in place.
+- Given no tie at all, then the group is there with the button "Read a paper" that leads to Add.
+- Given a press on a bar, then the paper opens at its line, with the sentence about holding it.
+- Given keys only, when tabbing through, then every bar and "All" is reachable, Enter opens the paper, Escape closes it and focus returns to the bar.
+- Given the spans call fails, then the group says what happened, that nothing was changed, and Try again.
+- Given a copy of GigRadar, then the group opens and says why it cannot write.
+steps:
+- id: research
+  description: Read briefs A and B, Timeline.tsx (its loading, "What came up", the panel), web/src/api/spans.ts and rt-49's parts.
+  agent: researcher
+- id: test-spec
+  description: Write web/src/__tests__/years-of-use.test.tsx and web/e2e/years.spec.ts, one test per state of the row.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write YearsOfUse.tsx, add the line to Timeline.tsx, move tied skills out of "What came up".
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Run /plugin-hive:visual-qa against brief B at 1440 and 390, light and dark; check 320, 1100 and text at 200 %.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests, open the draft pull request with the pictures.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/screens/Timeline.tsx
+    purpose: where the group goes; "What came up"
+  - path: web/src/api/spans.ts
+    purpose: the types (new from rt-48)
+  - path: web/src/parts/Explain.tsx
+    purpose: the box (new from rt-49)
+  - path: web/src/parts/SourcePanel.tsx
+    purpose: opens the paper
+  - path: web/e2e/serve.ts
+    purpose: the made-up scenarios; add the career one
+files_to_modify:
+- file: web/src/parts/YearsOfUse.tsx
+  change: new
+- file: web/src/screens/Timeline.tsx
+  change: one line for the group; tied skills leave "What came up"
+- file: web/src/parts/SourcePanel.tsx
+  change: the sentence about holding, when opened from a bar
+- file: web/src/app.css
+  change: rows and bars
+- file: web/e2e/serve.ts
+  change: a career scenario with waiting ties
+- file: web/src/__tests__/years-of-use.test.tsx
+  change: new
+- file: web/e2e/years.spec.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: web/src/screens/Timeline.tsx
+  snippet: |-
+    const SHOWN = 5;
+    const DID = ["role", "project", "education", "certification"] as const;
+- from: web/src/screens/Timeline.tsx
+  snippet: |2-
+          setShown(themes.filter(ribbonFor).slice(0, SHOWN).map((t) => t.link));
+          setLoaded({ state: "ready", twin, themes, did: did.flat().filter((f) => !f.withdrawn) });
+- from: web/e2e/serve.ts
+  snippet: export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey"] as const;
+design_decisions:
+- 'D74: (b) ships this group without the trays (rt-05) and without reading again.'
+- 'D79: a skill with a tie leaves "What came up"; the sentences under the heading are word for word.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "What you worked with, on the timeline"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'The sentence about holding names a control that rt-55 adds: both are in (b); do not release one without the other.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-50 "What you worked with" (briefs A, B) and rt-05 trays'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'At (b), under the heading: "Sosia found these in your papers. `?` means: not yet, you have not said yes. This version cannot take your answer yet." When `undrawn` is not 0, one line under the group: "12 more belong to a job whose years are not on file, so they are not drawn."; it opens the names of `/api/spans/undrawn` in place. A press on a bar opens `paper`. At (c) rt-18 takes the first text out and rt-05 the second.'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: '| rt-49, 50 | A (rt-30), B (rt-31) | yes, (b) | A is drawn on branch `career-design`; it and its two `motion.yaml` entries must reach dev first |'

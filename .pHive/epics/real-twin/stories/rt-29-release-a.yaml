@@ -1,0 +1,117 @@
+id: rt-29-release-a
+epic: real-twin
+title: Release (a)
+status: pending
+tracker_id: PANT-4818
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-26-linkedin-rest
+parallel_allowed: false
+description: |-
+  Release (a): what is ready goes out, with no change of format. It waits for pull requests 210 (held sources), 208 (rt-26, the rest of a LinkedIn export), 211 and the fix PANT-4798 (a passed test never lowers a level), which their builders land.
+
+  - CHANGELOG.md: the entries under "Unreleased" and what those pull requests changed, in plain words.
+  - docs/releases/<version>.json: summary, changes, breaks, as scripts/release requires; <version> is the next one after 0.12.0, raised in package.json.
+  - If src/upgrade-back.ts (rt-43) is on dev: move the format 8 entry of its LAST_VERSION table from "0.12.0" to this release's version, so the way back names the last Sosia that wrote format 8. If rt-43 has not merged, say the version in this story's pull request and in rt-43's, and rt-43 takes it.
+  Use /plugin-hive:ship for the release. Releases are made on our own machines (CONTRIBUTING.md, "Making a release"), never by GitHub Actions.
+
+  Do:
+  - check on a made-up own twin that the updater brings the release
+  - check held-everywhere.test.ts (from 210) and the test of PANT-4798 are green
+  - check PRAGMA user_version is still 8 on a twin the release opened
+  - say that scripts/check-answers costs money: the planner runs it as a fixed step of the release and names its price in the report
+
+  Do not change:
+  - the twin's format
+  - the release script and the update key
+  - no feature work
+
+  Run:
+  - scripts/verify
+  - npx vitest run src/__tests__/held-everywhere.test.ts src/__tests__/update.test.ts src/__tests__/update-schedule.test.ts
+  - if rt-43 is on dev: npx vitest run src/__tests__/upgrade-back.test.ts
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it closes release (a). rt-27a waits for it, so no format change gets into (a).
+acceptance_criteria:
+- Given the four pieces of work merged into dev, when scripts/verify runs, then it ends with VERIFY OK.
+- Given a made-up own twin and an installed copy of 0.12.0, when the release is offered by a test manifest, then the updater takes it and the twin opens.
+- Given that twin, when PRAGMA user_version is read, then it is 8.
+- Given docs/releases/<version>.json, when scripts/release reads it, then it passes and no line has a ticket number.
+- Given rt-43 on dev, when LAST_VERSION[8] is read, then it is this release's version.
+steps:
+- id: research
+  description: Read scripts/release, CONTRIBUTING.md "Making a release", CHANGELOG.md, docs/releases/0.12.0.json, and whether 210, 208, 211 and PANT-4798 are merged.
+  agent: researcher
+- id: test-spec
+  description: Write the made-up updater check in src/__tests__/update.test.ts if it does not already cover a same-format release.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write the change words, raise the version, move LAST_VERSION[8] if the file is there.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check the words against the merged diffs; check that no commit since v0.12.0 changes the format.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Run scripts/verify, open the draft pull request to dev; the promotion to main and the publish follow CONTRIBUTING.md.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: scripts/release
+    purpose: what a release needs
+  - path: CHANGELOG.md
+    purpose: what changed
+  - path: docs/releases/0.12.0.json
+    purpose: the shape of the change words
+  - path: src/app/update.ts
+    purpose: how a copy takes a release
+  - path: CONTRIBUTING.md
+    purpose: how a release is made
+files_to_modify:
+- file: CHANGELOG.md
+  change: release (a)
+- file: package.json
+  change: the version
+- file: src/upgrade-back.ts
+  change: 'from rt-43: LAST_VERSION[8] moves to this version'
+- file: src/__tests__/update.test.ts
+  change: only if a same-format release is not covered
+code_examples:
+- from: scripts/release
+  snippet: |-
+    const wordsFile = path.join("docs", "releases", `${version}.json`);
+    if (!fs.existsSync(path.join(root, wordsFile))) fail(`write ${wordsFile} first: { "summary", "changes": [...], "breaks": [...] }, in plain words for the owner`);
+    const words = JSON.parse(fs.readFileSync(path.join(root, wordsFile), "utf8"));
+- from: CHANGELOG.md
+  snippet: |-
+    ## Unreleased
+
+    - On a phone, the first tap after swiping a voice card is no longer lost.
+design_decisions:
+- 'Outline V0: release (a) carries no change of format.'
+- rt-43's table names the Sosia to install for a format; the last writer of 8 is this release.
+cross_cutting:
+- concern: documentation
+  action: CHANGELOG.md and docs/releases/<version>.json.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- A wrong LAST_VERSION sends the owner to a Sosia that cannot read the file.
+- 'A format change that slips into dev before (a) would ship with it: check TWIN_FORMAT is 8.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '- **rt-29** (release): `CHANGELOG.md`, `scripts/release`. Check on a made-up own twin: the updater brings it; `held-everywhere.test.ts` (from 210) green; a passed test never lowers a level.'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '**Validation:** `scripts/verify`; `PRAGMA user_version` still 8.'

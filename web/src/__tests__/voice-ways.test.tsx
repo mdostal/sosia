@@ -109,6 +109,41 @@ describe("both on one card", () => {
   });
 });
 
+describe("a card that arrives late", () => {
+  const late = () => {
+    fakeServer({ "/api/voice/earlier": { body: { items: [] } } });
+    const answers = globalThis.fetch;
+    let arrive = () => {};
+    const round = new Promise<Response>((resolve) => {
+      arrive = () => resolve(new Response(JSON.stringify(both(0)), { status: 200, headers: { "Content-Type": "application/json" } }));
+    });
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => (String(input).includes("/api/voice/round") ? round : answers(input, init)));
+    render(
+      <>
+        <button type="button">Menu</button>
+        <HowYouSound onSessionEnded={() => {}} />
+      </>,
+    );
+    return () => arrive();
+  };
+
+  it("takes the focus when nobody did anything meanwhile", async () => {
+    const arrive = late();
+    arrive();
+    await waitFor(() => expect(document.activeElement?.id).toBe("vc-card"));
+  });
+
+  it("leaves the focus where the owner went meanwhile", async () => {
+    const arrive = late();
+    await userEvent.tab();
+    expect(document.activeElement?.textContent).toBe("Menu");
+    arrive();
+    await waitFor(() => expect(document.getElementById("vc-card")).not.toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.activeElement?.textContent).toBe("Menu");
+  });
+});
+
 describe("one card, yes or no", () => {
   it("asks about one version: → sounds like me, ← not me, ↑ later, each with its version", async () => {
     let step = 0;

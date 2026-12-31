@@ -1,0 +1,6 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31T18:22:19Z"
+artifacts:
+  - src/__tests__/ties.test.ts
+red: "The file failed before src/ties.ts existed: its import could not be resolved."

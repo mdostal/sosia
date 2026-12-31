@@ -1,0 +1,40 @@
+<!-- sheet: The box at the edges of the window -->
+<style>
+body{overflow:hidden}.sheet main{position:fixed;inset:0;padding:0}
+.yr{position:absolute;inset:0 0 auto;height:30px;border-bottom:1.5px solid var(--edge)}.yr span{position:absolute;bottom:3px;font-size:var(--text-xs);line-height:1.3;color:var(--soft);white-space:nowrap}
+.b{position:absolute;border:0;padding:0;background:none}.b i{display:block;width:100%;height:100%}.b.job i{background:var(--lift);border:1.5px solid var(--edge);border-radius:4px}.b.tech i{height:9px;margin:8px 0;border:1.5px solid var(--edge);border-radius:3px;background:var(--lift)}.b.proj i{height:9px;margin:8px 0;border-radius:3px;background:var(--edge)}.b.cert i{width:12px;height:12px;margin:6px;transform:rotate(45deg);background:var(--ink)}.b.dot0 i{width:8px;height:8px;margin:8px;border-radius:9px;background:var(--ink)}
+.mid{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(24rem,60vw);text-align:center;color:var(--soft)}.mid h1{font-size:var(--text-base);color:var(--ink)}
+</style>
+<main><div id="page"></div></main>
+<script>
+if (ask.get("text")) document.documentElement.style.fontSize = `${ask.get("text")}%`;
+if (ask.get("spacing")) document.head.insertAdjacentHTML("beforeend", "<style>*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}.explain p+p{margin-top:.4em!important}</style>");
+const LONG = "The Amalgamated Society of Lantern Makers, Bell Founders and Clock Repairers of Larkspur Vale";
+const P = {
+  role: ["job", 150, 24, { kind: "role", name: "Software developer", who: "Corrigan & Vale Print", from: "2009-03", to: "2012-08", state: "yes", sources: 3 }],
+  long: ["job", 210, 24, { kind: "role", name: "Interim operations lead for order systems and print automation", who: LONG, from: "2017-02", to: "2017-08", state: "auto", sources: 2 }],
+  tech: ["tech", 170, 26, { kind: "technology", name: "Orderbase", job: "Corrigan & Vale Print", from: "2009-03", to: "2012-08", state: "auto", sources: 2 }],
+  techL: ["tech", 130, 26, { kind: "technology", name: "TypeScript", job: LONG, from: "2014-06", to: "2018-02", state: "auto", sources: 3, talks: 13 }],
+  proj: ["proj", 90, 26, { kind: "project", name: "Print orders", job: "Larkspur Maps", forWhom: "Tansy & Rook", from: "2016-02", to: "2017-08", state: "waiting", sources: 1 }],
+  cert: ["cert", 24, 24, { kind: "certificate", name: "First aid", who: "Red Lantern Training", at: "2023-11", state: "yes", sources: 1 }],
+  brz: ["cert", 24, 24, { kind: "certificate", name: "Brazing level 2", who: "Guild of Small Forges", at: "2019-03", past: "2024-03", state: "yes", sources: 2 }],
+  dot: ["dot0", 24, 24, { kind: "talk", name: "Brazing", at: "2025-03", nth: 5, of: 5 }],
+};
+const big = +(ask.get("text") ?? 100) > 100 || ask.has("spacing"), slim = innerWidth < 1100;
+const W = innerWidth, H = innerHeight;
+// where: from the left or, when negative, from the right; the same for the height. "c": the middle
+const AT = slim ? [["cert", -4, 34], ["techL", 0, 230], ["dot", -4, -4]]
+  : big ? [["role", 0, 34], ["cert", -4, 34], ["long", 4, -4], ["dot", -4, -4]].filter(([k]) => !(ask.get("text") && ask.has("spacing")) || k === "cert" || k === "long")
+  : [["role", 0, 34], ["tech", 0.36, 34], ["cert", -4, 34], ["proj", 0, "c"], ["techL", -4, "c"], ["long", 4, -4], ["brz", "c", -4], ["dot", -4, -4]];
+const pageEl = document.getElementById("page");
+pageEl.innerHTML = `<div class="yr" aria-hidden="true">${["2009", "2013", "2017", "2021", "2025"].map((y, i) => `<span style="left:${4 + i * 21}%">${y}</span>`).join("")}</div>${slim || big ? "" : `<div class="mid"><h1>The box stays in the window</h1><p>Beside its bar, right or left. If neither has room, under or over it, beside the pointer. 8 px from every edge, never over its bar, never over the years.</p></div>`}${AT.map(([k, x, y], i) => { const [c, w, h] = P[k], l = x === "c" ? (W - w) / 2 : x > 0 && x < 1 ? W * x : x < 0 ? W + x - w : x, t = y === "c" ? H / 2 - h / 2 - 60 : y < 0 ? H + y - h : y; return `<button type="button" class="b ${c}" data-explain="${k}" style="left:${l}px;top:${t}px;width:${w}px;height:${h}px"><i></i></button>`; }).join("")}`;
+Promise.all(['700 17px "Alegreya"', '400 17px "Alegreya Sans"'].map((f) => document.fonts.load(f))).then(() => {
+  for (const b of pageEl.querySelectorAll(".b")) {
+    const p = P[b.dataset.explain][3]; Marks.describe(b, p);
+    const box = document.createElement("div"); box.className = "explain"; box.setAttribute("role", "tooltip"); box.setAttribute("aria-hidden", "true"); box.innerHTML = Marks.boxHtml(p); document.body.append(box);
+    const at = Marks.place({ bar: b.getBoundingClientRect(), box: { width: Math.ceil(box.offsetWidth), height: Math.ceil(box.offsetHeight) }, win: { width: W, height: H, top: 31 } });
+    if (!at) { box.remove(); continue; } box.style.left = `${at.left}px`; box.style.top = `${at.top}px`; box.dataset.side = at.side;
+  }
+  document.body.dataset.ready = "1";
+});
+</script>

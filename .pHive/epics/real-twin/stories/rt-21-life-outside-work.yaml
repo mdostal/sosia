@@ -1,7 +1,7 @@
 id: rt-21-life-outside-work
 epic: real-twin
 title: Skills from life outside work
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 repo: sosia

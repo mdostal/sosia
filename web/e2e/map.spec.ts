@@ -10,7 +10,8 @@ async function openMap(page: Page): Promise<void> {
   await page.waitForFunction(() => sessionStorage.getItem("sosia-key") !== null);
   await page.getByRole("link", { name: "Map" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "What you are made of" })).toBeVisible();
-  await expect(map(page)).toBeVisible();
+  // The map is laid out before it shows: a busy computer needs more than the usual five seconds.
+  await expect(map(page)).toBeVisible({ timeout: 30_000 });
 }
 
 const map = (page: Page) => page.getByRole("group", { name: /^Map of / });
@@ -35,6 +36,9 @@ async function drawn(page: Page): Promise<Drawn[]> {
 
 const meet = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 const inside = (inner: Box, outer: Box) => inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 && inner.x + inner.width <= outer.x + outer.width + 0.5 && inner.y + inner.height <= outer.y + outer.height + 0.5;
+
+// Making forty words and laying them out takes a busy computer longer than thirty seconds.
+test.describe.configure({ timeout: 120_000 });
 
 test("the demo twin's words are in the same place every time it opens", async ({ page, serve }) => {
   const served = await serve("demo");

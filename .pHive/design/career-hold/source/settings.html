@@ -1,0 +1,41 @@
+<!-- screen: Settings | Settings -->
+<style>
+.way h3{margin:20px 0 4px}.way h3:focus{outline-offset:3px}.way>h2+p{margin-top:2px}.way .acts{margin-top:16px}
+.loss li{display:grid;grid-template-columns:2.25rem minmax(0,1fr);gap:0 12px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line)}.loss{margin-top:8px;border-bottom:1px solid var(--line)}.loss b{text-align:right}.loss small{display:block}
+.stays li{display:grid;grid-template-columns:22px 1fr;gap:8px;padding:4px 0}.stays .ic{margin-top:3px}
+.asked,#end{scroll-margin:16px}.asked{margin-top:16px;padding:14px 16px 16px;border:2px solid var(--edge);border-radius:var(--radius-medium);background:var(--lift)}.asked h3{margin:0 0 4px}.asked .acts{margin-top:14px;gap:12px}
+.way .running{margin-top:16px;padding:14px 16px;border:2px solid var(--edge);border-radius:var(--radius-medium);background:var(--lift)}
+.way .box{margin:16px 0 0}.way .box .ic{vertical-align:-4px}.way .box .btn{margin-top:12px}
+.stack{display:grid;gap:36px;align-content:start}.stack section+section{margin-top:0}@media(max-width:760px){.stack{margin-top:36px}}
+</style>
+<main><div id="page"></div></main>
+<script>
+// ?state=offer|report|few|asked|running|failed|counting|not-counted|none|device|mirror   ?fail=1: going back fails
+/*APPROVED*/
+const step0 = ask.get("state") ?? "offer", FULL = { to: 8, installVersion: "0.13.0", lost: { yeses: 54, automatic: 31, ties: 14, added: 9, holds: 3 } }, FEW = { ...FULL, lost: { yeses: 1, automatic: 0, ties: 0, added: 2, holds: 1 } };
+const r = step0 === "few" ? FEW : FULL; let step = step0 === "few" ? "report" : step0, played = step0 !== "offer", first = true;
+const one = (words) => `<p>${words}</p>`;
+const way = () => {
+  const head = '<h2 id="way-h">Before the last update</h2>';
+  if (step === "none") return head + one("There is nothing to go back to. No twin from before an update is kept here.");
+  if (step === "device") return head + one("Going back to how it was before the update is done at the computer Sosia runs on.");
+  if (step === "mirror") return head + one("This twin is a copy of what GigRadar holds, so there is nothing to go back to here.");
+  const open = step !== "offer", counted = open && !["counting", "not-counted"].includes(step), fade = first ? "" : "mo-appear", under = step === "asked" ? Back.question(first) : step === "running" ? '<p class="running" id="running" tabindex="-1">Going back. This cannot be stopped now. Keep Sosia open.</p>'
+    : step === "failed" ? `<div class="box" role="alert"><p class="${fade}">${icon("cross")} <b>Sosia could not go back.</b> There is not enough free space for a second copy of your twin.</p><p class="${fade}">Your twin is as it is now, and nothing was changed.</p></div><div class="acts"><button type="button" class="btn" data-do="ask">Try again</button></div>` : "";
+  return `${head}<p>Sosia ${Back.NOW} changed how your twin is kept, on ${Back.DAY}. You can go back. Sosia first shows you what you would lose. This is about the update only, not about going back to the copy from GigRadar.</p>
+<div class="acts"><button type="button" class="btn" data-do="open" aria-expanded="${open}"${["running", "counting"].includes(step) ? ' aria-disabled="true"' : ""}>Go back to how it was before the update</button></div>
+${step === "counting" ? '<p class="running" id="counting" tabindex="-1">Counting what you would lose. Nothing is changed.</p>' : step === "not-counted" ? `<div class="box" role="alert"><p class="${fade}">${icon("cross")} <b>Sosia could not count what you would lose,</b> so it does not offer to go back. Nothing was changed.</p></div><div class="acts"><button type="button" class="btn" data-do="count">Try again</button></div>` : ""}${counted ? Back.report(r, !played) : ""}<div id="end">${["report", "asked"].includes(step) ? `<div class="acts"><button type="button" class="btn" data-do="ask" aria-expanded="${step === "asked"}">Go back</button></div>` : ""}${under}</div>`;
+};
+const mine = `<section>${step0 === "mirror" ? OWN.before : OWN.after}</section>`, backup = BODY.records.slice(BODY.records.indexOf("</section>") + 10);
+const cols = `${mine}<div class="stack">${backup}<section class="way" id="way" aria-labelledby="way-h">${way()}</section></div>`;
+const list = `<nav class="groups" aria-label="Settings">${Object.entries(G).map(([k, [n, about]]) => `<a href="#"${k === "records" ? ' aria-current="page"' : ""}><b>${n}</b><small>${about}</small></a>`).join("")}</nav>`;
+document.getElementById("page").innerHTML = phone ? `<a class="lk" href="#">${icon("left")}Settings</a><h1>${G.records[0]}</h1><div class="cols" style="margin-top:14px">${cols}</div>` : `<h1>Settings</h1><div class="set">${list}<div class="cols">${cols}</div></div>`;
+const el = document.getElementById("way"), to = (next, focus) => { const room = document.getElementById("end")?.offsetHeight; played = !["offer", "counting"].includes(step); first = false; step = next; el.innerHTML = way(); const end = document.getElementById("end"); if (["running", "failed"].includes(step)) end.style.minHeight = `${room}px`; // the page does not jump while it runs
+  const f = el.querySelector(focus), group = f?.closest(".asked") ?? (step === "failed" ? end : f); f?.focus({ preventScroll: true }); group?.scrollIntoView({ block: "nearest" }); if (group !== f) f?.scrollIntoView({ block: "nearest" }); }; // a small window cannot hold the whole question: then the button wins
+const count = () => { to("counting", "#counting"); setTimeout(() => (ask.get("count") === "fail" ? to("not-counted", '[data-do="count"]') : to("report", "#report-h")), 400); };
+const go = () => { to("running", "#running"); if (step0 !== "running") setTimeout(() => (ask.get("fail") ? to("failed", '[data-do="ask"]') : location.assign(`gone-back.html${location.search}`)), 1500); };
+el.addEventListener("click", (e) => { const b = e.target.closest("[data-do]"); if (!b || e.detail > 1 || b.getAttribute("aria-disabled")) return; // the second half of a double click presses nothing
+  ({ count, open: () => (step === "offer" ? count() : to("offer", '[data-do="open"]')), ask: () => (step === "asked" ? to("report", '[data-do="ask"]') : to("asked", '[data-do="cancel"]')), cancel: () => to("report", '[data-do="ask"]'), go })[b.dataset.do](); });
+el.addEventListener("keydown", (e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); if (e.key === "Escape" && step === "asked" && e.target.closest(".asked")) { e.preventDefault(); to("report", '[data-do="ask"]'); } });
+document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
+</script>

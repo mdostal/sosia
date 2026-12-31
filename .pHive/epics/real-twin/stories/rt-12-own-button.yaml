@@ -10,6 +10,8 @@ depends_on:
 - rt-14-backups-by-themselves
 - rt-04-one-drawing
 description: |-
+  Built inside rt-87-home-and-settings-as-drawn (D76): it has no branch and no pull request of its own. rt-87 holds what to build, its files and its tests; this file keeps the wish and its criteria, and is done when rt-87 is merged.
+
   A screen in Settings that says what changes: you can add and correct things; lists that need your yes get shorter until you have tapped; you can go back for 14 days. One button, a line for each check while it runs, and the way back in the same place afterwards.
 
   Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.

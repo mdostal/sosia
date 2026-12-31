@@ -1,0 +1,174 @@
+id: rt-86-judging
+epic: real-twin
+title: Judging what was taken in
+status: pending
+tracker_id: PANT-4882
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-28b-auto-switch-opens-passes
+- rt-38-brief-h-forms-judging-settings
+- rt-07-switches
+description: |-
+  The owner can judge what was taken in automatically, by a hand of cards: right, wrong or not sure. It shows how good the automatic part is, and keeps lessons for later without a single name.
+
+  The engine of pull request 212 has rateAuto, autoLessons, readLessons and computeTally in src/auto-accept.ts; rt-27b left them out on purpose, and rt-67 set the rule for "wrong". This story brings them onto the tables of format 9 as rt-27a merged them (pull request 214): auto_accepts has `target` and state active or undone, no name, no job and no owner_yes state; a later yes of the owner is read from `accepted_by` and `owner_yes`; the job is read from the target. If the merged file says otherwise, follow it.
+
+  src/auto-accept.ts:
+  - AUTO_RATINGS = ["right", "wrong", "not_sure"]; AUTO_REASONS = ["wrong_date", "wrong_employer", "not_me", "doubled", "says_too_much", "other"].
+  - rateAuto(home, { id, rating, reason? }): writes auto_ratings (one row per line, changeable). right: also the owner's yes to that line, as in 212; the card says so. wrong: takes the line out with undoAuto(home, { line }) of rt-67 and refuses its suggestions in the same write, so it does not come back; when undoAuto keeps the line because the owner has since said yes or edited, nothing changes on the fact, and the answer is kept: <reason>. not_sure: changes nothing but the row.
+  - takeBackRating(home, id): the rating goes and what it did is undone.
+  - judgeHand(db): { lines: JudgeLine[]; rated: number; right: number; open: number }: up to 20 active lines without a rating, newest pass first, kinds mixed, never a held one, never a disputed one. Fewer than five open lines: lines is empty.
+  - readLessons gives ids, line_kind, sources_count, the level and rule_version of the pass, rating and reason. No name, no employer, no word of a paper. auto-lessons.jsonl is written only when asked for by `sosia auto lessons`, mode 0600, stays out of backups, and is written anew after a forget. Lines whose source is held are left out.
+
+  src/app/routes/passes.ts: GET /api/auto/judge → judgeHand; POST /api/auto/rate { id, rating, reason? } → { rating, kept? }; POST /api/auto/rate/back { id }.
+
+  web/src/parts/Judge.tsx (new), opened from the tab "Taken in automatically" in Waiting: the hand of web/src/parts/Deck.tsx with the keys and throws of rt-07. right = right, left = wrong, up = not sure, down = later. The card says what was taken in, for which job, and its sources; each opens. After Wrong: "Taken out." with Undo and the optional reasons. At the end: "18 of 20 right" and nothing that looks like a grade of the owner.
+
+  Route rules: one file per group and one line in src/app/server.ts; 409 no_twin without a twin; reads through openForRequest, writes only through functions that call write() (src/record.ts); a zod body with .strict() and a size cap (413); MirrorError on a copy of GigRadar gives 409 mirror; types go in web/src/api/. Each new route is tested with no key (401), a paired device, a removed device (401), a mirror, and a body that is too long.
+
+  The rule of every screen story:
+  Drawn by brief H; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - none taken in
+  - under five lines: no hand
+  - a hand
+  - wrong, with reasons and Undo
+  - later
+  - "wrong" on a line the owner changed since
+  - the end of a hand
+  - not saved
+
+  Do:
+  - count "later" as no rating: the line comes back in the next hand
+  - say "Right. It counts as your yes from now on."
+
+  Do not change:
+  - src/auto-accept.ts's rules for what a pass takes in
+  - the level never changes by itself: the tally may suggest `careful`, the owner chooses
+  - Deck.tsx's own behaviour for the voice cards
+  - lessons never go into the voice's training
+
+  Run:
+  - npx vitest run src/__tests__/auto-rate.test.ts src/__tests__/auto-accept.test.ts src/__tests__/marker-everywhere.test.ts src/__tests__/backup.test.ts src/__tests__/forget.test.ts
+  - npm test -w web -- judge.test.tsx how-you-sound.test.tsx voice-ways.test.tsx
+  - npm run e2e -w web -- judge.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: src/auto-accept.ts has a queue that ends here (rt-27b, rt-66, rt-67), and it uses Deck.tsx after rt-07. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given 20 lines taken in, when 18 are right and 2 wrong, then it says "18 of 20 right", the 18 have the owner's yes, and the 2 are gone from the timeline and do not come back in the next pass.
+- Given "Print orders" was taken in and the owner then changed its year, when it is judged wrong, then it stays as the owner made it, and the card says why.
+- Given a wrong one, when Undo is pressed, then the line is taken in again as before and has no rating.
+- Given four open lines, when Judge is opened, then there is no hand and it says "Too few to judge yet".
+- Given a line whose paper was held after the pass, when a hand is dealt and when lessons are read, then it is in neither.
+- Given lessons of made-up lines with a marker word as name and employer, when the file is written, then the word is not in it and not in auto_ratings.
+- Given a forgotten paper, when lessons are read afterwards, then its lines are gone and the file on disk was written anew.
+- Given down (later), when the hand ends, then the count leaves that line out and the next hand has it.
+- Given the card has the focus, when the right arrow is pressed, then it is thrown right; given the focus is in the reasons, then the arrow moves between the reasons only.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief H (rt-38-brief-h-forms-judging-settings) in .pHive/design/career-forms/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read git show origin/pant-4792-auto-accept:src/auto-accept.ts (rateAuto, autoLessons, readLessons, computeTally), what rt-27b, rt-66, rt-67 and rt-28a made of it on dev, web/src/parts/Deck.tsx as rt-07 left it, and the drawing of brief H.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Write src/__tests__/auto-rate.test.ts and judge.test.tsx from the criteria; web/e2e/judge.spec.ts walks a hand of five.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: First the functions on the tables, then the routes, then the hand.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Search every output for a name. Try to lose an owner's later change by "wrong". Check that nothing raises the level. Then run /plugin-hive:visual-qa against .pHive/design/career-forms/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/auto-accept.ts
+    purpose: new, from rt-27b (first in pull request 212)
+  - path: src/app/routes/passes.ts
+    purpose: new, from rt-28a
+  - path: web/src/parts/Deck.tsx
+    purpose: the hand and its throws
+  - path: web/src/parts/AutoLog.tsx
+    purpose: 'new, from rt-28a: where Judge is opened'
+  - path: src/backup.ts
+    purpose: the leave-out lists
+  - path: .pHive/design/career-forms/
+    purpose: 'new, from rt-38: the drawing'
+files_to_modify:
+- file: src/auto-accept.ts
+  change: rating, take back, hand, lessons without names
+- file: src/app/routes/passes.ts
+  change: judge, rate, rate/back
+- file: src/cli.ts
+  change: sosia auto lessons
+- file: src/backup.ts
+  change: auto-lessons.jsonl stays out
+- file: src/forget.ts
+  change: the file is written anew or removed
+- file: web/src/api/passes.ts
+  change: the calls (the file is from rt-28a)
+- file: web/src/parts/Judge.tsx
+  change: new
+- file: web/src/parts/AutoLog.tsx
+  change: the way to it
+- file: src/__tests__/auto-rate.test.ts
+  change: new
+- file: web/src/__tests__/judge.test.tsx
+  change: new
+- file: web/e2e/judge.spec.ts
+  change: new
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Judging what was taken in"; no other paragraph changed
+code_examples:
+- from: src/auto-accept.ts on origin/pant-4792-auto-accept
+  snippet: |-
+    export const AUTO_RATINGS = ["right", "wrong", "not_sure"] as const;
+    …
+    file = path.join(home, "auto-lessons.jsonl");
+    const content = lessons.map((l) => JSON.stringify(l)).join("\n")   // holds names today: ids only from now on
+- from: web/src/parts/Deck.tsx
+  snippet: export type Way = "up" | "down" | "left" | "right";
+design_decisions:
+- Automatic acceptance can be rated and judged, and the ratings serve training (O13); judging is slice 2 (D33).
+- The log and the lessons hold ids and no name (D51).
+- A "wrong" never overwrites a later yes or edit of the owner (rt-67).
+- '"Right" is also the owner''s yes, as pull request 212 has it: the owner looked at the line and said it is true.'
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Judging what was taken in" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- '"18 of 20 right" can be read as a test of the owner; the drawing''s words say what was judged.'
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '2.8 Judging what was taken in (O13): right, wrong, not sure; skip; come back; "18 of 20 right"; wrong offers Undo and an optional reason'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: POST /api/auto/rate (rt-86) { id, rating, reason? }

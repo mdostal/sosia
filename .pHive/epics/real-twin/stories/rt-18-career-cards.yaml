@@ -1,6 +1,6 @@
 id: rt-18-career-cards
 epic: real-twin
-title: One card per employer, to clean it all up
+title: The job card in Waiting, and release (c)
 status: pending
 complexity: high
 methodology: tdd
@@ -11,62 +11,189 @@ depends_on:
 - rt-16-certificates
 - rt-04-one-drawing
 - rt-25-career-cards-data
+- rt-63-ties-on-job-card
+- rt-64b-question-and-answer
+- rt-49-marks-words-explanation
+- rt-35-brief-e-page-with-margin
+- rt-36-brief-f-job-card-and-questions
+- rt-05-tray
 description: |-
-  After the intake there are many suggestions for few jobs. One card per employer: the titles used, the dates with how many distinct sources say so, the projects and certificates as lines. Every line can be opened and unticked; a line found in only one source starts unticked. The best date is offered, never written. The same card takes the owner's yes to what GigRadar marked. Employers most sources name come first, a few at a time; answers are saved one by one and can be taken back. The rest stays findable and unasked.
+  After the reading there are hundreds of suggestions for a few jobs. The owner should answer a job, not a line: one card, its lines ticked, one yes. The data is there (rt-25, rt-63, rt-64b). This story builds the card in Waiting, the question on it, and the page both stand in; then it checks and writes up release (c).
 
-  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+  What was true of the first version of this story and stays: one card per employer, a few at a time, employers that most sources name first; every line can be opened and unticked; the best date is offered, never written; the card also takes the owner's yes to what GigRadar marked; answers are saved one by one and can be taken back; the rest stays findable and unasked. What is replaced: a line found in only one source now starts TICKED and says so (D64).
+
+  New parts:
+  - web/src/parts/Page.tsx: the page with its margin, claims left, numbered sources right. Built once, here, as its own part. Ticks go in through a slot, so that slice 2 (rt-79) can widen the same page.
+  - web/src/parts/JobCard.tsx: a Page with a tick before each line, and one button that says how many lines it takes.
+  - web/src/parts/Question.tsx: "Which one is right?", both sides, no side preselected, with "I don't know" and "Later".
+  - one line in web/src/screens/Waiting.tsx.
+
+  A `?` leads to its card. Address `#/waiting?card=s41`, the span's `suggestion`; `GET /api/career-cards?suggestion=41` gives that one card, also when it is not among the three shown, and 404 when it was answered meanwhile. Today the route refuses every parameter.
+
+  States it must name: full, one source, disputed, giver, "No employer named", which stay, half done, line changed, over 100 lines, saved, undone, not saved, nothing to ask.
+
+  Words: "one source so far"; "This line is new, look again"; "That is enough for now" and "Next three"; on the receipt "Undo is here until you leave this page"; when nothing asks, "Nothing asks for you. 180 lines have one source so far", as a plain link.
+
+  Do:
+  - show at most three cards at a time
+  - send a card over 100 lines in order, ends first, with progress; when one request fails, say how many are saved and how many are not, and go on from there
+  - keep half-done ticks when the app closes: a saved line is saved, and unsaved ticks are kept on this computer
+  - take out the sentence of release (b), "This version cannot take your answer yet", and lead from the panel and the bar to the card
+  - write web/e2e/release-c.spec.ts, the check of the release: one yes takes the `?` away, undo brings it back; and the words of (c) in CHANGELOG.md and docs/releases/<version>.json. The release itself is made with /plugin-hive:ship, by the planner
+
+  Do not change:
+  - src/career-cards.ts beyond the one read by suggestion
+  - today's cards and rows in Waiting for what stands on no job card
+  - a yes that takes unticked lines, or a no for a line that was only unticked
+  - no "accept all" over several cards
+
+  Run:
+  - npx vitest run src/__tests__/app-career-cards.test.ts src/__tests__/career-cards.test.ts
+  - npm test -w web -- job-card.test.tsx page.test.tsx question.test.tsx waiting-keys.test.tsx
+  - npm run e2e -w web -- waiting.spec.ts job-card.spec.ts release-c.spec.ts
+  - npm run typecheck && npm run typecheck -w web && npm test && npm test -w web
+  - scripts/verify
+
+  The rule of every screen story (D79): Drawn by brief A, E and F; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/card-questions.ts (rt-64b), web/src/parts/YearsOfUse.tsx (rt-50), .pHive/design/career-page/ (rt-35), .pHive/design/career-questions/ (rt-36).
+
+  Side by side: last of release (c); nothing else changes web/src/screens/Waiting.tsx until rt-28a. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
 acceptance_criteria:
-- Given one title at two employers, when suggested, then there are two jobs.
-- Given sources that disagree on a date, when shown, then each date has its count of distinct sources.
-- Given a card half done, when the app closes, then every answer so far is kept.
+- Given the title "Developer" at Gullwing Ferries and at Moorhen Press, when the cards are shown, then there are two cards and two jobs.
+- Given sources that say 2009-04 and 2009 for a start, when the line is shown, then each date has its number of distinct sources and nothing is asked.
+- Given "Ledgerline" under Gullwing Ferries from one paper, then its tick is set and the line says "one source so far".
+- Given a line with two different years, then it has the question and no tick; given "Software engineer" and "Mechanical engineer" for the same years, then the question is one job or two; given "Developer" and "Senior software developer", then it is one line with both wordings under its sources (D84); when one side is chosen, then the line is saved and has Undo.
+- Given a card with 12 lines of which 10 are ticked, when Yes is pressed, then the button said 10, 10 are saved, and 2 still wait without a no.
 - Given a refused line, when another file says it again, then the owner is not asked again.
-- Given one yes to a card, when saved, then it counts only for the lines that were ticked on it.
+- Given a card half done, when the app closes and opens, then every answer so far is kept.
+- Given a line that changed since it was shown, when the card is answered, then that line says "This line is new, look again", and the others are saved.
+- Given 130 lines and a failure after 100, then the card says that 100 are saved and 30 are not, and Go on sends the 30.
+- Given the card of Tidewell Institute, a giver, then certificates stand with what they back under them; given "No employer named", then its lines stand there with no employer.
+- Given `#/waiting?card=s41` for a job that is not among the first three, when it opens, then that card stands first and has the focus; given suggestion 41 was answered meanwhile, then the page says so and shows the other cards.
+- Given the timeline with a `?` at Ledgerline, when the bar is pressed and the card answered yes, then the `?` is gone; when Undo is pressed, then it is back (release-c.spec.ts, 1440 and 390).
+- Given the built app, when all its text is searched, then "cannot take your answer yet" is nowhere.
+- Given a copy of GigRadar, then Waiting opens and says why it cannot write; no card has a button.
+- Given keys only, then ticks, Yes, the sources and Undo are reached in the order they are read, Escape closes an opened source, and after Yes the focus goes to the receipt.
+- Given 20 lines on a twin with 30,000 waiting rows, when Yes is pressed, then it is saved in 2 s.
+- Given the built screens, when /plugin-hive:visual-qa compares them with briefs E and F, then they match.
 - Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
 steps:
+- id: ui-design
+  description: Briefs E and F are the stories rt-35-brief-e-page-with-margin and rt-36-brief-f-job-card-and-questions; A is rt-30. Read .pHive/design/career-page/ and .pHive/design/career-questions/. Check that all thirteen states are drawn; what is missing goes back to the design skill.
+  agent: ui-designer
+  delegates_to: design
 - id: research
-  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  description: Read web/src/screens/Waiting.tsx (focus and keys), web/src/route.ts, `careerCardsRoute`, src/card-questions.ts and the marks and words of rt-49. Note how focus moves on today.
   agent: researcher
+  depends_on:
+  - ui-design
 - id: test-spec
-  description: Write failing tests from the criteria, without reading an implementation.
+  description: Write the route test for `?suggestion=`, the component tests per state, web/e2e/job-card.spec.ts with all thirteen states, and web/e2e/release-c.spec.ts. They read the made-up career of src/demo.ts.
   agent: tester
   depends_on:
   - research
 - id: implement
-  description: Make the tests pass without changing them. Update the docs the story names.
+  description: Build Page.tsx, then JobCard.tsx, then Question.tsx, then the address and the way from the bar. The changelog last.
   agent: developer
   depends_on:
   - test-spec
 - id: review
-  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  description: Run /plugin-hive:visual-qa against career-page and career-questions, and Ariadne for light, dark and motion. Answer a card with keys only, at 390 and at text 200 %. Run scripts/verify.
   agent: reviewer
   depends_on:
   - implement
 - id: integrate
-  description: One pull request to dev with the block from scripts/gate-summary.
+  description: Draft pull request to dev with the block from scripts/gate-summary. The check and the changelog of release (c) are its last commit, so the release can be cut from dev.
   agent: developer
   depends_on:
   - review
 context:
   codebase: the root of this repo
   key_files:
-  - path: src/review.ts
-    purpose: How suggestions are shown today.
+  - path: web/src/screens/Waiting.tsx
+    purpose: today's cards and rows, keys and focus
+  - path: web/src/route.ts
+    purpose: addresses; `waiting` has no parameter today
+  - path: src/app/server.ts
+    purpose: '`careerCardsRoute`: refuses every parameter'
+  - path: src/career-cards.ts
+    purpose: cards and answers
+  - path: src/card-questions.ts
+    purpose: (new in rt-64b) questions
+  - path: web/src/parts/SourcePanel.tsx
+    purpose: opens a paper at its line
+  - path: src/demo.ts
+    purpose: the small made-up career
 files_to_modify:
-- file: src/review.ts
-  change: the cards
+- file: web/src/parts/Page.tsx
+  change: new
+- file: web/src/parts/JobCard.tsx
+  change: new
+- file: web/src/parts/Question.tsx
+  change: new
 - file: web/src/screens/Waiting.tsx
-  change: the cards on screen
-design_decisions: []
+  change: the cards above today's list; no other change
+- file: web/src/route.ts
+  change: '`card` on waiting'
+- file: web/src/parts/YearsOfUse.tsx
+  change: (new in rt-50) the sentence of (b) out, the way to the card in
+- file: src/app/server.ts
+  change: '`suggestion` on GET /api/career-cards'
+- file: src/career-cards.ts
+  change: the card of one suggestion
+- file: web/src/api.ts
+  change: its call
+- file: web/src/app.css
+  change: page and card, from tokens
+- file: src/__tests__/app-career-cards.test.ts
+  change: new
+- file: web/src/__tests__/page.test.tsx
+  change: new
+- file: web/src/__tests__/job-card.test.tsx
+  change: new
+- file: web/src/__tests__/question.test.tsx
+  change: new
+- file: web/e2e/job-card.spec.ts
+  change: new
+- file: web/e2e/release-c.spec.ts
+  change: new
+- file: CHANGELOG.md
+  change: what release (c) brings
+- file: package.json
+  change: the new version
+- file: README.md
+  change: the sentence about answering suggestions
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The job card on screen"; no other paragraph changed
+code_examples:
+- from: src/app/server.ts
+  snippet: '      if ([...searchParams.keys()].length > 0) return fail(res, 400, "bad_request", "Send seen cards to POST /api/career-cards/next.");'
+- from: web/src/route.ts
+  snippet: '  if (path === "/waiting") return { screen: "waiting" };'
+design_decisions:
+- Two titles are one line only when one says all the words of the other; else the owner is asked (D84).
+- The job card is in slice 1, with ties as ticked lines and one yes for a job (D22).
+- Every undisputed line starts ticked; one with a single source says so (D64). This replaces the old text of this story.
+- The page with its margin is built once, here (D79, P7).
+- A `?` leads to its card, which has an address (D79, P11).
+- At most three cards at a time (D59 and part 1.5 of the UI review).
+- Release (c) is checked by one yes that takes the `?` away and undo that brings it back (D60).
 cross_cutting:
 - concern: documentation
-  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+  action: 'README.md, .pHive/CONTEXT.md (job card, page with its margin), docs/ARCHITECTURE.md and CHANGELOG.md. The changelog says: two versions of one paper count once; two spellings of a technology are still two rows; a certificate brings its skills again.'
 - concern: open-source
-  action: Nothing that points at a person or a private address. scripts/check-public passes.
-metric:
-  applies: false
-  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The largest screen of the release. If it does not fit one session, Page.tsx goes first as its own pull request.
+- The owner may not notice that unticked lines still wait. The receipt says it with the number.
+- A yes to 100 lines blocks the server; the limit of 2 s for 20 lines is measured with 30,000 waiting rows.
 references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-18: "A `?` leads to its card (D79). Address `#/waiting?card=s41` … 404 when it was answered meanwhile, and the page says so. The sentence of (b) goes; a test looks for it."'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'Part 4, release (c): "Undo stays on the card, and the receipt says: Undo is here until you leave this page. No list of the owner''s own yeses exists."'
 - path: .pHive/epics/real-twin/docs/design-discussion.md
   relevant_excerpt: One card per employer. Votes count distinct contents. The winner is offered, never written.
-- path: .pHive/epics/real-twin/docs/architect-review.md
-  relevant_excerpt: The architect's shape for this change.

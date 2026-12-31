@@ -1,0 +1,7 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/marker-everywhere.test.ts
+  - docs/ARCHITECTURE.md
+notes: Rebased on release/0.13.0 at 033f6e1. Typecheck, 20 test files (417 tests) and check-public pass. The full gate and the independent review come after this step.

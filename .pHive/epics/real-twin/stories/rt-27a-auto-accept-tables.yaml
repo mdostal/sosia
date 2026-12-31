@@ -1,0 +1,139 @@
+id: rt-27a-auto-accept-tables
+epic: real-twin
+title: 'Automatic acceptance: the tables (PANT-4792)'
+status: pending
+tracker_id: PANT-4792
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-29-release-a
+parallel_allowed: false
+description: |-
+  Put the tables of automatic acceptance (PANT-4792) into the twin, as format 9, and mark every yes already given as the owner's. No engine, no route, no command: rt-27b brings those. Format 9 goes out together with format 10 (rt-40b); one upgrade from 8 takes one snapshot, twin.db.before-format-8-<stamp>.
+
+  src/home.ts: a new constant AUTO_TABLES with these (all CREATE TABLE IF NOT EXISTS), and TWIN_FORMAT = 9:
+  - auto_passes(id, started_at, finished_at, level, rule_version, accepted_count, status in running, done, stopped, undone)
+  - auto_accepts(id, pass_id, line_key, line_kind, target 'node:N' or 'edge:N', job 'node:N' or null, suggestion_ids, take_back_ids, sources_count, level, rule_version, accepted_at, state in active, undone, owner_yes, owner_no); indexes (target, state) and (pass_id)
+  - auto_ratings(id, auto_accept_id unique, line_kind, sources_count, level, rule_version, rating, reason, rated_at, updated_at)
+  - suggestions.accepted_by: 'owner', 'auto' or null
+  No column holds a name. Pull request 212 has earlier shapes (auto_rounds, round_id, node_id, line_name, employer): use the names above, not those.
+
+  Do:
+  - createTwin runs AUTO_TABLES; src/upgrade.ts UPGRADE_STEPS[8] creates them, adds accepted_by and sets accepted_by = 'owner' on every suggestion with state 'yes', and reports the planned additions
+  - src/record.ts: acceptOne and acceptFacet write accepted_by = 'owner'; waitAgain clears it
+  - src/forget-twin.ts: a forgotten thing leaves the log and the ratings (rows of the forget table below)
+  - Forget: auto_passes stays and accepted_count is unchanged; an auto_accepts row goes when its target goes; job becomes null when that employer goes; suggestion_ids lose the gone ids and an emptied row goes; its auto_ratings row goes with it
+  - Hold: nothing changes in these tables
+
+  Do not change:
+  - no engine, no /api/auto route, no sosia auto command, no MCP tool (rt-27b)
+  - an existing column or table
+  - the claim shapes (rt-40b freezes them)
+  - no name of a person, firm or project in any of the new tables
+
+  Run:
+  - npx vitest run src/__tests__/auto-tables.test.ts src/__tests__/upgrade.test.ts src/__tests__/old-document-upgrade.test.ts src/__tests__/record.test.ts src/__tests__/forget.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: home.ts, upgrade.ts and record.ts are shared with rt-40a, rt-43 and rt-40b.
+acceptance_criteria:
+- Given a made-up own twin of format 8 with two yeses and one waiting suggestion, when it is upgraded, then PRAGMA user_version is 9, both yeses have accepted_by 'owner', the waiting one has null, and the three tables are empty.
+- Given a new twin made by createTwin, when its schema is read, then it has the same tables, columns and indexes as the upgraded one.
+- Given a waiting suggestion "Senior developer, Gullwing Ferries", when the owner says yes, then accepted_by is 'owner'; when the yes is taken back, then accepted_by is null.
+- Given hand-made auto_passes, auto_accepts and auto_ratings rows on a fact of the made-up skill Ledgerline, when that fact is forgotten, then no auto_accepts or auto_ratings row for it is left and the pass keeps its accepted_count.
+- Given an auto_accepts row whose job is the made-up employer Gullwing Ferries, when the employer is forgotten and the target stays, then job is null and the row stays.
+- Given the upgraded twin, when every column of the three tables is read, then none holds "Gullwing Ferries", "Ledgerline" or "Marlo".
+steps:
+- id: research
+  description: Read SUGGESTION_TABLES and createTwin in src/home.ts, UPGRADE_STEPS in src/upgrade.ts, acceptOne, acceptFacet and waitAgain in src/record.ts, plan and apply in src/forget-twin.ts, and the diff of pull request 212 in the same four files.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/auto-tables.test.ts from the criteria, with one SQL test per table and an upgrade from 8 made from a made-up demo twin.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add AUTO_TABLES, the upgrade step, the three writes of accepted_by and the forget rows.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check no column can hold a name, the upgrade counts report the additions, and the schema of a new and an upgraded twin are equal.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request. Say in it that pull request 212 rebases onto these names.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/home.ts
+    purpose: TWIN_FORMAT, SUGGESTION_TABLES and createTwin
+  - path: src/upgrade.ts
+    purpose: UPGRADE_STEPS and the counts a step reports
+  - path: src/record.ts
+    purpose: acceptOne, acceptFacet and waitAgain write accepted_by
+  - path: src/forget-twin.ts
+    purpose: 'plan and apply: what a forget takes along'
+files_to_modify:
+- file: src/home.ts
+  change: AUTO_TABLES, TWIN_FORMAT = 9, createTwin runs it
+- file: src/upgrade.ts
+  change: UPGRADE_STEPS[8]
+- file: src/record.ts
+  change: accepted_by written and cleared
+- file: src/forget-twin.ts
+  change: log and ratings lose a forgotten thing
+- file: src/__tests__/auto-tables.test.ts
+  change: 'new: tables, upgrade, forget'
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/home.ts
+  snippet: |-
+    export const TWIN_FORMAT = 8;
+    export const ORIGIN_TABLE = `CREATE TABLE IF NOT EXISTS piece_origin (piece TEXT PRIMARY KEY, program TEXT NOT NULL, said_yes INTEGER NOT NULL CHECK (said_yes IN (0, 1)));`;
+- from: src/record.ts
+  snippet: |-
+    function waitAgain(db: DatabaseSync, row: SuggestionRow): void {
+      const gone = madeForYes(row) || sourcesOf(row).some((source) => {
+        const turn = interviewTurn(db, source.source);
+        return turn && !db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ?").get(turn.recording, turn.turn);
+      });
+      if (gone) db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id);
+- from: src/home.ts (pull request 212)
+  snippet: |2-
+      CREATE TABLE IF NOT EXISTS auto_rounds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        level TEXT NOT NULL CHECK (level IN ('careful', 'wide')),
+        rule_version TEXT NOT NULL,
+        accepted_count INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'stopped', 'undone'))
+design_decisions:
+- 'D51: no column holds a name; names are read live.'
+- 'D71: rt-27a and rt-40b freeze the tables; rt-64b and rt-67 may not change a column.'
+- 'D72: the tables (27a) are apart from the engine (27b), which ships later and shut.'
+- 'D81: an undone line''s target is deleted, so its name is read from its suggestions, and only while none of their sources is held (rt-27b).'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "The log of automatic acceptance"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- Pull request 212 uses other names; merging it after this story without a rebase would make two sets of tables.
+- 'accepted_by on old yeses is ''owner'' by rule: no released version accepted anything by itself.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-27a `accepted_by` and the three tables (about 150 lines)'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| `auto_accepts` | `id`, `pass_id`, `line_key`, `line_kind`, `target` (`node:N` or `edge:N`), `job` (`node:N` or null), `suggestion_ids`, `take_back_ids`, `sources_count`, `level`, `rule_version`, `accepted_at`, `state` in active, undone, owner_yes, owner_no | index (`target`,`state`), (`pass_id`) | `runAuto`, `undoAuto`, a later owner yes or no | `stateOf`, log, undo |'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '| `auto_accepts` | row goes when its `target` goes; `job` becomes null when that employer goes; `suggestion_ids` lose the gone ids; empty ⇒ row goes | stays; the log reads through `stateOf`, so shows no name |'

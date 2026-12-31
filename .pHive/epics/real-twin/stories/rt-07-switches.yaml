@@ -9,36 +9,84 @@ depends_on:
 - rt-04-one-drawing
 - rt-06-marks
 description: |-
-  The switches, as drawn in rt-04. Both may be on. The owner still picks one winner; marks are extra and never finish a card. When versions come one at a time, the switches stand under the one shown. Earlier answers can be marked too. A tap is saved at once.
+  Under each version of a voice card stand two ticks, For work and For friends, as drawn. Both may be on. The owner still picks one winner; a tick is extra and never finishes a card. And the card is answered by the keys and throws of the drawing, which rt-86 uses again.
 
-  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+  The ticks (web/src/parts/Deck.tsx, web/src/screens/HowYouSound.tsx):
+  - "Optional. This version is good:" For work, For friends. Below: "No tick means you have not said." No tick is never read as "not good".
+  - When versions come one at a time, the ticks stand under the one shown.
+  - A tap is saved at once by POST /api/voice/fits { card, half, audience, marked }, which exists. "Saved" stands at the tick; when it fails: "Not saved. Your tick is as it was. Try again."
+  - Earlier answers show the same ticks and can be changed there.
+  - Undo of an answer never takes a tick away.
+
+  Keys and throws, as in .pHive/design/real-twin/cards.html:
+  - Way "hand" (two versions, one in front): left and right show the other version, up: this one is me.
+  - Way "both" (both on one card): left: version 1 is me, right: version 2 is me.
+  - Way "one": left: not me, right: sounds like me.
+  - Down is Later in all three (card-later). Up in "both" and "one" does nothing.
+  - A throw by finger or mouse and the arrow key do the same, and the buttons say the same words.
+  - W and F tick For work and For friends.
+  - Arrows, W and F work only while the focus is inside the card (WCAG 2.1.4). Today the screen listens on the whole window; that ends. Ctrl or Cmd Z stays on the window.
+
+  Deck.tsx keeps `ways: Partial<Record<Way, () => void>>`: it knows directions and no words, so another hand can use it.
+
+  States, each in Playwright:
+  - the three ways, each with none, one and both ticks
+  - saved, not saved
+  - later
+  - undone, with the tick kept
+  - Earlier answers
+  - a long version, a phone, less motion
+
+  Do:
+  - move the key listener from window to the card
+  - keep the row order: buttons first, ticks after them
+
+  Do not change:
+  - what a pick, a no and a Later store
+  - src/: the route and markFit exist
+  - the look of the cards beyond the ticks
+  - which version is dealt first
+
+  Run:
+  - npx vitest run src/__tests__/voice-fits.test.ts
+  - npm test -w web -- how-you-sound.test.tsx voice-ways.test.tsx
+  - npm run e2e -w web -- how-you-sound.spec.ts how-you-sound-ways.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel only because web/src/app.css is shared with every window story: no other open story writes Deck.tsx or HowYouSound.tsx, and rt-86 comes after it. It hangs on nothing in the career and may start now.
 acceptance_criteria:
-- Given each of the three ways, when a switch is tapped, then it is saved at once and is still there after closing the app.
-- Given both switches on, when the card is left, then it still waits for its pick.
-- Given keyboard, touch, a screen reader and reduced motion, when used, then every switch works and says its state.
-- Given the built screen, when /plugin-hive:visual-qa compares it with rt-04, then it matches.
-- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+- Given each of the three ways, when a tick is tapped, then it is saved at once and is still there after closing the app.
+- Given both ticks on, when the card is left, then it still waits for its pick.
+- Given the way "both", when the left arrow is pressed with the focus in the card, then version 1 is picked; given "hand", then the other version is shown; given "one", then the answer is "not me".
+- Given any way, when down is pressed or the card is thrown down, then it is kept for later.
+- Given the focus is in the menu or in the text box of a fix, when an arrow, W or F is pressed, then no card is answered or ticked.
+- Given an answer with one tick, when it is undone, then the card is back and the tick is still on.
+- Given an earlier answer, when its tick is changed, then it is saved and shown after a reload.
+- Given the save fails, when shown, then the tick is as it was before and the words say so.
+- Given a screen reader, when a tick has the focus, then it says its name, that it is optional, and on or off.
 steps:
 - id: research
-  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  description: Read web/src/parts/Deck.tsx, the key listener in web/src/screens/HowYouSound.tsx (the effect with window.addEventListener), src/__tests__/voice-fits.test.ts, and .pHive/design/real-twin/cards.html with its pictures v2-cards-*.
   agent: researcher
 - id: test-spec
-  description: Write failing tests from the criteria, without reading an implementation.
+  description: Change the key cases in how-you-sound.test.tsx and voice-ways.test.tsx to the table above and add the ticks; add focus cases to both Playwright specs.
   agent: tester
   depends_on:
   - research
 - id: implement
-  description: Make the tests pass without changing them. Update the docs the story names.
+  description: First the keys on the card, then the ticks under both versions and in Earlier answers.
   agent: developer
   depends_on:
   - test-spec
 - id: review
-  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  description: Press every key with the focus outside the card. Check that no code reads a missing tick as a no. Run /plugin-hive:visual-qa against .pHive/design/real-twin/cards.html, and scripts/verify.
   agent: reviewer
   depends_on:
   - implement
 - id: integrate
-  description: One pull request to dev with the block from scripts/gate-summary.
+  description: Draft pull request to dev with the block from scripts/gate-summary.
   agent: developer
   depends_on:
   - review
@@ -46,23 +94,59 @@ context:
   codebase: the root of this repo
   key_files:
   - path: web/src/parts/Deck.tsx
-    purpose: The three ways of answering.
+    purpose: the three ways of answering, the throws
+  - path: web/src/screens/HowYouSound.tsx
+    purpose: the screen, its keys, Earlier answers
+  - path: .pHive/design/real-twin/cards.html
+    purpose: the approved drawing
+  - path: src/__tests__/voice-fits.test.ts
+    purpose: what a tick stores
 files_to_modify:
 - file: web/src/parts/Deck.tsx
-  change: the switches
-- file: web/src/screens/
-  change: Earlier answers
-design_decisions: []
+  change: directions per way, down is later, keys on the card
+- file: web/src/screens/HowYouSound.tsx
+  change: the ticks, Earlier answers, no listener on the window for the card's keys
+- file: web/src/__tests__/how-you-sound.test.tsx
+  change: new and changed cases
+- file: web/src/__tests__/voice-ways.test.tsx
+  change: new and changed cases
+- file: web/e2e/how-you-sound.spec.ts
+  change: new cases
+- file: web/e2e/how-you-sound-ways.spec.ts
+  change: new cases
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Keys and ticks of the voice cards"; no other paragraph changed
+code_examples:
+- from: web/src/screens/HowYouSound.tsx
+  snippet: |-
+    if (way === "one") {
+      if (e.key === "ArrowUp") later();
+      else yesNo(e.key === "ArrowRight" ? "yes" : "no");
+    } else if (e.key === "ArrowLeft") swap(1);
+    else if (e.key === "ArrowRight") swap(2);
+    else if (way === "both") later();
+    else choose();
+    …
+    window.addEventListener("keydown", key);
+- from: web/src/parts/Deck.tsx
+  snippet: |-
+    export type Way = "up" | "down" | "left" | "right";
+    ways: Partial<Record<Way, () => void>>;
+design_decisions:
+- The throws are those of the approved drawing (O15, D42 extends this story).
+- Ticks are extra and never finish a card; no tick means "not said" (unknown is never "no").
+- Single keys work only with the focus in the card (WCAG 2.1.4).
 cross_cutting:
 - concern: documentation
-  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+  action: A paragraph under "Keys and ticks of the voice cards" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
 - concern: open-source
-  action: Nothing that points at a person or a private address. scripts/check-public passes.
-metric:
-  applies: false
-  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Owners know today''s keys: up was Later in two of the ways and is now nothing there. The line of help under the card names the keys.'
 references:
 - path: .pHive/epics/real-twin/docs/design-discussion.md
   relevant_excerpt: 'Under each version: "For work" and "For friends". Marks are extra and never finish a card.'
-- path: .pHive/epics/real-twin/docs/architect-review.md
-  relevant_excerpt: The architect's shape for this change.
+- path: .pHive/epics/real-twin/docs/career-request.md
+  relevant_excerpt: 'D42 (C3) Epic: … rt-07 is extended.'

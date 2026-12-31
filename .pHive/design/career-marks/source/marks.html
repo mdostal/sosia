@@ -1,0 +1,103 @@
+<!-- sheet: How sure, and why -->
+<style>
+.sheet{max-width:1200px;margin:0 auto}.sheet main{padding:36px 40px 72px}
+.sheet .top0{display:flex;align-items:center;gap:12px;margin-bottom:26px}.top0 .logo{width:44px}
+.lead{max-width:60ch;margin-top:8px;font-size:var(--text-base);line-height:1.4}
+.sheet h2{margin:58px 0 4px;font-size:var(--text-lg)}.sheet h2+p{max-width:68ch;color:var(--soft)}
+.set{margin-top:20px;border-top:1.5px solid var(--edge)}
+.set>li{display:grid;grid-template-columns:96px 176px minmax(0,1.25fr) minmax(0,1fr);gap:0 28px;align-items:center;padding:18px 0;border-bottom:1px solid var(--line)}
+.big{display:grid;place-items:center;width:96px;height:96px;border-radius:var(--radius-large);background:var(--lift)}.big .mk-alone{width:64px;height:64px;vertical-align:0}
+.both{display:flex;flex-wrap:wrap;align-items:center;gap:16px}.set h3{font:700 1.1875rem/1.3 var(--font-heading)}.set dl{font-size:var(--text-xs);line-height:1.4}.set dt{color:var(--soft)}.set dd+dt{margin-top:6px}
+.set>li.bare{grid-template-columns:300px minmax(0,1.25fr) minmax(0,1fr)}.bare .say0{font-size:var(--text-base)}
+.lines{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:20px}
+.lines>div{padding:18px 22px 20px;border:1px solid var(--line);border-radius:var(--radius-large);background:var(--lift)}.lines h3,.grounds h3{font:400 var(--text-xs)/1.4 var(--font-body);color:var(--soft)}
+.six{display:flex;flex-wrap:wrap;gap:22px;align-items:center;margin-top:10px;font-size:1rem}.six.x4 .mk-alone{width:2rem;height:2rem}.six.x4{gap:28px;margin-top:16px}.grey{filter:grayscale(1)}
+.grounds{margin-top:16px;border-radius:var(--radius-large);overflow:hidden;border:1px solid var(--line)}
+.grounds>div{display:grid;grid-template-columns:196px minmax(0,1fr) auto;gap:12px 24px;align-items:center;padding:14px 22px}.grounds .pills{display:flex;flex-wrap:wrap;gap:8px 12px}.grounds .six{margin:0;gap:16px}
+.g-paper{background:var(--paper)}.g-lift{background:var(--lift)}.g-tf{background:var(--twin-field)}.g-yp{background:var(--you-pale)}.g-tw{background:var(--twin);color:var(--on-twin)}.grounds .g-tw h3{color:var(--on-twin)}.grounds :is(.g-tf,.g-yp) h3{color:var(--ink)}
+.use{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:20px}.use>figure{padding:16px 22px 22px;border:1px solid var(--line);border-radius:var(--radius-large);min-width:0}.use>.w{grid-column:1/-1}
+.use figcaption{margin-bottom:12px;font-size:var(--text-xs);color:var(--soft)}
+.wk{display:grid;grid-template-columns:128px 1fr;align-items:center;min-height:34px;border-top:1px solid var(--line)}.wk:last-child{border-bottom:1px solid var(--line)}.wk>b{display:flex;gap:7px;align-items:center;font:700 1.125rem/1.2 var(--font-heading)}
+.wk>span{position:relative;height:16px}.wk i{position:absolute;top:3px;height:9px;border-radius:3px;box-sizing:border-box}.wk i.o{border:1.5px solid var(--edge);background:var(--lift)}.wk i.f{background:var(--edge)}.wk .mk-alone{position:absolute;top:0}
+.crt{display:flex;flex-wrap:wrap;gap:3px 8px;align-items:center;padding:7px 0;font:500 var(--text-sm)/1.3 var(--font-heading)}.crt small{font-family:var(--font-body);font-weight:400;color:var(--soft)}.crt .pt0{width:12px;height:12px;margin:0 6px 0 2px;transform:rotate(45deg);background:var(--ink);flex:none}
+.ln{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:2px 8px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line)}.ln b{font:500 1.125rem/1.3 var(--font-heading)}.ln small{grid-column:2;color:var(--soft)}.ln .mk-alone{align-self:start;margin-top:4px;vertical-align:0}.ln .mk{align-self:center}.ln .no{color:var(--source);font-weight:700;font-size:var(--text-xs);white-space:nowrap;letter-spacing:.1em}
+.rec{width:100%;border-collapse:collapse}.rec th{font-weight:400;font-size:var(--text-xs);color:var(--soft);text-align:left;height:32px}.rec td{height:52px}.rec th,.rec td{padding:4px 14px 4px 0;border-bottom:1px solid var(--line)}.rec td:first-child{font:700 1.125rem/1.25 var(--font-heading)}.rec .yes{display:flex;flex-wrap:wrap;gap:6px 8px}
+.talk{max-width:560px;padding:14px 18px 15px;border-radius:0 var(--radius-large) var(--radius-large) 0;background:var(--twin);color:var(--on-twin);font:400 1.1875rem/1.6 var(--font-heading)}.talk sup{font:700 .8125rem/1 var(--font-body);color:var(--source-on-twin);vertical-align:.4em}.talk .mk-alone{margin:0 1px 0 3px;vertical-align:-.1em}.talk u{text-decoration-color:var(--source-on-twin);text-decoration-thickness:1.5px;text-underline-offset:4px}
+.kb{margin-top:20px;padding:18px 22px;border:1px solid var(--line);border-radius:var(--radius-large)}.kb .mk-key{gap:12px 40px;font-size:var(--text-sm)}
+.boxes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(20rem,100%),1fr));gap:26px 24px;margin-top:22px}.boxes h3{font:400 var(--text-xs)/1.4 var(--font-body);color:var(--soft);margin:0 0 6px}.boxes .explain{position:static;max-width:20rem;box-shadow:none}
+@media(max-width:1000px){.set>li{grid-template-columns:72px minmax(0,1fr);gap:8px 18px}.big{width:72px;height:72px}.big .mk-alone{width:48px;height:48px}.set>li>:nth-child(n+3){grid-column:1/-1}.set>li.bare{grid-template-columns:1fr}.lines,.use{grid-template-columns:minmax(0,1fr)}.boxes .explain{max-width:min(20rem,100%)}.use>.w{grid-column:auto}.grounds>div{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.sheet main{padding:18px 16px 40px}.lead{font-size:var(--text-sm)}.sheet h2{margin-top:42px;font-size:var(--text-base)}.use>figure,.lines>div,.kb{padding:14px 16px 16px}.grounds>div{padding:14px 16px}.six{gap:16px}.six.x4{gap:14px}.grounds .six{gap:20px}
+.wk{grid-template-columns:repeat(auto-fit,minmax(7.25rem,1fr))}.rec thead{display:none}.rec,.rec tbody,.rec tr,.rec td{display:block}.rec td{height:auto;border:0;padding:1px 0}.rec tr{padding:8px 0;border-bottom:1px solid var(--line)}.rec td[data-l]{display:grid;grid-template-columns:84px 1fr;align-items:baseline}.rec td[data-l]::before{content:attr(data-l);font-size:var(--text-xs);color:var(--soft)}.rec .yes{align-items:center}
+.ln{grid-template-columns:20px minmax(0,1fr) auto}.talk{font-size:1.125rem}}
+@media(forced-colors:active){.wk i.f,.crt .pt0{background:CanvasText;forced-color-adjust:none}}
+</style>
+<main><div id="page"></div></main>
+<script>
+const { mark, key, STATES } = Marks, alone = (s, o) => mark(s, { alone: true, ...o }), SIX = ["auto", "waiting", "conflict", "saysno", "youno", "held"];
+const ABOUT = {
+  auto: ["Sosia took it in because your sources agree. The right half is the twin’s and it is there. The left half is yours, and still open.", "“Taken in automatically”", "Alone right before the bar of the work it is about, or after a label on the chart. As a pill after a line in a list. Beside a note number in Talk"],
+  waiting: ["Somebody or something suggested it, and it waits for you.", "“Not yet”", "As a pill in lists. Alone before a bar, or after a label on the chart. There one source so far has it too, or it would look like your yes"],
+  conflict: ["Your sources give different years or names, so it waits for you too. The same shape as Not yet; the words say the question. When one says yes and one says no, the pill reads “Sources disagree”.", "“Which one?”", "In the same places as Not yet"],
+  saysno: ["One source says it is not so. Nothing went wrong, so it is not the red-brown of errors.", "“Says no”", "Beside that source, in the margin of a page"],
+  youno: ["Your own no. The same shape as Says no; the words say whose no it is.", "“You said no”", "Only in Waiting, with Undo beside it"],
+  held: ["Kept out until you decide. It shows a number at most, never a name.", "“Held”", "Beside a held source"],
+};
+const row = (s) => `<li><div class="big" aria-hidden="true">${alone(s, { quiet: true })}</div><div class="both">${mark(s)}${alone(s)}</div><div><h3>${STATES[s].spoken ?? STATES[s].word}</h3><p>${ABOUT[s][0]}</p></div><dl><dt>A screen reader says</dt><dd>${ABOUT[s][1]}</dd><dt>Stands</dt><dd>${ABOUT[s][2]}</dd></dl></li>`;
+const ground = (c, name, o) => `<div class="${c}"><h3>${name}</h3><div class="pills">${SIX.map((s) => mark(s, o)).join("")}</div><div class="six">${SIX.map((s) => alone(s, o)).join("")}</div></div>`;
+const bar = (c, l, w) => `<i class="${c}" style="left:${l}%;width:${w}%"></i>`;
+const ORDER = { kind: "technology", name: "Orderbase", job: "Corrigan & Vale Print", from: "2009-03", to: "2012-08", state: "auto", sources: 2 };
+const PERL = { kind: "technology", name: "Perl", project: "Print queue", job: "Corrigan & Vale Print", from: "2010", to: "2012-07", differ: { what: "from", values: [{ value: "2010", sources: 1 }, { value: "2011", sources: 1 }] } };
+const BOXES = [
+  ["A role, with your yes", { kind: "role", name: "Senior software developer", who: "Larkspur Maps", from: "2014-06", to: "2018-02", state: "yes", sources: 4 }],
+  ["A project, taken in automatically", { kind: "project", name: "Print orders", job: "Larkspur Maps", forWhom: "Tansy & Rook", from: "2016-02", to: "2017-08", state: "auto", sources: 2 }],
+  ["A client", { kind: "client", name: "Hobnail Bakery", from: "2017-06", to: "2018-02", state: "auto", sources: 2 }],
+  ["A technology: the years of its job", { kind: "technology", name: "Orderbase", job: "Corrigan & Vale Print", from: "2009-03", to: "2012-08", state: "auto", sources: 2 }],
+  ["A technology: the dates of its project", { kind: "technology", name: "Orderbase", project: "Print orders", job: "Larkspur Maps", from: "2016-02", to: "2017-08", state: "waiting", sources: 1 }],
+  ["A technology in a job without dates", { kind: "technology", name: "Route planner kit", job: "Copperbeech Allotments", state: "one", sources: 1 }],
+  ["A certificate that ran out", { kind: "certificate", name: "Brazing level 2", who: "Guild of Small Forges", at: "2019-03", past: "2024-03", state: "yes", sources: 2 }],
+  ["Only the year is on file", { kind: "certificate", name: "Wheel truing", who: "Saddler’s Lane Bike Kitchen", at: "2017", state: "waiting", sources: 1 }],
+  ["School", { kind: "school", name: "Metalwork diploma", who: "Hollowbrook College", at: "2008", state: "yes", sources: 1 }],
+  ["A moment in a talk", { kind: "talk", name: "Brazing", at: "2019-02", nth: 2, of: 5 }],
+  ["Still going", { kind: "role", name: "Evening class teacher", who: "Hollowbrook College", from: "2021-01", to: "going", state: "auto", sources: 2 }],
+  ["The end is not on file", { kind: "role", name: "Workshop manager", who: "Thistledown Tools", from: "2012-05", to: null, state: "one", sources: 1 }],
+  ["Sources disagree about a year", PERL],
+  ["Sources disagree about the end: still going or not", { kind: "technology", name: "Route planner kit", job: "Larkspur Maps", from: "2012-09", to: "going", differ: { what: "to", values: [{ value: "2018-02", sources: 1 }, { value: "going", sources: 2 }] } }],
+  ["Sources disagree about yes or no", { kind: "technology", name: "Press tools", job: "Larkspur Maps", from: "2012-09", to: "2018-02", differ: { what: "use", yes: 2, no: 1 } }],
+  ["Sources disagree about a title", { kind: "role", name: "Print lead", who: "Corrigan & Vale Print", from: "2011-02", to: "2012-08", differ: { what: "name", values: [{ value: "Print lead", sources: 1 }, { value: "Head of print", sources: 2 }] } }],
+  ["Sources disagree about a role, yes or no", { kind: "role", name: "Workshop manager", who: "Thistledown Tools", from: "2012-05", to: "2014-02", differ: { what: "use", yes: 2, no: 1 } }],
+  ["Sources disagree about a certificate, yes or no", { kind: "certificate", name: "First aid", who: "Red Lantern Training", at: "2023-11", differ: { what: "use", yes: 1, no: 1 } }],
+  ["Sources disagree about the month", { kind: "certificate", name: "First aid", who: "Red Lantern Training", at: "2023-10", differ: { what: "at", values: [{ value: "2023-10", sources: 1 }, { value: "2023-11", sources: 1 }] } }],
+  ["You said no", { kind: "technology", name: "Press tools", job: "Bramblewick Cycles", from: "2018-03", to: "going", state: "youno", sources: 1 }],
+  ["A held source beside it", { kind: "technology", name: "SQL", job: "Larkspur Maps", from: "2012-09", to: "2018-02", state: "auto", sources: 2, held: 1 }],
+  ["A held piece", { kind: "project", name: "", state: "held" }],
+  ["Only your own word", { kind: "project", name: "Cut list printer", job: "Bramblewick Cycles", from: "2024-03", to: "2024-09", state: "yes", sources: 0 }],
+  ["A whole skill", { kind: "skill", name: "Orderbase", uses: [ORDER, { kind: "technology", name: "Orderbase", project: "Print orders", job: "Larkspur Maps", from: "2016-02", to: "2017-08", state: "waiting", sources: 1 }] }],
+  ["A whole skill, in many jobs", { kind: "skill", name: "Spreadsheets", talks: 2, uses: [ORDER, { job: "Larkspur Maps", from: "2013-01", to: "2014-02", state: "yes" }, { job: "Bramblewick Cycles", from: "2018-03", to: "going", state: "yes" }, { job: "Copperbeech Allotments", state: "waiting" }] }],
+  ["A whole skill: one use held, one denied, one in dispute", { kind: "skill", name: "Orderbase", uses: [ORDER, { job: "Secret Lantern Works", from: "2013-01", to: "2014-02", state: "held" }, { job: "Bramblewick Cycles", from: "2018-03", to: "going", state: "youno" }, { job: "Larkspur Maps", from: "2016-02", to: "2017-08", differ: { what: "use", yes: 2, no: 1 } }] }],
+  ["A job in dispute", { kind: "job", name: "Larkspur Maps", from: "2012-09", to: "2018-02", roles: 3, projects: 2, differ: { what: "to", values: [{ value: "2018-02", sources: 1 }, { value: "2018-05", sources: 2 }] }, lines: [{ state: "yes" }, { state: "auto" }] }],
+  ["A job", { kind: "job", name: "Larkspur Maps", from: "2012-09", to: "2018-02", roles: 3, projects: 2, lines: [{ state: "yes" }, { state: "yes" }, { state: "yes" }, { state: "auto" }, { state: "one" }] }],
+  ["A result", { kind: "result", name: "Orders printed the same day", project: "Print orders", job: "Larkspur Maps", state: "auto", sources: 2 }],
+  ["While its page is open", { kind: "technology", name: "TypeScript", job: "Larkspur Maps", from: "2014-06", to: "2018-02", state: "auto", sources: 3, talks: 13, open: true }],
+];
+const PART = ask.get("part"), SET = `<div class="top0"><span class="soft">Sosia · the marks and the explanation box</span></div>
+<h1>How sure, and why</h1><p class="lead">What you said yes to has no mark: the settled case is the quiet one. Everything else has a shape and a word, never a colour alone.</p>
+<h2>The set</h2><p>Each large, in its pill, and alone at 16 px.</p>
+<ul class="set">${SIX.map(row).join("")}
+<li class="bare"><span class="say0">${mark("yes")}</span><p>Your own yes. A word where a table asks for it, and nothing on the chart.</p><dl><dt>Stands</dt><dd>In the column “Your yes”</dd></dl></li>
+<li class="bare"><span class="say0">${mark("one")}</span><p>In lists and on opened pages: plain, soft words, no pill, never a task. On the chart it has the “?”, because a bar with no mark means your yes.</p><dl><dt>Stands</dt><dd>After a line in a list, and in the head of a page</dd></dl></li></ul>
+<h2>Side by side</h2><p>In this order: ${SIX.map((s) => STATES[s].word).join(", ")}.</p>
+<div class="lines"><div><h3>In colour, at 16 and at 32 px</h3><div class="six">${SIX.map((s) => alone(s)).join("")}</div><div class="six x4" aria-hidden="true">${SIX.map((s) => alone(s, { quiet: true })).join("")}</div></div><div><h3>The same in grey</h3><div class="grey"><div class="six" aria-hidden="true">${SIX.map((s) => alone(s, { quiet: true })).join("")}</div><div class="six x4" aria-hidden="true">${SIX.map((s) => alone(s, { quiet: true })).join("")}</div></div></div></div>
+<div class="grounds">${ground("g-paper", "On the page")}${ground("g-lift", "On a part laid on it")}${ground("g-tf", "On the twin’s pale half")}${ground("g-yp", "On what waits for you")}${ground("g-tw", "On the twin’s words in Talk", { onTwin: true })}</div>
+<h2>In use</h2><p>The mark stands at the work it is about, never at the name for all of them. A pill where there is room for a word; the shape alone on the chart.</p>
+<div class="use">
+<figure><figcaption>What you worked with, on the timeline</figcaption>${[["Press tools", [["auto", "o", 14, 28]]], ["Orderbase", [["auto", "o", 14, 28], ["waiting", "f", 60, 14]]], ["SQL", [["waiting", "o", 43, 40]]], ["SQLite", [[null, "f", 70, 12]]]].map(([n, b]) => `<div class="wk"><b>${n}</b><span>${b.map(([st, c, l, w]) => `${st ? `<span style="position:absolute;left:calc(${l}% - 1.25rem)">${alone(st)}</span>` : ""}${bar(c, l, w)}`).join("")}</span></div>`).join("")}</figure>
+<figure><figcaption>Certificates</figcaption><p class="crt"><i class="pt0"></i>Wheel truing, Saddler’s Lane Bike Kitchen <small>2017</small> ${mark("waiting")}</p><p class="crt"><i class="pt0"></i>Web accessibility, Ostler &amp; Finch <small>Oct 2015</small> ${mark("auto")}</p><p class="crt"><i class="pt0"></i>First aid, Red Lantern Training <small>Nov 2023</small></p></figure>
+<figure><figcaption>Lines of an opened page, with the numbers of their sources</figcaption><div class="ln">${alone("auto")}<b>Print orders, for Tansy &amp; Rook</b><span class="no">2 4</span><small>2016 to 2017</small></div><div class="ln">${alone("auto")}<b>Orders printed the same day</b><span class="no">4</span></div><div class="ln"><span></span><b>Map tile service</b><span class="no">3</span><small>One source so far</small></div></figure>
+<figure><figcaption>Sources in the margin of a page</figcaption><div class="ln"><span class="no">1</span><b>Your profile on LinkedIn</b><span></span></div><div class="ln"><span class="no">2</span><b>old-resume.pdf, page 2</b>${mark("saysno")}</div><div class="ln"><span></span><span class="soft">1 held source, not shown</span>${mark("held")}</div></figure>
+<figure class="w"><figcaption>Record, the column “Your yes”</figcaption><table class="rec"><thead><tr><th scope="col">Name</th><th scope="col">Years used</th><th scope="col">Where</th><th scope="col">Sources</th><th scope="col">Your yes</th></tr></thead><tbody><tr><td>TypeScript</td><td data-l="Years used">2014, still going</td><td data-l="Where">2 jobs</td><td data-l="Sources">3</td><td data-l="Your yes">${mark("yes")}</td></tr><tr><td>Orderbase</td><td data-l="Years used">2009 to 2012</td><td data-l="Where">Corrigan &amp; Vale Print</td><td data-l="Sources">2</td><td data-l="Your yes"><span class="yes">${Marks.yourYes({ state: "auto" })}</span></td></tr><tr><td>Perl</td><td data-l="Years used">2010 or 2011 to 2012</td><td data-l="Where">Corrigan &amp; Vale Print</td><td data-l="Sources">2</td><td data-l="Your yes"><span class="yes">${mark("conflict")}</span></td></tr><tr><td>SQL</td><td data-l="Years used">2012 to 2018</td><td data-l="Where">Larkspur Maps</td><td data-l="Sources">1</td><td data-l="Your yes">${mark("one")}</td></tr></tbody></table></figure>
+<figure class="w"><figcaption>In Talk, beside the number of the note</figcaption><p class="talk">You used <u>Orderbase at Corrigan &amp; Vale Print</u>${alone("auto", { onTwin: true })}<sup>1</sup> and later on <u>TypeScript at Bramblewick Cycles</u><sup>2</sup>.</p></figure></div>
+<h2>The key</h2><p>On a screen it has only what is on that screen.</p><div class="kb">${key()}</div>`, BOX = `<h2${PART ? ' style="margin-top:0"' : ""}>The box</h2><p>Name; when and from what; how sure; what a press does. One function writes the words for the box, for a screen reader and for the head of the opened page.</p>
+<ul class="boxes">${BOXES.map(([t, p]) => `<li><h3>${t}</h3><div class="explain">${Marks.boxHtml(p)}</div></li>`).join("")}</ul>`;
+document.getElementById("page").innerHTML = PART === "set" ? SET : PART === "box" ? BOX : SET + BOX;
+Promise.all(['500 17px "Alegreya"', '700 17px "Alegreya"', '400 17px "Alegreya"', '400 17px "Alegreya Sans"', '700 17px "Alegreya Sans"'].map((f) => document.fonts.load(f))).then(() => { document.body.dataset.ready = "1"; });
+</script>

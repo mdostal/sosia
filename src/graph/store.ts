@@ -205,7 +205,7 @@ const toTemporal = (row: TemporalRow & { created_at: string }): CareerTemporal =
   confirmationState: row.confirmation_state,
 });
 /** Says whether a role is linked to two or more employers, so its words may come from more than one job. One read for the whole list, and none when nobody asks. */
-function severalEmployers(db: DatabaseSync, only?: number): (id: number) => boolean {
+export function severalEmployers(db: DatabaseSync, only?: number): (id: number) => boolean {
   let found: Set<number> | undefined;
   return (id) => {
     found ??= new Set(
@@ -222,10 +222,13 @@ function severalEmployers(db: DatabaseSync, only?: number): (id: number) => bool
     return found.has(id);
   };
 }
+/** When a stored fact was true, as every read of it says: from a row and severalEmployers() of the same database. */
+export const datesOfRow = (row: Pick<NodeRow, "id" | "kind" | "valid_from" | "valid_to" | "attributes">, several: (id: number) => boolean): FactDates =>
+  datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: parseAttributes(row.attributes) }, () => row.kind === "role" && several(row.id));
 /** Its valid time is the stored one, or else what its source wrote (./dates.ts). The row is never changed by that. */
 const toNode = (row: NodeRow, db: DatabaseSync, several = severalEmployers(db, row.id)): CareerNode => {
   const attributes = parseAttributes(row.attributes);
-  const dates = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes }, () => row.kind === "role" && several(row.id));
+  const dates = datesOfRow(row, several);
   return {
     id: row.id,
     kind: row.kind,

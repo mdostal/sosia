@@ -1,0 +1,148 @@
+id: rt-81-opened-other-pieces
+epic: real-twin
+title: Opened project, client, technology, certificate
+status: pending
+tracker_id: PANT-4876
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-80-drawn-timeline-opened-job
+description: |-
+  The same page from the other end: open a technology, project, client or certificate and see where it was used, by whom, and what proves it.
+
+  src/opened.ts (rt-78) gets the other kinds; the shape does not change:
+  - A skill: groups projects and employers hold the places where it was used, one line per stay, oldest first, each with its years ("from your time at …" is the window's word for a line whose years come from its job); then certificates; then talks: `talks` has one line per recording that names it, newest first, 50 at most.
+  - A project: employers (for whom), clients, technologies, results.
+  - A client: projects, then technologies.
+  - A certificate: technologies, its giver in the fact's name line, and its papers as numbered sources.
+  - Every other kind: what it is tied to, by the kind of the other end.
+  A fact that is tied to nothing has empty groups.
+
+  web/src/parts/Page.tsx gives each kind its headings and order:
+  - a skill: "Orderbase"; "used in 2 jobs, 2009 to 2012 and 2016 to 2017"; WHERE YOU USED IT; CERTIFICATES; "Also came up in 13 talks", closed
+  - tied to nothing: "Not tied to any work." The link "Say where" comes with rt-85; this story draws the sentence without it
+  - "used in 2 jobs" counts stays that are yes, from GigRadar or taken in. A waiting one is listed with `?` and not counted.
+  In Timeline.tsx a press on a technology's bar opens its page under that row.
+
+  The rule of every screen story:
+  Drawn by brief E; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - a skill, a project, a client, a certificate, full
+  - few
+  - tied to nothing
+  - only the owner's own word
+  - waiting
+  - taken in automatically
+  - a source that says no
+  - held sources, only counted
+  - a conflict on top
+  - error
+  - Back over three pages, and an address opened directly
+
+  Do:
+  - reuse what rt-78 reads once per page
+  - keep one line per stay, also when a tie to the project and one to the employer both exist
+
+  Do not change:
+  - the shape of `Opened` and its route
+  - the job's page
+  - the count of years in Record and in resumes: this page says where, it computes no "since when" (D2)
+
+  Run:
+  - npx vitest run src/__tests__/opened.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm test -w web -- page.test.tsx timeline.test.tsx
+  - npm run e2e -w web -- page.spec.ts timeline.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it follows rt-80 in web/src/screens/Timeline.tsx and rt-79 in Page.tsx. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given Orderbase used at Corrigan & Vale Print (2009 to 2012, yes) and in "Print orders" (2016 to 2017, taken in), when opened, then it says "used in 2 jobs, 2009 to 2012 and 2016 to 2017" and lists Corrigan & Vale Print first.
+- Given a third place that waits, when opened, then it is listed with `?` and the head still says 2 jobs.
+- Given "Print orders", when opened, then it shows Larkspur Maps, the client Tansy & Rook, its technologies and its result.
+- Given Tansy & Rook, when opened, then "Print orders" stands there, and pressing it and then Back returns to Tansy & Rook.
+- Given Press tools tied to nothing, when opened, then it says "Not tied to any work." and offers no button that does nothing.
+- Given 13 talks that name Orderbase, two of them held, when opened, then "Also came up in 11 talks" is closed, and held is 2.
+- Given a certificate whose paper is on file, when opened, then the paper is a numbered source that opens at its line.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief E (rt-35-brief-e-page-with-margin) in .pHive/design/career-page/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read src/opened.ts and its test, listMentions or what the timeline's themes use for talks, and part 2 of career-ui-review.md.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Add rows per kind to src/__tests__/opened.test.ts and page.test.tsx; one Playwright walk from a job to a technology to a client and back.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add the kinds to `opened`, then the headings to the page.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check that no kind computes a new year for a skill, and that a talk that is held gives no title. Then run /plugin-hive:visual-qa against .pHive/design/career-page/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/opened.ts
+    purpose: new, from rt-78
+  - path: web/src/parts/Page.tsx
+    purpose: new, from rt-18, widened by rt-79
+  - path: web/src/screens/Timeline.tsx
+    purpose: as rt-80 left it
+  - path: .pHive/design/career-page/
+    purpose: 'new, from rt-35: the drawing'
+files_to_modify:
+- file: src/opened.ts
+  change: skill, project, client, certificate, the rest
+- file: web/src/parts/Page.tsx
+  change: headings and order per kind
+- file: web/src/screens/Timeline.tsx
+  change: a technology's bar opens its page
+- file: src/__tests__/opened.test.ts
+  change: new cases
+- file: web/src/__tests__/page.test.tsx
+  change: new cases
+- file: web/e2e/page.spec.ts
+  change: the walk (the file is from rt-79)
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Opened from the other end"; no other paragraph changed
+code_examples:
+- from: src/career-cards.ts
+  snippet: 'export interface Place { link: string; name: string | null; passage: string; against?: true }'
+design_decisions:
+- The time of a technology comes from the work it was used in and is shown as "from your time at …"; it never becomes the owner's own "since when" (D2).
+- One use per stay (D36).
+- Every fact is tied or stands in "Not tied to any work" (D34); a project is asked only for its employer (D70).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Opened from the other end" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Counting talks by name can be slow on a large twin: use the index the timeline uses, and keep the 0.5 s of rt-78.'
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: 'The opened skill turns it around: Orderbase; "used in 2 jobs, 2009 to 2012 and 2016 to 2017"; WHERE YOU USED IT …; CERTIFICATES; "Also came up in 13 talks", closed.'

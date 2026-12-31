@@ -1,7 +1,7 @@
 id: rt-20-notes-about-me
 epic: real-twin
 title: Notes other programs keep about the owner
-status: pending
+status: done
 complexity: medium
 methodology: tdd
 repo: sosia

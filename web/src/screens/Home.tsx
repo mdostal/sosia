@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, type Accepted, type FactRow, type ModelAnswer, type Page, type Status, type VoiceRound, type WaitingRow } from "../api.ts";
+import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { ModelStopped } from "../parts/ModelStopped.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
@@ -15,7 +16,7 @@ type Loaded =
   | { state: "loading" }
   | { state: "none"; film: boolean }
   | { state: "newer" }
-  | { state: "failed" }
+  | { state: "failed"; why: string }
   | { state: "ready"; twin: Status; waiting: Waits; made?: boolean };
 
 /** What Home lists of what waits: suggestions (Waiting's order) and facts. */
@@ -44,7 +45,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
   useEffect(() => {
     let live = true;
     (async () => {
-      const { twin, opening } = await get<Said>("/api/status");
+      const { twin, opening } = await getStatus<Said>();
       if (!twin) return live && setLoaded({ state: "none", film: opening === "new" });
       // Every waiting suggestion is read, so the ones ready to decide come first whatever their place (PANT-4401).
       const [facts, suggestions] = await Promise.all([
@@ -57,7 +58,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
       if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
       if (error instanceof ApiError && error.code === "newer_format") return setLoaded({ state: "newer" });
       if (error instanceof ApiError && error.code === "no_twin") return setLoaded({ state: "none", film: false });
-      setLoaded({ state: "failed" });
+      setLoaded({ state: "failed", why: whyNotOpen(error) });
     });
     return () => {
       live = false;
@@ -81,7 +82,7 @@ export function Home({ onSessionEnded, onChanged = () => location.reload() }: { 
       {loaded.state === "newer" && <State kind="newer_format" />}
       {loaded.state === "failed" && (
         <p role="alert" className="mo-appear">
-          Sosia could not read the twin just now. Nothing was changed. Try again in a moment.
+          {loaded.why}
         </p>
       )}
       {loaded.state === "ready" && (

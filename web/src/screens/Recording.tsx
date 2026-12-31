@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError, get, send, type Recording as Whole } from "../api.ts";
+import { whyNotOpen } from "../parts/cannot-open.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { State } from "../parts/State.tsx";
 import { day, heldSays, Turn } from "../parts/Turns.tsx";
@@ -37,7 +38,7 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
       .catch((error: unknown) => {
         if (!live) return;
         if (error instanceof ApiError && error.code === "session_ended") return onSessionEnded();
-        setLoaded({ state: "failed", message: error instanceof ApiError && error.code === "not_found" ? "That recording is not on file. That does not mean no." : "Sosia could not open this recording." });
+        setLoaded({ state: "failed", message: error instanceof ApiError && error.code === "not_found" ? "That recording is not on file. That does not mean no." : whyNotOpen(error) });
       });
     return () => {
       live = false;

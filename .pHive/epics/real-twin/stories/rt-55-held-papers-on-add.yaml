@@ -1,0 +1,141 @@
+id: rt-55-held-papers-on-add
+epic: real-twin
+title: Held papers, on Add and on the opened paper
+status: pending
+tracker_id: PANT-4848
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-54a-paper-hold-and-gate
+- rt-32-brief-i-hold-and-way-back
+- rt-101-routes-and-api-folders
+parallel_allowed: false
+description: |-
+  The owner holds a paper and lets it go, on Add and on the opened paper, drawn by brief I (rt-32). The hold itself is rt-54a, the look by words rt-54b.
+
+  src/app/routes/papers.ts (new), for the owner:
+    POST /api/papers/hold { document }    -> { link, held }
+    POST /api/papers/release { document } -> { link, held: null }
+    type Hold = { state: "not_looked_at" | "free" | "held"; by: "owner" | "words" | null;
+      reason: "owner" | "health" | "legal" | "tax" | "someone_else" | "unsure" | null }   // paper_holds.reason keeps the code; the words are the window's
+    GET /api/papers/hold?document=N -> Hold
+    GET /api/papers/held?after=     -> { look: { going, looked, all }, held, items: [{ link, name } & Hold], next }, ten a page
+  web/src/parts/PaperHold.tsx (new), with one line in SourcePanel.tsx and one in Add.tsx. Types in web/src/api/papers.ts.
+  At release (b) Add lists the held papers, each with its reason and "Let it go", and says "Sosia is still looking at your papers, 38 of 142" while the first look goes on. "Read it for me" is not there on a held paper or one not looked at. After a reading Add says both numbers: "3 suggestions wait for you. 14 places where you used something are on the timeline, with `?`" (from ReadOutcome.ties, rt-58). The list of what would be sent to the model comes with rt-74, not here.
+
+  Do:
+  - each route test sends no key (401), a paired device, a removed device, a mirror and a body too long
+  - the screen rule, word for word: Drawn by brief I; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write. The states of its row: not looked at, looking, free, held by the owner, held by its words, unsure, not saved; and from brief I: let go, none held, 40 held, a copy of GigRadar
+
+  Do not change:
+  - what holding does (rt-54a)
+  - the rest of Add and of the source panel
+  - no list of what would be sent (rt-74)
+
+  Run:
+  - npx vitest run src/__tests__/app-papers.test.ts src/__tests__/paper-hold.test.ts
+  - npm run typecheck -w web && npm test -w web
+  - npm run build:web && npm run e2e -w web -- add.spec.ts papers.spec.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: Add.tsx, SourcePanel.tsx and server.ts are shared with rt-49 and rt-50. Waits for rt-54a, rt-32 and rt-101. The sentence with ties needs rt-58; if it is not on dev, show the first sentence only and say so in the pull request.
+acceptance_criteria:
+- Given the made-up paper "timetable-notes.txt" on Add, when "Hold this paper" is pressed, then its line says held with the reason "you held it", "Read it for me" is gone and the focus is on "Let it go".
+- Given 40 held made-up papers, when Add is opened, then the count says 40 and ten are listed with a way to the next ten.
+- Given the first look at 38 of 142, then Add says "Sosia is still looking at your papers, 38 of 142".
+- Given a paper held by its words as tax, then its line says it looks like health, legal or tax, in the words of brief I.
+- Given the hold call fails, then the line says what happened, that nothing was changed, and Try again.
+- Given a paired device, then the routes work for the owner; given a mirror, then the writes are refused and the panel says why.
+- Given a reading that kept 3 facts and 14 ties, then Add says both numbers in the sentence above.
+steps:
+- id: research
+  description: Read brief I's drawing, DocumentRow and "Added lately" in web/src/screens/Add.tsx, SourcePanel.tsx, src/paper-hold.ts and the route helpers of rt-101.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/app-papers.test.ts, web/src/__tests__/paper-hold.test.tsx and web/e2e/papers.spec.ts, one test per state.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write the route file, the types, PaperHold.tsx and the two lines.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Run /plugin-hive:visual-qa against brief I at 1440 and 390, light and dark; check 320, 1100 and text at 200 %; try all of it with keys.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests, open the draft pull request with the pictures.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/screens/Add.tsx
+    purpose: DocumentRow and Added lately
+  - path: web/src/parts/SourcePanel.tsx
+    purpose: the opened paper
+  - path: src/paper-hold.ts
+    purpose: holdPaper, releasePaper (new from rt-54a)
+  - path: src/app/http.ts
+    purpose: route helpers (new from rt-101)
+files_to_modify:
+- file: src/app/routes/papers.ts
+  change: new
+- file: src/app/server.ts
+  change: one line for the route
+- file: web/src/api/papers.ts
+  change: 'new: the types'
+- file: web/src/parts/PaperHold.tsx
+  change: new
+- file: web/src/parts/SourcePanel.tsx
+  change: one line
+- file: web/src/screens/Add.tsx
+  change: the held list, the look, the two numbers, no "Read it for me" on a held paper
+- file: src/__tests__/app-papers.test.ts
+  change: new
+- file: web/src/__tests__/paper-hold.test.tsx
+  change: new
+- file: web/e2e/papers.spec.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: web/src/screens/Add.tsx
+  snippet: |2-
+          <h2>Added lately</h2>
+          {list.state === "loading" && <p role="status">Opening…</p>}
+          {list.state === "failed" && <p role="alert">Sosia could not list what was added.</p>}
+          {list.state === "ready" && list.items.length === 0 && <p className="soft">Nothing added yet.</p>}
+          {list.state === "ready" && list.items.length > 0 && (
+            <ul className="added" aria-label="Added lately">
+              {list.items.map((item) => (item.kind === "document" ? <DocumentRow key={item.link} item={item} onChanged={load} ended={ended} /> : <RecordingRow key={item.link} item={item} onChanged={load} ended={ended} />))}
+            </ul>
+- from: web/src/screens/Add.tsx
+  snippet: |2-
+                  {reading.busy ? "Reading…" : "Read it for me"}
+                </button>
+design_decisions:
+- 'D48 and D66: holding a paper is on Add, on the opened paper and in the list before reading (that list: rt-74).'
+- 'D79: at (b) Add lists held papers with reason and "Let it go", wider than D74.'
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "Holding a paper, on screen"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- A paper not looked at must not offer "Read it for me", or the gate refuses after the press.
+- The reason words must not quote the paper.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-55 Holding a paper on screen (brief I)'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '`web/src/parts/PaperHold.tsx` (new), one line in `SourcePanel.tsx` and one in `Add.tsx`. **At (b) Add lists the held papers, each with its reason and "Let it go" (D79, wider than D74)**, and says "Sosia is still looking at your papers, 38 of 142" while the first look goes on. "Read it for me" is not there on a held paper or one not looked at. After a reading `Add.tsx` says both numbers of rt-58: "3 suggestions wait for you. 14 places where you used something are on the timeline, with `?`". The list of what would be sent comes with rt-74.'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: '| rt-55 | not looked at, looking, free, held by the owner, held by words, unsure, not saved |'
