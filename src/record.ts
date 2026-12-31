@@ -305,9 +305,9 @@ export function addDocumentIn(db: DatabaseSync, home: string, input: { name: str
   const added = db
     .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
     .run(name, hash, input.file ?? null, text, now);
-  const { id } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
-  checkPaperIn(db, Number(id), name, text, { now });
-  return { id, link: `sosia:document/${id}`, added: Number(added.changes) > 0 };
+  const row = db.prepare("SELECT id, name FROM documents WHERE hash = ?").get(hash) as { id: number; name: string };
+  checkPaperIn(db, Number(row.id), row.name, text, { now });
+  return { id: row.id, link: `sosia:document/${row.id}`, added: Number(added.changes) > 0 };
 }
 
 /**

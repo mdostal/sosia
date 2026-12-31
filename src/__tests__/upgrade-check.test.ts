@@ -43,7 +43,7 @@ function formatSeven(): string {
   makeDemo({ home, mode: "own" });
   addText(home, { name: "Glaze notes", text: "I mixed the glaze.\nI fired the kiln." });
   const file = twinDbPath(home);
-  run(file, "DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;");
+  run(file, "DROP TABLE paper_holds; DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;");
   return file;
 }
 /** Every file in the folder with its bytes. */

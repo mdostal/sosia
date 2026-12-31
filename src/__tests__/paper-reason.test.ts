@@ -4,20 +4,22 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
+import { makeDemo } from "../demo.ts";
 import { makeOwnTwin } from "../first-run.ts";
 import { forget } from "../forget.ts";
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { evidenceHold, holdEvidence, indexEvidence } from "../held.ts";
-import { openTwin } from "../home.ts";
+import { openTwin, setMeta, twinDbPath } from "../home.ts";
 import { readAll } from "../material/read-all.ts";
 import { readDocument } from "../material/suggest.ts";
 import type { ModelClient } from "../model/client.ts";
+import { documentLookedAt, lookedAtDocuments } from "../paper-held.ts";
 import {
   checkPapers,
   documentHeld,
@@ -251,6 +253,77 @@ describe("paperReason", () => {
     ).toBeNull();
     expect(paperReason("timetable-notes.txt", "Gullwing Ferries\n\nThe timetable service ran on Ledgerline.", [OWNER])).toBeNull();
   });
+
+  it("does not let a single generic career word exempt clinic or hospital letters from soft health holding", () => {
+    expect(
+      paperReason(
+        "letter.txt",
+        "Alderbrook Dental Clinic\nPlease contact our office coordinator to schedule your dental cleaning.",
+        [OWNER],
+      ),
+    ).toBe("unsure");
+    expect(
+      paperReason(
+        "billing.txt",
+        "Alderbrook Hospital Billing Statement\nAccount specialist: Pat\nBalance due: $420",
+        [OWNER],
+      ),
+    ).toBe("unsure");
+    expect(
+      paperReason(
+        "notice.txt",
+        "Alderbrook Dental Clinic\nPlease contact our office coordinator about your visit.",
+        [OWNER],
+      ),
+    ).toBe("unsure");
+    expect(
+      paperReason(
+        "mixed.txt",
+        `${HOSPITAL_RESUME}\n\nReminder: my appointment is on Tuesday afternoon.`,
+        [OWNER],
+      ),
+    ).toBe("unsure");
+  });
+
+  it("catches someone else's paper across ALL-CAPS surnames, middle initials, lowercase common words, and surname variants", () => {
+    expect(
+      paperReason("cv.txt", "MARLO VALE\n\nExperience\nStaff Engineer, Moorhen Press, 2020 - 2024", [OWNER]),
+    ).toBe("someone_else");
+    expect(
+      paperReason("cv.txt", "Marlo J. Vale\nSenior Systems Engineer\n\nExperience\nLead Engineer, Harbourline Systems", [OWNER]),
+    ).toBe("someone_else");
+    expect(
+      paperReason(
+        "cv.txt",
+        "Robin Vale\nSenior Systems Engineer\n\nLeft a mark on the industry with distributed systems.",
+        ["Mark Lee"],
+      ),
+    ).toBe("someone_else");
+    expect(
+      paperReason("cv.txt", "Marlo J. Quill\nSenior Systems Engineer\n\nExperience\nLead Engineer, Harbourline Systems", [OWNER]),
+    ).toBeNull();
+    for (const heading of ["Robin McDonald", "Robin O'Connor", "Robin Vale-Smith", "Robin Vale, PhD"]) {
+      expect(
+        paperReason("cv.txt", `${heading}\nSenior Systems Engineer\n\nExperience\nLead Engineer, Harbourline Systems`, [OWNER]),
+        heading,
+      ).toBe("someone_else");
+    }
+  });
+
+  it("stays linear-time on adversarial long whitespace runs (no ReDoS)", () => {
+    const spaces = " ".repeat(40_000);
+    const inputs = [
+      `patient${spaces}x`,
+      `case no${spaces}!`,
+      `Robin Vale${spaces}x`,
+      `Name${spaces}Robin Vale`,
+    ];
+    for (const text of inputs) {
+      const t0 = performance.now();
+      paperReason("scan.txt", text, [OWNER]);
+      expect(performance.now() - t0, text.slice(0, 12)).toBeLessThan(50);
+    }
+  });
 });
 
 describe("checking on add, forget, and newer rules", () => {
@@ -313,6 +386,42 @@ describe("checking on add, forget, and newer rules", () => {
     expect(again.id).toBe(first.id);
     expect(holdRow(again.id)).toMatchObject({ document_id: again.id, state: "held", by: "words", reason: "health", rule: PAPER_HOLD_RULE });
     expect(read((db) => documentHeld(db, again.id))).toBe("may be private");
+  });
+
+  it("uses the stored document name when addDocument hits an existing hash", () => {
+    const text = `${OWNER} routine summary with no clinical words.`;
+    const existing = addDocument(home, { name: "bloodwork-2026.pdf", text }, AT);
+    // Simulate an older/unlooked document row whose stored name is health-sensitive.
+    write(home, (db) => {
+      db.prepare("DELETE FROM paper_holds WHERE document_id = ?").run(existing.id);
+    });
+    const dup = addDocument(home, { name: "plain-notes.txt", text }, AT);
+    expect(dup.id).toBe(existing.id);
+    expect(dup.added).toBe(false);
+    expect(holdRow(existing.id)).toMatchObject({ state: "held", by: "words", reason: "health", rule: PAPER_HOLD_RULE });
+  });
+
+  it("keeps going true while overlapping checkPapers runs are still active", async () => {
+    for (let i = 0; i < 6; i += 1) {
+      insertUnchecked(`overlap-${i}.txt`, `${OWNER} wrote timetable note ${i} at Gullwing Ferries.`);
+    }
+    let goingDuringSecond = false;
+    const firstAc = new AbortController();
+    const first = checkPapers(home, {
+      max: 1,
+      signal: firstAc.signal,
+      retryBusy: true,
+    });
+    const second = checkPapers(home, {
+      retryBusy: true,
+      onProgress: () => {
+        if (paperLook(home).going) goingDuringSecond = true;
+      },
+    });
+    await first;
+    await second;
+    expect(goingDuringSecond).toBe(true);
+    expect(paperLook(home)).toEqual({ going: false, looked: 6, all: 6 });
   });
 });
 
@@ -426,6 +535,124 @@ describe("gate for papers with no paper_holds row and the first look", () => {
       logSpy.mockRestore();
       warnSpy.mockRestore();
       errSpy.mockRestore();
+    }
+  });
+
+  it("fails closed for a free gigradar-copy or same-words duplicate whose original has no paper_holds row yet", async () => {
+    // 1. Free gigradar-copy (lower id) pointing to an unlooked-at paper (higher id).
+    const copy = addDocument(home, { name: "notes.txt", text: `${OWNER} kept harbour notes for the pier.` }, AT);
+    const originalId = insertUnchecked("bloodwork-2026.pdf", `${OWNER} routine follow-up summary.`);
+    write(home, (db) => {
+      const copyHash = (db.prepare("SELECT hash FROM documents WHERE id = ?").get(copy.id) as { hash: string }).hash;
+      const origHash = (db.prepare("SELECT hash FROM documents WHERE id = ?").get(originalId) as { hash: string }).hash;
+      setMeta(db, `gigradar-copy:${copyHash}`, origHash);
+    });
+
+    // 2. Free same-words duplicate (lower id) of another unlooked-at paper (higher id).
+    const sameText = `${OWNER} drew the evening timetable for Gullwing Ferries.`;
+    const freeDup = addDocument(home, { name: "draft.txt", text: sameText }, AT);
+    const uncheckedDupId = insertUnchecked("bloodwork-copy.pdf", sameText.replace(" ", "   "));
+
+    // 3. Transitive copy of the free same-words duplicate.
+    const transCopy = addDocument(home, { name: "tailored.txt", text: `${OWNER} harbour summary.` }, AT);
+    write(home, (db) => {
+      const transHash = (db.prepare("SELECT hash FROM documents WHERE id = ?").get(transCopy.id) as { hash: string }).hash;
+      const dupHash = (db.prepare("SELECT hash FROM documents WHERE id = ?").get(freeDup.id) as { hash: string }).hash;
+      setMeta(db, `gigradar-copy:${transHash}`, dupHash);
+    });
+
+    // 4. Copy ring of two looked-at papers stays looked at without looping.
+    const ringA = addDocument(home, { name: "ring-a.txt", text: `${OWNER} ring alpha notes.` }, AT);
+    const ringB = addDocument(home, { name: "ring-b.txt", text: `${OWNER} ring beta notes.` }, AT);
+    write(home, (db) => {
+      const hashA = (db.prepare("SELECT hash FROM documents WHERE id = ?").get(ringA.id) as { hash: string }).hash;
+      const hashB = (db.prepare("SELECT hash FROM documents WHERE id = ?").get(ringB.id) as { hash: string }).hash;
+      setMeta(db, `gigradar-copy:${hashA}`, hashB);
+      setMeta(db, `gigradar-copy:${hashB}`, hashA);
+    });
+
+    expect(read((db) => [copy.id, freeDup.id, transCopy.id].map((id) => documentLookedAt(db, id)))).toEqual([false, false, false]);
+    expect(read((db) => [ringA.id, ringB.id].map((id) => documentLookedAt(db, id)))).toEqual([true, true]);
+    const looked = read((db) => lookedAtDocuments(db));
+    expect(looked.has(copy.id)).toBe(false);
+    expect(looked.has(freeDup.id)).toBe(false);
+    expect(looked.has(transCopy.id)).toBe(false);
+    expect(looked.has(uncheckedDupId)).toBe(false);
+
+    const spy = scriptedModel();
+    for (const id of [copy.id, freeDup.id, transCopy.id]) {
+      await expect(readDocument(home, id, spy)).rejects.toMatchObject({ code: "decided" });
+    }
+    expect(spy.asked).toEqual([]);
+
+    const report = await readAll(home, spy);
+    // Only ringA/ringB may be read (note: both are gigradar-copy so readAll skips them as copies); none of copy/freeDup/transCopy/originals are sent.
+    expect(report.read).toBe(0);
+    expect(report.passedOver.held).toBe(5);
+    expect(spy.asked).toEqual([]);
+  });
+
+  it("leaves a format-8 mirror and a format-8 own twin byte-for-byte untouched on server start, and runs paper look once upgraded by a request", async () => {
+    const snapshotDir = (dir: string): Record<string, string> =>
+      Object.fromEntries(
+        fs
+          .readdirSync(dir, { recursive: true, withFileTypes: true })
+          .filter((e) => e.isFile())
+          .map((e): [string, string] => [path.relative(dir, path.join(e.parentPath, e.name)), fs.readFileSync(path.join(e.parentPath, e.name)).toString("base64")])
+          .sort(([a], [b]) => a.localeCompare(b)),
+      );
+    const downgradeToFormat8 = (dir: string): void => {
+      const db = new DatabaseSync(twinDbPath(dir));
+      try {
+        db.exec("DROP TABLE IF EXISTS paper_holds; DROP TABLE IF EXISTS piece_copy; DROP TABLE IF EXISTS undone; DROP TABLE IF EXISTS question_answers; PRAGMA user_version = 8;");
+      } finally {
+        db.close();
+      }
+    };
+
+    // 1. Format-8 mirror stays byte-for-byte untouched on startup.
+    const mirrorHome = path.join(root, "mirror-f8");
+    makeDemo({ home: mirrorHome, mode: "mirror" });
+    downgradeToFormat8(mirrorHome);
+    const mirrorBefore = snapshotDir(mirrorHome);
+    const mirrorServer = await startServer({ home: mirrorHome, session: new Session() });
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    await mirrorServer.close();
+    expect(snapshotDir(mirrorHome)).toEqual(mirrorBefore);
+
+    // 2. Format-8 own twin stays byte-for-byte untouched on startup, then runs paper look once upgraded by an API request.
+    const ownHome = path.join(root, "own-f8");
+    makeOwnTwin(ownHome, OWNER);
+    const labId = write(ownHome, (db) => {
+      const id = Number(
+        db
+          .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, NULL, ?, ?)")
+          .run("scan-004.txt", "unchecked-f8-lab", LAB_RESULT, AT.now).lastInsertRowid,
+      );
+      return id;
+    });
+    downgradeToFormat8(ownHome);
+    const ownBefore = snapshotDir(ownHome);
+
+    const session = new Session();
+    server = await startServer({ home: ownHome, session });
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(snapshotDir(ownHome)).toEqual(ownBefore);
+
+    // An API request explicitly opens and upgrades the own twin, after which paperLook runs and holds the lab paper.
+    const traded = (await httpPost(server.port, "/api/start", { code: session.pageCode })).json as { key: string };
+    const statusRes = await httpGet(server.port, "/api/status", traded.key);
+    expect(statusRes.status).toBe(200);
+
+    await waitUntil(() => {
+      const p = paperLook(ownHome);
+      return !p.going && p.looked === 1;
+    });
+    const db = openTwin(ownHome);
+    try {
+      expect(db.prepare("SELECT state, reason FROM paper_holds WHERE document_id = ?").get(labId)).toEqual({ state: "held", reason: "health" });
+    } finally {
+      db.close();
     }
   });
 });

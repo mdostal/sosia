@@ -703,8 +703,9 @@ export function readTickedNotes(
       const inserted = db
         .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
         .run(docName, hash, null, note.text, now);
-      const { id: documentId } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
-      checkPaperIn(db, Number(documentId), docName, note.text, { now });
+      const row = db.prepare("SELECT id, name FROM documents WHERE hash = ?").get(hash) as { id: number; name: string };
+      const documentId = row.id;
+      checkPaperIn(db, Number(documentId), row.name, note.text, { now });
       const docLink = `sosia:document/${documentId}`;
       // Never overwrite an existing document's origin when re-reading an unchanged note.
       if (Number(inserted.changes) > 0 || !db.prepare("SELECT 1 FROM piece_origin WHERE piece = ?").get(docLink)) {
