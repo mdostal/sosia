@@ -6,12 +6,12 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { careerNodeKey } from "./graph/index.ts";
-import { datesOf } from "./graph/dates.ts";
+import { datesOf, readWrittenDate } from "./graph/dates.ts";
 import { checkedDate } from "./graph/life.ts";
 import { LINKEDIN_TEXT } from "./hardly-shown.ts";
 import { originOf } from "./held.ts";
 import { documentCopyOf, documentSourceIdentity } from "./material/text-identity.ts";
-import { RECORDING_SOURCE, recordingHoldOf, sourceNameOf } from "./owner.ts";
+import { sourceHeld, sourceNameOf } from "./owner.ts";
 import { acceptLineIn, type Change, DecisionError, DOCUMENT, KeptChangeSchema, refuseLineIn, sourcesOf, type SuggestionRow, write } from "./record.ts";
 import { datesApart, employerOf, type FactIdentities, factIdentities, factMatches, type FactRow, firstDay, lastDay, normalizedDates, startsMeet } from "./suggestion-identity.ts";
 
@@ -42,8 +42,8 @@ export interface CareerLine {
   to: DateCount[];
   places: Place[];
 }
-export interface CareerCard { employer: string; spellings: string[]; sources: number; lines: CareerLine[] }
-export interface CareerCards { cards: CareerCard[]; /** Pass as `after` for the next cards; null when these were the last. */ next: string | null }
+export interface CareerCard { employer: string; spellings: string[]; /** Employer name keys for all spellings of this card; send back in `seen` to page past it. */ seen: string[]; sources: number; lines: CareerLine[] }
+export interface CareerCards { cards: CareerCard[]; /** True when more unseen cards remain. */ more: boolean }
 
 interface Dates { from: string | null; to: string | null }
 /** One source saying one thing. */
@@ -52,7 +52,7 @@ interface Item extends Dates { id: number; change: Change; employer: string; nam
 interface Filed extends Dates { row: FactRow; confirmed: boolean; employer: string | null; said: Said[]; denied: Said[] }
 interface Slot extends Dates { kind: LineKind; fact: Filed | null; items: Item[]; unplaced: boolean }
 interface Line extends Slot { key: string; name: string; sources: Set<string>; denied: Said[]; employer: string }
-interface Group { key: string; employer: string; spellings: string[]; sources: Set<string>; lines: Line[] }
+interface Group { key: string; employer: string; spellings: string[]; seen: string[]; sources: Set<string>; lines: Line[] }
 
 const hasTable = (db: DatabaseSync, table: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
 const isLineKind = (kind: string): kind is LineKind => (KINDS as readonly string[]).includes(kind);
@@ -87,6 +87,7 @@ function reader() {
     return identity;
   }
   function contentOf(db: DatabaseSync, source: string): string {
+    if (source === "linkedin" || source.startsWith("linkedin:")) return "linkedin";
     const document = DOCUMENT.exec(source);
     if (!document) {
       const origin = originOf(db, { source, sourceKind: "document" });
@@ -111,9 +112,8 @@ function reader() {
     const print = `${row.what}\n${row.sources ?? ""}`;
     const known = items.get(row.id);
     if (known?.print === print) return known;
-    const held = (source: string): boolean => { const recording = RECORDING_SOURCE.exec(source); return !!recording && recordingHoldOf(db, Number(recording[1])) !== null; };
     const dates = (said: Change): Dates => { const read = normalizedDates(said); return read.do === "fact" ? { from: read.from ?? null, to: read.to ?? null } : { from: null, to: null }; };
-    const said = sourcesOf(row).filter((source) => !held(source.source)).map((source) => {
+    const said = sourcesOf(row).filter((source) => sourceHeld(db, source.source) === null).map((source) => {
       const own = source.change ?? change;
       return { source: source.source, identity: identityOf(db, source.source), passage: source.passage, link: /^(?:sosia:|https?:)/.test(source.source) ? source.source : `sosia:suggestion/${row.id}`, name: own.name, employer: own.do === "fact" && own.kind !== "employer" ? own.employer ?? null : null, ...dates(own) };
     });
@@ -128,7 +128,6 @@ type Reader = ReturnType<typeof reader>;
 /** Everything that waits, as employers and their lines. */
 function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = factIdentities(db)): Group[] {
   const groupOf = memo((name: string) => { const key = careerNodeKey("employer", name); return facts.employerKeys.get(key) ?? key; });
-  const heldRecording = memo((id: number) => recordingHoldOf(db, id) !== null);
   /** One employer is one line, however it is spelled; any other line has its own name. */
   const nameKey = (kind: LineKind, name: string, group: string): string => (kind === "employer" ? group : careerNodeKey(kind, name));
 
@@ -136,8 +135,6 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
   const items = new Map<string, Map<string, Item[]>>(), denials = new Map<string, Said[]>();
   const claims = new Map<string, Set<string>>();
   for (const row of db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]) {
-    const recording = RECORDING_SOURCE.exec(row.from_source);
-    if (recording && heldRecording(Number(recording[1]))) continue;
     const change = KeptChangeSchema.parse(JSON.parse(row.what));
     if (!isLineKind(change.kind)) continue;
     if (change.do === "evidence" && change.stance === "denies") {
@@ -196,7 +193,8 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
     if (!lines.length) continue;
     lines.sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || b.sources.size - a.sources.size || (a.name < b.name ? -1 : a.name > b.name ? 1 : a.key < b.key ? -1 : 1));
     const spellings = [...new Set([employer, ...spelled, ...(Array.isArray(aliases) ? aliases.filter((alias): alias is string => typeof alias === "string") : [])])];
-    groups.push({ key, employer, spellings, lines, sources: new Set(lines.flatMap((line) => [...line.sources])) });
+    const seen = [...new Set(spellings.map((spelling) => careerNodeKey("employer", spelling)))];
+    groups.push({ key, employer, spellings, seen, lines, sources: new Set(lines.flatMap((line) => [...line.sources])) });
   }
   return groups.sort((a, b) => b.sources.size - a.sources.size || (a.key < b.key ? -1 : 1));
 }
@@ -205,14 +203,15 @@ function groupLines(db: DatabaseSync, read: Reader, facts: FactIdentities = fact
 function filedFacts(db: DatabaseSync, facts: FactIdentities, read: Reader): (row: FactRow) => Filed {
   const idsOf = (table: string): Set<number> => new Set(hasTable(db, table) ? (db.prepare(`SELECT evidence_id FROM ${table}`).all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id) : []);
   const out = new Set([...idsOf("held_evidence"), ...idsOf("evidence_set_aside")]);
-  const evidence = db.prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
+  const evidence = db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
   return (row) => {
     const { from, to } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: JSON.parse(row.attributes) });
     const fact: Filed = { row, from, to, confirmed: row.confirmation_state === "owner_confirmed", employer: employerOf(row.id, facts), said: [], denied: [] };
-    for (const piece of evidence.all(`node:${row.id}`) as Array<{ id: number; source: string; passage: string; stance: string | null }>) {
+    for (const piece of evidence.all(`node:${row.id}`) as Array<{ id: number; source: string; source_kind: string; passage: string; stance: string | null }>) {
       // The owner's own yes is not a source that says it.
       if (out.has(piece.id) || /^sosia:(?:suggestion|fact)\//.test(piece.source)) continue;
-      (piece.stance === "denies" ? fact.denied : fact.said).push({ source: piece.source, identity: read.identityOf(db, piece.source), passage: piece.passage, link: piece.source.startsWith("sosia:") ? piece.source : `sosia:evidence/${piece.id}`, from, to });
+      const identity = piece.source_kind === "linkedin" ? "linkedin" : read.identityOf(db, piece.source);
+      (piece.stance === "denies" ? fact.denied : fact.said).push({ source: piece.source, identity, passage: piece.passage, link: piece.source.startsWith("sosia:") ? piece.source : `sosia:evidence/${piece.id}`, from, to });
     }
     return fact;
   };
@@ -238,18 +237,22 @@ function slotsOf(kind: LineKind, items: readonly Item[], filed: readonly Filed[]
     if (lastDay(item.to) > lastDay(slot.to)) slot.to = item.to;
   };
 
-  // Whole stays first, the ones a half-dated fact on file starts with before the others.
+  // Whole stays first, shortest spans first so separate stays are found before any spanning range.
   const half = slots.filter((slot) => !whole(slot));
   const rank = (item: Item): number => (half.some((slot) => meets(starts(slot), item.from)) ? 0 : 1);
+  const span = (item: { from: string; to: string }): number => (Date.parse(lastDay(item.to)) || Infinity) - Date.parse(firstDay(item.from));
   const stays = items.filter((item): item is Item & { from: string; to: string } => whole(item))
-    .map((item) => ({ item, rank: rank(item) }))
-    .sort((a, b) => a.rank - b.rank || (firstDay(a.item.from) < firstDay(b.item.from) ? -1 : firstDay(a.item.from) > firstDay(b.item.from) ? 1 : a.item.id - b.item.id));
+    .map((item) => ({ item, rank: rank(item), span: span(item) }))
+    .sort((a, b) => a.span - b.span || a.rank - b.rank || (firstDay(a.item.from) < firstDay(b.item.from) ? -1 : firstDay(a.item.from) > firstDay(b.item.from) ? 1 : a.item.id - b.item.id));
   const overlap = (slot: Slot, item: Item): number => {
     const end = Math.min(Date.parse(lastDay(slot.to!)) || Infinity, Date.parse(lastDay(item.to!)) || Infinity);
     return end - Math.max(Date.parse(firstDay(slot.from!)), Date.parse(firstDay(item.from!)));
   };
   for (const { item } of stays) {
-    const best = slots.filter((slot) => (whole(slot) ? !datesApart(slot, item) : true))
+    const active = slots.filter((slot) => !slot.unplaced);
+    const hit = active.filter((slot) => whole(slot) && !datesApart(slot, item));
+    if (hit.length > 1) { open(item, true); continue; }
+    const best = active.filter((slot) => (whole(slot) ? !datesApart(slot, item) : true))
       .map((slot) => ({ slot, start: meets(starts(slot), item.from), whole: whole(slot), shared: whole(slot) ? overlap(slot, item) : 0 }))
       .sort((a, b) => Number(b.start) - Number(a.start) || Number(b.whole) - Number(a.whole) || b.shared - a.shared)[0];
     if (best) join(best.slot, item); else open(item);
@@ -258,7 +261,7 @@ function slotsOf(kind: LineKind, items: readonly Item[], filed: readonly Filed[]
   // Then what gives one date or none. With several stays it goes where its date says, or nowhere.
   let loose: Slot | undefined;
   for (const item of items.filter((one) => !whole(one))) {
-    const placed = slots.filter((slot) => slot !== loose);
+    const placed = slots.filter((slot) => !slot.unplaced);
     const inside = (slot: Slot): boolean => { const at = item.from ?? item.to; return at !== null && whole(slot) && lastDay(at) >= firstDay(slot.from) && firstDay(at) <= lastDay(slot.to); };
     const only = (test: (slot: Slot) => boolean): Slot | undefined => { const found = placed.filter(test); return found.length === 1 ? found[0] : undefined; };
     if (!placed.length) { open(item); continue; }
@@ -276,7 +279,7 @@ function lineOf(slot: Slot, employer: string, waitingNo: readonly Said[]): Line 
   const { fact } = slot;
   const items = [...slot.items].sort((a, b) => a.id - b.id);
   const key = createHash("sha256").update(JSON.stringify([
-    slot.kind, slot.unplaced, items.map((item) => [item.id, item.print]),
+    slot.kind, slot.unplaced, items.map((item) => [item.id, item.print, item.said.map((one) => one.source)]),
     fact && [fact.row.id, fact.row.name, fact.from, fact.to, fact.confirmed, fact.said.map((one) => one.link)],
     denied.map((one) => [one.link, one.passage]),
   ])).digest("hex").slice(0, 32);
@@ -316,19 +319,25 @@ function shown(db: DatabaseSync, line: Line): CareerLine {
   };
 }
 
-const CURSOR = /^(\d{1,9})~(.+)$/s;
-export const isCursor = (after: string): boolean => CURSOR.test(after);
+/** A date the owner typed that the record can store (same reader as `normalizedDates`). */
+export function careerDate(text: string): string | null {
+  const checked = checkedDate(text);
+  if (checked !== text) return null;
+  const read = readWrittenDate(checked);
+  return read && "at" in read && read.at === text ? read.at : null;
+}
 
-/** The next few cards, employers with the most distinct sources first. Reads only. `after`: `next` of the cards before. */
-export function careerCards(db: DatabaseSync, { limit = 3, after }: { limit?: number; after?: string } = {}): CareerCards {
-  const cursor = after === undefined ? null : CURSOR.exec(after);
-  if (after !== undefined && !cursor) throw new Error("`after` is not the `next` of a page of career cards");
-  // By place in the order, not by card, so it also works when the card it names was answered meanwhile.
-  const left = groupLines(db, reader()).filter((group) => !cursor || group.sources.size < Number(cursor[1]) || (group.sources.size === Number(cursor[1]) && group.key > cursor[2]!));
-  const page = left.slice(0, limit), last = page.at(-1);
+export const MAX_SEEN = 300;
+
+/** The next few cards, employers with the most distinct sources first. Reads only. `seen`: employer name keys already shown. */
+export function careerCards(db: DatabaseSync, { limit = 3, seen = [] }: { limit?: number; seen?: readonly string[] } = {}): CareerCards {
+  if (seen.length > MAX_SEEN) throw new Error(`At most ${MAX_SEEN} seen employer keys may be sent`);
+  const shownKeys = new Set(seen);
+  const left = groupLines(db, reader()).filter((group) => !group.seen.some((key) => shownKeys.has(key)));
+  const page = left.slice(0, limit);
   return {
-    cards: page.map((group) => ({ employer: group.employer, spellings: group.spellings, sources: group.sources.size, lines: group.lines.map((line) => shown(db, line)) })),
-    next: last && left.length > page.length ? `${last.sources.size}~${last.key}` : null,
+    cards: page.map((group) => ({ employer: group.employer, spellings: group.spellings, seen: group.seen, sources: group.sources.size, lines: group.lines.map((line) => shown(db, line)) })),
+    more: left.length > page.length,
   };
 }
 
@@ -396,7 +405,8 @@ function answerIn(db: DatabaseSync, read: Reader, answer: LineAnswer, now: strin
   const change: FactChange = { do: "fact", kind: line.kind, name: line.name, ...employer, ...(summary ? { summary } : {}), ...dates };
   const same = factMatches(change, facts), group = groups.find((one) => one.lines.includes(line))!.key;
   if (same.sure.some((row) => row.kind === "employer" || facts.byId.get(row.id)?.some((entry) => entry.identity.employer === group))) throw new DecisionError("decided", "A fact on file already says this, with these dates. Change the dates, or look at that fact first");
-  const result = acceptLineIn(db, { ids, fact: null, apart: same.maybe.length > 0 || factMatches(first, facts).maybe.length > 0, change, edit: true }, now);
+  // A line with fact: null always makes a new fact and never silently resurrects a withdrawn or employer-less one.
+  const result = acceptLineIn(db, { ids, fact: null, apart: true, change, edit: true }, now);
   return { key: line.key, state: "saved", ...result };
 }
 
@@ -404,7 +414,7 @@ function answerIn(db: DatabaseSync, read: Reader, answer: LineAnswer, now: strin
 function chosen(line: Line, end: "from" | "to", said: string | null | undefined): string | null {
   if (said === null) return null;
   if (said !== undefined) {
-    const at = checkedDate(said);
+    const at = careerDate(said);
     if (!at) throw new DecisionError("decided", `Not a date: use 2019, 2019-03 or 2019-03-01`);
     return at;
   }

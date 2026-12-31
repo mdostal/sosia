@@ -39,7 +39,7 @@ import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
-import { answerCard as answerCareerCard, careerCards, isCursor } from "../career-cards.ts";
+import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
@@ -953,28 +953,40 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
   }
 }
 
-const CareerDate = z.string().max(10).refine((text) => checkedDate(text) === text).nullable().optional();
+const CareerDate = z.string().max(10).refine((text) => careerDate(text) === text).nullable().optional();
+const CareerNext = z.object({ seen: z.array(z.string().min(1).max(200)).max(MAX_SEEN).optional() }).strict();
 const CareerAnswer = z.object({
   lines: z.array(z.object({ key: z.string().regex(/^[0-9a-f]{32}$/), yes: z.boolean(), from: CareerDate, to: CareerDate }).strict()).min(1).max(100)
     .refine((lines) => new Set(lines.map((line) => line.key)).size === lines.length),
 }).strict();
 
 /**
- * /api/career-cards (rt-25). GET ?after=: the next few cards, one per employer. POST: the owner's
- * answers to the lines they answered, each saved on its own. 409 when a line was not saved, with
- * what became of every line; a line that is not named stays waiting. A mirror is refused both ways.
+ * /api/career-cards (rt-25). GET: the first few cards, one per employer. POST /api/career-cards/next:
+ * the next few cards whose spellings are not in `seen`. POST /api/career-cards: the owner's answers
+ * to the lines they answered, each saved on its own. 409 when a line was not saved, with what became
+ * of every line; a line that is not named stays waiting. A mirror is refused both ways.
  */
-async function careerCardsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
-  if (req.method !== "GET" && req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
+async function careerCardsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams, next = false): Promise<void> {
+  if (next ? req.method !== "POST" : req.method !== "GET" && req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   try {
     if (req.method === "GET") {
-      const after = searchParams.get("after") ?? undefined;
-      if ([...searchParams.keys()].some((key) => key !== "after") || searchParams.getAll("after").length > 1 || (after !== undefined && !isCursor(after))) return fail(res, 400, "bad_request", "after is the next of the cards before.");
+      if ([...searchParams.keys()].length > 0) return fail(res, 400, "bad_request", "Send seen cards to POST /api/career-cards/next.");
       const db = openForRequest(opts.home);
       try {
         if (getMeta(db, "mode") !== "own") throw new MirrorError();
-        return json(res, 200, careerCards(db, after === undefined ? {} : { after }));
+        return json(res, 200, careerCards(db));
+      } finally {
+        db.close();
+      }
+    }
+    if (next) {
+      const parsed = CareerNext.safeParse(await readJson(req, 16 * 1024, "seen career cards"));
+      if (!parsed.success) return fail(res, 400, "bad_request", "seen must be a list of at most 300 employer keys.");
+      const db = openForRequest(opts.home);
+      try {
+        if (getMeta(db, "mode") !== "own") throw new MirrorError();
+        return json(res, 200, careerCards(db, { seen: parsed.data.seen ?? [] }));
       } finally {
         db.close();
       }
@@ -2237,6 +2249,7 @@ async function handle(
   if (pathname === "/api/questions" || pathname.startsWith("/api/questions/")) return questionsRoute(req, res, opts, pathname);
   if (pathname === "/api/facts/yes" || pathname === "/api/facts/no" || pathname === "/api/facts/life") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/career-cards") return careerCardsRoute(req, res, opts, searchParams);
+  if (pathname === "/api/career-cards/next") return careerCardsRoute(req, res, opts, searchParams, true);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);
