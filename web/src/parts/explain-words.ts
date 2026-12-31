@@ -86,7 +86,7 @@ export interface Explained {
 const settled = (p: Part) => p.state === "held" || p.state === "yes" || p.state === "youno";
 
 export function stateOf(p: Part): SureState | null {
-  if (p.kind === "talk") return null; // a moment in a talk claims nothing
+  if (p.kind === "talk") return p.state === "held" ? "held" : null; // a moment in a talk claims nothing
   if (p.differ && !settled(p)) return p.differ.what === "use" ? "disagree" : "conflict";
   return p.state ?? null;
 }
@@ -186,7 +186,7 @@ function longWords(uses: Part[]): string[] {
   const sure = uses.filter((u) => !doubted(u));
   const sureJobs = jobsOf(sure);
   const more = jobsOf(uses.filter(doubted)).filter((job) => !sureJobs.includes(job)).length;
-  const dated = (sure.length ? sure : uses).filter((u) => u.from);
+  const dated = (sure.some((u) => u.from) ? sure : uses).filter((u) => u.from);
   const years = (all: string[]) => list(unique(all.map(yearOf)).sort(), "or");
 
   // Both sides of a dispute, but only those that can still be the first, or the last.

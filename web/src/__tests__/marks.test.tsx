@@ -140,6 +140,19 @@ describe("the words of the box", () => {
     expect(uses.filter(shown)).toHaveLength(2);
   });
 
+  it("a skill with a sure place without years takes them from the disputed ones, never an empty year", () => {
+    const no = (job: string, from: string, to: string) => ({ job, from, to, differ: { what: "use" as const, yes: 1, no: 1 } });
+    const words = chart({ kind: "skill", name: "Press tools", uses: [{ job: "Larkspur Maps", state: "auto", sources: 2 }, no("Corrigan & Vale Print", "2009-03", "2012-08"), no("Thistledown Tools", "2012-09", "2014-02"), no("Bramblewick Cycles", "2015-03", "2017-01")] });
+    expect(words.when).toMatch(/first in 2009/);
+    expect(words.when).toMatch(/2017/);
+  });
+
+  it("a held moment of a talk says that it is held, and nothing of what was said", () => {
+    const words = chart({ kind: "talk", name: "Secret Lantern", at: "2019-02", nth: 2, of: 5, state: "held" });
+    expect(words).toMatchObject({ name: "A held piece", when: "Its name and dates are not shown" });
+    expect(JSON.stringify(words)).not.toMatch(/Secret|2019/);
+  });
+
   it("one held source beside two others: counts the two, says one is held, none of its words", () => {
     expect(chart({ ...ORDER, held: 1 }).sure).toBe("2 sources say you used it there · taken in automatically · 1 held source, not shown");
   });
