@@ -3,7 +3,12 @@ import { getCareerNode } from "./graph/index.ts";
 
 /** Numbers remain owner-only, including pending, rejected and withdrawn certificates.
  * Undo records retain old numbers when a certificate is corrected. */
-export function certificateNumbers(db: DatabaseSync): string[] {
+export interface CertificateNumbers extends ReadonlyArray<string> {
+  /** Exact imported LinkedIn rows and their credential field, never guessed from prose. */
+  linkedinRows?: ReadonlyMap<string, { redacted: string; start: number; end: number }>;
+}
+
+export function certificateNumbers(db: DatabaseSync): CertificateNumbers {
   const numbers = new Set<string>();
   const collect = (value: unknown): void => {
     if (!value || typeof value !== "object") return;
@@ -19,22 +24,112 @@ export function certificateNumbers(db: DatabaseSync): string[] {
     read(row.what);
     if (row.undo) read(row.undo);
   }
-  return [...numbers].sort((a, b) => b.length - a.length);
-}
-
-export function scrubCertificateText(text: string, numbers: readonly string[]): string {
-  for (const number of numbers) {
-    const escaped = number.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    text = text.replace(new RegExp(escaped, "gi"), "[certificate number]");
+  const linkedinRows = new Map<string, { redacted: string; start: number; end: number }>();
+  for (const { text } of db.prepare("SELECT text FROM documents WHERE text LIKE '%LinkedIn export: Certifications.csv%'").all() as { text: string }[]) {
+    const section = text.split("LinkedIn export: Certifications.csv\n")[1]?.split(/\nLinkedIn export:/)[0];
+    if (!section) continue;
+    const rows = csvFields(section);
+    const header = rows.findIndex(row => row.some(field => /^(license number|credential id)$/i.test(field.value.trim())));
+    if (header < 0) continue;
+    const index = rows[header]!.findIndex(field => /^(license number|credential id)$/i.test(field.value.trim()));
+    for (const row of rows.slice(header + 1)) {
+      const field = row[index];
+      if (!field?.value.trim()) continue;
+      numbers.add(field.value.trim());
+      const start = row[0]!.start, end = row.at(-1)!.end;
+      linkedinRows.set(section.slice(start, end), { redacted: section.slice(start, field.start) + "[certificate number]" + section.slice(field.end, end), start: field.start - start, end: field.end - start });
+    }
   }
-  return text;
+  return Object.assign([...numbers].sort((a, b) => b.length - a.length), { linkedinRows });
 }
 
-export function scrubCertificateNumbers<T>(value: T, numbers: readonly string[]): T {
-  if (typeof value === "string") return scrubCertificateText(value, numbers) as T;
-  if (Array.isArray(value)) return value.map(item => scrubCertificateNumbers(item, numbers)) as T;
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).filter(([key]) => key !== "credentialId").map(([key, item]) => [key, scrubCertificateNumbers(item, numbers)])) as T;
-  return value;
+/** CSV field offsets keep quoted commas, quotes and line breaks intact. */
+function csvFields(text: string): Array<Array<{ value: string; start: number; end: number }>> {
+  const rows: Array<Array<{ value: string; start: number; end: number }>> = [];
+  let row: Array<{ value: string; start: number; end: number }> = [];
+  let start = 0, value = "", quoted = false;
+  for (let i = 0; i <= text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      if (quoted && text[i + 1] === '"') { value += '"'; i++; }
+      else quoted = !quoted;
+    } else if (!quoted && (c === "," || c === "\n" || c === undefined)) {
+      row.push({ value, start, end: i });
+      if (c !== ",") { rows.push(row); row = []; }
+      start = i + 1; value = "";
+    } else value += c ?? "";
+  }
+  return rows;
+}
+
+const escape = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const LABEL = "(?:number|no\\.|id|licen[cs]e|credential)(?:\\s+(?:number|id))?\\s*[:#=]?\\s*[\"'“‘]?";
+// Links and written dates remain as written, including dates embedded in prose.
+const STRUCTURE = /(?:[a-z][a-z0-9+.-]*:\/\/[^\s;,]+|sosia:[^\s;,]+|\b\d{4}-\d{2}(?:-\d{2})?(?:T[^\s;,]+)?|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+\d{4}\b|\b(?:since|earned|issued|expires?|expired|ran out in|in|from|until|to)\s+\d{4}\b)/gi;
+
+export function scrubCertificateText(text: string, numbers: CertificateNumbers): string {
+  // Registered CSV rows take precedence over prose matching, so a year used
+  // as a number cannot also erase its neighbouring date field. Include the
+  // redacted row itself to make repeated boundary passes idempotent.
+  const spans: Array<{ start: number; end: number; text: string }> = [];
+  for (const [row, field] of numbers.linkedinRows ?? []) {
+    for (const raw of [row, field.redacted]) {
+      const fieldEnd = raw === row ? field.end : field.start + "[certificate number]".length;
+      const prefix = raw.slice(0, fieldEnd);
+      let start = text.indexOf(prefix);
+      while (start !== -1) {
+        const next = text[start + prefix.length];
+        if (next !== raw[prefix.length] && next !== undefined && next !== "…") {
+          start = text.indexOf(prefix, start + prefix.length);
+          continue;
+        }
+        // Door answers clip the end of a passage. Match its actual imported
+        // prefix through the credential column, then as much of the known
+        // row as remains, never treating an unrelated CSV column as an ID.
+        let length = prefix.length;
+        while (length < raw.length && text[start + length] === raw[length]) length++;
+        const redacted = raw.slice(0, field.start) + "[certificate number]" + raw.slice(fieldEnd, length);
+        spans.push({ start, end: start + length, text: redacted });
+        start = text.indexOf(prefix, start + length);
+      }
+    }
+  }
+  for (const match of text.matchAll(STRUCTURE)) spans.push({ start: match.index, end: match.index + match[0].length, text: match[0] });
+  spans.sort((a, b) => a.start - b.start || b.end - a.end);
+  // Scrub only the spans between structural values; no placeholder can collide with user text.
+  const prose = (words: string): string => {
+    for (const number of numbers) {
+      const token = escape(number);
+      const end = "(?![\\p{L}\\p{N}_-])";
+      const pattern = number.length < 4
+        ? new RegExp(`(?<![\\p{L}\\p{N}_])(${LABEL})${token}${end}`, "giu")
+        : new RegExp(`(?<![\\p{L}\\p{N}_-])${token}${end}`, "giu");
+      words = number.length < 4 ? words.replace(pattern, "$1[certificate number]") : words.replace(pattern, "[certificate number]");
+    }
+    return words;
+  };
+  let result = "", at = 0;
+  for (const span of spans) {
+    if (span.start < at) continue;
+    result += prose(text.slice(at, span.start)) + span.text;
+    at = span.end;
+  }
+  return result + prose(text.slice(at));
+}
+
+/** Named human-readable fields only. Unknown/structural strings are never edited.
+ * This boundary is shared by model answers, program answers and public copies. */
+const PROSE_FIELDS = new Set(["text", "passage", "says", "words", "name", "title", "summary", "skill", "issuer", "say", "offers", "word"]);
+export function scrubCertificateNumbers<T>(value: T, numbers: CertificateNumbers): T {
+  const visit = (item: unknown, field = ""): unknown => {
+    if (typeof item === "string") return PROSE_FIELDS.has(field) ? scrubCertificateText(item, numbers) : item;
+    if (Array.isArray(item)) return item.map(child => visit(child, field === "skills" ? "name" : field));
+    if (item && typeof item === "object") return Object.fromEntries(Object.entries(item)
+      .filter(([key]) => key !== "credentialId")
+      .map(([key, child]) => [key, visit(child, key)]));
+    return item;
+  };
+  return visit(value) as T;
 }
 
 /** Explicit allowlist: never serialize certificate attributes into outward answers. */

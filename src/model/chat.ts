@@ -192,7 +192,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
     return out;
   };
   const tools: DoorTools = {
-    find: ({ query, kind }) => record("find", forModel({ tool: "find", result: find(db, query, { limit: 10, ...(kind ? { kind } : {}) }) }, limit)),
+    find: ({ query, kind }) => record("find", forModel(db, { tool: "find", result: find(db, query, { limit: 10, ...(kind ? { kind } : {}) }) }, limit)),
     open: ({ link }) => {
       let result: ReturnType<typeof open>;
       try {
@@ -201,10 +201,10 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
         return { error: "That is not a link to the twin." };
       }
       if (!result) return { error: "Nothing is stored under that link." };
-      return record("open", forModel({ tool: "open", result }, limit));
+      return record("open", forModel(db, { tool: "open", result }, limit));
     },
-    prove: ({ skill }) => record("prove", forModel({ tool: "prove", result: prove(db, skill) }, limit)),
-    status: () => record("status", forModel({ tool: "status", result: status(db) })),
+    prove: ({ skill }) => record("prove", forModel(db, { tool: "prove", result: prove(db, skill) }, limit)),
+    status: () => record("status", forModel(db, { tool: "status", result: status(db) })),
   };
 
   let text = "";

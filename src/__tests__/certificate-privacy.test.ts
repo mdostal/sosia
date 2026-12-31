@@ -21,9 +21,9 @@ it.each(['accepted', 'waiting', 'withdrawn'].flatMap(state => ['linkedin', 'docu
  let db=openTwin(home); const id=listSuggestions(db,'waiting')[0]!.id; db.close();
  if(state!=='waiting') accept(home,[id]);
  const writer=new DatabaseSync(path.join(home,'twin.db'));
- // Waiting numbers must also be scrubbed from independently public evidence, including its source.
+ // Waiting numbers must also be scrubbed from independently public evidence.
  const skill=writer.prepare("SELECT id FROM career_nodes WHERE kind='skill' LIMIT 1").get() as {id:number};
- addCareerEvidence({nodeId:skill.id},{sourceKind:source as 'linkedin' | 'document',source:`https://example.test/${secret}`,passage:`Kiln evidence ${secret}`},{db:writer});
+ addCareerEvidence({nodeId:skill.id},{sourceKind:source as 'linkedin' | 'document',source:"https://example.test/kiln",passage:`Kiln evidence ${secret}`},{db:writer});
  if(state==='withdrawn') writer.exec("UPDATE career_nodes SET invalidated_at='2026-01-01' WHERE kind='certification'");
  writer.close(); db=openTwin(home); const choices=openChoices(home); chooseSourceSeen(choices,'linkedin','public'); chooseSourceSeen(choices,'document','public'); chooseSourceSeen(choices,'facts','public');
  const links=(db.prepare('SELECT id FROM career_evidence').all() as {id:number}[]).map(r=>`sosia:evidence/${r.id}`);

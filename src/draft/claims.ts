@@ -133,7 +133,7 @@ export function lookInTwin(db: DatabaseSync, limit?: SideOf): (link: string) => 
       return { state: "unknown" };
     }
     if (!result) return { state: "unknown" };
-    const all = forModel({ tool: "open", result }, limit).passages;
+    const all = forModel(db, { tool: "open", result }, limit).passages;
     if (!all.length) return { state: "unknown" };
     return { state: "here", texts: all.map((passage) => passage.text) };
   };

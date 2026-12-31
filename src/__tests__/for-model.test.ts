@@ -24,19 +24,19 @@ afterEach(() => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 const factId = (name: string): number => (db.prepare("SELECT id FROM career_nodes WHERE name = ?").get(name) as { id: number }).id;
-const openFact = (name: string) => forModel({ tool: "open", result: open(db, `sosia:fact/${factId(name)}`) }).passages;
+const openFact = (name: string) => forModel(db, { tool: "open", result: open(db, `sosia:fact/${factId(name)}`) }).passages;
 
 describe("what a model sees", () => {
   it("has a passage for a skill's level, proof, freshness and the owner's yes, under the skill's own link", () => {
-    const { answer, passages } = forModel({ tool: "prove", result: prove(db, "TypeScript") });
+    const { answer, passages } = forModel(db, { tool: "prove", result: prove(db, "TypeScript") });
     const own = passages.filter((passage) => passage.link === answer!.link);
     expect(own).toHaveLength(1);
     expect(own[0]!.text).toMatch(/^skill: TypeScript \(proven\)\. Level: expert\. Proof 3 of 3: there is something to show\. Freshness: last used \d+ days ago, (?:not )?rusty\. Confirmed by the owner$/);
-    expect(forModel({ tool: "prove", result: prove(db, "Kubernetes") }).passages[0]!.text).toContain("No level on file");
+    expect(forModel(db, { tool: "prove", result: prove(db, "Kubernetes") }).passages[0]!.text).toContain("No level on file");
   });
 
   it("gives nothing of a withdrawn fact, and no link to it", () => {
-    const proved = forModel({ tool: "prove", result: prove(db, "Fortran") });
+    const proved = forModel(db, { tool: "prove", result: prove(db, "Fortran") });
     expect(proved.answer).toMatchObject({ answer: "withdrawn", say: NOT_ON_FILE });
     expect(JSON.stringify(proved)).not.toContain(`sosia:fact/${factId("Fortran")}`);
     expect(openFact("Fortran")).toEqual([]);
@@ -55,16 +55,16 @@ describe("what a model sees", () => {
   });
 
   it("says where evidence came from, and never passes the day it was added for the day it was said", () => {
-    const evidence = forModel({ tool: "find", result: find(db, "Kubernetes") }).passages.find((passage) => passage.link.startsWith("sosia:evidence/"));
+    const evidence = forModel(db, { tool: "find", result: find(db, "Kubernetes") }).passages.find((passage) => passage.link.startsWith("sosia:evidence/"));
     expect(evidence).toMatchObject({ from: "the owner's own answer", who: "owner", date: null });
-    const said = forModel({ tool: "find", result: find(db, "silver brazing", { kind: "recording" }) }).passages[0];
+    const said = forModel(db, { tool: "find", result: find(db, "silver brazing", { kind: "recording" }) }).passages[0];
     expect(said!.date).toMatch(/^2025-03-14/);
   });
 });
 
 describe("how a fact is described to a model", () => {
   it("is the twin's own entry, never a document", () => {
-    const facts = [...forModel({ tool: "find", result: find(db, "project") }).passages, ...openFact("Jig planner"), ...forModel({ tool: "prove", result: prove(db, "TypeScript") }).passages].filter((passage) => passage.link.startsWith("sosia:fact/"));
+    const facts = [...forModel(db, { tool: "find", result: find(db, "project") }).passages, ...openFact("Jig planner"), ...forModel(db, { tool: "prove", result: prove(db, "TypeScript") }).passages].filter((passage) => passage.link.startsWith("sosia:fact/"));
     expect(facts.length).toBeGreaterThan(3);
     expect(facts.every((passage) => passage.who === "entry" && passage.from === "the twin's own entry")).toBe(true);
   });
@@ -76,7 +76,7 @@ describe("how a fact is described to a model", () => {
   });
 
   it("says a fact the owner denied is denied, and not that it waits for a yes", () => {
-    const told = [...forModel({ tool: "find", result: find(db, "Salesforce", { kind: "fact" }) }).passages, ...openFact("Salesforce"), ...forModel({ tool: "prove", result: prove(db, "Salesforce") }).passages].filter((passage) => passage.link === `sosia:fact/${factId("Salesforce")}`);
+    const told = [...forModel(db, { tool: "find", result: find(db, "Salesforce", { kind: "fact" }) }).passages, ...openFact("Salesforce"), ...forModel(db, { tool: "prove", result: prove(db, "Salesforce") }).passages].filter((passage) => passage.link === `sosia:fact/${factId("Salesforce")}`);
     expect(told).toHaveLength(3);
     for (const passage of told) {
       expect(passage.text).toContain("denied by the owner");
@@ -86,7 +86,7 @@ describe("how a fact is described to a model", () => {
 
   it("names the opened fact in no linked passage when that fact is in another side", () => {
     const opened = `sosia:fact/${factId("Jig planner")}`;
-    const { passages } = forModel({ tool: "open", result: open(db, opened) }, (link) => (link === opened ? "elsewhere" : "here"));
+    const { passages } = forModel(db, { tool: "open", result: open(db, opened) }, (link) => (link === opened ? "elsewhere" : "here"));
     expect(JSON.stringify(passages.filter((passage) => passage.link.startsWith("sosia:fact/")))).toBe("[]");
   });
 });
