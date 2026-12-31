@@ -513,12 +513,19 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   };
 }
 
+/** The current skills with a level that stands, as prove() gives it: a level only proposed since the owner's yes is not one. */
+export function skillsWithLevel(db: DatabaseSync): Set<number> {
+  const rows = db.prepare(`SELECT n.id, CASE WHEN n.confirmation_state = 'owner_confirmed' AND y.node_id IS NOT NULL THEN y.fluency_tier ELSE n.fluency_tier END AS tier
+    FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id = n.id WHERE n.kind = 'skill' AND n.invalidated_at IS NULL`).all() as Array<{ id: number; tier: FluencyTier | null }>;
+  return new Set(rows.filter((row) => levelOf(row.tier) !== null).map((row) => Number(row.id)));
+}
+
 /** What is in the twin and what is missing from it. */
 export function status(db: DatabaseSync) {
   const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
   return {
     skills: count("SELECT count(*) AS n FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL"),
-    skillsWithLevel: count("SELECT count(*) AS n FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL AND fluency_tier IS NOT NULL AND fluency_tier <> 'rusty'"),
+    skillsWithLevel: skillsWithLevel(db).size,
     facts: count("SELECT count(*) AS n FROM career_nodes WHERE invalidated_at IS NULL"),
     factsConfirmed: count("SELECT count(*) AS n FROM career_nodes WHERE invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'"),
     /** Current facts the owner denied: answered, so they wait for no yes. */
@@ -536,12 +543,12 @@ export function status(db: DatabaseSync) {
 export function statusWithin(db: DatabaseSync, side: SideOf): ReturnType<typeof status> {
   const here = (kind: string, rows: Iterable<unknown>): number[] => [...(rows as Iterable<{ id: number }>)].map((row) => Number(row.id)).filter((id) => side(`sosia:${kind}/${id}`) === "here");
   const facts = new Set(here("fact", db.prepare("SELECT id FROM career_nodes WHERE invalidated_at IS NULL").iterate()));
-  const nodes = (db.prepare("SELECT id, kind, fluency_tier AS level, confirmation_state AS state FROM career_nodes WHERE invalidated_at IS NULL").all() as Array<{ id: number; kind: string; level: string | null; state: string }>).filter((row) => facts.has(Number(row.id)));
-  const skills = nodes.filter((row) => row.kind === "skill"), held = heldEvidence(db);
+  const nodes = (db.prepare("SELECT id, kind, confirmation_state AS state FROM career_nodes WHERE invalidated_at IS NULL").all() as Array<{ id: number; kind: string; state: string }>).filter((row) => facts.has(Number(row.id)));
+  const skills = nodes.filter((row) => row.kind === "skill"), levels = skillsWithLevel(db), held = heldEvidence(db);
   return {
     ...status(db),
     skills: skills.length,
-    skillsWithLevel: skills.filter((row) => row.level !== null && row.level !== "rusty").length,
+    skillsWithLevel: skills.filter((row) => levels.has(Number(row.id))).length,
     facts: nodes.length,
     factsConfirmed: nodes.filter((row) => row.state === "owner_confirmed").length,
     factsDenied: [...deniedFacts(db)].filter((id) => facts.has(id)).length,

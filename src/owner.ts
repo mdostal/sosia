@@ -25,7 +25,6 @@ interface Paging {
   limit?: number;
 }
 
-const LEVELS: Record<FluencyTier, Level | null> = { exposure: "entry", working: "intermediate", proficient: "advanced", architect: "expert", rusty: null };
 
 const limitOf = (limit: number | undefined): number => Math.min(Math.max(Math.trunc(limit ?? 50), 1), 200);
 /** Pages go by id, so a page never repeats or skips a row, whatever is filtered. */
@@ -163,7 +162,8 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       kind: row.kind,
       name: row.name,
       summary: row.summary,
-      level: row.fluency_tier ? LEVELS[row.fluency_tier] : null,
+      // The level that stands, as prove() gives it: not one that was only proposed since, and none for a withdrawn fact.
+      level: stands?.level ?? null,
       confirmation: row.confirmation_state,
       confirmed: row.confirmation_state === "owner_confirmed",
       saidByGigradar: row.confirmation_state !== "owner_confirmed" && db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' AND said_yes = 1").get(`sosia:fact/${row.id}`) !== undefined,

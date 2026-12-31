@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A passed test whose recording is held, or is not here, only waits: a yes to it stores nothing and says why.
+- When something changed just before your yes, Home and Waiting keep it in its place and say that nothing was stored.
+- Record and Home's count give the level you said yes to, not one that was only proposed since. A withdrawn skill shows no level.
+- In a review by talking you can use any spelling of a name that waits, such as "Node JS" for "Node-JS".
 - On a phone, the first tap after swiping a voice card is no longer lost.
 
 ## 0.7.3: your work, with its dates
