@@ -1,0 +1,24 @@
+epic_id: real-twin
+story_id: rt-14-backups-by-themselves
+methodology: tdd
+execution: sequential-specialists
+scope: PANT-4676 only
+plan_source: origin/docs/real-twin-full-history
+constraints:
+  - Synthetic twins only; never read SOSIA_HOME.
+  - Focused tests only on hive; full verification belongs on dragon.
+  - PR targets dev; review squad merges.
+verification:
+  full_gate: absent
+  dragon_access: "SSH failed: No route to host"
+  focused_core: "64 tests passed"
+  focused_web: "7 tests passed"
+  typechecks: passed
+  public_and_tokens: passed
+phase_records:
+  - phase: implementation
+    evidence: .pHive/episodes/real-twin/rt-14-backups-by-themselves/implementation.md
+    status: completed
+  - phase: full-verification
+    status: pending
+    reason: "Hive forbids full suites; dragon SSH unreachable. Review squad must run scripts/gate-summary."

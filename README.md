@@ -43,7 +43,8 @@ node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin
 
 The feed waits in **Waiting**, grouped by employer with **Show more** for later pages. Existing words and dates stay unchanged on Yes; **Change it first** makes an explicit edit. Refused facts and forgotten sources stay out. Export writers follow the [format-1 contract](docs/neighbours.md#gigradar-export-hand-over-format-1).
 
-To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), make a backup, and use the GigRadar installation that advertises continued collecting:
+To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), and use the GigRadar installation that advertises continued collecting:
+
 
 ```sh
 node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar /path/to/gigradar
@@ -242,7 +243,9 @@ The switch happens only when every count and link matches, GigRadar asked Sosia 
 
 ### Backing up and moving
 
-Your twin is the only copy, so keep a backup somewhere else.
+Your twin is the only copy, so keep a backup somewhere else. While the app is open, an own twin gets an automatic backup once a day. Settings → Automatic backups shows the last checked copy and its folder, and lets you choose an existing folder on another disk. Sosia writes inside a private `Sosia backups` child folder without changing the chosen folder’s permissions. Keep that disk connected; a missing folder or full disk is reported there. A disk that cannot enforce private file permissions is allowed, with a plain warning in Settings. A mirror is only backed up when you ask.
+
+Automatic copies are restored into a throwaway folder and every twin table is counted against the live twin counts captured when the copy began before success is reported. In each backup folder, copies from the last seven distinct local calendar days and the first remaining copy of each local calendar month stay; the schedule never removes backups you made yourself. The newest checked copy always stays, and copies dated in the future take no retention slot. The app opens before its first backup starts, and closing cancels an unfinished copy without waiting for a stalled destination. The last good copy stays safe. After a crash, Sosia clears its abandoned temporary copies on restart; forgetting a source asks you to try again while another backup is still using a temporary copy. The switch to an own twin also requires a fresh, checked backup.
 
 ```sh
 node src/cli.ts backup                 # writes backups/sosia-<time>.sosia in the twin's folder

@@ -134,8 +134,8 @@ export function buildForSwitch(input: Parameters<typeof importGigradar>[0], fini
 }
 
 export function importGigradarHourly(input: Parameters<typeof importGigradar>[0]): ImportReport | { skipped: true } {
-  return withLock(input.home, "import", () => {
-    const db = new DatabaseSync(twinDbPath(input.home), { readOnly: true });
+  return withLock(input.home, "import", () => busyAsBusyError(input.home, () => {
+    const db = new DatabaseSync(twinDbPath(input.home), { readOnly: true, timeout: BUSY_WAIT_MS });
     try {
       assertTwin(db, "The twin", { olderIsFine: true });
       const mode = getMeta(db, "mode");
@@ -144,14 +144,18 @@ export function importGigradarHourly(input: Parameters<typeof importGigradar>[0]
     } finally { db.close(); }
     if (!input.ownerNames.some(name => name.trim())) throw new Error("Name the owner for the import");
     return build(input);
-  });
+  }));
 }
 
 function build(input: Parameters<typeof importGigradar>[0], finish?: (file: string, read: GigradarForSwitch) => void, afterRename?: () => void): ImportReport {
+  return busyAsBusyError(input.home, () => buildLocked(input, finish, afterRename));
+}
+
+function buildLocked(input: Parameters<typeof importGigradar>[0], finish?: (file: string, read: GigradarForSwitch) => void, afterRename?: () => void): ImportReport {
   const file = twinDbPath(input.home);
   let identity: string | null = null;
   if (fs.existsSync(file)) {
-    const current = new DatabaseSync(file, { readOnly: true });
+    const current = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
     try {
       assertReplaceable(current, file);
       identity = getMeta(current, "twin_id");
@@ -162,7 +166,7 @@ function build(input: Parameters<typeof importGigradar>[0], finish?: (file: stri
   const building = `${file}.new`;
   fs.rmSync(building, { force: true });
   fs.rmSync(`${building}-journal`, { force: true });
-  const source = new DatabaseSync(input.source, { readOnly: true });
+  const source = new DatabaseSync(input.source, { readOnly: true, timeout: BUSY_WAIT_MS });
   let twin: DatabaseSync | null = null;
   try {
     source.exec("BEGIN");
@@ -229,8 +233,12 @@ export interface GigradarForSwitch {
  * copy. The twin is only read.
  */
 export function readForSwitch(sourceFile: string, twin: DatabaseSync): GigradarForSwitch {
+  return busyAsBusyError(path.dirname(sourceFile), () => readForSwitchLocked(sourceFile, twin));
+}
+
+function readForSwitchLocked(sourceFile: string, twin: DatabaseSync): GigradarForSwitch {
   if (!fs.existsSync(sourceFile)) throw new Error(`${sourceFile} does not exist`);
-  const source = new DatabaseSync(sourceFile, { readOnly: true });
+  const source = new DatabaseSync(sourceFile, { readOnly: true, timeout: BUSY_WAIT_MS });
   try {
     source.exec("BEGIN");
     return readSwitchSnapshot(source, twin);

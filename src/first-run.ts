@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
 import { makeDemo } from "./demo.ts";
 import { createTwin, OPENING_SEEN, setMeta, twinDbPath } from "./home.ts";
 
@@ -42,10 +43,12 @@ const alive = (pid: number): boolean => {
  * Removes what a twin left when it was stopped while being made: the files
  * beside twin.db that createTwin builds in, of a process that is gone. A
  * twin that is being made right now, by this process or another, is left.
+ * Backup scratch and part files from dead processes or older than a day go too.
  */
 export function clearHalfMade(home: string): string[] {
   if (!fs.existsSync(home)) return [];
-  const removed: string[] = [];
+  const realHome = fs.realpathSync(home);
+  const removed = cleanupBackupLeftovers(realHome).map(file => path.relative(realHome, file));
   for (const name of fs.readdirSync(home)) {
     const found = MAKING.exec(name);
     if (!found || alive(Number(found[1]))) continue;

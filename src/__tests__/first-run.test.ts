@@ -374,3 +374,37 @@ describe("light or dark (PANT-4406)", () => {
     expect(fs.existsSync(path.join(demo, THEME_FILE))).toBe(false);
   });
 });
+
+
+it("startup removes dead backup plaintext and expired reused-pid leftovers, leaving live and unrelated files", async () => {
+  fs.mkdirSync(home, { recursive: true });
+  const gone = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout;
+  const uuid = "00000000-0000-4000-8000-000000000001";
+  const dead = path.join(home, `.backup-check.part-${gone}-${uuid}`);
+  const expired = path.join(home, `.backup-check.part-${process.pid}-00000000-0000-4000-8000-000000000002`);
+  const live = path.join(home, `.backup-check.part-${process.pid}-00000000-0000-4000-8000-000000000003`);
+  const unrelated = path.join(home, ".backup-check.part-not-ours");
+  for (const folder of [dead, expired, live, unrelated]) {
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, "private-text.txt"), "invented private backup text");
+  }
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  fs.utimesSync(expired, old, old);
+  const copies = path.join(home, "backups", "automatic");
+  fs.mkdirSync(copies, { recursive: true });
+  const part = path.join(copies, `automatic-${uuid}.sosia.part-${gone}-${uuid}`);
+  fs.writeFileSync(part, "invented private backup text");
+  const outside = path.join(dir, "outside");
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, "keep.txt"), "outside is unchanged");
+  const link = path.join(home, `.backup-check.part-${gone}-00000000-0000-4000-8000-000000000004`);
+  fs.symlinkSync(outside, link, "dir");
+  await start();
+  expect(fs.existsSync(dead)).toBe(false);
+  expect(fs.existsSync(expired)).toBe(false);
+  expect(fs.existsSync(part)).toBe(false);
+  expect(fs.existsSync(live)).toBe(true);
+  expect(fs.existsSync(unrelated)).toBe(true);
+  expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+  expect(fs.readFileSync(path.join(outside, "keep.txt"), "utf8")).toBe("outside is unchanged");
+});
