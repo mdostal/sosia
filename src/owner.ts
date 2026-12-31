@@ -11,7 +11,7 @@ import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf,
 import { evidenceHold, originOf, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { metadataOf } from "./index-recordings.ts";
-import { changeKey, KeptChangeSchema, DOCUMENT, levelOnFile, yesWill, type Change } from "./record.ts";
+import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, yesWill, type Change } from "./record.ts";
 import { EPISODE, ownerNames, recordingHoldOf, recordingOf, type EpisodeRow } from "./recording-hold.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
@@ -386,8 +386,14 @@ export function sourceNameOf(db: DatabaseSync, source: string | null): string | 
   return document[2] === undefined ? row.name : `${row.name}, ${document[0].includes("#slide=") ? "slide" : "line"} ${document[2]}`;
 }
 const denies = (change: Change): boolean => change.do === "evidence" && change.stance === "denies";
-const wording = (change: Change, db?: DatabaseSync): string =>
-  change.do === "facet" ? `${change.name}, ${change.facet}` : change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "test" ? `${change.name}: ${yesWill(db ? levelOnFile(db, change.kind, change.name) : null, change.level, true)}` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
+/** What a yes to a test does to the level on file. When the owner still has to say which fact it is, that level is not known yet. */
+function testWords(db: DatabaseSync, change: Extract<Change, { do: "test" }>, key: string | null, unclear: boolean): string {
+  if (unclear) return `${change.name}: a test was passed at ${change.level} level; it never lowers the level`;
+  const onFile = levelOnFile(db, change.kind, key);
+  return `${change.name}: ${yesWill(onFile, levelAfterTest(onFile, change.level), [change.level])}`;
+}
+const wording = (change: Change): string =>
+  change.do === "facet" ? `${change.name}, ${change.facet}` : change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
 
 /**
  * How many rows listWaiting has in all, for the window's count (PANT-4039). Kept out of
@@ -460,7 +466,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
         }),
         link: `sosia:suggestion/${row.id}`,
         kind: change.kind,
-        label: held ? null : `${existing?.confirmed && change.do === "fact" ? "Another source for " : ""}${wording(change, db)}`,
+        label: held ? null : `${existing?.confirmed && change.do === "fact" ? "Another source for " : ""}${change.do === "test" ? testWords(db, change, key, matches.length > 0) : wording(change)}`,
         date: row.made_at,
         from: row.from_source,
         fromName: sourceNameOf(db, row.from_source),
@@ -503,6 +509,10 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
   const last = shown[shown.length - 1]!;
   return { items: shown, next: last.type === "suggestion" ? `s${last.id}` : String(last.id) };
 }
+
+/** The words Waiting has now for one suggestion: null when it is held, undefined when it does not wait. */
+export const waitingLabel = (db: DatabaseSync, id: number): string | null | undefined =>
+  listWaiting(db, { after: `s${id - 1}`, limit: 1, against: false }).items.find((row) => row.type === "suggestion" && row.id === id)?.label;
 
 /** The words of a fact, without its employer and start. A certificate's giver and number stay part of it. */
 const nameKey = (change: Change): string => `${change.kind}:${change.kind === "certification" ? certificateNameKey(change.name) : careerNodeKey(change.kind, change.name)}`;

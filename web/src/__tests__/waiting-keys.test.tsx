@@ -240,3 +240,25 @@ describe("rows on Waiting", () => {
     expect(within(item("Rim taping")).getByRole("button", { name: "Yes, Rim taping" })).toBe(document.activeElement);
   });
 });
+
+describe("a test whose words changed since they were shown", () => {
+  it("sends the words it showed, shows the new ones, and the next yes is to those", async () => {
+    const change = { do: "test", kind: "skill", name: "Wheel truing", level: "intermediate", test: "Shop quiz" };
+    const [old, fresh] = ["Wheel truing: stays expert; the test is added as proof", "Wheel truing: goes from entry to intermediate"];
+    let now = old;
+    const { calls } = serve({
+      "/api/waiting": () => page([suggestion(5, now, { change })]),
+      "/api/suggestions/accept": (_url, init) =>
+        (JSON.parse(String(init.body)) as { label?: string }).label === fresh
+          ? { body: { id: 5, state: "yes", fact: "sosia:fact/1", refused: [] } }
+          : { status: 409, body: { error: { code: "changed", message: `This changed since it was shown. Nothing was stored. It now says: ${fresh}.` } } },
+    });
+    render(<Waiting onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: `Yes, ${old}` }).then((button) => ((now = fresh), button)));
+    expect((await screen.findByRole("alert")).textContent).toContain(`It now says: ${fresh}.`);
+    await userEvent.click(screen.getByRole("button", { name: `Yes, ${fresh}` }));
+    expect(await screen.findByText(/It is on your record now/, { selector: "p.mo-appear" })).toBeTruthy();
+    const sent = calls.filter((call) => call.url.pathname === "/api/suggestions/accept").map((call) => JSON.parse(String(call.init.body)));
+    expect(sent).toEqual([{ id: 5, label: old }, { id: 5, label: fresh }]);
+  });
+});

@@ -260,6 +260,17 @@ type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner";
 const answerOf = (s: { conflict: boolean; denied: boolean; proof: Proof; confirmed: boolean }): Answer =>
   s.conflict ? "disputed" : s.denied ? "denied by the owner" : s.proof >= 2 && s.confirmed ? "proven" : "not proven yet";
 
+/** The level the owner said yes to; a later proposal does not move it. Without a yes on record it is the fact's own. */
+const tierSaid = (node: CareerNode, yes: OwnerYes | null): FluencyTier | null => (yes ? (yes.fluencyTier as FluencyTier | null) : node.fluencyTier) ?? null;
+
+/** The level on file for one fact, as prove() gives it, in the graph's words. A withdrawn fact, or none, has no level. */
+export function tierOnFile(db: DatabaseSync, id: number | null): FluencyTier | null {
+  const node = id === null ? null : getCareerNode(id, { db });
+  if (!node || node.invalidatedAt) return null;
+  return tierSaid(node, node.confirmationState === "owner_confirmed" ? ownerYes(db, node.id) : null);
+}
+export const levelOf = (tier: FluencyTier | null): Level | null => (tier ? LEVELS[tier] : null);
+
 /** How far one current fact stands: its proof, the owner's yes and the level said yes to. Shared by prove() and src/connections.ts. */
 function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { certificates: LinkedCertificate[]; attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null; aside: ReadonlySet<number> }) {
   const attached = loaded?.attached ?? listCareerEvidence({ nodeId: node.id }, { db });
@@ -279,9 +290,7 @@ function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { certificates:
   const certificates = loaded?.certificates ?? linkedCertificates(db, node.id);
   const proof = Math.max(proving.length ? PROOF_OF[proving[0]!.sourceKind] : 0, certificates.length ? 1 : 0);
   const conflict = denied.length > 0 && backing.length > 0;
-  // The level the owner said yes to; a later proposal does not move it.
-  const tier = (yes ? (yes.fluencyTier as FluencyTier | null) : node.fluencyTier) ?? null;
-  return { certificates, attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, tier };
+  return { certificates, attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, level: levelOf(tierSaid(node, yes)) };
 }
 
 /** The ids of evidence set aside by the owner's yes. */
@@ -292,7 +301,7 @@ export type Standing = { answer: Answer | "withdrawn"; level: Level | null; proo
 const WITHDRAWN: Standing = { answer: "withdrawn", level: null, proof: 0, confirmed: false };
 const standingFrom = (s: ReturnType<typeof standingOf>): Standing => ({
   answer: answerOf({ conflict: s.conflict, denied: s.denied.length > 0, proof: s.proof, confirmed: s.confirmed }),
-  level: s.tier ? LEVELS[s.tier] : null,
+  level: s.level,
   proof: s.proof,
   confirmed: s.confirmed,
 });
@@ -352,14 +361,14 @@ export function proveNode(db: DatabaseSync, name: string, node: CareerNode | nul
   if (!node) return { skill: name, answer: "unknown" as const, mentions };
   // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
   if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
-  const { certificates, attached, all, confirmed, counts, denied, backing, setAside: chosenAgainst, proof, conflict, tier } = standingOf(db, node);
+  const { certificates, attached, all, confirmed, counts, denied, backing, setAside: chosenAgainst, proof, conflict, level } = standingOf(db, node);
   const detail = getCareerNodeDetail(node.id, { db })!;
   return {
     skill: node.name,
     link: `sosia:fact/${node.id}`,
     // Two sources that disagree back nothing until the owner settles it.
     answer: answerOf({ conflict, denied: denied.length > 0, proof, confirmed }),
-    level: tier ? LEVELS[tier] : null,
+    level,
     proof,
     proofMeans: PROOF_MEANS[proof],
     fresh: detail.freshness,

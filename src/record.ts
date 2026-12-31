@@ -32,7 +32,7 @@ import { readFile, ReadError, type Read } from "./material/read.ts";
 import { placeOf, slideNumbers } from "./material/slides.ts";
 import { sourceHeld } from "./recording-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
-import type { Level } from "./twin.ts";
+import { levelOf, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
 
 import { SCOPED, suggestionBucket, sameSuggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
@@ -110,35 +110,32 @@ export interface Suggestion {
 
 /** The level the owner says, as the graph keeps it. */
 const TIER_OF: Readonly<Record<Level, FluencyTier>> = { entry: "exposure", intermediate: "working", advanced: "proficient", expert: "architect" };
-const LEVEL_FROM: Readonly<Record<string, Level>> = { exposure: "entry", working: "intermediate", proficient: "advanced", architect: "expert" };
 const LEVEL_RANK: Readonly<Record<Level, number>> = { entry: 0, intermediate: 1, advanced: 2, expert: 3 };
 
-/** The level on file for this fact, or null when there is none of the four. */
-export function levelOnFile(db: DatabaseSync, kind: string, skill: string): Level | null {
-  const row = db.prepare("SELECT fluency_tier FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(kind, careerNodeKey(kind as CareerNodeKind, skill)) as { fluency_tier: string | null } | undefined;
-  return row?.fluency_tier ? LEVEL_FROM[row.fluency_tier] ?? null : null;
+/** The level on file for the fact with this key (changeKey), or null when there is none of the four. */
+export function levelOnFile(db: DatabaseSync, kind: CareerNodeKind, key: string | null): Level | null {
+  const row = db.prepare("SELECT id FROM career_nodes WHERE kind = ? AND key = ?").get(kind, key) as { id: number } | undefined;
+  return levelOf(tierOnFile(db, row?.id ?? null));
 }
+
+/** The level a yes leaves: a passed test never lowers the one on file. */
+export const levelAfterTest = (onFile: Level | null, passed: Level): Level => (onFile && LEVEL_RANK[onFile] > LEVEL_RANK[passed] ? onFile : passed);
 
 /**
- * What a yes does to the level, in the words Waiting and a review read-back use.
- * A test that is not higher leaves the level on file and is only proof.
+ * What a yes does to the level, in the words Waiting and a review's read-back use.
+ * `passed`: the levels of the tests it takes in. One test that raises the level says so by itself.
  */
-export function yesWill(onFile: Level | null, next: Level, test: boolean): string {
-  if (test && onFile && LEVEL_RANK[next] <= LEVEL_RANK[onFile]) return `stays ${onFile}; the test is added as proof`;
-  if (onFile && onFile !== next) return `goes from ${onFile} to ${next}`;
-  if (test && !onFile) return `goes to ${next}; the test is added as proof`;
-  if (test && onFile === next) return `stays ${onFile}; the test is added as proof`;
-  return `goes to ${next}`;
+export function yesWill(onFile: Level | null, after: Level, passed: readonly Level[]): string {
+  const moves = !onFile ? `goes to ${after}` : onFile === after ? `stays ${after}` : `goes from ${onFile} to ${after}`;
+  const raises = onFile !== null && LEVEL_RANK[after] > LEVEL_RANK[onFile] && passed.length === 1 && passed[0] === after;
+  if (!passed.length || raises) return moves;
+  return `${moves}; the ${passed.length === 1 ? "test is" : "tests are"} added as proof`;
 }
 
-/** A yes to a test never writes a lower tier. The owner's own level, or an edit, still may. */
-function tierToWrite(change: Change, before: Row | null, edited: boolean): { fluencyTier: FluencyTier } | Record<string, never> {
-  if (change.do !== "level" && change.do !== "test") return {};
-  const next = TIER_OF[change.level];
-  if (change.do === "level" || edited) return { fluencyTier: next };
-  const held = before?.fluency_tier ? LEVEL_FROM[String(before.fluency_tier)] : undefined;
-  if (!held || LEVEL_RANK[change.level] > LEVEL_RANK[held]) return { fluencyTier: next };
-  return {};
+/** For a test in a review: the level the whole answer leaves the skill at, and whether the owner said that level themselves. */
+export interface Leaves {
+  level: Level;
+  said: boolean;
 }
 
 export class MirrorError extends Error {
@@ -497,6 +494,8 @@ interface Marked {
   id: number;
   owner_confirmed: number;
   stance: string | null;
+  /** Left out in a yes from before a test could take over a passage that was on file as something else. */
+  source_kind?: string;
 }
 
 interface Undo {
@@ -562,12 +561,15 @@ function reindex(db: DatabaseSync, nodeId: number, evidenceIds: Iterable<number>
   ).run(`node:${nodeId}`, nodeId);
 }
 
-const said = (change: Change): string => {
+const said = (change: Change, leaves: Leaves | null): string => {
   switch (change.do) {
     case "level":
       return `${change.name} at ${change.level} level`;
-    case "test":
-      return `${change.name} at ${change.level} level, shown by a passed test (${change.test})`;
+    case "test": {
+      if (!leaves || leaves.level === change.level) return `${change.name} at ${change.level} level, shown by a passed test (${change.test})`;
+      // The skill is at another level than the test: only the test was passed at this one.
+      return `${change.name}${leaves.said ? ` at ${leaves.level} level;` : ":"} a test was passed at ${change.level} level (${change.test})`;
+    }
     case "evidence":
       return `${change.name}: ${change.stance === "denies" ? "no" : "yes"}`;
     case "fact":
@@ -656,7 +658,7 @@ function deniedCertificate(change: Change, db: DatabaseSync, facts: ReturnType<t
   return sure[0]?.key ?? freeKey({ do: "fact", kind: change.kind, name: change.name }, db);
 }
 
-function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false, onto?: Target, index = true): { id: number; link: string } {
+function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false, onto?: Target, index = true, answered?: Leaves): { id: number; link: string } {
   change = normalizedDates(change);
   const kept = KeptChangeSchema.parse(JSON.parse(row.what));
   if (kept.do === "facet" || change.do === "facet") {
@@ -706,9 +708,19 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   // On file only as a no under its name (deniedCertificate): the certificate the owner now says yes to brings its own details.
   const fills = !!certificate && !!before && onlyDenied(db, before);
   const target = before ? `node:${Number(before.id)}` : null;
-  const evidenceBefore = target ? (many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ? ORDER BY id", target) as unknown as Marked[]) : [];
+  const evidenceBefore = target ? (many(db, "SELECT id, owner_confirmed, stance, source_kind FROM career_evidence WHERE target = ? ORDER BY id", target) as unknown as Marked[]) : [];
   const yesBefore = before ? one(db, "SELECT * FROM owner_yes WHERE node_id = ?", Number(before.id)) : null;
   const denies = change.do === "evidence" && change.stance === "denies";
+  const tierBefore = tierOnFile(db, before ? Number(before.id) : null);
+  let leaves: Leaves | null = null;
+  if (change.do === "level") leaves = { level: change.level, said: true };
+  if (change.do === "test") {
+    // Another level than the test had is the owner's own.
+    const said = edited && kept.do === "test" && kept.level !== change.level;
+    leaves = answered ?? { level: said ? change.level : levelAfterTest(levelOf(tierBefore), change.level), said };
+  }
+  /** What the owner says yes to: a level that only waited, or was withdrawn, does not come in with it. */
+  const tier = leaves ? TIER_OF[leaves.level] : tierBefore;
 
   const employerEdges = before && edited && change.do === "fact" ? moveEmployer(db, Number(before.id), change, identities, cleared, now) : [];
   const node = upsertCareerNode(
@@ -723,7 +735,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
         validFrom: before ? before.valid_from as string | null : change.from ?? null,
         validTo: before ? before.valid_to as string | null : change.to ?? null,
       } : {}),
-      ...tierToWrite(change, before, edited),
+      ...(leaves ? { fluencyTier: TIER_OF[leaves.level] } : {}),
       confirmationState: "owner_confirmed",
     },
     { db, now },
@@ -753,6 +765,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   }
   // The graph never clears a withdrawal: the owner's yes does.
   db.prepare("UPDATE career_nodes SET invalidated_at = NULL, confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, node.id);
+  // What was withdrawn had no level on file, so it comes back without its old one.
+  if (before?.invalidated_at && !leaves) db.prepare("UPDATE career_nodes SET fluency_tier = NULL WHERE id = ?").run(node.id);
   const certificateEdges: number[] = [];
   for (const skillName of certificate?.skills ?? []) {
     const skill = one(db, "SELECT id FROM career_nodes WHERE kind = 'skill' AND key = ? AND invalidated_at IS NULL", careerNodeKey("skill", skillName));
@@ -768,13 +782,15 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     // The same question the lists ask: what they hide, a yes does not take in.
     if (sourceHeld(db, source.source) !== null) continue;
     const evidence = addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, source.source), source: source.source, passage: source.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
+    // The same words were on file already, not as a test.
+    if (change.do === "test") db.prepare("UPDATE career_evidence SET source_kind = 'test' WHERE id = ?").run(evidence.id);
     const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
     if (sourceProgram && !evidenceBefore.some(e => Number(e.id) === evidence.id)) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);
   }
-  const ownerEvidence = addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
+  const ownerEvidence = addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change, leaves)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
   if (program && !evidenceBefore.some(e => Number(e.id) === ownerEvidence.id)) noteProgram(db, `sosia:evidence/${ownerEvidence.id}`, program);
   db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
-    .run(node.id, now, (db.prepare("SELECT fluency_tier FROM career_nodes WHERE id = ?").get(node.id) as { fluency_tier: string | null }).fluency_tier);
+    .run(node.id, now, tier);
 
   // Two sources that disagree: the owner's yes picks this one. The others still open; they no longer count.
   const against = (db.prepare("SELECT id, stance FROM career_evidence WHERE target = ? AND source <> ? AND source <> ? AND id NOT IN (SELECT evidence_id FROM evidence_set_aside)").all(nodeTarget, row.from_source, `sosia:suggestion/${row.id}`) as Array<{ id: number; stance: string | null }>)
@@ -791,10 +807,10 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const seq = nextSeq(db);
   const had = new Map(evidenceBefore.map((item) => [Number(item.id), item]));
   const added = after.filter((item) => !had.has(item));
-  const afterRows = new Map((many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ?", nodeTarget) as unknown as Marked[]).map((item) => [Number(item.id), item]));
+  const afterRows = new Map((many(db, "SELECT id, owner_confirmed, stance, source_kind FROM career_evidence WHERE target = ?", nodeTarget) as unknown as Marked[]).map((item) => [Number(item.id), item]));
   const marked = evidenceBefore.filter((item) => {
     const later = afterRows.get(Number(item.id));
-    return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance);
+    return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance || later.source_kind !== item.source_kind);
   });
   const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
@@ -874,14 +890,16 @@ export function refuseLineIn(db: DatabaseSync, line: { ids: readonly number[]; f
  * The owner's yes, to one or more suggestions, in one transaction. `change`
  * is the owner's own wording of a single suggestion, used in its place.
  * `refuse`: waiting suggestions on the other side of a dispute, given a no
- * in the same transaction.
+ * in the same transaction. `check`: runs first in the transaction, and stops
+ * it when what the owner was shown no longer holds.
  */
-export function accept(home: string, ids: readonly number[], opts: { change?: EditedChange; refuse?: readonly number[]; now?: string; target?: Target } = {}): Array<{ id: number; link: string }> {
+export function accept(home: string, ids: readonly number[], opts: { change?: EditedChange; refuse?: readonly number[]; now?: string; target?: Target; check?: (db: DatabaseSync) => void } = {}): Array<{ id: number; link: string }> {
   if ((opts.change || opts.target!==undefined) && ids.length !== 1) throw new Error("A change of wording is for one suggestion at a time");
   const refused = opts.refuse ?? [];
   if (refused.some((id) => ids.includes(id))) throw new Error("A suggestion cannot get a yes and a no at once");
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {
+    opts.check?.(db);
     // The other side of a dispute that was still waiting: a no in the same transaction, so the dispute is settled at once.
     for (const id of refused) {
       waitingRow(db, id);
@@ -910,6 +928,7 @@ export function addOwnFact(home: string, change: Extract<Change, { do: "fact" }>
 export interface Decision {
   id: number;
   change?: Change;
+  leaves?: Leaves;
 }
 
 /** What the owner's answer may hold, as evidence, at most. */
@@ -920,15 +939,16 @@ export const SAID_MAX = 4000;
  * none. `said` is the owner's answer in their own words; each yes keeps it as
  * the owner's evidence. A change of wording stays on the same fact: same kind,
  * same name. A suggestion cannot get a yes and a no at once, and none is
- * decided twice.
+ * decided twice. `check` as in accept().
  */
-export function decide(home: string, input: { yes: readonly Decision[]; no?: readonly number[]; said?: string; now?: string }): { yes: Array<{ id: number; link: string }>; no: number[] } {
+export function decide(home: string, input: { yes: readonly Decision[]; no?: readonly number[]; said?: string; now?: string; check?: (db: DatabaseSync) => void }): { yes: Array<{ id: number; link: string }>; no: number[] } {
   const no = [...(input.no ?? [])];
   const yesIds = input.yes.map((item) => item.id);
   if (new Set([...yesIds, ...no]).size !== yesIds.length + no.length) throw new Error("A suggestion cannot get a yes and a no at once");
   const said = input.said?.trim().slice(0, SAID_MAX) || undefined;
   const now = input.now ?? new Date().toISOString();
   return write(home, (db) => {
+    input.check?.(db);
     for (const id of no) {
       waitingRow(db, id);
       recordRefusal(db, id, now);
@@ -940,7 +960,7 @@ export function decide(home: string, input: { yes: readonly Decision[]; no?: rea
       if (change && (change.kind !== own.kind || careerNodeKey(change.kind, change.name) !== careerNodeKey(own.kind, own.name))) {
         throw new Error(`A change of wording must stay on the same fact (suggestion ${item.id})`);
       }
-      return acceptOne(db, row, change ?? own, now, said, !!item.change);
+      return acceptOne(db, row, change ?? own, now, said, !!item.change, undefined, false, undefined, true, item.leaves);
     });
     return { yes, no };
   });
@@ -1053,14 +1073,14 @@ export function takeBack(home: string, id: number): void {
     // Only what the yes did is undone. Evidence the owner removed since stays removed; nothing is put back.
     const before = new Set((undo.evidence ?? []).map((evidence) => Number(evidence.id)));
     const added = undo.added ?? now.filter((evidenceId) => !before.has(evidenceId));
-    const marked = undo.marked ?? (undo.evidence ?? []).map((evidence) => ({ id: Number(evidence.id), owner_confirmed: Number(evidence.owner_confirmed), stance: (evidence.stance as string | null) ?? null }));
+    const marked: Marked[] = undo.marked ?? (undo.evidence ?? []).map((evidence) => ({ id: Number(evidence.id), owner_confirmed: Number(evidence.owner_confirmed), stance: (evidence.stance as string | null) ?? null }));
     db.prepare("DELETE FROM evidence_set_aside WHERE suggestion_id = ?").run(id);
     const drop = db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?");
     for (const evidenceId of added) { drop.run(evidenceId, target); db.prepare("DELETE FROM piece_origin WHERE piece = ?").run(`sosia:evidence/${evidenceId}`); }
     const unhold = db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?");
     for (const evidenceId of added) unhold.run(evidenceId);
-    const unmark = db.prepare("UPDATE career_evidence SET owner_confirmed = ?, stance = ? WHERE id = ? AND target = ?");
-    for (const item of marked) unmark.run(item.owner_confirmed, item.stance, item.id, target);
+    const unmark = db.prepare("UPDATE career_evidence SET owner_confirmed = ?, stance = ?, source_kind = COALESCE(?, source_kind) WHERE id = ? AND target = ?");
+    for (const item of marked) unmark.run(item.owner_confirmed, item.stance, item.source_kind ?? null, item.id, target);
     if (undo.facet && undo.change.do === "facet") {
       // Only this answer's words go; what was there before, and a yes said to the thing itself since, stay.
       const { facet, value } = undo.change;

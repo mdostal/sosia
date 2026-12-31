@@ -298,6 +298,20 @@ describe("home: what waits for your yes (PANT-4401)", () => {
     expect(within(rows(list)[0]!).getByRole("button", { name: "Yes, Spoke lacing" })).toBeTruthy();
   });
 
+  it("shows a test's new words when they changed since Home opened, and sends those with the next yes", async () => {
+    const row = (label: string) => ({ id: 4, type: "suggestion", link: "sosia:suggestion/4", kind: "skill", label, date: "2026-11-01", from: "https://tests.example/quiz", fromName: null, held: null, passage: "Passed.", place: null, change: { do: "test", kind: "skill", name: "Spoke lacing", level: "intermediate", test: "Shop quiz" }, against: [] });
+    const [old, fresh] = ["Spoke lacing: stays expert; the test is added as proof", "Spoke lacing: goes from entry to intermediate"];
+    const { calls } = serve(undefined, {
+      "/api/waiting": (url: URL) => ({ body: { items: [row(url.searchParams.get("after") === "s3" ? fresh : old)], next: null } }),
+      "/api/suggestions/accept": { status: 409, body: { error: { code: "changed", message: `It now says: ${fresh}.` } } },
+    });
+    render(<Home onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("list", { name: "Waiting for your yes" });
+    await userEvent.click(within(list).getByRole("button", { name: `Yes, ${old}` }));
+    await userEvent.click(await within(list).findByRole("button", { name: `Yes, ${fresh}` }));
+    await vi.waitFor(() => expect(calls.filter((c) => c.url.pathname === "/api/suggestions/accept").map((c) => JSON.parse(String(c.init.body)))).toEqual([{ id: 4, label: old }, { id: 4, label: fresh }]));
+  });
+
   it("on GigRadar's copy, lists what waits with no Yes or No", async () => {
     serve(twin({ mode: "mirror" }));
     render(<Home onSessionEnded={() => {}} />);

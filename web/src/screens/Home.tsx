@@ -9,7 +9,7 @@ import { State } from "../parts/State.tsx";
 import { heldSays } from "../parts/Turns.tsx";
 import { askHref, openHref, recordHref } from "../route.ts";
 import { FirstRun } from "./FirstRun.tsx";
-import { decides, failure, nameOf, OPENS } from "./Waiting.tsx";
+import { decides, failure, nameOf, OPENS, sayYes } from "./Waiting.tsx";
 
 type Loaded =
   | { state: "loading" }
@@ -235,13 +235,15 @@ function why(row: WaitingRow): string {
  */
 function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { waiting: Waits; total: number; mirror: boolean; onOpen: Opener; onDecided: () => void; onSessionEnded: () => void }) {
   const [said, setSaid] = useState<Record<string, Answer>>({});
+  /** Rows whose words changed since Home opened, by id. */
+  const [fresh, setFresh] = useState<Record<number, WaitingRow>>({});
   const [working, setWorking] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
   const [news, setNews] = useState("");
   const [focusOn, setFocusOn] = useState<string | "top" | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
 
-  const all: Ask[] = [...waiting.suggestions.map((row): Ask => ({ type: "suggestion", row })), ...waiting.facts.map((fact): Ask => ({ type: "fact", fact }))];
+  const all: Ask[] = [...waiting.suggestions.map((row): Ask => ({ type: "suggestion", row: fresh[row.id] ?? row })), ...waiting.facts.map((fact): Ask => ({ type: "fact", fact }))];
   const asks = [...all.filter(ready), ...all.filter((ask) => !ready(ask))].slice(0, SHORT);
   // Counted against the total Home opened with: what is decided here stays in the list with its answer.
   const more = total - asks.length;
@@ -263,7 +265,7 @@ function Asks({ waiting, total, mirror, onOpen, onDecided, onSessionEnded }: { w
       if (ask.type === "fact") {
         await send("POST", `/api/facts/${what}`, { id: Number(ask.fact.link.slice("sosia:fact/".length)) });
         if (what === "yes") done = { what: "yes", fact: ask.fact.link };
-      } else if (what === "yes") done = { what: "yes", fact: (await send<Accepted>("POST", "/api/suggestions/accept", { id: ask.row.id })).fact };
+      } else if (what === "yes") done = { what: "yes", fact: (await sayYes(ask.row, {}, (now) => setFresh((old) => ({ ...old, [now.id]: now })))).fact };
       else await send("POST", "/api/suggestions/refuse", { id: ask.row.id });
       const now = { ...said, [key]: done };
       setSaid(now);
