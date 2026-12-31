@@ -11,6 +11,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { APICallError, generateText, type LanguageModel } from "ai";
 
+import { holdsKey, keyFromPortunus, letKeyGo, PortunusError } from "../portunus.ts";
 import { destination, isLocal, OLLAMA_ADDRESS, type ModelSetting } from "./config.ts";
 
 /** What can go wrong when a model is asked. */
@@ -60,9 +61,33 @@ function noRedirect(base: typeof globalThis.fetch): typeof globalThis.fetch {
   return (input, init) => base(input, { ...init, redirect: "error" });
 }
 
+/** Stands where the key goes until the request leaves. It is no secret. */
+const NOT_YET = "the-key-comes-from-portunus";
+
+/** A fetch that puts the key from Portunus in the request's headers as it leaves (PANT-4636). Only there, never in the address or the body. */
+function withKeyFrom(name: string, base: typeof globalThis.fetch): typeof globalThis.fetch {
+  return async (input, init) => {
+    let key: string;
+    try {
+      key = await keyFromPortunus(name);
+    } catch (error) {
+      throw error instanceof PortunusError ? new ModelError("bad_key", error.message) : error;
+    }
+    const headers = new Headers(init?.headers);
+    for (const [header, value] of [...headers]) if (value.includes(NOT_YET)) headers.set(header, value.replace(NOT_YET, () => key));
+    const response = await base(input, { ...init, headers });
+    // Refused: perhaps changed in Portunus since. The next try asks there again.
+    // Google says it with 400 and API_KEY_INVALID.
+    if (response.status === 401 || response.status === 403 || (response.status === 400 && /API_KEY_INVALID/.test(await response.clone().text()))) letKeyGo(name);
+    return response;
+  };
+}
+
 /** The `ai` package's model for a setting. */
-export function languageModel(setting: ModelSetting, opts: ClientOptions = {}): LanguageModel {
-  const fetch = { fetch: noRedirect(opts.fetch ?? globalThis.fetch) };
+export function languageModel(given: ModelSetting, opts: ClientOptions = {}): LanguageModel {
+  const plain = noRedirect(opts.fetch ?? globalThis.fetch);
+  const fetch = { fetch: given.keyFrom ? withKeyFrom(given.keyFrom, plain) : plain };
+  const setting = given.keyFrom ? { ...given, key: NOT_YET } : given;
   switch (setting.provider) {
     case "anthropic":
       return createAnthropic({ apiKey: setting.key ?? "", baseURL: COMPANY_ADDRESS.anthropic, ...fetch })(setting.model);
@@ -132,9 +157,20 @@ function explainHeimdall(error: unknown, status: number | undefined): ModelError
   return null;
 }
 
+/** Sosia's own error, also when the `ai` package wrapped it. */
+function ownError(error: unknown): ModelError | null {
+  let at: unknown = error;
+  for (let depth = 0; at && depth < 6; depth++) {
+    if (at instanceof ModelError) return at;
+    at = (at as { cause?: unknown }).cause;
+  }
+  return null;
+}
+
 /** Turns any failure into a code and Sosia's own words, for this setting. */
 export function explain(error: unknown, setting: ModelSetting): ModelError {
-  if (error instanceof ModelError) return error;
+  const own = ownError(error);
+  if (own) return own;
   if (setting.provider === "heimdall") {
     const told = explainHeimdall(error, APICallError.isInstance(error) ? error.statusCode : undefined);
     if (told) return told;
@@ -161,11 +197,12 @@ export function explain(error: unknown, setting: ModelSetting): ModelError {
  * short plain name is passed on, and never one that holds the key: an address
  * could echo what it was sent.
  */
-export function answeredBy(name: unknown, setting: Pick<ModelSetting, "key">): string | null {
+export function answeredBy(name: unknown, setting: Pick<ModelSetting, "key" | "keyFrom">): string | null {
   if (typeof name !== "string") return null;
   const trimmed = name.trim();
   if (!trimmed || trimmed.length > 200 || !/^[\w.:/@+-]+$/.test(trimmed)) return null;
   if (setting.key && trimmed.includes(setting.key)) return null;
+  if (setting.keyFrom && holdsKey(setting.keyFrom, trimmed)) return null;
   return trimmed;
 }
 

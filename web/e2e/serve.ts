@@ -48,6 +48,14 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-`));
 const demoParent = fs.mkdtempSync(path.join(os.tmpdir(), `sosia-e2e-${scenario}-demo-`));
 const demoHome = path.join(demoParent, "sosia-demo");
 if (scenario === "demo" || scenario === "models" || scenario === "chat" || scenario === "voice" || scenario === "voice-none") makeDemo({ home, mode: "own" });
+// The owner's own Portunus is never asked by a test: "models" has a made-up one, the rest have none (PANT-4636).
+process.env.SOSIA_PORTUNUS = "off";
+if (scenario === "models") {
+  const command = path.join(demoParent, "portunus");
+  const keys = [["made-up-anthropic", "For the made-up bicycle shop"], ["made-up-anthropic-with-a-very-long-name-for-the-second-workshop", ""]].map(([name, description]) => ({ name, description, provider: "anthropic", state: "enabled" }));
+  fs.writeFileSync(command, `#!/bin/sh\ncat <<'KEYS'\n${JSON.stringify(keys)}\nKEYS\n`, { mode: 0o700 });
+  process.env.SOSIA_PORTUNUS = command;
+}
 if (scenario === "mirror") makeDemo({ home, mode: "mirror" });
 if (scenario === "empty" || scenario === "newer") {
   const db = createTwin(twinDbPath(home), "own");

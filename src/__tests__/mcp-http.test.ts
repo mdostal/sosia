@@ -12,6 +12,7 @@ import { addDevice, setTailnetConfig } from "../app/devices.ts";
 import { makeDemo } from "../demo.ts";
 import { addNeighbour, changeNeighbour, neighboursView, openNeighbours, ownerToken, setNames } from "../neighbours.ts";
 import { CALLER_GUIDE } from "../mcp.ts";
+import { installedVersion } from "../app/update.ts";
 import { takeLock } from "../lock.ts";
 import { addSide, openChoices, setSourceSide } from "../choices.ts";
 
@@ -40,9 +41,9 @@ afterEach(async () => {
   await app.close();
   fs.rmSync(home, { recursive: true, force: true });
 });
-function post(bearer: string | undefined = token, headers: Record<string, string> = {}, body: unknown = init) {
+function post(bearer: string | undefined = token, headers: Record<string, string> = {}, body: unknown = init, requestPath = "/mcp") {
   return new Promise<{ status: number; body: string }>((resolve, reject) => {
-    const req = http.request({ hostname: "127.0.0.1", port: app.port, path: "/mcp", method: "POST", headers: {
+    const req = http.request({ hostname: "127.0.0.1", port: app.port, path: requestPath, method: "POST", headers: {
       "content-type": "application/json", accept: "application/json, text/event-stream", ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...headers,
     } }, (res) => {
       let body = "";
@@ -67,6 +68,7 @@ describe("the neighbour MCP HTTP door", () => {
   it("initializes a real SDK client, publishes its guide and answers with the shared tools", async () => {
     const c = await connect();
     expect(c.getInstructions()).toBe(CALLER_GUIDE);
+    expect(c.getServerVersion()).toMatchObject({ name: "sosia", version: installedVersion() });
     expect((await c.listResources()).resources.map((r) => r.uri)).toEqual(["sosia://guide/callers"]);
     expect((await c.readResource({ uri: "sosia://guide/callers" })).contents[0]).toMatchObject({ text: CALLER_GUIDE });
     const answer = await c.callTool({ name: "twin_status", arguments: {} });
@@ -135,6 +137,12 @@ describe("the neighbour MCP HTTP door", () => {
     expect((await post(token, { host, "tailscale-funnel-request": "true" })).status).toBe(403);
     setTailnetConfig(home, { enabled: false });
     expect((await post(token, { host })).status).toBe(403);
+  });
+
+  it("does not extend native missing-Origin permission to window APIs or normalized paths", async () => {
+    for (const requestPath of ["/api/start", "/mcp/../api/start", "/connect/asks/../../api/start", "/connect/../mcp"]) {
+      expect((await post(session.key, {}, { code: session.pageCode }, requestPath)).status).toBe(403);
+    }
   });
 
   it("refuses a folder swap and unsupported streaming methods", async () => {

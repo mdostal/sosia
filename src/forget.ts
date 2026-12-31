@@ -22,8 +22,9 @@ import { SOSIA_CHAT, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
 
 export { ForgottenError, forgottenIn, keepForgottenOut, recordingPrint };
 
-export type SourceKind = "document" | "recording" | "writing";
+export type SourceKind = "document" | "recording" | "writing" | "draft";
 const LINK = /^sosia:(document|recording|writing)\/(\d+)$/;
+const DRAFT_LINK = /^sosia:draft\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 /** A link that does not name a source, or a source that is not here. */
 export class ForgetError extends Error {
@@ -57,13 +58,15 @@ export interface WhatGoes {
 }
 
 const OUT_OF_REACH =
-  "Backups written outside this folder, and copies a restore set aside beside it, are not changed. A model already trained on it keeps what it learned until it is trained again.";
+  "Backups written outside this folder, copies a restore set aside beside it, and exported training datasets are not changed. A model already trained on it keeps what it learned until it is trained again.";
 
 
-function parse(link: string): { kind: SourceKind; id: number } {
+function parse(link: string): { kind: "document" | "recording" | "writing"; id: number } | { kind: "draft"; id: string } {
+  const draft = DRAFT_LINK.exec(link.trim());
+  if (draft) return { kind: "draft", id: draft[1]!.toLowerCase() };
   const match = LINK.exec(link.trim());
-  if (!match) throw new ForgetError("not_a_source", "Forget takes a document, a recording or a piece of writing: sosia:document/<n>, sosia:recording/<n> or sosia:writing/<n>");
-  return { kind: match[1] as SourceKind, id: Number(match[2]) };
+  if (!match) throw new ForgetError("not_a_source", "Forget takes a document, a recording or a piece of writing: sosia:document/<n>, sosia:recording/<n> or sosia:writing/<n>; a draft pair uses sosia:draft/<uuid>");
+  return { kind: match[1] as "document" | "recording" | "writing", id: Number(match[2]) };
 }
 
 // ---------------------------------------------------------------- the twin
@@ -137,6 +140,22 @@ function dropChats(file: string, links: readonly string[]): string[] {
   }
 }
 
+/** Shared halves connect pairs: erase and tombstone the entire connected set. */
+function connectedPairPrints(db: DatabaseSync, prints: readonly string[]): string[] {
+  const all = new Set(prints);
+  if (!hasTable(db, "draft_pairs")) return [...all];
+  const rows = db.prepare("SELECT fingerprint, draft_fingerprint FROM draft_pairs").all() as Array<{ fingerprint: string; draft_fingerprint: string }>;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const row of rows) {
+      if (!all.has(row.fingerprint) && !all.has(row.draft_fingerprint)) continue;
+      for (const print of [row.fingerprint, row.draft_fingerprint]) if (!all.has(print)) { all.add(print); changed = true; }
+    }
+  }
+  return [...all];
+}
+
 /** Takes pieces out of the training set: by print, or the turns of a deleted chat. Prints are kept, so they are never taken back. */
 function dropWritingIn(file: string, prints: readonly string[], chatIds: readonly string[], remember: boolean, at: string): number {
   if (!fs.existsSync(file)) return 0;
@@ -144,12 +163,16 @@ function dropWritingIn(file: string, prints: readonly string[], chatIds: readonl
   try {
     if (pragma(db, "application_id") !== WRITING_APPLICATION_ID || !hasTable(db, "pieces")) return 0;
     db.exec("PRAGMA secure_delete = ON; BEGIN IMMEDIATE");
+    const connected = connectedPairPrints(db, prints);
     let dropped = 0;
-    for (const print of prints) dropped += Number(db.prepare("DELETE FROM pieces WHERE fingerprint = ?").run(print).changes);
+    for (const print of connected) {
+      if (hasTable(db, "draft_pairs")) dropped += Number(db.prepare("DELETE FROM draft_pairs WHERE fingerprint = ? OR draft_fingerprint = ?").run(print, print).changes);
+      dropped += Number(db.prepare("DELETE FROM pieces WHERE fingerprint = ?").run(print).changes);
+    }
     for (const id of chatIds) dropped += Number(db.prepare("DELETE FROM pieces WHERE source = ? AND substr(external_id, 1, ?) = ?").run(SOSIA_CHAT, id.length + 1, `${id}/`).changes);
     if (remember) {
       db.exec("CREATE TABLE IF NOT EXISTS forgotten (fingerprint TEXT PRIMARY KEY, forgotten_at TEXT NOT NULL)");
-      for (const print of prints) db.prepare("INSERT OR IGNORE INTO forgotten (fingerprint, forgotten_at) VALUES (?, ?)").run(print, at);
+      for (const print of connected) db.prepare("INSERT OR IGNORE INTO forgotten (fingerprint, forgotten_at) VALUES (?, ?)").run(print, at);
     }
     db.exec("COMMIT");
     db.exec("VACUUM");
@@ -280,14 +303,38 @@ function pieceIn(home: string, id: number): { name: string; fingerprint: string 
   }
 }
 
+/** Both halves of a draft pair go together, including copies in older backups. */
+function pairIn(home: string, id: string): { name: string; prints: string[] } {
+  const file = path.join(home, "writing.db");
+  const db = fs.existsSync(file) ? new DatabaseSync(file, { readOnly: true }) : null;
+  try {
+    const row = db && hasTable(db, "draft_pairs") ? db.prepare("SELECT neighbour, fingerprint, draft_fingerprint FROM draft_pairs WHERE id = ?").get(id) : undefined;
+    if (!row) throw new ForgetError("not_found", `No draft pair ${id}`);
+    return { name: `Draft pair from ${row.neighbour}`, prints: [String(row.fingerprint), String(row.draft_fingerprint)] };
+  } finally { db?.close(); }
+}
+
+/** A writing link may name the approved half of a pair. Forget its draft too. */
+function pairedPrints(home: string, fingerprint: string): string[] {
+  const db = new DatabaseSync(path.join(home, "writing.db"), { readOnly: true });
+  try {
+    return connectedPairPrints(db, [fingerprint]);
+  } finally { db.close(); }
+}
+
 /** Reads what forgetting a link would take, and from where. Writes nothing. */
 function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind: SourceKind } {
   const { kind, id } = parse(link);
   const canonical = `sosia:${kind}/${id}`;
   const base = { link: canonical, kind, evidence: 0, facts: { gone: [] as string[], weaker: [] as string[] }, suggestions: 0, files: 0, chats: 0, writing: 0, snapshots: 0, backups: 0, outOfReach: OUT_OF_REACH };
+  if (kind === "draft") {
+    const pair = pairIn(home, id);
+    const work: Work = { prints: new Set(), files: [], links: [canonical], chats: [], writingPrints: pairedPrints(home, pair.prints[0]!) };
+    return { kind, work, goes: { ...base, name: pair.name, stillIn: null, writing: 1, backups: backupsIn(home).length } };
+  }
   if (kind === "writing") {
     const piece = pieceIn(home, id);
-    const work: Work = { prints: new Set(), files: [], links: [canonical], chats: [], writingPrints: [piece.fingerprint] };
+    const work: Work = { prints: new Set(), files: [], links: [canonical], chats: [], writingPrints: pairedPrints(home, piece.fingerprint) };
     return { kind, work, goes: { ...base, name: piece.name, stillIn: null, writing: 1, backups: backupsIn(home).length } };
   }
   const db = openTwin(home);
@@ -354,7 +401,7 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
     return busyAsBusyError(home, () => {
       const { goes, work, kind } = survey(home, link);
       // The prints first: if anything below stops half way, the source still never comes back.
-      if (kind !== "writing") {
+      if (kind !== "writing" && kind !== "draft") {
         const choices = openChoices(home);
         try {
           addForgotten(choices, kind, work.prints, at);
