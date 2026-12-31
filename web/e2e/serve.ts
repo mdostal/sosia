@@ -15,10 +15,12 @@ import { installed } from "../../src/app/installed.ts";
 import { makeDemo } from "../../src/demo.ts";
 import type { Engine } from "../../src/model/chat.ts";
 import { saveModel } from "../../src/model/config.ts";
-import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
+import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../../src/graph/store.ts";
 import { markOpeningSeen } from "../../src/first-run.ts";
 import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
-import { addDocument, suggest } from "../../src/record.ts";
+import { addDocument, noteProgram, suggest } from "../../src/record.ts";
+import { tieKey, TieSchema } from "../../src/ties.ts";
+import { sayYes } from "../../src/yes.ts";
 import { upgradeTwin } from "../../src/upgrade.ts";
 import { addDeck } from "../../src/voice/cards.ts";
 import { openVoice } from "../../src/voice/store.ts";
@@ -28,7 +30,7 @@ import { DISPUTED, SUGGESTED } from "./waits.ts";
 
 // "first": a clean computer, the opening not seen yet. "none": no twin, the opening already seen.
 // "journey": a clean computer like "first", with a stand-in reader at an address of its own (journey.spec.ts).
-export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated"] as const;
+export const SCENARIOS = ["desktop", "demo", "mirror", "first", "none", "empty", "newer", "html", "models", "forty", "chat", "waiting", "waiting-mirror", "voice", "voice-none", "journey", "updated", "career", "career-full", "career-few", "career-empty-read", "career-disputed"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 /** Made-up skills for the "forty" scenario: 44 of them, more than the map's 40. */
 export const FORTY = [
@@ -116,6 +118,138 @@ if (scenario === "updated") {
   upgradeTwin(home, { now: new Date("2027-01-04T12:00:00Z") });
   const added = addDocument(home, { name: "raku-notes.txt", text: "I fire raku in the pit." });
   change(`INSERT OR REPLACE INTO paper_holds (document_id, state, "by", looked_at) VALUES (${added.id}, 'held', 'owner', '2027-01-04T12:00:00Z');`);
+}
+
+// "career": the made-up small career (rt-39a) with waiting ties of Ledgerline to both early jobs and a later talk.
+if (scenario === "career") {
+  makeDemo({ home, mode: "own", career: true });
+  const db = new DatabaseSync(twinDbPath(home));
+  const doc = db.prepare("SELECT id FROM documents WHERE name = 'marlo-resume.txt'").get() as { id: number };
+  // Add a dated talk mentioning Ledgerline in 2025 so tests confirm no bar stands at the talk year.
+  const ledger = db.prepare("SELECT id FROM career_nodes WHERE kind = 'skill' AND name = 'Ledgerline'").get() as { id: number };
+  const talkBody = "# Queue notes\n\n## Transcript\n\n- [0:15] **Marlo Quill:** We talked through how Ledgerline ran the old print queue.\n";
+  db.prepare(
+    `INSERT INTO episodes (source, external_id, occurred_at, title, participants, body, metadata, content_hash, ingested_at, updated_at)
+     VALUES ('circleback', 'demo-ledger-talk', '2025-05-10T10:00:00Z', 'Queue notes', '[{"name":"Marlo Quill"}]', ?, '{}', 'ledger-talk-hash', '2026-06-01T09:00:00.000Z', '2026-06-01T09:00:00.000Z')`,
+  ).run(talkBody);
+  addCareerEvidence({ nodeId: ledger.id }, { sourceKind: "document", source: "episode:circleback:demo-ledger-talk", passage: "We talked through how Ledgerline ran the old print queue." }, { db });
+  const putTie = (source: string, passage: string, to: { kind: "role"; name: string; employer: string; from: string }) => {
+    const change = TieSchema.parse({ do: "tie", kind: "skill", name: "Ledgerline", to });
+    db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, ?, '[]', ?, '2026-07-01T10:00:00.000Z')")
+      .run(source, JSON.stringify(change), passage, `${source} ${tieKey(change)}`);
+  };
+  putTie(`sosia:document/${doc.id}#line=6`, "Built the timetable service on Ledgerline.", { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009-04" });
+  putTie(`sosia:document/${doc.id}#line=9`, "Moved the print queue to Ledgerline.", { kind: "role", name: "Senior developer", employer: "Moorhen Press", from: "2012-09" });
+  db.close();
+}
+
+// "career-full": 34 made-up technologies across 5 dated jobs + 12 undrawn ties on an undated job.
+if (scenario === "career-full") {
+  createTwin(twinDbPath(home), "own").close();
+  const lines = [
+    "Marlo Quill - Career Notes",
+    "Job 1: Junior builder at Corrigan & Vale Print (2009-03 to 2012-08)",
+    "Job 2: Systems developer at Larkspur Maps (2012-09 to 2016-02)",
+    "Job 3: Lead developer at Gullwing Ferries (2016-03 to 2020-06)",
+    "Job 4: Workshop engineer at Bramblewick Cycles (2020-07 to 2024-05)",
+    "Job 5: Principal builder at Hollowbrook Tools (2024-06 to present)",
+    "Undated work: Evening workshop tutor at Lantern Guild",
+  ];
+  const paper = addDocument(home, { name: "full-career-notes.txt", text: lines.join("\n") });
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+  const jobs = [
+    upsertCareerNode({ kind: "role", name: "Junior builder", validFrom: "2009-03", validTo: "2012-08", confirmationState: "owner_confirmed" }, at),
+    upsertCareerNode({ kind: "role", name: "Systems developer", validFrom: "2012-09", validTo: "2016-02", confirmationState: "owner_confirmed" }, at),
+    upsertCareerNode({ kind: "role", name: "Lead developer", validFrom: "2016-03", validTo: "2020-06", confirmationState: "owner_confirmed" }, at),
+    upsertCareerNode({ kind: "role", name: "Workshop engineer", validFrom: "2020-07", validTo: "2024-05", confirmationState: "owner_confirmed" }, at),
+    upsertCareerNode({ kind: "role", name: "Principal builder", validFrom: "2024-06", validTo: null, confirmationState: "owner_confirmed", attributes: { end: "Present" } }, at),
+  ];
+  const project = upsertCareerNode({ kind: "project", name: "Route planner", validFrom: "2014-01", validTo: "2015-10", confirmationState: "owner_confirmed" }, at);
+  const undated = upsertCareerNode({ kind: "role", name: "Evening workshop tutor", validFrom: null, validTo: null }, at);
+  for (const r of [...jobs, project]) sayYes(db, r.id, { now: "2026-06-01T10:00:00.000Z" });
+
+  const FULL_TECHS = [
+    "Orderbase", "Ledgerline", "TypeScript", "SQLite", "Perl", "Python", "Rust", "Go", "Bash", "PostgreSQL",
+    "Redis", "Docker", "Linux", "Git", "GraphQL", "HTML", "CSS", "Node", "React", "Nginx",
+    "RabbitMQ", "Kafka", "Ansible", "Make", "Lua", "C", "Awk", "Sed", "OpenSSL", "Prometheus",
+    "Grafana", "SQL", "YAML", "TOML",
+  ];
+  FULL_TECHS.forEach((name, i) => {
+    const skill = upsertCareerNode({ kind: "skill", name, confirmationState: i < 2 ? "owner_confirmed" : "inferred" }, at);
+    if (i < 2) sayYes(db, skill.id, { now: "2026-06-01T10:00:00.000Z" });
+    const primary = jobs[i % jobs.length]!;
+    const e1 = linkCareerNodes({ fromId: primary.id, toId: skill.id, relation: "uses_skill" }, at);
+    if (i < 2) {
+      db.prepare("UPDATE career_edges SET confirmation_state = 'owner_confirmed' WHERE id = ?").run(e1.id);
+      noteProgram(db, `sosia:edge/${e1.id}`, "owner");
+    } else if (i % 3 === 0) {
+      noteProgram(db, `sosia:edge/${e1.id}`, "gigradar");
+    }
+    addCareerEvidence({ edgeId: e1.id }, { sourceKind: "document", source: `${paper.link}#line=${(i % 5) + 2}`, passage: lines[(i % 5) + 1]! }, at);
+    if (i === 0) {
+      // Orderbase at two early jobs
+      const e2 = linkCareerNodes({ fromId: jobs[1]!.id, toId: skill.id, relation: "uses_skill" }, at);
+      addCareerEvidence({ edgeId: e2.id }, { sourceKind: "document", source: `${paper.link}#line=3`, passage: lines[2]! }, at);
+    }
+    if (i === 2) {
+      // TypeScript also on a dated project (filled bar)
+      const ep = linkCareerNodes({ fromId: project.id, toId: skill.id, relation: "uses_skill" }, at);
+      addCareerEvidence({ edgeId: ep.id }, { sourceKind: "document", source: `${paper.link}#line=3`, passage: lines[2]! }, at);
+    }
+  });
+  for (let u = 1; u <= 12; u++) {
+    const skill = upsertCareerNode({ kind: "skill", name: `Craft tool ${u}` }, at);
+    const eu = linkCareerNodes({ fromId: undated.id, toId: skill.id, relation: "uses_skill" }, at);
+    addCareerEvidence({ edgeId: eu.id }, { sourceKind: "document", source: `${paper.link}#line=7`, passage: lines[6]! }, at);
+  }
+  db.close();
+}
+
+// "career-few": 3 made-up technologies across 2 dated jobs (no All button).
+if (scenario === "career-few") {
+  createTwin(twinDbPath(home), "own").close();
+  const paper = addDocument(home, { name: "few-notes.txt", text: "Systems builder (2015 to 2019): used Ledgerline and SQLite.\nShop lead (2020 to 2024): used TypeScript." });
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+  const r1 = upsertCareerNode({ kind: "role", name: "Systems builder", validFrom: "2015-01", validTo: "2019-12", confirmationState: "owner_confirmed" }, at);
+  const r2 = upsertCareerNode({ kind: "role", name: "Shop lead", validFrom: "2020-01", validTo: "2024-06", confirmationState: "owner_confirmed" }, at);
+  for (const [name, role, line] of [
+    ["Ledgerline", r1, 1],
+    ["SQLite", r1, 1],
+    ["TypeScript", r2, 2],
+  ] as const) {
+    const s = upsertCareerNode({ kind: "skill", name }, at);
+    const e = linkCareerNodes({ fromId: role.id, toId: s.id, relation: "uses_skill" }, at);
+    addCareerEvidence({ edgeId: e.id }, { sourceKind: "document", source: `${paper.link}#line=${line}`, passage: `Used ${name}.` }, at);
+  }
+  db.close();
+}
+
+// "career-empty-read": a paper was read and kept, but no technology was tied to a job.
+if (scenario === "career-empty-read") {
+  createTwin(twinDbPath(home), "own").close();
+  addDocument(home, { name: "plain-memo.txt", text: "Opened the workshop early and swept the floor." });
+}
+
+// "career-disputed": two sources name different years for the job a technology was used in.
+if (scenario === "career-disputed") {
+  createTwin(twinDbPath(home), "own").close();
+  const paper1 = addDocument(home, { name: "resume-a.txt", text: "Systems developer at Gullwing Ferries, 2009 to 2012. Built queue on Ledgerline." });
+  const paper2 = addDocument(home, { name: "resume-b.txt", text: "Systems developer at Gullwing Ferries, 2010 to 2013. Built queue on Ledgerline." });
+  const db = new DatabaseSync(twinDbPath(home));
+  const at = { db, now: "2026-06-01T09:00:00.000Z" };
+  const role = upsertCareerNode({ kind: "role", name: "Systems developer", validFrom: "2009", validTo: "2012" }, at);
+  const skill = upsertCareerNode({ kind: "skill", name: "Ledgerline" }, at);
+  const edge = linkCareerNodes({ fromId: role.id, toId: skill.id, relation: "uses_skill" }, at);
+  addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${paper1.link}#line=1`, passage: "Built queue on Ledgerline." }, at);
+  db.close();
+  suggest(home, {
+    source: `${paper2.link}#line=1`,
+    change: { do: "fact", kind: "role", name: "Systems developer", from: "2010", to: "2013" },
+    passage: "Systems developer at Gullwing Ferries, 2010 to 2013.",
+    place: "line 1",
+  });
 }
 
 // "voice": the demo twin with twelve made-up cards about how its owner sounds. "voice-none": no cards.

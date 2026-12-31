@@ -317,8 +317,10 @@ function sureParts(p: Part, on: Place, canAnswer: boolean): SurePart[] {
       return [{ text: n > 1 ? about : n ? "1 source so far" : "only your own word" }, says(waitsWords(canAnswer)), ...more];
     case "one":
       return [{ text: "one source so far" }, ...more];
-    case "conflict":
-      return [says("which one?"), { text: valuesSaid(p.differ) }, ...more];
+    case "conflict": {
+      const said = valuesSaid(p.differ);
+      return [says("which one?"), ...(said ? [{ text: said }] : [{ text: "sources name different years" }]), ...more];
+    }
     case "disagree": {
       const { yes, no } = p.differ as Extract<Differ, { what: "use" }>;
       return [says("sources disagree:", "sources disagree"), { text: `${yes} ${yes === 1 ? "says" : "say"} ${there ? "you used it there" : "it is so"}, ${no} ${no === 1 ? "says" : "say"} no` }, ...more];
