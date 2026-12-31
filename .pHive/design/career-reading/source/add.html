@@ -1,0 +1,102 @@
+<!-- screen: Add | Add -->
+<style>
+.dz{display:flex;justify-content:space-between;align-items:center;gap:24px;margin-top:20px;padding:24px;background:var(--you-field);color:var(--on-you-field);border:2px solid var(--on-you);border-radius:var(--radius-large)}.dz .btn{background:var(--lift);color:var(--ink);border-color:var(--ink);white-space:nowrap}
+.ways{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:24px;margin:16px 0 8px}.ways a{color:var(--ink);text-decoration:none;min-height:44px}.ways b{text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:4px}.ways span{display:block;margin-top:4px;color:var(--soft)}
+main>div>section{margin-top:36px}main h2+ul{margin-top:10px}main h2+p{margin:4px 0 12px;max-width:68ch}
+@media(max-width:1000px){.ways{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.dz{display:block;padding:18px}.dz .btn{margin-top:14px}.ways{grid-template-columns:minmax(0,1fr);gap:6px}main>div>section{margin-top:28px}}
+</style>
+<main><div id="page"></div></main>
+<script>
+// ?state=<see Data.STATES>  &list=goes|held|close|failed  &site=<see Data.SITES>  &live=1 (papers get done, one a second)  &fail=1 (the next press is not kept)
+const $ = (q) => document.querySelector(q), LIVE = 900, REST = 400; let r = Data.get(ask.get("state") ?? "before"), fails = ask.get("fail") === "1", timer = 0, calm = 0;
+const all = new Map([...Data.goes, ...Data.held, ...Data.close].map((p) => [p.id, p])), now = new Map(), extra = new Set();
+if (r.few) for (const p of Data.goes.slice(r.single ? 1 : 3)) all.delete(p.id);
+if (["look", "nothing"].includes(r.name)) for (const p of Data.close) all.delete(p.id);
+const mirror = r.state === "mirror", WAYS = [["Just talk", "Tell a story. Your twin listens."], ["Paste text", "A document, or a transcript of a talk."], ["Add a web page", "One of your own public pages, by its address."], ["Answer questions", "What waits for your yes or no."], ["Connect", "Other programs, if you have them."]];
+const heldNow = () => [...all.values()].filter((p) => Hold.held(p.h)), first = heldNow().slice(0, r.held); // the lines the held list of career-hold opened with
+const heldPart = () => mirror ? `<h2>Held papers</h2><p>This twin is a copy of what GigRadar holds, so no paper can be held here.</p>` : !first.length ? `<h2>Held papers</h2><p>None is held. Hold one on its line under Added lately, or when you open it.</p>` : `<h2 id="held">Held papers${r.held ? `, ${r.held}` : ""}</h2><p class="soft sm" id="does">${Hold.DOES}</p><ul class="held-rows" aria-labelledby="held">${first.map((p) => `<li class="f"><b><a class="src" href="#">${esc(p.name)}</a></b><span class="st">${Hold.held(p.h) ? Hold.why(p.h) : Hold.BACK}</span><span class="do">${Hold.button({ ...p, id: `h-${p.id}` }, p.h, now.get(p.id), { about: "does" }).replace("data-hold", "data-same")}</span></li>`).join("")}</ul>`;
+// The box, the ways and the last parts are as today; the held list is that of career-hold.
+$("#page").innerHTML = `<h1>Give your twin something to learn from</h1><div class="dz"><div><h2>Drop files here</h2><p style="margin:0">Papers, talks, notes, documents, transcripts, a LinkedIn export.</p></div><button type="button" class="btn">Choose files</button></div>
+<div class="ways">${WAYS.map(([a, b]) => `<a href="#"${a === "Add a web page" ? ' id="one-page"' : ""}><b>${a}</b><span>${b}</span></a>`).join("")}</div>
+<section class="rp" id="read" aria-labelledby="read-h"><h2 id="read-h">Read my papers</h2><div class="rp-two"><div class="now" id="card"></div><div class="in" id="in"></div></div><div id="under"></div></section>
+<section class="heldlist" id="heldpart"></section>
+<section><h2>Sound and video</h2><p class="soft">Writing out recordings is set up on this computer.</p></section>
+<section><h2>Added lately</h2><p class="soft">As today, with Hold this paper on each line.</p></section>`;
+$("#main").insertAdjacentHTML("afterend", '<p class="vh" role="status" id="says"></p><p class="vh" role="alert" id="fails"></p>');
+const say = (t) => { $("#says").textContent = t; };
+let list = null, site = null, shown = 10, sought = "", opener = null;
+const paint = (fade = false) => { $("#card").innerHTML = Reading.card(r, fade); $("#in").innerHTML = Reading.kinds(r); if (r.state !== "empty" || first.length) $("#heldpart").innerHTML = heldPart(); mark(); };
+const mark = () => { for (const b of document.querySelectorAll("[data-list]")) b.setAttribute("aria-expanded", String(b.dataset.list === list)); $("[data-site]")?.setAttribute("aria-expanded", String(!!site)); };
+
+// ---- The lists
+const order = () => { const n = r.state === "done" && r.failed ? 131 : r.read; return Data.goes.filter((p) => all.has(p.id)).map((p, i) => ({ ...p, done: i < n, doing: r.state === "going" && i === n })); };
+let kept = {}; // what a list opened with: a line stays in it after a press
+const LISTS = { goes: () => [...order(), ...Data.close.filter((p) => extra.has(p.id))].filter((p) => !Hold.held(p.h)), held: () => heldNow(), close: () => Data.close.filter((p) => all.has(p.id) && !extra.has(p.id)), failed: () => Data.failed.map(([n]) => all.get(n.replace(/\W+/g, "-"))) };
+const NAMES = { goes: () => (r.state === "done" ? "Read" : r.read ? "Read or going" : "Going"), held: () => "Held", close: () => "Close versions", failed: () => "Could not be read" };
+const number = (k) => ({ goes: r.read + r.left - (r.failed ?? 0), held: r.held, close: r.close, failed: r.failed ?? 0 })[k];
+const says = (p) => list === "failed" ? Data.failed.find(([n]) => n === p.name)[1] : p.close && !extra.has(p.id) ? `<b>Offered, not read.</b> Close to ${esc(p.close)}, which is longer.` : p.close && now.get(p.id) === "read" ? "Read." : p.done && !Hold.held(p.h) ? "Read." : p.doing ? "<b>Being read now.</b>" : Hold.does(p.h).replace("your Claude", Reading.who(r));
+const act = (p) => list === "failed" ? "" : p.close && !Hold.held(p.h) ? (extra.has(p.id) ? (now.get(p.id) ? "" : `<button type="button" class="lk mo-press" data-leave="${p.id}">Leave it out<span class="vh">: ${esc(p.name)}</span></button>`) : `<button type="button" class="lk mo-press" data-too="${p.id}">Read this one too<span class="vh">: ${esc(p.name)}</span></button>`) : Hold.button(p, p.h, now.get(p.id), { about: "does-l" });
+const line = (p) => `<li class="f" data-row="${p.id}"><b>${esc(p.name)}<small>${p.kind}</small></b><span class="st">${says(p)}</span><span class="do">${act(p)}</span></li>`;
+const hits = () => kept[list].filter((p) => p.name.toLowerCase().includes(sought.toLowerCase()));
+const rows = () => { const h = hits(); return h.length ? `<ul class="rows" aria-label="${esc(NAMES[list]())}">${h.slice(0, shown).map(line).join("")}</ul>${h.length > 10 ? `<div class="more">${shown < h.length ? `<button type="button" class="btn" data-more>Show ${Math.min(10, h.length - shown)} more</button>` : ""}<span>${Math.min(shown, h.length)} of ${h.length} shown</span></div>` : ""}` : `<p>No paper here has “${esc(sought)}” in its name.</p>`; };
+const ABOUT = { goes: () => `<p class="soft sm" id="does-l">The text of these ${r.state === "done" ? "went" : "goes"} to ${Reading.who(r)}. A paper you hold is not read and not searched, and nothing from it is shown or used.</p>`, held: () => `<p class="soft sm" id="does-l">These never go to ${Reading.who(r)}. Let one go, and it is read with the others.</p>`, close: () => '<p class="soft sm" id="does-l">They say nearly the same as a longer paper, so reading them costs time and proves nothing new.</p>',
+  failed: () => `<p class="soft sm" id="does-l">They are on file as before. Everything else is read.</p><div class="do1" style="margin:4px 0 14px"><button type="button" class="btn mo-press" data-do="retry">Read these ${r.failed} again</button></div>` };
+const tabs = () => { const ks = ["goes", "held", "close", "failed"].filter((k) => k === list || number(k)); return ks.length < 2 ? "" : `<div class="tabs" role="group" aria-label="Which papers">${ks.map((k) => `<button type="button" data-tab="${k}" aria-pressed="${k === list}"><span class="w" data-w="${NAMES[k]()}, ${number(k)}">${NAMES[k]()}, ${number(k)}</span></button>`).join("")}</div>`; };
+const drawList = () => { $("#under").innerHTML = `<div class="under mo-appear"><div class="head"><h3 id="under-h" tabindex="-1">Which papers are read</h3><button type="button" class="btn" data-shut>Close</button></div><div id="tabs">${tabs()}</div>${ABOUT[list]()}${kept[list].length > 10 ? `<label class="find">Find a paper by its name<input class="field" type="search" id="find" value="${esc(sought)}" autocomplete="off"></label>` : ""}<div id="rows">${rows()}</div></div>`; };
+const openList = (k, from) => { if (k !== list) { shown = 10; sought = ""; } site = null; list = k; kept[k] = LISTS[k](); opener = from ?? opener; drawList(); mark(); };
+const shut = () => { const back = opener; list = site = null; $("#under").innerHTML = ""; mark(); ($(back) ?? $("#now")).focus(); };
+const sum = () => { r.left = Math.max(0, r.left); if (["before", "look"].includes(r.state)) $("#card").innerHTML = Reading.card(r); $("#in").innerHTML = Reading.kinds(r); $("#heldpart").innerHTML = heldPart(); if (list) $("#tabs").innerHTML = tabs(); if (r.state === "going") progress(); mark(); };
+const redraw = (id, focus) => { const li = $(`[data-row="${id}"]`); if (!li) return; const p = kept[list].find((x) => x.id === id), t = document.createElement("template"); t.innerHTML = line(p); const next = t.content.firstElementChild, st = next.querySelector(".st"), keepRoom = li.getBoundingClientRect().height; st.classList.add("mo-appear"); li.style.minHeight = `${keepRoom}px`; li.querySelector(".st").replaceWith(st); li.querySelector(".nosave")?.remove();
+  const b = li.querySelector(".do button"), n = next.querySelector(".do button"); if (b && n) { b.innerHTML = n.innerHTML; for (const a of [...b.attributes]) if (a.name.startsWith("data-")) b.removeAttribute(a.name); for (const a of n.attributes) b.setAttribute(a.name, a.value); } else li.querySelector(".do").innerHTML = next.querySelector(".do").innerHTML; if (focus) li.querySelector(".do button")?.focus({ preventScroll: true }); };
+const held = (id) => { const p = all.get(id), was = Hold.held(p.h); $("#fails").textContent = "";
+  if (fails) { fails = false; const li = $(`[data-row="${id}"]`); li.querySelector(".nosave")?.remove(); li.insertAdjacentHTML("beforeend", Hold.notSaved(p, p.h)); li.querySelector(".nosave").scrollIntoView({ block: "nearest" }); $("#fails").textContent = Hold.said(p, p.h, "failed"); return; }
+  p.h = was ? { state: "free", by: null, reason: null } : { state: "held", by: "owner", reason: "owner" }; for (const k of Object.values(kept)) for (const x of k) if (x.id === id) x.h = p.h;
+  const read = order().find((x) => x.id === id)?.done; r.held += was ? -1 : 1; if (!read) r.left += was ? 1 : -1; now.set(id, was ? "free" : "held"); sum(); redraw(id, true); say(`${Hold.said(p, p.h, now.get(id))} ${Reading.s(r.left, "paper goes", "papers go")} to ${Reading.who(r)}.`); };
+const too = (id, on) => { const p = all.get(id); on ? extra.add(id) : extra.delete(id); if (r.state === "done") { now.set(id, "reading"); } r.close += on ? -1 : 1; r.left += on ? 1 : -1; if (r.state === "done") { r.left = 0; }
+  sum(); if (r.state === "done") { const li = $(`[data-row="${id}"]`); li.querySelector(".st").textContent = "Being read now."; li.querySelector(".do").innerHTML = ""; li.tabIndex = -1; li.focus({ preventScroll: true }); setTimeout(() => { now.set(id, "read"); r.read++; if (list) { redraw(id); $("#tabs").innerHTML = tabs(); } $("#card").innerHTML = Reading.card(r); mark(); say(`Read: ${p.name}.`); }, 1200); return; }
+  redraw(id, true); say(on ? `${p.name} is read with the others.` : `${p.name} is left out.`); };
+
+// ---- The reading
+const progress = () => { $("#now").textContent = `Paper ${Math.min(r.read + 1, Reading.all(r))} of ${Reading.all(r)}`; const n = $(".stopbar .n"); if (n) n.textContent = $("#now").textContent; $("#doc").textContent = r.doc; const bar = $("#card progress"); bar.max = Reading.all(r); bar.value = r.read; $("#card .gone i").style.setProperty("--mo-done", `${(100 * r.read) / Reading.all(r)}%`); $("#time").textContent = Reading.time(r); $("#found").textContent = `Found so far: ${Reading.found(r)}`; };
+const doing = () => (order().filter((p) => !Hold.held(p.h))[r.read] ?? Data.goes[r.read]).name;
+const grown = () => { const k = r.kinds.find((x) => !x.byLine && x.read < x.in - (x.close ?? 0)); if (k) k.read++; };
+const tick = () => { if (r.state !== "going") return; r.read++; r.left--; if (r.read >= 5) r.msPerPaper ??= 77000; if (r.read % 2) r.found = { jobs: Math.min(9, 1 + Math.floor(r.read / 6)), tech: Math.min(63, (r.found?.tech ?? 0) + 2) };
+  if (!r.left) { clearInterval(timer); r = { ...r, state: "done", receipt: [214, 5, 180] }; grown(); const on = $("#card").contains(document.activeElement); change(); if (on) $("#now").focus({ preventScroll: true }); return; }
+  r.doc = doing(); progress(); $("#in").innerHTML = (grown(), Reading.kinds(r)); mark(); };
+const change = (focus) => { r.doc = r.state === "going" ? doing() : ""; paint(true); if (focus) { const b = $("#card .do1 .btn"); (b ?? $("#now")).focus({ preventScroll: true }); (b?.closest(".stopbar") ? $("#card") : b ?? $("#card")).scrollIntoView({ block: "nearest" }); } say(Reading.said(r)); if (list) openList(list); };
+const go = (what) => { if (performance.now() < calm) return; calm = performance.now() + REST; const was = r.name; clearInterval(timer);
+  if (what === "again") { r = Data.get("before"); r.doc = ""; paint(true); $("#now").focus(); return; }
+  if (what === "retry") { r = { ...r, state: "going", failed: 0, msPerPaper: 77000 }; list = null; $("#under").innerHTML = ""; change(true); timer = setInterval(tick, LIVE); return; }
+  if (what === "start") { if (fails) { fails = false; r.trouble = "start"; paint(); $('[data-do="start"]').focus(); return; } r = { ...r, state: "going", trouble: null, restarted: false, fresh: false }; if (was === "fresh") { r.read = 0; r.left = 6; } change(true); timer = setInterval(tick, LIVE); return; }
+  if (what === "stop") { if (fails) { fails = false; r.trouble = "stop"; paint(); $('[data-do="stop"]').focus(); if (ask.get("live")) timer = setInterval(tick, LIVE); return; } r = { ...r, state: "stopped", byOwner: true, trouble: null, restarted: false }; change(true); return; } };
+
+// ---- The website
+const drawSite = (w, focus = "#under-h") => { list = null; site = w; $("#under").innerHTML = `<div class="under mo-appear">${Site.view(w)}</div>`; mark(); ($(focus) ?? $("#under-h")).focus({ preventScroll: true }); $("#under").scrollIntoView({ block: "nearest" }); };
+const openSite = () => { opener = "[data-site]"; drawSite(mirror ? Data.SITES.mirror : Data.SITES.ask, ".field"); };
+const ticks = () => { const n = Site.ticked(site), b = $("[data-take]"); b.textContent = Site.take(n); n ? b.removeAttribute("aria-disabled") : b.setAttribute("aria-disabled", "true"); $("#none-said").textContent = n ? "" : "Tick the pages you want."; };
+let siteTimer = 0;
+const find = (typed) => { clearTimeout(siteTimer); if (!/^https:\/\/[^.\s]+\.\S+/.test(typed)) return drawSite({ ...Data.SITES.notype, typed }, ".field"); drawSite(Data.SITES.looking, "#site-now"); siteTimer = setTimeout(() => { if (site?.state !== "looking") return; drawSite({ ...Data.SITES.list, pages: Data.SITES.had.pages.map((p) => ({ ...p })) }); say(`${site.pages.length} pages found.`); }, 1500); };
+const takeThem = () => { const n = Site.ticked(site); if (!n) { say("Tick the pages you want."); return; } const picked = site.pages.filter((p) => p.on); let at = 1; drawSite({ ...Data.SITES.taking, at, of: n }, "#site-now"); const step = () => { if (site?.state !== "taking") return; if (++at <= n) { site.at = at; $("#site-now b").textContent = `Taking page ${at} of ${n}.`; siteTimer = setTimeout(step, 180); return; }
+    const bad = picked.length > 1 && picked.some((p) => p.title === "Teaching") ? Data.MISS : []; const got = n - bad.length; r.kinds.find((k) => k.id === "site").in += got; if (["before", "going"].includes(r.state)) r.left += got; $("#in").innerHTML = Reading.kinds(r); if (r.state === "before") $("#card").innerHTML = Reading.card(r); drawSite({ ...Data.SITES.taken, state: "done", taken: got, missed: bad }, "#site-now"); say(`${got} taken.`); }; siteTimer = setTimeout(step, 180); };
+
+document.addEventListener("keydown", (e) => { if (e.repeat && ["Enter", " "].includes(e.key) && e.target.closest("button")) e.preventDefault(); if (e.key === "Escape" && (list || site)) shut(); });
+document.addEventListener("submit", (e) => { e.preventDefault(); if (e.target.matches("[data-find]")) find(e.target.querySelector("input").value.trim()); });
+document.addEventListener("change", (e) => { const t = e.target; if (t.dataset.tick !== undefined) { site.pages[t.dataset.tick].on = t.checked; ticks(); } });
+document.addEventListener("input", (e) => { if (e.target.id === "find") { sought = e.target.value.trim(); shown = 10; $("#rows").innerHTML = rows(); say(sought ? `${hits().length} found.` : ""); } });
+document.addEventListener("click", (e) => { const a = e.target.closest('a[href="#"]'); if (a) { e.preventDefault(); if ("one" in a.dataset) { $("#one-page").focus(); $("#one-page").scrollIntoView({ block: "center" }); } return; }
+  const b = e.target.closest("button"), d = b?.dataset; if (!b || e.detail > 1) return;
+  if (d.do === "to-start") { shut(); $("#card").scrollIntoView({ block: "nearest" }); ($('[data-do="start"]') ?? $("#now")).focus({ preventScroll: true }); }
+  else if (d.do === "site-stop") drawSite({ ...Data.SITES.ask, typed: site.host && `https://${site.host}` }, ".field");
+  else if (d.do) go(d.do); else if (d.list) { if (d.list === list) return shut(); openList(d.list, `[data-list="${d.list}"]`); $("#under-h").focus({ preventScroll: true }); $("#under .head").scrollIntoView({ block: "nearest" }); }
+  else if (d.tab) { openList(d.tab); $(`[data-tab="${d.tab}"]`).focus({ preventScroll: true }); }
+  else if ("shut" in d) shut(); else if (d.hold || d.again) held(d.hold ?? d.again); else if (d.too) too(d.too, true); else if (d.leave) too(d.leave, false);
+  else if ("more" in d) { const n = shown; shown += 10; $("#rows").innerHTML = rows(); const li = $("#rows .rows").children[n]; (li.querySelector("button") ?? li).focus({ preventScroll: true }); li.scrollIntoView({ block: "nearest" }); }
+  else if ("site" in d) site ? shut() : openSite(); else if ("other" in d) drawSite(Data.SITES.ask, ".field"); else if ("take" in d) takeThem();
+  else if ("all" in d || "none" in d) { for (const p of site.pages) p.on = "all" in d ? !p.had : false; for (const i of document.querySelectorAll("[data-tick]")) i.checked = site.pages[i.dataset.tick].on; ticks(); say(`${Site.ticked(site)} ticked.`); }
+  else if (d.retry) { site.missed.splice(Number(d.retry), 1); site.taken++; drawSite(site, "#site-now"); say(`${site.taken} taken.`); } });
+r.doc = r.state === "going" ? (r.name === "running" || r.name === "stop-failed" ? "order-book-notes.md" : doing()) : ""; paint();
+if (ask.get("list")) openList(ask.get("list"), `[data-list="${ask.get("list")}"]`); if (ask.get("site")) { opener = "[data-site]"; site = structuredClone(Data.SITES[ask.get("site")]); $("#under").innerHTML = `<div class="under">${Site.view(site)}</div>`; mark(); }
+if (ask.get("live") && r.state === "going") timer = setInterval(tick, LIVE);
+document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
+</script>

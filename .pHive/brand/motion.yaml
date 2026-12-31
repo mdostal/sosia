@@ -476,6 +476,17 @@ moments:
     settle: "4 px, once"
     less_motion: "Already joined, fades in"
     why: "The brand's own join, for something true. Nothing learned: words only, no join."
+  - id: papers-read
+    name: "Read my papers, while it runs and when it ends"
+    trigger: "A paper is done; the owner starts, stops or goes on; the plan's limit; the end"
+    moves: "The bar goes on by one paper, only when that paper is done, and stands still in between. The numbers and the name change at once. Another state (running, stopped, waiting, finished) fades in where the old one stood"
+    class: [mo-progress, mo-appear]
+    properties: [clip-path, opacity]
+    duration: quick
+    easing: "linear for the bar, else fade"
+    less_motion: "The same, 120 ms"
+    why: "It takes hours. A bar that runs by itself would promise a time nobody knows, and the end is a receipt, not a party."
+    build: "One progress element, named by the words above it. No waiting mark beside it: the paper's name says what is being done. Stop and Go on are never inside what fades, since they take the focus. A list or the pages of a website open as in row-open; a failure is error. The line on Home does not move (career-reading)."
 
 never_moves:
   - "Text somebody is reading"

@@ -1,0 +1,10 @@
+<!-- screen: Home | Your twin -->
+<style></style>
+<main><div id="page"></div></main>
+<script>
+/*APPROVED*/
+// ?state=running|limit|signed-out|offline|no-model-later|done|done-failed|done-shut; the rest of the page is the approved Home, with ?own
+{ const r = Data.get(ask.get("state") ?? "running"), at = document.querySelector("#page .copy") ?? document.querySelector("#page h1");
+  at.insertAdjacentHTML("afterend", Reading.home(r));
+  document.addEventListener("click", (e) => { if (e.target.closest('a[href="#"]')) e.preventDefault(); if (e.target.closest("[data-seen]")) { e.target.closest(".athome").remove(); const h = document.querySelector("#page h1"); h.tabIndex = -1; h.focus(); } }); }
+</script>
