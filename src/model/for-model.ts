@@ -7,8 +7,6 @@
 // What a model may quote comes as passages, each with its own link. A
 // recording gives one passage per turn, so a claim can point at the turn it
 // came from. The chat counts a claim only when its link is one of these.
-import type { DatabaseSync } from "node:sqlite";
-import { certificateNumbers, scrubCertificateNumbers } from "../certificate-privacy.ts";
 import type { CareerEdgeRelation } from "../graph/index.ts";
 import type { Hit, open, prove, status } from "../twin.ts";
 
@@ -202,8 +200,8 @@ function provePart(result: ProveResult): ForModel {
 const STATUS_KEYS = ["skills", "skillsWithLevel", "facts", "factsConfirmed", "factsDenied", "evidence", "ownPassages", "heldEvidence", "held", "mode", "importedAt"] as const;
 
 /** What a model may see of one door answer; with a side, only what belongs to it or the owner let cross. */
-export function forModel(db: DatabaseSync, call: DoorCall, limit?: SideOf): ForModel {
-  const all = scrubCertificateNumbers(everything(call), certificateNumbers(db));
+export function forModel(call: DoorCall, limit?: SideOf): ForModel {
+  const all = everything(call);
   if (!limit || call.tool === "status") return all;
   const left = { elsewhere: 0, waiting: 0 };
   const keep = (link: string): boolean => {

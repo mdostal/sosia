@@ -3,7 +3,6 @@
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
-import { certificateNumbers, scrubCertificateNumbers } from "./certificate-privacy.ts";
 import { linkedCertificates, linkedCertificatesFor, certificateWords, type LinkedCertificate } from "./linked-certificates.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import {
@@ -140,6 +139,7 @@ export function open(db: DatabaseSync, link: string) {
     // Held evidence stays out of the fact too, wherever it hangs: on the fact, a version or an edge.
     const fact = {
       ...detail,
+      node: { ...detail.node, attributes: detail.node.kind === "certification" ? { issuer: typeof detail.node.attributes.issuer === "string" ? detail.node.attributes.issuer : null } : detail.node.attributes },
       certificates: linkedCertificates(db, id),
       evidence: shown(db, detail.evidence),
       facets: facetsShown(db, id, detail.facets),
@@ -420,7 +420,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   }
 
   const plain = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
-  return scrubCertificateNumbers({
+  return {
     requirements: asked.map((node) => {
       if (SKILL_KINDS.includes(node.kind as (typeof SKILL_KINDS)[number])) {
         const { mentions: _mentions, evidence: _evidence, ...answer } = prove(db, node.name);
@@ -451,7 +451,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
     edges: edges
       .filter((edge) => facts.has(edge.fromId) && facts.has(edge.toId))
       .map((edge) => ({ from: `sosia:fact/${edge.fromId}`, to: `sosia:fact/${edge.toId}`, relation: edge.relation })),
-  }, certificateNumbers(db));
+  };
 }
 
 /** What is in the twin and what is missing from it. */

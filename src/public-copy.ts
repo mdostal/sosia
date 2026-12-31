@@ -10,7 +10,7 @@
 // so does one whose words changed since the owner chose. Unnamed clients are
 // put as "a client" in every word that goes. Nothing is written without the
 // owner's yes to the plan as it is now, and nothing is sent anywhere.
-import { certificateNumbers, scrubCertificateNumbers, scrubCertificateText, certificateDetails } from "./certificate-privacy.ts";
+import { certificateDetails } from "./linked-certificates.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -228,8 +228,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const mirror = fromGigradar(db);
   const bySource = sourceSeen(choices) as Map<string, string>;
   const unnamed = unnamedClients(db, choices);
-  const numbers = certificateNumbers(db);
-  const scrub = (text: string): string => scrubCertificateText(scrubText(text, unnamed), numbers);
+  const scrub = (text: string): string => scrubText(text, unnamed);
   const owner = ownerNames(db);
   const out: Plan["out"] = { private: 0, described: 0, unmarked: 0, changed: 0, held: 0, unnamedClient: 0, unconfirmed: 0 };
   const waiting: PlanItem[] = [];
@@ -333,7 +332,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
     for (const item of backing) byLink.get(item.link)!.skills.push(r.skill);
   }
   for (const piece of found) piece.skills = [...new Set(piece.skills)].sort();
-  return { content: scrubCertificateNumbers({ about: publicAbout(choices), skills, pieces: found }, numbers), out, waiting };
+  return { content: { about: publicAbout(choices), skills, pieces: found }, out, waiting };
 }
 
 const start = (words: string): string | null => {

@@ -66,3 +66,12 @@ it("year-only certificates stay out of finer table and list periods and chart la
   await userEvent.click(screen.getByRole("button", { name: "Days" }));
   expect(screen.queryByText("Kiln Safety Certificate")).toBeNull();
 });
+
+it("SourcePanel shows the number supplied only by the owner source response", async () => {
+  fakeServer({ "/api/open": { body: { link: "sosia:fact/91", fact: {
+    node: { id: 91, kind: "certification", name: earned.name, summary: null, attributes: { issuer: "Ember Guild" }, validFrom: "2019", validTo: "2022" },
+    certificate: { issuer: "Ember Guild", credentialId: "EG-12" }, evidence: [],
+  } } } });
+  render(<SourcePanel link="sosia:fact/91" onClose={() => {}} onSessionEnded={() => {}} />);
+  expect(await screen.findByText(/Number: EG-12/)).toBeTruthy();
+});

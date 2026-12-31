@@ -19,8 +19,7 @@
 //
 // This is about anybody but the owner. What the owner's own model sees is
 // forModel() in model/for-model.ts, with its side (so-17).
-import { certificateWords } from "./linked-certificates.ts";
-import { certificateNumbers, scrubCertificateNumbers, scrubCertificateText, certificateDetails } from "./certificate-privacy.ts";
+import { certificateWords, certificateDetails } from "./linked-certificates.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
@@ -360,7 +359,7 @@ export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersC
       answer = { status: { skills: call.result.skills, skillsWithLevel: call.result.skillsWithLevel }, passages: [], described: [] };
       break;
   }
-  return scrubCertificateNumbers(scrub(answer, unnamedClients(db, choices)), certificateNumbers(db));
+  return scrub(answer, unnamedClients(db, choices));
 }
 
 export type OthersAsk = { tool: "find"; query: string; limit?: number } | { tool: "open"; link: string } | { tool: "prove"; skill: string } | { tool: "status" };
@@ -373,9 +372,6 @@ export function namesUnnamedClient(db: DatabaseSync, choices: DatabaseSync, word
 
 /** Calls the door and answers as somebody else may see it. */
 export function askForOthers(db: DatabaseSync, choices: DatabaseSync, ask: OthersAsk, side?: SideOf): OthersAnswer {
-  const numbers = certificateNumbers(db);
-  const question = ask.tool === "find" ? ask.query : ask.tool === "prove" ? ask.skill : "";
-  if (scrubCertificateText(question, numbers) !== question) return { passages: [], described: [] };
   switch (ask.tool) {
     case "find":
       if (namesUnnamedClient(db, choices, ask.query)) return { passages: [], described: [] };

@@ -336,6 +336,7 @@ export interface Opened {
   answer?: Answer;
   held?: string | null;
   fact?: {
+    certificate?: { issuer: string | null; credentialId: string | null };
     node: { id: number; kind: string; name: string; summary: string | null; validFrom?: string | null; validTo?: string | null; attributes?: Record<string, unknown> };
     certificates?: LinkedCertificate[];
     evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;

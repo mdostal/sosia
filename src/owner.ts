@@ -5,13 +5,13 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
-import { computeFreshness, getCareerNodes, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
+import { computeFreshness, getCareerNode, getCareerNodes, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { CHECKED_SOURCES } from "./index-recordings.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, type Change } from "./record.ts";
 import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
-import { clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
+import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
 export interface Page<T> {
@@ -522,4 +522,15 @@ function againstOf(db: DatabaseSync, id: number, source: string, change: Change,
 function recordingHoldOf(db: DatabaseSync, id: number): string | null {
   const recording = hasTable(db, "episodes") ? (db.prepare(`${EPISODE} WHERE id = ?`).get(id) as EpisodeRow | undefined) : undefined;
   return recording ? recordingOf(db, recording, () => ownerNames(db)).held : null;
+}
+
+/** Owner window only: certificate numbers never belong to the program door. */
+export function openSource(db: DatabaseSync, link: string) {
+  const result = open(db, link);
+  if (!result || !("fact" in result) || !result.fact || result.fact.node.kind !== "certification") return result;
+  const node = getCareerNode(result.fact.node.id, { db });
+  return { ...result, fact: { ...result.fact, certificate: {
+    issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null,
+    credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null,
+  } } };
 }

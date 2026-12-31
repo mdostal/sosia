@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { getCareerNodes } from "./graph/index.ts";
+import { getCareerNode, getCareerNodes } from "./graph/index.ts";
 
 export interface LinkedCertificate {
   link: string;
@@ -33,3 +33,13 @@ export function linkedCertificates(db: DatabaseSync, nodeId: number): LinkedCert
 }
 export const certificateWords = (certificate: LinkedCertificate): string =>
   `${certificate.name}; giver: ${certificate.issuer ?? "not on file"}; earned ${certificate.validFrom ?? "date not on file"}; ${certificate.validTo ? `ran out in ${certificate.validTo}` : "expiry not on file"}`;
+
+/** Explicit allowlist: never serialize certificate attributes into outward answers. */
+export function certificateDetails(db: DatabaseSync, id: number): { words: string; date: string | null } | null {
+  const node = getCareerNode(id, { db });
+  if (!node || node.kind !== "certification") return null;
+  return {
+    words: [typeof node.attributes.issuer === "string" ? `Given by ${node.attributes.issuer}` : "", node.validFrom ? `Earned ${node.validFrom}` : "", node.validTo ? `Ran out in ${node.validTo}` : ""].filter(Boolean).join("; "),
+    date: node.validFrom,
+  };
+}

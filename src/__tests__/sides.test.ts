@@ -92,7 +92,7 @@ describe("a skill crosses (AC 1)", () => {
     setSourceSide(choices, "linkedin", hobby.id);
     const limit = sideLimit(db, choices, work.id);
 
-    const proved = forModel(db, { tool: "prove", result: prove(db, "TypeScript") }, limit);
+    const proved = forModel({ tool: "prove", result: prove(db, "TypeScript") }, limit);
     expect(proved.answer?.answer).not.toBe("unknown");
     expect(proved.answer?.link).toMatch(/^sosia:fact\/\d+$/);
     expect(proved.answer?.evidence).toEqual([]);
@@ -103,12 +103,12 @@ describe("a skill crosses (AC 1)", () => {
     expect(said).not.toMatch(/sosia:evidence\//);
 
     // find gives the skill, not the pieces behind it.
-    const found = forModel(db, { tool: "find", result: find(db, "TypeScript") }, limit);
+    const found = forModel({ tool: "find", result: find(db, "TypeScript") }, limit);
     expect(found.passages.some((passage) => passage.link === proved.answer?.link)).toBe(true);
     expect(found.passages.every((passage) => !passage.link.startsWith("sosia:evidence/"))).toBe(true);
 
     // In its own side the proof is there.
-    const own = forModel(db, { tool: "prove", result: prove(db, "TypeScript") }, sideLimit(db, choices, hobby.id));
+    const own = forModel({ tool: "prove", result: prove(db, "TypeScript") }, sideLimit(db, choices, hobby.id));
     expect(own.answer?.evidence?.length).toBe(2);
     expect(own.answer?.elsewhere).toBeUndefined();
     db.close();
@@ -124,9 +124,9 @@ describe("a piece crosses only with the owner's yes (AC 2)", () => {
     const id = evidenceId(db, "source_kind = 'owner'");
     const link = `sosia:evidence/${id}`;
     chooseSide(db, choices, link, hobby.id);
-    const seen = () => forModel(db, { tool: "open", result: open(db, link) }, sideLimit(db, choices, work.id)).passages.map((passage) => passage.link);
+    const seen = () => forModel({ tool: "open", result: open(db, link) }, sideLimit(db, choices, work.id)).passages.map((passage) => passage.link);
     expect(seen()).toEqual([]);
-    expect(forModel(db, { tool: "open", result: open(db, link) }, sideLimit(db, choices, hobby.id)).passages.map((passage) => passage.link)).toEqual([link]);
+    expect(forModel({ tool: "open", result: open(db, link) }, sideLimit(db, choices, hobby.id)).passages.map((passage) => passage.link)).toEqual([link]);
 
     letCross(db, choices, link, work.id, true);
     expect(seen()).toEqual([link]);
@@ -194,7 +194,7 @@ describe("a piece without a side (AC 4)", () => {
     const waiting = waitingForSide(db, choices);
     expect(waiting).toBeGreaterThan(0);
     const link = `sosia:evidence/${evidenceId(db, "source_kind = 'owner'")}`;
-    const out = forModel(db, { tool: "open", result: open(db, link) }, sideLimit(db, choices, work.id));
+    const out = forModel({ tool: "open", result: open(db, link) }, sideLimit(db, choices, work.id));
     expect(out.passages).toEqual([]);
     expect(out.left).toEqual({ elsewhere: 0, waiting: 1 });
     expect(sidesView(db, choices).waiting).toBe(waiting);
@@ -202,7 +202,7 @@ describe("a piece without a side (AC 4)", () => {
     // Giving its source a side takes it off the count.
     setSourceSide(choices, "owner", work.id);
     expect(waitingForSide(db, choices)).toBeLessThan(waiting);
-    expect(forModel(db, { tool: "open", result: open(db, link) }, sideLimit(db, choices, work.id)).passages.map((passage) => passage.link)).toEqual([link]);
+    expect(forModel({ tool: "open", result: open(db, link) }, sideLimit(db, choices, work.id)).passages.map((passage) => passage.link)).toEqual([link]);
     db.close();
     choices.close();
   });
@@ -211,7 +211,7 @@ describe("a piece without a side (AC 4)", () => {
     const { db, choices } = demo();
     addSide(choices, { name: "Work", tone: "" });
     const link = `sosia:evidence/${evidenceId(db, "source_kind = 'owner'")}`;
-    const out = forModel(db, { tool: "open", result: open(db, link) });
+    const out = forModel({ tool: "open", result: open(db, link) });
     expect(out.passages.map((passage) => passage.link)).toEqual([link]);
     expect(out.left).toBeUndefined();
     db.close();
@@ -296,7 +296,7 @@ describe("the sides view", () => {
 
     // The yes: a repository piece is seen from Work, and the Sides screen shows that yes.
     const site = sites.pieces[0]!.link;
-    const fromWork = () => forModel(db, { tool: "open", result: open(db, site) }, sideLimit(db, choices, work.id)).passages.map((passage) => passage.link);
+    const fromWork = () => forModel({ tool: "open", result: open(db, site) }, sideLimit(db, choices, work.id)).passages.map((passage) => passage.link);
     expect(fromWork()).toEqual([]);
     letCross(db, choices, site, work.id, true);
     expect(fromWork()).toEqual([site]);

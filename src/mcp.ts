@@ -24,7 +24,6 @@ import { meaningFor, search } from "./meaning.ts";
 import { choicesPath, getSide, openChoices } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
 import { toneRules, type ToneRules } from "./draft/tone.ts";
-import { certificateNumbers, scrubCertificateNumbers, scrubCertificateText } from "./certificate-privacy.ts";
 import { askForOthers, forOthers, namesUnnamedClient, publicOnly, scrubText, seenLimit, unnamedClients, withoutWords, type OthersAnswer, type OthersAsk } from "./for-others.ts";
 import { isOwnerToken, namesOn, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
@@ -97,7 +96,7 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
         if (!Number.isSafeInteger(sideId) || !getSide(choices, sideId)) throw new Error("Unknown side");
         side = sideLimit(db, choices, sideId);
       }
-      return { content: [{ type: "text" as const, text: JSON.stringify(scrubCertificateNumbers(await read(db, side), certificateNumbers(db)), null, 2) }] };
+      return { content: [{ type: "text" as const, text: JSON.stringify(await read(db, side), null, 2) }] };
     } finally {
       choices?.close();
       db.close();
@@ -111,7 +110,7 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
       ownerOr({ tool: "find", query, ...(kind && { kind }), ...(limit && { limit }) }, () =>
         answer(async (db, side) => {
           const found = await search(db, query, { ...(kind && { kind }), ...(limit && { limit }), meaning: meaningFor(home) });
-          const { passages } = forModel(db, { tool: "find", result: found.hits }, side);
+          const { passages } = forModel({ tool: "find", result: found.hits }, side);
           const origins = new Map(found.hits.map((hit) => [hit.link, hit.found]));
           return { passages: passages.map((passage) => ({ ...passage, found: origins.get(passage.link) })), meaning: found.meaning };
         }),
@@ -124,16 +123,16 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
       ownerOr({ tool: "open", link }, () =>
         answer((db, side) => {
           const result = open(db, link);
-          return result ? forModel(db, { tool: "open", result }, side) : { error: "Nothing is stored under that link" };
+          return result ? forModel({ tool: "open", result }, side) : { error: "Nothing is stored under that link" };
         }),
       ),
   );
   server.registerTool(
     "twin_prove",
     { description: `What can be proven about one skill: level, proof 0 to 3, freshness, whether the owner confirmed it, and the evidence. "unknown" never means no. ${PRIVATE}`, inputSchema: { skill: z.string().min(1) }, annotations },
-    ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel(db, { tool: "prove", result: prove(db, skill) }, side))),
+    ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel({ tool: "prove", result: prove(db, skill) }, side))),
   );
-  server.registerTool("twin_status", { description: "How much is in the twin and what is missing.", inputSchema: {}, annotations }, () => ownerOr({ tool: "status" }, () => answer((db) => forModel(db, { tool: "status", result: status(db) }))));
+  server.registerTool("twin_status", { description: "How much is in the twin and what is missing.", inputSchema: {}, annotations }, () => ownerOr({ tool: "status" }, () => answer((db) => forModel({ tool: "status", result: status(db) }))));
   // The chat's own model only answers: it gets the four reads (claude-here.ts stops at any other tool).
   if (opts.readsOnly) return server;
   server.registerTool(
@@ -185,7 +184,7 @@ function hardlyShownFor(home: string, gate: Gate): ReturnType<typeof asText> {
       side = sideLimit(db, choices, pass.side);
     }
     const clients = unnamedClients(db, choices);
-    return asText(scrubCertificateNumbers(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), ...(side && { side }), words: pass.words, clients, scrub: (text) => scrubText(text, clients) }), certificateNumbers(db)));
+    return asText(othersHardlyShown(db, readHardlyShown(home), { seen: seenLimit(db, choices), ...(side && { side }), words: pass.words, clients, scrub: (text) => scrubText(text, clients) }));
   } finally {
     choices.close();
     db.close();
@@ -219,11 +218,10 @@ async function answerOthers(home: string, ask: OthersQuestion, sideId?: number):
       side = sideLimit(db, choices, sideId);
       tone = { side: chosen.name, tone: chosen.tone, rules: toneRules(chosen.tone) };
     }
-    const numbers = certificateNumbers(db);
-    const toned = (answer: OthersAnswer): Reply => scrubCertificateNumbers(tone ? { ...answer, tone } : answer, numbers);
+    const toned = (answer: OthersAnswer): Reply => (tone ? { ...answer, tone } : answer);
     switch (ask.tool) {
       case "find": {
-        if (namesUnnamedClient(db, choices, ask.query) || scrubCertificateText(ask.query, numbers) !== ask.query) return toned({ passages: [], described: [] });
+        if (namesUnnamedClient(db, choices, ask.query)) return toned({ passages: [], described: [] });
         // Words only: meaning search runs on the owner's Mnemosyne and stays theirs.
         const found = await search(db, ask.query, { ...(ask.kind && { kind: ask.kind }), ...(ask.limit && { limit: ask.limit }) });
         return toned(forOthers(db, choices, { tool: "find", result: found.hits }, side));

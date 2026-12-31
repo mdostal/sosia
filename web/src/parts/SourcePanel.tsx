@@ -91,7 +91,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
         <p className="soft">{node.kind}</p>
         <h3>{node.name}</h3>
         {node.summary && <p>{node.summary}</p>}
-        {node.kind === "certification" && <p>Giver: {typeof node.attributes?.issuer === "string" ? node.attributes.issuer : "Not on file"} · Number: {typeof node.attributes?.credentialId === "string" ? node.attributes.credentialId : "Not on file"} · Earned {node.validFrom ?? "date not on file"} · {node.validTo ? `ran out in ${node.validTo}` : "Expiry not on file"}</p>}
+        {node.kind === "certification" && <p>Giver: {typeof node.attributes?.issuer === "string" ? node.attributes.issuer : "Not on file"} · Number: {found.fact.certificate?.credentialId ?? "Not on file"} · Earned {node.validFrom ?? "date not on file"} · {node.validTo ? `ran out in ${node.validTo}` : "Expiry not on file"}</p>}
         {certificates.length > 0 && <ul aria-label="Certificates on file">{certificates.map(c => <li key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</li>)}</ul>}
         {found.withdrawn && <Mark tone="no">Withdrawn</Mark>}
         {found.answer === "disputed" && (

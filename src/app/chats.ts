@@ -243,7 +243,7 @@ export function stillReads(twin: DatabaseSync, link: string): boolean {
   try {
     const result = open(twin, link);
     if (!result) return false;
-    return forModel(twin, { tool: "open", result }).passages.some((passage) => passage.link === link);
+    return forModel({ tool: "open", result }).passages.some((passage) => passage.link === link);
   } catch {
     return false;
   }
