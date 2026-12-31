@@ -88,6 +88,25 @@ describe("both on one card", () => {
     ]);
     expect(screen.getByText("← show version 1, → show version 2, ↑ later, Ctrl Z undo")).toBeTruthy();
   });
+
+  it("claims a one-finger swipe, and leaves two fingers to the browser's zoom", async () => {
+    fakeServer({ "/api/voice/round": { body: both(0) }, "/api/voice/earlier": { body: { items: [] } } });
+    const { container } = render(<HowYouSound onSessionEnded={() => {}} />);
+    await waitFor(() => expect(container.querySelector("#vc-card .vc-strip")).not.toBeNull());
+    const strip = container.querySelector("#vc-card .vc-strip")!;
+    const finger = (identifier: number, clientX: number) => ({ identifier, clientX, clientY: 0 });
+    const touch = (type: string, ...touches: ReturnType<typeof finger>[]) => {
+      const e = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches });
+      strip.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    touch("touchstart", finger(1, 0));
+    expect(touch("touchmove", finger(1, 40))).toBe(true);
+    // The second finger lands beside the card, so the card never hears it start.
+    touch("touchstart", finger(1, 0));
+    expect(touch("touchmove", finger(1, 40), finger(2, 200))).toBe(false);
+    expect(touch("touchmove", finger(1, 60))).toBe(false);
+  });
 });
 
 describe("one card, yes or no", () => {

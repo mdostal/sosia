@@ -25,3 +25,7 @@ web/dist
 web/test-results
 web/playwright-report
 /test-results
+
+# Python training checks never belong in a commit.
+__pycache__/
+*.pyc
