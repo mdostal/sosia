@@ -2,7 +2,7 @@
 // A window without a key says so and takes the code the terminal shows.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, getKey, send, start, takeCodeFromAddress, type Page } from "./api.ts";
+import { ApiError, get, getKey, start, takeCodeFromAddress, type Page } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
 import { applyTheme, type Theme } from "./theme.ts";
 import { Busy } from "./parts/Busy.tsx";

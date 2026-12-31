@@ -1365,6 +1365,8 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
   let approved: Offer | undefined;
   let installed = false;
   let notice: UpdateNotice | undefined;
+  /** What was said of the release set aside, said again while it is. */
+  let failed: { version: string; view: Record<string, unknown> } | undefined;
   let latest: Record<string, unknown> | undefined;
   let closed = false;
   let presentUntil = 0;
@@ -1383,37 +1385,59 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
           : await lookForRelease({ installed: version, on: base.on, key: opts.updates?.key ?? readUpdateKey(), get, address });
         const view = { ...base, ...updateSay(found, version) };
         if (!found.looked || found.upToDate || closed || !updatesOn(opts.home)) {
-          notice = undefined;
+          notice = pending = undefined;
           return latest = view;
         }
         const release = offered = found.offer.version;
         // It did not go in a while ago, and was told then. The same file would do the same.
-        if (!manual && schedule.isAside(release)) return latest ??= { ...view, say: `Sosia ${release} is out, but could not be installed. It will try again later.` };
+        if (!manual && schedule.isAside(release)) {
+          notice = pending = undefined;
+          return latest = failed?.version === release ? failed.view : { ...view, say: `Sosia ${release} is out, but could not be installed. It will try again later.` };
+        }
+        // Its copy of the data needs the folder: nothing large is fetched before that is free.
+        if ((kind === "appimage" || kind === "app") && lockHolder(opts.home)) {
+          const asks = found.offer.kind === "breaking";
+          pending = asks ? found.offer : undefined;
+          notice = asks ? { state: "asks", version: release } : undefined;
+          return latest = { ...view, waiting: asks, say: `Sosia ${release} is out. It can be installed when what runs in your twin's folder is done.` };
+        }
         if ((kind === "appimage" || kind === "app") && (approval || found.offer.kind === "easy")) notice = { state: "getting", version: release };
         const outcome = await installRelease({
           offer: found.offer, agreed: !!approval, kind, current, dataDir: opts.home, get, address, stillWanted: () => !closed,
         });
-        pending = outcome.waiting ? found.offer : undefined;
         installed = outcome.installed;
+        // Turned off while it was being looked at.
+        if (!installed && !updatesOn(opts.home)) {
+          notice = pending = undefined;
+          return latest = view;
+        }
+        pending = outcome.waiting ? found.offer : undefined;
         notice = installed ? { state: opts.onUpdateRestart ? "ready" : "reopen", version: release }
           : outcome.waiting ? { state: "asks", version: release }
           : outcome.shown ? { state: "shown", version: release } : undefined;
-        if (outcome.returned) schedule.setAside(release, 24 * HOUR);
+        if (outcome.returned) {
+          schedule.setAside(release, 24 * HOUR);
+          failed = { version: release, view: { ...view, ...outcome } };
+        }
         return latest = { ...view, ...outcome, ...(installed ? {
           say: `Restart to use ${found.offer.version}`,
           restartAvailable: !!opts.onUpdateRestart,
           ...(!opts.onUpdateRestart ? { how: "Quit Sosia and open the installed copy to use this version. This process cannot restart itself." } : {}),
         } : {}) };
       } catch (error) {
-        notice = undefined;
+        notice = pending = undefined;
         // A folder in use, a closing app or a switch turned off says nothing about the release.
         if (offered && !(error instanceof BusyError) && !(error instanceof UpdateError && error.code === "not_accepted")) {
           schedule.setAside(offered, error instanceof UpdateError && error.code === "unreachable" ? HOUR : 24 * HOUR);
         }
         if (error instanceof UpdateError && error.code === "unreachable") {
-          return latest = { ...base, ...updateSay({ looked: false, why: "unreachable" }, version) };
+          latest = { ...base, ...updateSay({ looked: false, why: "unreachable" }, version) };
+          if (offered) failed = { version: offered, view: latest };
+          return latest;
         }
-        return latest = { ...base, version, say: "Sosia could not install this release. It will try again later." };
+        latest = { ...base, version, say: "Sosia could not install this release. It will try again later." };
+        if (offered) failed = { version: offered, view: latest };
+        return latest;
       }
     },
   });
@@ -1439,7 +1463,7 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
       const body = await readJson(req, 200, "the update switch") as { on?: unknown } | null;
       if (typeof body?.on !== "boolean") return fail(res, 400, "bad_request", "Say on, true or false.");
       setUpdates(opts.home, body.on);
-      pending = undefined;
+      pending = approved = undefined;
       if (!installed) notice = undefined;
       if (body.on) await schedule.run();
     } else if (req.method === "POST") {
@@ -1447,7 +1471,7 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
       if (body?.present === true) {
         presentUntil = Date.now() + 90_000;
         // Another device of the owner's does not restart this computer's app from a notice.
-        return json(res, 200, { present: true, ...(notice && !remote ? { update: notice } : {}) });
+        return json(res, 200, { present: true, ...(notice && !remote && (installed || updatesOn(opts.home)) ? { update: notice } : {}) });
       }
       if (body?.restart === true) {
         if (!installed || !opts.onUpdateRestart) return fail(res, 409, "bad_request", "This copy cannot restart itself.");
@@ -1466,11 +1490,13 @@ function desktopUpdates(opts: ServerOptions, busy: (allowed: number) => boolean,
         return json(res, 200, { ...latest, say: "Restarting Sosia…", how: undefined });
       }
       if (pending && body?.agree === true && body.version === pending.version) {
-        const accepted = pending;
         await schedule.run();
-        approved = accepted;
-        pending = undefined;
-        await schedule.run(true);
+        // Still the release that was agreed to, and updates still on. The yes is for this one try and is never kept.
+        if (pending?.version === body.version && updatesOn(opts.home)) {
+          approved = pending;
+          pending = undefined;
+          try { await schedule.run(true); } finally { approved = undefined; }
+        }
       } else if (body?.look === true) await schedule.run(true);
     }
     if (req.method === "GET" && kind !== "none") await schedule.run();

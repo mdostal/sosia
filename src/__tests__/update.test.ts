@@ -395,7 +395,9 @@ describe("installed desktop updates", () => {
     const name = "Sosia.AppImage";
     const broken = "#!/bin/sh\nexit 1\n";
     const { get, requests } = page({ ...published(manifest({ version: "9.0.0", files: [fileEntry(name, Buffer.from(broken))] })), [name]: broken });
-    const server = await startServer({ home, session, updates: { current, key, get, address: ADDRESS } });
+    let offline = false;
+    const line: typeof get = async (url) => { if (offline) throw new Error("offline"); return get(url); };
+    const server = await startServer({ home, session, updates: { current, key, get: line, address: ADDRESS } });
     const call = async (body?: object) => (await fetch(server.url + "api/update", {
       headers: { Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json" },
       method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
@@ -410,6 +412,14 @@ describe("installed desktop updates", () => {
       expect(requests.length).toBeGreaterThan(looked);
       expect(fetched()).toBe(1);
       expect((await call({ present: true })).update).toBeUndefined();
+      // Offline for one look: the reason is said again when the page is back, not "can't reach" for a day.
+      offline = true;
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      expect(await call()).toMatchObject({ say: "Can't reach releases." });
+      offline = false;
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      expect(await call()).toMatchObject({ say: expect.stringContaining("did not start") });
+      expect(fetched()).toBe(1);
       await call({ look: true });
       expect(fetched()).toBe(2);
       expect(fs.readFileSync(current, "utf8")).toBe("old");
@@ -417,6 +427,50 @@ describe("installed desktop updates", () => {
       await server.close();
       vi.useRealTimers();
     }
+  });
+
+  it("fetches nothing large while the twin's folder is in use", async () => {
+    const session = new Session();
+    const name = "Sosia.AppImage";
+    const { get, requests } = page({ ...published(manifest({ version: "9.0.0", files: [fileEntry(name, Buffer.from(ready))] })), [name]: ready });
+    const lock = path.join(home, "sosia.lock");
+    fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, what: "import", since: new Date().toISOString() }));
+    const server = await startServer({ home, session, updates: { current, key, get, address: ADDRESS } });
+    const call = async (body?: object) => (await fetch(server.url + "api/update", {
+      headers: { Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json" },
+      method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
+    })).json() as Promise<Record<string, unknown>>;
+    try {
+      expect(await call()).toMatchObject({ say: expect.stringContaining("9.0.0 is out") });
+      expect(requests.some(([url]) => String(url).endsWith(name))).toBe(false);
+      fs.unlinkSync(lock);
+      expect(await call({ look: true })).toMatchObject({ installed: true });
+    } finally { await server.close(); }
+  });
+
+  it("forgets the notice and an unused yes when updates are turned off", async () => {
+    const session = new Session();
+    const name = "Sosia.AppImage";
+    const release = manifest({ version: "9.0.0", kind: "breaking", breaks: [{ area: "data", what: "format", plain: "New format" }], files: [fileEntry(name, Buffer.from(ready))] });
+    const { get, requests } = page({ ...published(release), [name]: ready });
+    const server = await startServer({ home, session, updates: { current, key, get, address: ADDRESS } });
+    const call = async (method: string, body?: object) => (await fetch(server.url + "api/update", {
+      headers: { Authorization: "Bearer " + session.key, Origin: new URL(server.url).origin, "Content-Type": "application/json" },
+      method, body: body ? JSON.stringify(body) : undefined,
+    })).json() as Promise<Record<string, unknown>>;
+    try {
+      expect(await call("GET")).toMatchObject({ waiting: true });
+      expect((await call("POST", { present: true })).update).toEqual({ state: "asks", version: "9.0.0" });
+      // `sosia update off` in a terminal, then the owner's yes from a page that has not heard of it.
+      setUpdates(home, false);
+      expect((await call("POST", { present: true })).update).toBeUndefined();
+      await call("POST", { agree: true, version: "9.0.0" });
+      await call("PUT", { on: true });
+      await call("POST", { look: true });
+      expect(await call("GET")).toMatchObject({ waiting: true });
+      expect(requests.some(([url]) => String(url).endsWith(name))).toBe(false);
+      expect(fs.readFileSync(current, "utf8")).toBe("old");
+    } finally { await server.close(); }
   });
 
   it("looks again only on explicit request and preserves the restart port", async () => {

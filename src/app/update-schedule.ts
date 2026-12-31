@@ -26,6 +26,7 @@ export function updateSchedule<T>(options: {
     if (typeof saved.aside?.version === "string" && typeof saved.aside.until === "number") aside = { version: saved.aside.version, until: saved.aside.until };
   } catch { /* First start, or an unreadable timestamp: look when enabled. */ }
   let flight: Promise<T> | undefined;
+  let flightManual = false;
   let value: T | undefined;
   let stopped = false;
   const save = () => {
@@ -36,11 +37,13 @@ export function updateSchedule<T>(options: {
   };
   function run(manual = false): Promise<T | undefined> {
     if (stopped || !options.enabled()) return Promise.resolve(value);
-    if (flight) return flight;
+    // The owner's own look does more than an automatic one: it waits for that, then looks itself.
+    if (flight) return manual && !flightManual ? flight.then(() => run(true), () => run(true)) : flight;
     const at = now();
     if (!manual && last !== undefined && at - last < UPDATE_EVERY) return Promise.resolve(value);
     last = at;
     save();
+    flightManual = manual;
     flight = Promise.resolve().then(() => options.check(manual)).then(result => (value = result)).finally(() => { flight = undefined; });
     return flight;
   }

@@ -84,3 +84,11 @@ it("sets a release that would not install aside, across restarts, and no other",
   expect(next.isAside("9.0.0")).toBe(false);
   next.stop();
 });
+
+it("looks itself after an automatic look that was already under way", async () => {
+  const kinds: boolean[] = [];
+  const schedule = updateSchedule({ home, enabled: () => true, check: async (manual) => { kinds.push(manual); return "ok"; } });
+  await Promise.all([schedule.run(), schedule.run(true), schedule.run(true)]);
+  expect(kinds).toEqual([false, true]);
+  schedule.stop();
+});
