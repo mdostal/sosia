@@ -1,3 +1,4 @@
+import { certificateKey } from "../certificates.ts";
 // A LinkedIn export (story ap-22). LinkedIn gives its members a zip of their
 // data. Code alone, no model, reads five parts of it: roles (Positions.csv),
 // skills (Skills.csv), education (Education.csv), publications
@@ -208,7 +209,7 @@ export interface AddedLinkedIn {
 
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 /** The same thing from the same words: what it is, its key, and the row. The document it came from is left out, so a newer export does not suggest it again. */
-const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, careerNodeKey(change.kind, change.name), squeeze(passage)]);
+const sameAs = (change: Change, passage: string): string => JSON.stringify([change.do, change.kind, change.kind === "certification" ? certificateKey({ name: change.name }) : careerNodeKey(change.kind, change.name), squeeze(passage)]);
 
 /**
  * Adds a LinkedIn export: keeps the five parts as one document (never the
@@ -223,7 +224,7 @@ export function addLinkedIn(home: string, input: { name: string; bytes: Uint8Arr
   const db = openTwin(home);
   let before: Set<string>;
   try {
-    before = new Set(listSuggestions(db).flatMap((s) => (s.sources ?? [{ passage: s.passage }]).map((source) => sameAs(s.change, source.passage))));
+    before = new Set(listSuggestions(db).flatMap((s) => (s.sources ?? [{ passage: s.passage, change: s.change }]).map((source) => sameAs(source.change ?? s.change, source.passage))));
   } finally {
     db.close();
   }

@@ -73,3 +73,12 @@ it('regrouping retains every source and the same identities in both orders', () 
  const second = rows().map(row => ({change:row.change, sources:(row.sources ?? [{source:row.source}]).map(s=>s.source).sort()})).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
  expect(second).toEqual(first);
 });
+it('reimports a source under its original name in a newer LinkedIn document', () => {
+ add('resume',cert({issuer:'Guild',credentialId:'ID-123',from:'2019-03-12',to:'2022-03-12'}));
+ const csv='Name,Authority,License Number,Started On,Finished On\nKiln Safety Certification,Guild,ID-123,2019,2022';
+ addLinkedIn(home,{name:'first.zip',bytes:makeZip({'Certifications.csv':csv})});
+ accept(home,[rows()[0]!.id]);
+ const result=addLinkedIn(home,{name:'newer.zip',bytes:makeZip({'Certifications.csv':csv,'Skills.csv':'Name\nNew skill'})});
+ expect(result).toMatchObject({suggested:1,seen:1});
+ expect(rows().filter(row=>row.state==='waiting').map(row=>row.change.kind)).toEqual(['skill']);
+});
