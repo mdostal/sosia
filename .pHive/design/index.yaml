@@ -175,3 +175,60 @@ designs:
   - .pHive/design/real-twin/v2-tray-own-1440-light.png
   - .pHive/design/real-twin/v2-tray-own-390-dark.png
   - .pHive/design/real-twin/v2-tray-own-390-light.png
+- id: career-marks
+  topic: career-marks
+  surface_kind: component
+  status: drawn
+  created_at: "2026-12-31T11:53:34-06:00"
+  note: brief A of the career plan. The marks for how sure, the explanation box and years-from, as pieces for briefs B to F. Version 2 answers both passes of the design review. Frame0 is not installed, so there is no .f0 file; the drawings are HTML
+  brief: .pHive/design/career-marks/brief.md
+  brief_path: .pHive/design/career-marks/brief.md
+  pieces: .pHive/design/career-marks/source/README.md
+  drawings: [.pHive/design/career-marks/marks.html, .pHive/design/career-marks/explain.html, .pHive/design/career-marks/edges.html]
+  motion: [explain, years-from, row-open]
+  rendition: v2
+  selected_rendition: 2
+  review: .pHive/audits/design-review/2026-12-31T123200/report.md
+  source: standalone
+  constraints_bundle_path: .pHive/design/career-marks/constraints.md
+  constraint_doc_path: .pHive/design/career-marks/accessibility-constraints.md
+  animations_constraint_doc_path: .pHive/design/career-marks/animations-constraints.md
+  export_paths:
+  - .pHive/design/career-marks/v2-box-states-1440-dark.png
+  - .pHive/design/career-marks/v2-box-states-1440-light.png
+  - .pHive/design/career-marks/v2-box-states-390-dark.png
+  - .pHive/design/career-marks/v2-box-states-390-light.png
+  - .pHive/design/career-marks/v2-edges-1440-dark.png
+  - .pHive/design/career-marks/v2-edges-1440-light.png
+  - .pHive/design/career-marks/v2-edges-390-dark.png
+  - .pHive/design/career-marks/v2-edges-390-light.png
+  - .pHive/design/career-marks/v2-edges-text200-1440-light.png
+  - .pHive/design/career-marks/v2-focus-technology-1440-dark.png
+  - .pHive/design/career-marks/v2-focus-technology-1440-light.png
+  - .pHive/design/career-marks/v2-point-certificate-1440-dark.png
+  - .pHive/design/career-marks/v2-point-certificate-1440-light.png
+  - .pHive/design/career-marks/v2-point-conflict-1440-light.png
+  - .pHive/design/career-marks/v2-point-disagree-1440-dark.png
+  - .pHive/design/career-marks/v2-point-project-1440-dark.png
+  - .pHive/design/career-marks/v2-point-project-1440-light.png
+  - .pHive/design/career-marks/v2-point-role-1440-dark.png
+  - .pHive/design/career-marks/v2-point-role-1440-light.png
+  - .pHive/design/career-marks/v2-point-skill-1440-dark.png
+  - .pHive/design/career-marks/v2-point-skill-1440-light.png
+  - .pHive/design/career-marks/v2-point-talk-1440-dark.png
+  - .pHive/design/career-marks/v2-point-talk-1440-light.png
+  - .pHive/design/career-marks/v2-point-technology-1440-dark.png
+  - .pHive/design/career-marks/v2-point-technology-1440-light.png
+  - .pHive/design/career-marks/v2-pressed-1440-dark.png
+  - .pHive/design/career-marks/v2-pressed-1440-light.png
+  - .pHive/design/career-marks/v2-pressed-390-dark.png
+  - .pHive/design/career-marks/v2-pressed-390-light.png
+  - .pHive/design/career-marks/v2-pressed-skill-1440-light.png
+  - .pHive/design/career-marks/v2-pressed-skill-390-light.png
+  - .pHive/design/career-marks/v2-set-1440-dark.png
+  - .pHive/design/career-marks/v2-set-1440-light.png
+  - .pHive/design/career-marks/v2-set-390-dark.png
+  - .pHive/design/career-marks/v2-set-390-light.png
+  - .pHive/design/career-marks/v2-years-full-100ms-1440-light.png
+  - .pHive/design/career-marks/v2-years-less-60ms-1440-light.png
+  - .pHive/design/career-marks/v2.png

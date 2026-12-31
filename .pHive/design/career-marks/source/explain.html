@@ -1,0 +1,158 @@
+<!-- sheet: Timeline | Timeline -->
+<style>
+html{overflow-anchor:none} /* the page is moved by hand, so that the pressed bar stays where it is */
+.dot:focus-visible i.at{box-shadow:0 0 0 2px var(--paper),0 0 0 3.5px var(--ink)}
+.opened{position:relative;z-index:3;background:var(--lift);border-left:4px solid var(--ink);padding:14px 18px 16px;margin:0}
+.opened .hd{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:16px}.opened .ex-head{flex:1 1 11rem}.opened .rest{margin-top:12px;padding-top:10px;border-top:1px dashed var(--edge);color:var(--soft);font-size:var(--text-xs)}
+.role small :is(.nyet,.mk){margin-left:4px}.ph .know2 .em{padding:8px 0 6px}.ph .know2 h3{font:700 1.1875rem/1.25 var(--font-heading)}.ph .know2 .skill{display:flex;align-items:center;min-height:44px;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left}
+@media(max-width:1099px){.opened{padding:12px 14px 14px;margin:2px 0 8px;scroll-margin-bottom:74px}}
+.opened{scroll-margin-top:calc(var(--years-high,30px) + 8px)} /* a page taller than the window: its title comes to stand under the fixed years, not behind them */
+</style>
+<main><div id="page"></div></main>
+<script>
+/*TIMELINE*/
+// ---- what you worked with. Made up, on the same jobs and projects. A bar takes its years from a project (filled) or from a job (outline).
+const KNOW = [
+  { name: "Press tools", uses: [{ job: "Corrigan & Vale Print", from: "2009-03", to: "2012-08", state: "auto", sources: 2 }] },
+  { name: "Orderbase", uses: [{ job: "Corrigan & Vale Print", from: "2009-03", to: "2012-08", state: "auto", sources: 2 }, { project: "Print orders", job: "Larkspur Maps", from: "2016-02", to: "2017-08", state: "waiting", sources: 1 }] },
+  { name: "Perl", uses: [{ project: "Print queue", job: "Corrigan & Vale Print", from: "2010", to: "2012-07", differ: { what: "from", values: [{ value: "2010", sources: 1 }, { value: "2011", sources: 1 }] } }, { job: "Larkspur Maps", from: "2012-09", to: "2018-02", differ: { what: "use", yes: 2, no: 1 } }] },
+  { name: "SQL", uses: [{ job: "Larkspur Maps", from: "2012-09", to: "2018-02", state: "one", sources: 1 }] },
+  { name: "TypeScript", talks: 13, uses: [{ job: "Larkspur Maps", from: "2014-06", to: "2018-02", state: "auto", sources: 3 }, { job: "Bramblewick Cycles", from: "2018-03", to: "going", state: "yes", sources: 2 }] },
+  { name: "SQLite", uses: [{ project: "Order book", job: "Bramblewick Cycles", from: "2019", to: "2020-05", state: "yes", sources: 2 }] },
+].map((k) => { const id = k.name.toLowerCase().replace(/ /g, "-"); return { ...k, kind: "skill", id: `skill-${id}`, uses: k.uses.map((u, i) => ({ kind: "technology", name: k.name, id: i ? `${id}-${i + 1}` : id, ...u })) }; });
+// How sure the drawn pieces are. The approved drawing knows only "waits".
+const SURE = { "Print orders": ["auto", 2], "Map tile service": ["one", 1], "Senior software developer": ["yes", 4], "Interim operations lead for order systems and print automation": ["auto", 2], "First aid": ["yes", 1], "Wheel truing": ["waiting", 1], "Web accessibility": ["auto", 2], "Brazing level 2": ["yes", 2], "Metalwork diploma": ["yes", 1], "Workshop manager": ["one", 1] };
+const FORWHOM = { "Print orders": "Tansy & Rook" };
+/** After a label on the chart: the shape alone. The box and the button's name have its words. */
+function chartMark(it) { const s = Marks.drawn(pieces.get(it.id)); return s && Marks.STATES[s].shape ? ` ${Marks.mark(s, { alone: true, quiet: true })}` : ""; }
+/** After the words of a line in a list: the pill, or soft words. */
+function listMark(p) { const q = pieces.get(p.id), m = q ? Marks.markFor(q) : ""; return m && `${q.state === "one" ? "." : ""} ${m}`; }
+
+state.d = ready({ ...FULL, themes: FULL.themes.filter((t) => t.t === "Brazing") });
+state.scale = "years"; state.pick = null; state.open = new Set([state.d.jobs.findIndex((j) => j.name === "Larkspur Maps")]);
+const pieces = new Map(); // id → what explainWords needs
+const idOf = (name, job) => [...state.d.all.values()].find((p) => p.t === name && (!job || p.who === job))?.id;
+for (const p of state.d.all.values()) {
+  const [st, n] = SURE[p.t] ?? ["yes", 2];
+  const kind = { role: "role", project: "project", client: "client", certificate: "certificate", school: "school", "came up": "talk" }[p.kind], base = { kind, name: p.t.replace(/^For /, ""), state: st, sources: n };
+  if (kind === "talk") { const all = state.d.themes[+/^t(\d+)/.exec(p.id)[1]].ms; pieces.set(p.id, { ...base, at: p.at, nth: all.findIndex((m) => m.id === p.id) + 1, of: all.length }); }
+  else if ("at" in p) pieces.set(p.id, { ...base, who: p.who, at: p.at, past: p.past });
+  else pieces.set(p.id, { ...base, who: p.who === "Freelance" ? "" : p.who, job: p.who === "Freelance" ? "" : p.who, forWhom: FORWHOM[p.t], from: p.from, to: p.to });
+}
+for (const k of KNOW) { pieces.set(k.id, k); for (const u of k.uses) pieces.set(u.id, u); }
+const ALIAS = { role: idOf("Senior software developer"), project: idOf("Print orders"), technology: "orderbase", certificate: idOf("Brazing level 2"), talk: state.d.themes[0].ms[1].id, school: idOf("Metalwork diploma"), going: idOf("Frame builder and tools developer"), long: idOf("Interim operations lead for order systems and print automation"), open: idOf("Workshop manager"), wheel: idOf("Wheel truing"), first: idOf("First aid") };
+const real = (q) => (q === null ? null : ALIAS[q] ?? q);
+const asPiece = (id) => ({ ...pieces.get(id), open: state.pick === id });
+
+const fade = (id) => (state.fresh === id ? " mo-appear" : "");
+/** A stand-in for the opened page: its head is real, the rest is drawn in career-page (brief E). */
+function source(p) {
+  return `<section id="opened" class="opened${fade(p.id)}" aria-labelledby="page-h"><div class="hd">${Marks.headHtml(pieces.get(p.id), { id: "page-h" })}<button type="button" class="btn" data-close>Close</button></div><p class="rest">Here follows the page itself: what is claimed on the left, where it is written on the right. That is brief E.</p></section>`;
+}
+
+function chart(full) {
+  const d = state.d, W = full - 264 - 56, win = frame(W), px = (t) => ((t - win.a) / (win.b - win.a)) * W, used = new Set();
+  const rows = d.jobs.map((j) => {
+    const on = state.open.has(j.i), has = inside(j), a = lay(j.roles.map((r) => ({ ...r, dates: j.roles.length > 1 })), win, W, used), kids = on ? lay(j.kids, win, W, used) : null, name = `<span><b>${esc(j.name)}</b><small>${jobSpan(j)}${has ? ` · ${has}` : ""}</small></span>`;
+    return `<li class="row"><h3 class="nm">${has ? `<button type="button" data-row="${j.i}" aria-expanded="${on}">${icon("open")}${name}</button>` : `<span class="fix">${name}</span>`}</h3><div class="plot"><div class="lanes" style="margin-top:3px;height:${a.h}px">${a.html}</div>${kids ? `<div role="group" aria-label="Inside ${esc(j.name)}" style="padding:10px 0 4px"><div class="lanes" style="height:${kids.h}px">${kids.html}</div></div>` : ""}</div></li>`;
+  }).join("");
+  const learned = lay(d.learned, win, W, used);
+  return `<div class="tl"><div class="grid" aria-hidden="true">${win.ticks.map((t) => `<i style="left:${px(t.at).toFixed(1)}px"></i>`).join("")}<i class="now" style="left:${W}px"></i></div>
+<div class="axis" aria-hidden="true"><span></span><div class="plot">${win.ticks.map((t) => (t.text ? `<b style="left:${px(t.at).toFixed(1)}px">${t.text}</b>` : "")).join("")}<b class="now" style="left:${W}px">today</b></div></div>
+<h2 class="vh">Where you worked</h2><ul>${rows}</ul>${Bars.group(KNOW, { x: (t) => px(Math.min(Math.max(t, win.a), win.b)), now: NOW, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) })}
+<ul><li class="row" style="border-top:1.5px solid var(--edge);margin-top:-1px"><h2 class="nm"><span class="fix"><span><b>School and certificates</b></span></span></h2><div class="plot"><div class="lanes" style="margin-top:3px;height:${learned.h}px">${learned.html}</div></div></li></ul>
+<h2 class="sect"><span>What came up in your recordings and files</span></h2><ul>${d.themes.map((t) => `<li class="row" style="padding:2px 0"><h3 class="nm"><span class="fix" style="min-height:30px;align-items:center"><b>${t.t}</b></span></h3><div class="plot"><div class="lanes" style="height:30px">${ribbon(t, win, W)}</div></div></li>`).join("")}</ul></div>`;
+}
+
+/** Under 1100 px: the approved list, and What you worked with as a part of it. There is no box; the opened head has its words. */
+function small(d) {
+  const at = { from: 2008, now: NOW }, open = (id) => (state.pick === id ? source({ id }) : ""), press = (id) => `data-explain="${id}" aria-expanded="${state.pick === id}"${state.pick === id ? ' aria-controls="opened"' : ""}`;
+  const use = (u) => { const [when, ...rest] = Marks.explainWords(u).whenParts, up = (t) => t.charAt(0).toUpperCase() + t.slice(1); return `<li><button type="button" class="role" ${press(u.id)}><span class="vh">${u.name}, </span><b>${esc(up(when))}</b><small>${esc(up(rest.join(", ")))}${listMark(u)}</small></button>${open(u.id)}</li>`; };
+  const part = `${Bars.heading(KNOW, { on: "page" })}<ul class="know2">${Bars.rows(KNOW).map((k) => `<li class="em"><h3><button type="button" class="skill" ${press(k.id)}><b>${k.name}</b></button></h3>${open(k.id)}${Bars.strip(k.uses, at)}<ul>${k.uses.filter(Marks.shown).map(use).join("")}</ul></li>`).join("")}</ul>`;
+  return phone(d).replace("<h2>School and certificates</h2>", `${part}<h2>School and certificates</h2>`);
+}
+/*PHONE*/
+
+const pageEl = document.getElementById("page"), wide = () => innerWidth >= 1100;
+let why = null;
+const barOf = (id) => pageEl.querySelector(`[data-explain="${CSS.escape(id)}"]`);
+/** What gets the thicker outline: the whole part of the bar, or the drawn arrow of a job that is still going. */
+const shapeOf = (id) => { const b = barOf(id); return b?.querySelector("svg.tip, .s.solid, .s.from-job, .s.thin:not(.fuzzy)") ?? b?.querySelector(".s"); };
+/** A project that is drawn; else the bars of its job, or of the job itself. A whole skill: only when that is one job or two. */
+function from1(u) {
+  const own = u.project && idOf(u.project, u.job); if (own && barOf(own)) return [own];
+  return Bars.covering(state.d.jobs.find((j) => j.name === u.job)?.roles ?? [], u, NOW).map((r) => r.id);
+}
+const outline = (id) => { const p = pieces.get(id), all = p?.kind === "skill" ? p.uses.filter(Marks.shown) : [], uses = p?.kind === "skill" ? (new Set(all.map((u) => u.job)).size <= 2 ? all : []) : p?.kind === "technology" ? [p] : []; return [...new Set(uses.flatMap(from1))].map(shapeOf); };
+/** The bars of the same skill stay in sight: all of them from its name; the name and the others from one of them. */
+const avoid = (id) => { const s = KNOW.find((k) => k.id === id || k.uses.some((u) => u.id === id)); return s ? [s, ...s.uses].filter((u) => u.id !== id).map((u) => barOf(u.id)) : []; };
+const axisEnd = () => pageEl.querySelector(".axis")?.getBoundingClientRect().bottom ?? 0;
+
+/** Where the focus is, in words that still hold after a redraw. */
+function focusPlace() { const e = document.activeElement; if (!e || !pageEl.contains(e)) return null; for (const a of ["id", "data-explain", "data-row", "data-close"]) if (e.hasAttribute(a)) return `[${a}="${CSS.escape(e.getAttribute(a))}"]`; return null; }
+function draw() {
+  why?.stop(); why = null; const held = focusPlace();
+  pageEl.innerHTML = `<h1>Your life, and what keeps coming back</h1>${wide() ? '<div id="chart" style="margin-top:14px"></div>' : small(state.d)}<div class="ruler" aria-hidden="true"></div>`;
+  ruler = pageEl.querySelector(".ruler");
+  if (wide()) { const c = document.getElementById("chart"); c.innerHTML = chart(c.clientWidth); }
+  ruler.innerHTML = "";
+  for (const b of pageEl.querySelectorAll("[data-dot]")) b.dataset.pick = b.dataset.dot.split(" ")[0]; // dots that are close are one target; it speaks for one moment at a time
+  for (const b of pageEl.querySelectorAll("[data-pick], [data-explain]")) { b.dataset.explain = b.dataset.pick ??= b.dataset.explain; Marks.describe(b, asPiece(b.dataset.pick), { ownName: !wide() }); if (!wide() && state.pick === b.dataset.pick) b.setAttribute("aria-controls", "opened"); }
+  if (wide()) why = Marks.explain(pageEl, { piece: asPiece, outline, avoid, kept: () => state.pick, top: axisEnd });
+  const years = pageEl.querySelector(".axis, .scale"); pageEl.style.setProperty("--years-high", `${Math.ceil(years?.offsetHeight ?? 30)}px`);
+  if (wide() && state.pick) openPage(state.pick);
+  if (held) Marks.focusQuietly(pageEl.querySelector(held)); // a redraw, also by zooming, does not lose the place
+  state.fresh = null;
+}
+
+// ---- the opened page, under its row
+function years(id, play) {
+  if (pieces.get(id).kind !== "technology" || pieces.get(id).project) return; // only a job lets down its line
+  const tl = pageEl.querySelector(".tl"), own = shapeOf(id).getBoundingClientRect(), o = tl.getBoundingClientRect(), rel = (r) => ({ left: r.left - o.left, right: r.right - o.left, top: r.top - o.top, bottom: r.bottom - o.top });
+  const view = { top: axisEnd() - o.top, bottom: innerHeight - o.top, left: -o.left, right: innerWidth - o.left };
+  Marks.drawYears(tl, Marks.yearsLines(outline(id).map((s) => rel(s.getBoundingClientRect())), rel(own), play ? view : null), { play });
+}
+function openPage(id, play = false) {
+  const b = barOf(id), li = b.closest("li.row"), row = document.createElement("li"); row.className = "row src1"; row.dataset.page = id;
+  if (play) years(id, true); // measured before the page is there; the page does not wait for it
+  row.innerHTML = source({ id }); li.after(row); b.setAttribute("aria-expanded", "true"); b.setAttribute("aria-controls", "opened");
+  why.light();
+  if (!play) years(id, false);
+  if (play) { const h = document.getElementById("page-h"); h.focus({ preventScroll: true }); row.querySelector(".opened").scrollIntoView({ block: "nearest" }); }
+}
+function shut() {
+  const id = state.pick; if (id === null) return; state.pick = null;
+  if (!wide()) { const y = scrollY; draw(); scrollTo(0, y); return id; }
+  pageEl.querySelector("li[data-page]")?.remove(); const b = barOf(id); b?.setAttribute("aria-expanded", "false"); b?.removeAttribute("aria-controls"); Marks.clearYears(pageEl.querySelector(".tl")); why.light(); return id;
+}
+const back = (id) => Marks.focusQuietly(barOf(id));
+
+pageEl.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if ("close" in b.dataset) return back(shut());
+  if ("row" in b.dataset) { const v = b.dataset.row, k = v[0] === "t" ? v : +v, y = scrollY; if (!state.open.delete(k)) state.open.add(k); draw(); scrollTo(0, y); return pageEl.querySelector(`[data-row="${v}"]`).focus({ preventScroll: true }); }
+  const id = b.dataset.pick; if (!id) return;
+  const top = () => barOf(id).getBoundingClientRect().top, before = top(), stay = () => scrollBy({ top: top() - before, behavior: "instant" }); // a page that closes above must not move the pressed bar
+  const was = shut(); stay(); if (was === id) return back(id);
+  state.pick = state.fresh = id;
+  if (wide()) { openPage(id, true); state.fresh = null; } else { draw(); stay(); const h = document.getElementById("page-h"); h.focus({ preventScroll: true }); h.closest(".opened").scrollIntoView({ block: "nearest" }); }
+});
+// The page listens after the box, and leaves a key alone that was already used. Escape closes the page only from inside it, or from the bar that opened it.
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !e.defaultPrevented && state.pick !== null && (e.target.closest?.(".opened") || e.target === barOf(state.pick))) { e.preventDefault(); return back(shut()); }
+  const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key], d = e.target.closest?.("[data-dot]"); // through the moments of a theme; the box goes with them
+  if (d && by) {
+    e.preventDefault(); const all = [...d.closest(".lanes").querySelectorAll("[data-dot]")], ids = all.flatMap((b) => b.dataset.dot.split(" ")), to = ids[ids.indexOf(d.dataset.explain) + by]; if (!to) return;
+    const b = all.find((x) => x.dataset.dot.split(" ").includes(to)); b.dataset.explain = b.dataset.pick = to; Marks.describe(b, asPiece(to)); [...b.children].forEach((dot, i) => dot.classList.toggle("at", b.children.length > 1 && b.dataset.dot.split(" ")[i] === to));
+    if (b === d) why?.show(to); else b.focus({ preventScroll: true });
+  }
+});
+let was = innerWidth; addEventListener("resize", () => { if (innerWidth !== was) { was = innerWidth; draw(); } });
+
+Promise.all(['500 17px "Alegreya"', '700 17px "Alegreya"', '400 17px "Alegreya Sans"', '700 17px "Alegreya Sans"'].map((f) => document.fonts.load(f))).then(() => {
+  const press = real(ask.get("press")), at = real(ask.get("at"));
+  state.pick = press; draw();
+  if (at && why) { const b = barOf(at); b.scrollIntoView({ block: "nearest" }); if (ask.get("by") === "focus") b.focus({ preventScroll: true }); if (why.current !== at) why.show(at); }
+  document.body.dataset.ready = "1";
+});
+</script>

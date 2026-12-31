@@ -1,0 +1,15 @@
+/* What you worked with: bars, rows, heading, the thin line of a phone. Stands on the approved timeline's .row, .nm, .plot, .lanes and .it. */
+.know-head{position:relative;padding:14px 0 6px}.know-head h2{display:inline;font:700 var(--text-sm)/1.4 var(--font-body)}.know-head h2 span,.know-head>p,.know-head .mk-key span{background:var(--paper)}
+.know-head>p{display:inline-block;margin-left:14px;padding-right:6px;font-size:var(--text-xs);color:var(--soft)}.know-head .mk-key{margin-top:3px}.know-head .mk-key+.mk-key{margin-top:4px}
+.bars-key i{display:block;box-sizing:border-box;width:28px;height:9px;margin-top:.4em}
+.from-job{box-sizing:border-box;background:var(--lift);border:1.5px solid var(--edge);border-radius:3px}
+.know .row{padding:3px 0}.know .nm .skill{min-height:28px;width:fit-content;max-width:100%;align-items:center;padding-left:20px}.know .nm b{line-height:1.2}
+.it.use{height:26px}.it.use .s{top:8px;height:9px}.it.use .tip{top:8px}.it.use .mk-alone{position:absolute;left:0;top:calc(12.5px - .5rem);vertical-align:0}
+.it.use .s,.it.use .tip{box-shadow:0 0 0 2px var(--paper)} /* a line of years that passes behind a bar stops short of it, so it is seen to pass */
+.use-tip.is-full{fill:var(--edge)}
+.it.use[aria-expanded=true] .from-job,.it.use[aria-expanded=true] .fuzzy{border-color:var(--ink);box-shadow:0 0 0 1.5px var(--ink)}.it.use[aria-expanded=true] .thin:not(.fuzzy){box-shadow:0 0 0 1.5px var(--ink)}
+.skill[aria-expanded=true] b{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:3px}
+@media(hover:hover){.it.use:hover .from-job,.it.use:hover .fuzzy{border-color:var(--ink)}.it.use:hover .thin:not(.fuzzy){background:var(--ink)}.it.use:hover .tip{stroke:var(--ink)}}
+.strip.use-strip{height:14px;margin:6px 0 2px}.strip.use-strip i{top:1px;height:10px}.strip.use-strip .thin{background:var(--edge);border-radius:2px}.strip.use-strip .from-job{border-radius:2px}.strip.use-strip svg{right:0;top:1px;fill:var(--lift);stroke:var(--edge);stroke-width:1.5}.strip.use-strip svg.is-full{fill:var(--edge)}
+.ph .know-head{padding:26px 0 2px}.ph .skill b{text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:4px}.ph .skill[aria-expanded=true] b{text-decoration-thickness:3px}.ph .know-head h2{display:block;margin:0;font:700 var(--text-base)/1.25 var(--font-heading)}.ph .know-head>p{display:block;margin:2px 0 6px}
+@media(forced-colors:active){.from-job{border-color:CanvasText}.strip.use-strip .thin{background:CanvasText;forced-color-adjust:none}}
