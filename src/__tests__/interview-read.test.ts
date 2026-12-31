@@ -289,13 +289,36 @@ describe("a question about sources that disagree", () => {
     expect(read(home, (db) => Number(db.prepare("SELECT count(*) AS n FROM career_nodes").get()!.n))).toBe(1);
   });
 
-  it("keeps no summary either, when it asks whether that is right", () => {
-    const home = weaver(root, [{ kind: "project", name: "Loom board", summary: "A board that plans a warp for persimmon looms." }]);
+  it.each([false, true])("keeps no summary either, when it asks whether that is right (confirmed: %s)", async (confirmed) => {
+    const home = weaver(root, [{ kind: "project", name: "Loom board", summary: "A board that plans a warp for persimmon looms.", confirmed }]);
     const recording = start(home);
-    let shown = false;
-    for (; view(home, recording).question; keepGoing(home, at)) shown ||= view(home, recording).question!.text.includes("persimmon");
-    expect(shown).toBe(true);
+    while (view(home, recording).question!.facet !== "summary") keepGoing(home, at);
+    expect(view(home, recording).question!.text).toContain("persimmon");
+    say(home, "Yes, for the guild.");
+    takeBackAnswer(home, at);
+    expect(view(home, recording).question!.text).toContain("persimmon");
+    say(home, "Yes, for the guild.");
+    const model = fakeModel([json()]);
+    await readAnswers(home, recording, model, at);
+    expect(model.asked.join()).not.toMatch(/persimmon/);
     expect(body(home, recording)).not.toMatch(/persimmon/);
+  });
+
+  it("keeps no dates that sources disagree on, and shows them to choose from", () => {
+    const home = weaver(root);
+    write(home, (db) => db.prepare("UPDATE career_nodes SET attributes = ?").run(JSON.stringify({ dateVariants: ["2018-2019 (old letter)", "2019-2021 (guild list)"] })));
+    const recording = start(home);
+    expect(view(home, recording).question).toMatchObject({ facet: "dates", choices: ["2018-2019 (old letter)", "2019-2021 (guild list)"], text: expect.stringContaining("old letter") });
+    expect(body(home, recording)).not.toMatch(/old letter|guild list|2018/);
+  });
+
+  it("keeps nothing of a summary at any depth, through every question", () => {
+    for (const depth of ["early_career", "mid_career", "staff_exec"] as const) {
+      const home = weaver(fs.mkdtempSync(path.join(root, "d-")), (["project", "employer", "role", "client", "skill", "domain", "education", "coursework", "concept"] as const).map((kind, i) => ({ kind, name: `Thing ${i}`, summary: `Persimmon number ${i}.`, confirmed: i % 2 === 0 })));
+      const recording = startInterview(home, { depth, now: NOW });
+      for (; view(home, recording).question; keepGoing(home, at));
+      expect(body(home, recording)).not.toMatch(/persimmon/i);
+    }
   });
 });
 

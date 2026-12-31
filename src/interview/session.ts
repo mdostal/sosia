@@ -62,24 +62,28 @@ export function snapshotOf(db: DatabaseSync): GraphSnapshot {
 }
 
 /**
- * A question may quote what other sources say: two that disagree, or what is
- * on file about a thing. Those words are shown to the owner while it waits
+ * A question may quote what other sources say: two that disagree, or the
+ * summary on file. Those words are shown to the owner while it waits
  * (inFull), but never kept in the interview or sent to a model. Otherwise
- * they would stay here after their own source was held or forgotten.
+ * they would stay here after their own source was held or forgotten. Every
+ * other question names things and quotes nothing.
  */
-function withoutQuotes(question: Question): Question {
-  if (question.probe === "ambiguity" && question.facet === null) {
-    const { choices: _quotes, ...rest } = question;
-    return { ...rest, text: `Two of your sources disagree about ${question.nodeName}. Which is right, and what's the accurate version?` };
+const canQuote = (question: Pick<Question, "probe" | "facet">): boolean => question.probe === "ambiguity" || question.facet === "summary";
+
+function withoutQuotes(db: DatabaseSync, question: Question): Question {
+  if (question.nodeId === null || !canQuote(question)) return question;
+  const { choices: _quotes, ...rest } = question;
+  if (question.probe === "ambiguity") {
+    const about = question.facet === "dates" ? "the dates for " : "";
+    return { ...rest, text: `Two of your sources disagree about ${about}${question.nodeName}. Which is right, and what's the accurate version?` };
   }
-  if (question.probe === "confirm") return { ...question, text: `Is what I have on file about ${question.nodeName} right? Correct it or add who it was for.` };
-  return question;
+  return getCareerNode(question.nodeId, { db })?.summary ? { ...rest, text: `Is what I have on file about ${question.nodeName} right? Correct it or add who it was for.` } : question;
 }
 
 /** The question that waits, with the words it is about as they stand now; as kept when there are none to show. */
 function inFull(db: DatabaseSync, kept: Kept, asked: Asked): Pick<GapProbe, "text" | "choices"> {
-  if (asked.nodeId === null || !((asked.probe === "ambiguity" && asked.facet === null) || asked.probe === "confirm")) return asked;
-  return rankGapProbes(snapshotOf(db), { profile: kept.depth, nodeIds: [asked.nodeId], facets: ["summary"] }).find((probe) => probe.probe === asked.probe && probe.facet === asked.facet) ?? asked;
+  if (asked.nodeId === null || !canQuote(asked)) return asked;
+  return rankGapProbes(snapshotOf(db), { profile: kept.depth, nodeIds: [asked.nodeId], facets: ["summary"] }).find((probe) => probe.facet === asked.facet && (probe.probe === asked.probe || asked.facet === "summary")) ?? asked;
 }
 
 const live = (progress: Progress): Asked[] => progress.asked.filter((one) => !one.takenBack);
@@ -160,7 +164,7 @@ const index = (db: DatabaseSync, kept: Kept) => reindexRecording(db, kept.record
 
 /** Puts a question in the transcript and makes it the one that waits. */
 function post(db: DatabaseSync, kept: Kept, full: Question, now: string): void {
-  const question = withoutQuotes(full);
+  const question = withoutQuotes(db, full);
   const q = addTurn(db, kept.recording, "sosia", question.intro ? `${question.intro} ${question.text}` : question.text, now);
   kept.progress.asked.push({ ...question, q, a: null, how: "waiting", before: kept.progress.chapters.map((chapter) => [chapter.asked, chapter.status, chapter.nodeIds.length]) });
 }
