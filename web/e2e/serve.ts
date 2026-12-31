@@ -17,7 +17,7 @@ import type { Engine } from "../../src/model/chat.ts";
 import { saveModel } from "../../src/model/config.ts";
 import { addCareerEvidence, upsertCareerNode } from "../../src/graph/store.ts";
 import { markOpeningSeen } from "../../src/first-run.ts";
-import { createTwin, setMeta, TWIN_FORMAT, twinDbPath } from "../../src/home.ts";
+import { createTwin, setMeta, twinDbPath } from "../../src/home.ts";
 import { addDocument, suggest } from "../../src/record.ts";
 import { upgradeTwin } from "../../src/upgrade.ts";
 import { addDeck } from "../../src/voice/cards.ts";
@@ -112,10 +112,10 @@ if (scenario === "updated") {
     db.exec(sql);
     db.close();
   };
-  change(`DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = ${TWIN_FORMAT - 1};`);
+  change("DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;");
   upgradeTwin(home, { now: new Date("2027-01-04T12:00:00Z") });
-  addDocument(home, { name: "raku-notes.txt", text: "I fire raku in the pit." });
-  change("CREATE TABLE IF NOT EXISTS paper_holds (hash TEXT PRIMARY KEY, state TEXT NOT NULL); INSERT INTO paper_holds (hash, state) VALUES ('made-up', 'held');");
+  const added = addDocument(home, { name: "raku-notes.txt", text: "I fire raku in the pit." });
+  change(`INSERT INTO paper_holds (document_id, state, "by", looked_at) VALUES (${added.id}, 'held', 'owner', '2027-01-04T12:00:00Z');`);
 }
 
 // "voice": the demo twin with twelve made-up cards about how its owner sounds. "voice-none": no cards.
