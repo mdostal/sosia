@@ -1,0 +1,79 @@
+id: rt-21-life-outside-work
+epic: real-twin
+title: Skills from life outside work
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-11-own-now
+description: 'The twin is more than jobs: riding and repairing a motorcycle, mixing drinks, cooking, flying a drone. A skill can already stand without a job, but nothing asks for one, the years are counted from jobs, and there is no mark for it. Give a skill or a project a mark: work, outside work or both. No mark means not said. Years come from what was done (dates on pieces, or the owner''s own word "since 2009"), never from a job title. Talk gets questions about life outside work: what, since when, how often, what went wrong, what was learned. Resumes, job answers and neighbours on a work side do not show what is marked outside work, unless the owner says so there.
+
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner''s yes.'
+acceptance_criteria:
+- Given a skill with no job, when the owner says since when, then its years and last use show, and the words say it is their own word.
+- Given a skill without a mark, when shown, then it says that work or outside work has not been said, and no program guesses it.
+- Given Talk with a topic outside work, when it asks, then the questions come from code and are about doing, not about employers.
+- Given a skill marked outside work, when a work side asks, then it is left out.
+- Given a skill marked both, when either side asks, then it is there.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: ui-design
+  description: Delegate to /design for the screen parts (atomic external call). In the words and tokens of the rt-04 drawing; the owner's yes comes before the screen is built. Everything without a screen can go first, as its own pull request.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+  - ui-design
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/graph/schema.ts
+    purpose: The kinds and the links between them.
+  - path: src/interview/next.ts
+    purpose: Which question comes next, from code.
+  - path: src/sides.ts
+    purpose: What a side may see.
+files_to_modify:
+- file: src/graph
+  change: the mark and years without a job, also in GigRadar until the switch
+- file: src/interview
+  change: questions about life outside work
+- file: web/src
+  change: the mark on a skill
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/full-load.md
+  relevant_excerpt: Hobbies count. Years count the work, not the label.

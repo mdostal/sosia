@@ -100,3 +100,36 @@ stories:
   - rt-15-old-documents
   - rt-16-certificates
   - rt-04-one-drawing
+- id: rt-19-slides-and-own-pages
+  title: Talks and the owner's own web pages can be added
+  complexity: medium
+  depends_on:
+  - rt-15-old-documents
+- id: rt-20-notes-about-me
+  title: Notes other programs keep about the owner
+  complexity: medium
+  depends_on:
+  - rt-11-own-now
+  - rt-13-feed-from-gigradar
+- id: rt-21-life-outside-work
+  title: Skills from life outside work
+  complexity: medium
+  depends_on:
+  - rt-11-own-now
+- id: rt-22-skills-for-neighbours
+  title: A list of skills a neighbour can load
+  complexity: medium
+  depends_on:
+  - rt-11-own-now
+  - rt-21-life-outside-work
+- id: rt-23-the-first-load
+  title: Everything goes in, and the owner sees what came
+  complexity: medium
+  depends_on:
+  - rt-11-own-now
+  - rt-13-feed-from-gigradar
+  - rt-15-old-documents
+  - rt-16-certificates
+  - rt-17-sound-and-video
+  - rt-19-slides-and-own-pages
+  - rt-20-notes-about-me

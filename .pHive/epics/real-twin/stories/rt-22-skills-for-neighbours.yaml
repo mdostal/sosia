@@ -1,0 +1,89 @@
+id: rt-22-skills-for-neighbours
+epic: real-twin
+title: A list of skills a neighbour can load
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-11-own-now
+- rt-21-life-outside-work
+description: 'PANT-4334, asked for by the owner on 2026-12-31: Kuebiko loads from Sosia. An exception to D6 ("the door answers questions and does not list") for one read, twin_skills, format sosia.skills/1, under --as only, with its own permission `skills` that is off until the owner turns it on. The agreed shape is in docs/full-load.md. Pages, and changes since a mark.
+
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner''s yes.'
+acceptance_criteria:
+- Given a neighbour without the permission, when it asks, then it gets nothing and is told why.
+- Given a neighbour with it, when it asks, then it gets only skills its side may see, with the level, proof, last use and yes that twin_prove gives.
+- Given a skill that was removed, refused, joined or made private since the mark, when asked with that mark, then it comes as its link and `withdrawn`, with no name and no reason.
+- Given a renamed skill, when asked, then its link is the same.
+- Given two skills used in one piece the neighbour may not see, when asked, then usedWith does not name them.
+- Given a suggestion the owner has not answered, when asked, then it is not in the list.
+- Given an unknown mark, when asked, then the answer says mark_unknown.
+- Given docs/neighbours.md, when its example runs as a test, then it passes with a made-up person.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: ui-design
+  description: Delegate to /design for the screen parts (atomic external call). In the words and tokens of the rt-04 drawing; the owner's yes comes before the screen is built. Everything without a screen can go first, as its own pull request.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+  - ui-design
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/neighbours.ts
+    purpose: What each neighbour may read.
+  - path: src/mcp.ts
+    purpose: The tools under --as.
+  - path: docs/neighbours.md
+    purpose: Examples that run as tests.
+files_to_modify:
+- file: src/neighbours.ts
+  change: the read `skills`
+- file: src/mcp.ts
+  change: twin_skills
+- file: docs/neighbours.md
+  change: the example
+- file: docs/ARCHITECTURE.md
+  change: the exception to D6
+- file: web/src
+  change: the switch on the Neighbours page
+design_decisions:
+- decision: An exception to D6 for this one read.
+  rationale: The owner asked for it on 2026-12-31.
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/full-load.md
+  relevant_excerpt: 'twin_skills, sosia.skills/1: a claim, never proof that a neighbour may count.'
