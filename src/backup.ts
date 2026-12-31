@@ -101,7 +101,7 @@ function integrityOk(file: string): boolean {
   }
 }
 
-function fsyncFile(file: string): void {
+export function fsyncFile(file: string): void {
   const fd = fs.openSync(file, "r+");
   try {
     fs.fsyncSync(fd);
@@ -110,7 +110,7 @@ function fsyncFile(file: string): void {
   }
 }
 
-function fsyncDir(dir: string): void {
+export function fsyncDir(dir: string): void {
   try {
     const fd = fs.openSync(dir, "r");
     try {
@@ -118,8 +118,9 @@ function fsyncDir(dir: string): void {
     } finally {
       fs.closeSync(fd);
     }
-  } catch {
-    /* not every system lets a folder be synced */
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!["EINVAL", "ENOTSUP", "EOPNOTSUPP", "EISDIR"].includes(code ?? "") && !(process.platform === "win32" && ["EPERM", "EACCES"].includes(code ?? ""))) throw error;
   }
 }
 

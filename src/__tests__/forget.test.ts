@@ -2,6 +2,8 @@
 // the index, the kept files, the chats and the training set, and keeps it out.
 // Made-up twins and made-up people only: every test makes its own folder.
 import fs from "node:fs";
+import { spawnSync } from "node:child_process";
+import { BusyError } from "../lock.ts";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -259,4 +261,63 @@ it("allows a home beneath a linked parent when its backup folder is real", async
   fs.symlinkSync(root, alias, "dir");
   forget(path.join(alias, path.basename(home)), notes.link, { now: NOW });
   expect(holding(home, MARKER)).toEqual([]);
+});
+
+
+it.each([false, true])("refuses linked automatic backups before mutation (dangling=%s)", async dangling => {
+  const home = twin();
+  const notes = await rakuNotes(home);
+  const outside = path.join(root, "outside");
+  if (!dangling) fs.mkdirSync(outside);
+  fs.mkdirSync(path.join(home, "backups"));
+  fs.symlinkSync(outside, path.join(home, "backups", "automatic"), "dir");
+  const before = everyFile(home);
+  expect(() => forget(home, notes.link)).toThrow(/backup.*link/i);
+  expect(everyFile(home)).toEqual(before);
+});
+
+function backupScratch(home: string, pid: number, suffix = "000000000001"): string {
+  const scratch = path.join(home, `.backup-check.part-${pid}-00000000-0000-4000-8000-${suffix}`);
+  fs.mkdirSync(path.join(scratch, "restored"), { recursive: true });
+  fs.copyFileSync(twinDbPath(home), path.join(scratch, "restored", "twin.db"));
+  fs.writeFileSync(path.join(scratch, "candidate.sosia"), NOTES);
+  return scratch;
+}
+
+it("removes crashed plaintext backups before forget reports success", async () => {
+  const home = twin();
+  const notes = await rakuNotes(home);
+  const gone = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
+  const scratch = backupScratch(home, gone);
+  const reused = backupScratch(home, process.pid, "000000000002");
+  const legacy = path.join(home, ".backup-check.part-00000000-0000-4000-8000-000000000004");
+  fs.mkdirSync(legacy);
+  fs.writeFileSync(path.join(legacy, "candidate.sosia"), NOTES);
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  fs.utimesSync(reused, old, old);
+  fs.utimesSync(legacy, old, old);
+  const uuid = "00000000-0000-4000-8000-000000000003";
+  fs.mkdirSync(path.join(home, "backups", "automatic"), { recursive: true });
+  const parts = [path.join(home, "backups", `sosia-2026-07-01T10-00-00.000Z-${uuid}.sosia.part-${gone}-${uuid}`), path.join(home, "backups", "automatic", `automatic-${uuid}.sosia.part-${gone}-${uuid}`)];
+  for (const part of parts) fs.writeFileSync(part, NOTES);
+  forget(home, notes.link, { now: NOW });
+  for (const leftover of [scratch, reused, legacy, ...parts]) expect(fs.existsSync(leftover)).toBe(false);
+  expect(holding(home, MARKER)).toEqual([]);
+});
+
+it.each(["scratch", "part", "legacy"])("refuses forget as busy over a live or unknown young %s without changing the source", async kind => {
+  const home = twin();
+  const notes = await rakuNotes(home);
+  if (kind === "scratch") backupScratch(home, process.pid);
+  else if (kind === "legacy") {
+    const scratch = path.join(home, ".backup-check.part-00000000-0000-4000-8000-000000000001");
+    fs.mkdirSync(scratch);
+    fs.writeFileSync(path.join(scratch, "candidate.sosia"), NOTES);
+  } else {
+    fs.mkdirSync(path.join(home, "backups"));
+    fs.writeFileSync(path.join(home, "backups", `automatic-00000000-0000-4000-8000-000000000001.sosia.part-${process.pid}-00000000-0000-4000-8000-000000000002`), NOTES);
+  }
+  const before = everyFile(home);
+  expect(() => forget(home, notes.link, { now: NOW })).toThrow(BusyError);
+  expect(everyFile(home)).toEqual(before);
 });

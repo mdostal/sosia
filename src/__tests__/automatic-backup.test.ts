@@ -193,7 +193,7 @@ describe("automatic backup review regressions", () => {
     });
     const state = await runAutomaticBackup({ home, now: day("2026-06-01") });
     expect(state.destination).toBe(next);
-    expect(state.lastSuccess).not.toBeNull();
+    expect(state.lastSuccess).toBeNull();
   });
   it.each(["chosen", "chosen ancestor", "default", "default ancestor"])("rejects a linked %s folder", async kind => {
     makeDemo({ home, mode: "own" });
@@ -264,32 +264,34 @@ describe("automatic backup review regressions", () => {
     expect(archives(good.destination)).toEqual(before);
     expect(fs.readdirSync(home).some(name => name.startsWith(".backup-check"))).toBe(false);
   });
-  it("does not republish data forgotten during the unlocked restore", async () => {
+  it("refuses forgetting during unlocked restore, then scrubs the published document", async () => {
     makeDemo({ home, mode: "own" });
     const document = await addFile(home, { name: "invented.md", bytes: Buffer.from("I fire pottery in an invented kiln.") });
     const restore = backup.restoreBackup;
-    vi.spyOn(backup, "restoreBackup").mockImplementation(async options => { const result = await restore(options); forget(home, `sosia:document/${document.id}`); return result; });
+    vi.spyOn(backup, "restoreBackup").mockImplementation(async options => { const result = await restore(options); expect(() => forget(home, `sosia:document/${document.id}`)).toThrow(BusyError); return result; });
     const state = await runAutomaticBackup({ home, now: day("2026-06-01") });
-    expect(state.lastSuccess).toBeNull();
-    expect(archives(state.destination)).toEqual([]);
+    expect(state.lastSuccess).not.toBeNull();
+    expect(fs.readFileSync(state.lastFile!).includes("invented kiln")).toBe(true);
+    forget(home, `sosia:document/${document.id}`);
+    expect(fs.readFileSync(state.lastFile!).includes("invented kiln")).toBe(false);
   });
-  it("does not republish writing forgotten without changing twin.db", async () => {
+  it("refuses forgetting writing during restore, then scrubs the published writing", async () => {
     makeDemo({ home, mode: "own" });
     const writing = openWriting(home);
-    addWriting(writing, { source: SOSIA_CHAT, id: "invented-chat/0", kind: "chat", writtenAt: "2026-06-01", text: "I describe an invented pottery kiln in this invented chat.", thread: "invented-chat" });
+    addWriting(writing, { source: SOSIA_CHAT, id: "invented-chat/0", kind: "chat", writtenAt: "2026-06-01", text: "I describe an invented zqWritingForgot7731xq pottery kiln in this invented chat.", thread: "invented-chat" });
     const piece = listWriting(writing)[0]!;
     writing.close();
     const restore = backup.restoreBackup;
-    let forgotten = false;
     vi.spyOn(backup, "restoreBackup").mockImplementation(async options => {
       const result = await restore(options);
-      forget(home, piece.link); forgotten = true;
+      expect(() => forget(home, piece.link)).toThrow(BusyError);
       return result;
     });
     const state = await runAutomaticBackup({ home, now: day("2026-06-01") });
-    expect(forgotten).toBe(true);
-    expect(state.lastSuccess).toBeNull();
-    expect(archives(state.destination)).toEqual([]);
+    expect(state.lastSuccess).not.toBeNull();
+    expect(fs.readFileSync(state.lastFile!).includes("zqWritingForgot7731xq")).toBe(true);
+    forget(home, piece.link);
+    expect(fs.readFileSync(state.lastFile!).includes("zqWritingForgot7731xq")).toBe(false);
   });
   it("rejects a same-count source change during restore", async () => {
     makeDemo({ home, mode: "own" });
@@ -498,6 +500,106 @@ describe("second-review regressions", () => {
     });
     await expect(withLockAsync(home, "switch", () => makeVerifiedBackupLocked({ home }))).rejects.toThrow();
     expect(fs.readdirSync(outside)).toEqual([]);
+  });
+
+});
+
+describe("third-review regressions", () => {
+  it("cleans dead-process scratch and validated destination parts before making a backup", async () => {
+    makeDemo({ home, mode: "own" });
+    const scratch = path.join(home, `.backup-check.part-2147483647-${randomUUID()}`);
+    fs.mkdirSync(scratch); fs.writeFileSync(path.join(scratch, "plain-copy"), "invented private document");
+    const selected = path.join(root, "disk"); fs.mkdirSync(selected); setAutomaticBackupDestination(home, selected);
+    const folder = path.join(selected, "Sosia backups");
+    const part = path.join(folder, `automatic-${randomUUID()}.sosia.part-2147483647-${randomUUID()}`);
+    fs.writeFileSync(part, "invented archive fragment");
+    const manual = path.join(folder, "owner.sosia.part-2147483647-unrecognized"); fs.writeFileSync(manual, "keep");
+    const restore = vi.spyOn(backup, "restoreBackup");
+    const copy = vi.spyOn(fs.promises, "copyFile");
+    await runAutomaticBackup({ home, now: day("2026-06-01") });
+    expect(fs.existsSync(scratch)).toBe(false); expect(fs.existsSync(part)).toBe(false);
+    expect(fs.readFileSync(manual, "utf8")).toBe("keep");
+    expect(path.basename(path.dirname(restore.mock.calls[0]![0].home))).toMatch(new RegExp(`^\\.backup-check\\.part-${process.pid}-[0-9a-f-]{36}$`));
+    expect(String(copy.mock.calls[0]![1])).toMatch(new RegExp(`\\.part-${process.pid}-[0-9a-f-]{36}$`));
+  });
+  it("discards a candidate when the chosen destination changes and keeps the new warning", async () => {
+    makeDemo({ home, mode: "own" });
+    const next = path.join(root, "portable"); fs.mkdirSync(next);
+    const old = readAutomaticBackup(home).destination;
+    const restore = backup.restoreBackup;
+    vi.spyOn(backup, "restoreBackup").mockImplementationOnce(async options => {
+      const result = await restore(options);
+      vi.spyOn(privacy, "backupDiskHasNoPermissions").mockReturnValue(true);
+      setAutomaticBackupDestination(home, next);
+      return result;
+    });
+    const first = await runAutomaticBackup({ home, now: day("2026-06-01") });
+    expect(first.destination).toBe(next); expect(first.warning).toBe(privacy.BACKUP_PRIVACY_WARNING);
+    expect(first.lastSuccess).toBeNull(); expect(archives(old)).toEqual([]);
+    const second = await runAutomaticBackup({ home, now: new Date("2026-06-01T12:01:00Z") });
+    expect(second.lastSuccess).toBe("2026-06-01T12:01:00.000Z");
+    expect(path.dirname(second.lastFile!)).toBe(path.join(next, "Sosia backups"));
+  });
+  it.each([0, 1000])("discards a candidate when another process published %i ms after this run began", async offset => {
+    makeDemo({ home, mode: "own" });
+    const now = day("2026-06-01"), stateFile = path.join(home, "automatic-backup.json");
+    let winner = "", saved = "";
+    const restore = backup.restoreBackup;
+    vi.spyOn(backup, "restoreBackup").mockImplementationOnce(async options => {
+      const result = await restore(options);
+      winner = path.join(readAutomaticBackup(home).destination, `automatic-${randomUUID()}.sosia`);
+      await backup.makeBackup({ home, to: winner });
+      saved = JSON.stringify({ ...readAutomaticBackup(home), lastSuccess: new Date(now.getTime() + offset).toISOString(), lastFile: winner, attempted: null, copies: [{ file: winner, made: new Date(now.getTime() + offset).toISOString() }] });
+      fs.writeFileSync(stateFile, saved);
+      return result;
+    });
+    const state = await runAutomaticBackup({ home, now });
+    expect(state.lastFile).toBe(winner);
+    expect(fs.readFileSync(stateFile, "utf8")).toBe(saved);
+    expect(archives(state.destination)).toEqual([path.basename(winner)]);
+  });
+  it("keeps a saved disk error across a source-conflict retry until success", async () => {
+    makeDemo({ home, mode: "own" });
+    const stateFile = path.join(home, "automatic-backup.json");
+    fs.writeFileSync(stateFile, JSON.stringify({ ...readAutomaticBackup(home), error: "saved disk fault", attempted: "2026-06-01T10:00:00Z", copies: [] }));
+    expect(setAutomaticBackupDestination(home, readAutomaticBackup(home).destination).error).toBe("saved disk fault");
+    const restore = backup.restoreBackup;
+    vi.spyOn(backup, "restoreBackup").mockImplementationOnce(async options => {
+      const result = await restore(options); fs.writeFileSync(path.join(home, "theme"), "dark"); return result;
+    });
+    expect((await runAutomaticBackup({ home, now: day("2026-06-01") })).error).toBe("saved disk fault");
+    const success = await runAutomaticBackup({ home, now: new Date("2026-06-01T12:01:00Z") });
+    expect(success.error).toBeNull(); expect(success.lastSuccess).not.toBeNull();
+  });
+  it("syncs the copied archive and destination before saving success", async () => {
+    makeDemo({ home, mode: "own" });
+    const events: string[] = [];
+    const copy = fs.promises.copyFile, rename = fs.renameSync, sync = fs.fsyncSync;
+    let transferred = false;
+    vi.spyOn(fs.promises, "copyFile").mockImplementation(async (...args) => { await copy(...args); transferred = true; });
+    vi.spyOn(fs, "fsyncSync").mockImplementation(fd => { if (transferred) events.push(fs.fstatSync(fd).isDirectory() ? "directory synced" : "file synced"); sync(fd); });
+    vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (transferred && String(to).endsWith(".sosia")) events.push("archive renamed");
+      if (transferred && String(to).endsWith("automatic-backup.json")) events.push("success saved");
+      rename(from, to);
+    });
+    await runAutomaticBackup({ home, now: day("2026-06-01") });
+    expect(events).toEqual(["file synced", "archive renamed", "directory synced", "success saved"]);
+  });
+  it("keeps the last good copy and reports a real destination fsync error", async () => {
+    makeDemo({ home, mode: "own" });
+    const good = await runAutomaticBackup({ home, now: day("2026-06-01") });
+    const bytes = fs.readFileSync(good.lastFile!);
+    const copy = fs.promises.copyFile, sync = fs.fsyncSync;
+    let transferred = false;
+    vi.spyOn(fs.promises, "copyFile").mockImplementation(async (...args) => { await copy(...args); transferred = true; });
+    vi.spyOn(fs, "fsyncSync").mockImplementation(fd => {
+      if (transferred && fs.fstatSync(fd).isDirectory()) throw Object.assign(new Error("synthetic EIO"), { code: "EIO" });
+      sync(fd);
+    });
+    const failed = await runAutomaticBackup({ home, now: day("2026-06-02") });
+    expect(failed.lastSuccess).toBe(good.lastSuccess); expect(failed.lastFile).toBe(good.lastFile);
+    expect(failed.error).toEqual(expect.any(String)); expect(fs.readFileSync(good.lastFile!)).toEqual(bytes);
   });
 
 });

@@ -3,12 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { makeBackup, restoreBackup, BACKUPS_DIR, isLeftOut, type BackupReport } from "./backup.ts";
+import { makeBackup, restoreBackup, fsyncFile, fsyncDir, BACKUPS_DIR, isLeftOut, type BackupReport } from "./backup.ts";
 import { getMeta, isBusy, twinDbPath } from "./home.ts";
 import { BusyError, withLock, withLockAsync } from "./lock.ts";
 import { privateFolder, renameLocked } from "./private-folder.ts";
 
 import { BACKUP_PRIVACY_WARNING, backupDiskHasNoPermissions, checkBackupParent, privateBackupFolder, privateBackupFile } from "./backup-privacy.ts";
+
+import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
 
 const FILE = "automatic-backup.json";
 const DAY = 24 * 60 * 60 * 1000;
@@ -26,6 +28,7 @@ interface Saved extends AutomaticBackupState {
 const unsaved = new Map<string, Saved>();
 const changedAttempts = new Map<string, number>();
 class SourceChanged extends Error {}
+class DestinationChanged extends Error {}
 const canonicalHome = (home: string) => fs.existsSync(home) ? fs.realpathSync(home) : path.resolve(home);
 const flights = new Map<string, Promise<AutomaticBackupState>>();
 const defaultDestination = (home: string) => path.join(home, BACKUPS_DIR, "automatic");
@@ -118,7 +121,6 @@ export function setAutomaticBackupDestination(home: string, chosen: string): Aut
     state.destination = selected.chosen;
     state.warning = selected.noPermissions ? BACKUP_PRIVACY_WARNING : null;
     state.attempted = null;
-    state.error = null;
     save(home, state);
     return readAutomaticBackup(home);
   });
@@ -135,15 +137,16 @@ function counts(file: string): string {
 export async function makeVerifiedBackupLocked(input: { home: string; now?: Date; to?: string }): Promise<BackupReport> {
   const now = input.now ?? new Date();
   const home = canonicalHome(input.home);
+  cleanupBackupLeftovers(home);
   const target = input.to ?? path.join(home, BACKUPS_DIR, `sosia-${now.toISOString().replaceAll(":", "-")}-${randomUUID()}.sosia`);
   unlinked(path.dirname(target), true);
   fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
   const checkTarget = guardFolder(path.dirname(target));
-  const scratch = path.join(home, `.backup-check.part-${randomUUID()}`);
+  const scratch = path.join(home, `.backup-check.part-${process.pid}-${randomUUID()}`);
   privateFolder(scratch, true);
   const checkScratch = guardFolder(scratch);
   const candidate = path.join(scratch, "candidate.sosia");
-  const part = `${target}.part-${randomUUID()}`;
+  const part = `${target}.part-${process.pid}-${randomUUID()}`;
   try {
     const expected = counts(twinDbPath(home));
     const report = await makeBackup({ home, now, to: candidate, alreadyLocked: true });
@@ -156,7 +159,9 @@ export async function makeVerifiedBackupLocked(input: { home: string; now?: Date
     await fs.promises.copyFile(candidate, part, fs.constants.COPYFILE_EXCL);
     checkTarget();
     privateBackupFile(part, false);
+    fsyncFile(part);
     renameLocked(part, target);
+    fsyncDir(path.dirname(target));
     return { ...report, file: target };
   } finally {
     try { checkTarget(); fs.rmSync(part, { force: true }); } catch { /* Do not follow a replaced destination. */ }
@@ -237,20 +242,22 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
     try {
       const capture = async () => {
         input.signal?.throwIfAborted();
+        cleanupBackupLeftovers(home);
         const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
         try { if (getMeta(db, "mode") !== "own") return null; } finally { db.close(); }
         const latest = read(home);
         if (recently(latest.lastSuccess, now, DAY) || recently(latest.attempted, now, 60 * 60 * 1000)) return null;
-        const { folder, noPermissions } = destination(home, latest.destination);
+        const { chosen, folder, noPermissions } = destination(home, latest.destination);
         checkDestination = guardFolder(folder);
-        scratch = path.join(home, `.backup-check.part-${randomUUID()}`);
+        cleanupBackupLeftovers(home, { destination: folder, checkDestination });
+        scratch = path.join(home, `.backup-check.part-${process.pid}-${randomUUID()}`);
         privateFolder(scratch, true);
         checkScratch = guardFolder(scratch);
         const candidate = path.join(scratch, "candidate.sosia");
         const expected = counts(twinDbPath(home));
         await makeBackup({ home, now, to: candidate, alreadyLocked: true });
         input.signal?.throwIfAborted();
-        return { folder, noPermissions, candidate, expected, version: sourceVersion(home), target: path.join(folder, `automatic-${randomUUID()}.sosia`) };
+        return { chosen, folder, noPermissions, candidate, expected, previousSuccess: latest.lastSuccess, previousFile: latest.lastFile, version: sourceVersion(home), target: path.join(folder, `automatic-${randomUUID()}.sosia`) };
       };
       const complete = async (captured: NonNullable<Awaited<ReturnType<typeof capture>>>, locked: boolean) => {
       input.signal?.throwIfAborted();
@@ -261,18 +268,22 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
       checkScratch!();
       if (captured.expected !== counts(twinDbPath(restored))) throw new Error("The restored backup's counts did not match.");
       checkDestination!();
-      part = `${captured.target}.part-${randomUUID()}`;
+      part = `${captured.target}.part-${process.pid}-${randomUUID()}`;
       // The slow disk transfer and restore do not monopolize the live twin's lock.
       await fs.promises.copyFile(captured.candidate, part, fs.constants.COPYFILE_EXCL);
       input.signal?.throwIfAborted();
       checkDestination!();
       privateBackupFile(part, captured.noPermissions);
+      fsyncFile(part);
       const publish = () => {
         input.signal?.throwIfAborted();
+        const latest = read(home);
+        if (latest.destination !== captured.chosen) throw new DestinationChanged("The chosen backup folder changed.");
+        if (recently(latest.lastSuccess, now, DAY) || (latest.lastSuccess !== null && (latest.lastSuccess !== captured.previousSuccess || latest.lastFile !== captured.previousFile))) return false;
         if (sourceVersion(home) !== captured.version) throw new SourceChanged("The source changed while its backup was checked.");
         checkDestination!();
         renameLocked(part!, captured.target);
-        const latest = read(home);
+        fsyncDir(path.dirname(captured.target));
         latest.lastSuccess = now.toISOString();
         latest.lastFile = captured.target;
         latest.error = null;
@@ -280,10 +291,11 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
         latest.warning = captured.noPermissions ? BACKUP_PRIVACY_WARNING : null;
         latest.copies.push({ file: captured.target, made: now.toISOString() });
         save(home, latest);
+        return true;
       };
-      if (locked) publish(); else withLock(home, "backup", publish);
+      const didPublish = locked ? publish() : withLock(home, "backup", publish);
       changedAttempts.delete(home);
-      return captured;
+      return didPublish ? captured : null;
       };
       const published = (changedAttempts.get(home) ?? 0) >= 3
         ? await withLockAsync(home, "backup", async () => { const captured = await capture(); return captured ? complete(captured, true) : null; })
@@ -298,14 +310,14 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
         save(home, latest);
       });
     } catch (error) {
-      const retry = error instanceof SourceChanged || error instanceof BusyError || isBusy(error);
+      const retry = error instanceof SourceChanged || error instanceof DestinationChanged || error instanceof BusyError || isBusy(error);
       if (error instanceof SourceChanged) changedAttempts.set(home, (changedAttempts.get(home) ?? 0) + 1);
       else changedAttempts.delete(home);
       if (!input.signal?.aborted) {
         try { withLock(home, "backup", () => {
           const latest = read(home);
           latest.attempted = retry ? null : now.toISOString();
-          latest.error = retry ? null : "The automatic backup could not be made and checked. Check that its folder is connected, writable and has free space. The last good copy was kept.";
+          if (!retry) latest.error = "The automatic backup could not be made and checked. Check that its folder is connected, writable and has free space. The last good copy was kept.";
           save(home, latest);
         }); } catch { /* A live writer owns the folder; do not overwrite its state. */ }
       }

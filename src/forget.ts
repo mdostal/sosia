@@ -11,12 +11,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
 import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
 import { INTERVIEW } from "./interview/kept.ts";
-import { takeLock } from "./lock.ts";
+import { takeLock, withLock } from "./lock.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
 import { SOSIA_CHAT, SOSIA_INTERVIEW, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
@@ -224,7 +225,12 @@ function backupsIn(home: string): string[] {
   const folders = [dir];
   const automatic = path.join(dir, "automatic");
   // This is a local backup too. Never follow a link to a disk outside the twin.
-  if (fs.existsSync(automatic) && fs.lstatSync(automatic).isDirectory()) folders.push(automatic);
+  try {
+    if (!fs.lstatSync(automatic).isDirectory()) throw new Error("The backup folder must not be a link; nothing was forgotten.");
+    folders.push(automatic);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
   return folders.flatMap(folder => fs.readdirSync(folder, { withFileTypes: true })
     .filter(entry => entry.isFile() && entry.name.endsWith(".sosia"))
     .map(entry => path.join(folder, entry.name)))
@@ -427,12 +433,16 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
   backupsIn(home);
   const left = unfinishedRestores(home);
   if (left.length) throw new Error(`A restore was stopped before it finished; nothing was forgotten. ${left[0]!.say}`);
+  // Do not upgrade or forget while an active backup still holds plaintext.
+  withLock(home, "forget", () => cleanupBackupLeftovers(home, { requireIdle: true }));
   // An older twin is upgraded first, under its own lock, so its snapshot is there to be cleaned too.
   openTwin(home).close();
   const at = opts.now ?? new Date().toISOString();
   const release = takeLock(home, "forget");
   try {
     return busyAsBusyError(home, () => {
+      // Recheck under the mutation lock: a copy may have started after the upgrade.
+      cleanupBackupLeftovers(home, { requireIdle: true });
       const { goes, work, kind } = survey(home, link);
       // The prints first: if anything below stops half way, the source still never comes back.
       if (kind !== "writing" && kind !== "draft") {
