@@ -81,7 +81,8 @@ describe("what a card holds", () => {
     expect(cards().map((one) => one.employer).sort()).toEqual(["Bramble Works", "Quill Kilns"]);
     const one = saved({ key: line("Quill Kilns", "Potter").key, yes: true }), two = saved({ key: line("Bramble Works", "Potter").key, yes: true });
     expect(one.fact).not.toBe(two.fact);
-    expect(cards()).toEqual([]);
+    // Both missing employers were made as proposed and wait on their job cards; no role lines remain.
+    expect(cards().flatMap((one) => one.lines).map((one) => [one.kind, one.name]).sort()).toEqual([["employer", "Bramble Works"], ["employer", "Quill Kilns"]]);
   });
 
   it("gathers employer, role, project and outcome, and leaves out what names no employer", () => {
@@ -313,7 +314,7 @@ describe("the owner's yes", () => {
     role(a, "Potter", "Quill Kilns"); role(a, "Smith", "Quill Kilns"); say(a, { kind: "project", name: "Kiln move", employer: "Quill Kilns" });
     saved({ key: line("Quill Kilns", "Potter").key, yes: true });
     expect(waiting().map((one) => one.change.name).sort()).toEqual(["Kiln move", "Smith"]);
-    expect(lines("Quill Kilns").map((one) => one.name)).toEqual(["Smith", "Kiln move"]);
+    expect(lines("Quill Kilns").map((one) => one.name)).toEqual(["Quill Kilns", "Smith", "Kiln move"]);
     // Nobody said no: another paper that names it is another source.
     role(paper(), "Smith", "Quill Kilns");
     expect(line("Quill Kilns", "Smith").sources).toBe(2);
@@ -387,7 +388,7 @@ describe("answers one by one", () => {
     let count = 0;
     const given = keys.map((key) => ({ key, get yes(): boolean { if (++count === 3) throw new Error("the app closed"); return true; } }));
     expect(() => answerCard(home, { lines: given })).toThrow("the app closed");
-    expect(lines("Quill Kilns")).toHaveLength(1);
+    expect(lines("Quill Kilns").filter((one) => one.kind !== "employer")).toHaveLength(1);
     expect(waiting()).toHaveLength(1);
   });
 
@@ -561,7 +562,7 @@ describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", 
 
     // Circleback episode source pointing to a held recording is left out completely
     suggest(home, { change: { do: "fact", kind: "role", name: "Baker", employer: "Quill Kilns" }, source: "episode:circleback:cb-secret", passage: "Baker at Quill Kilns" });
-    expect(read((db) => careerCards(db)).cards).toEqual([]);
+    expect(read((db) => careerCards(db)).cards.flatMap((one) => one.lines).filter((one) => one.kind !== "employer")).toEqual([]);
   });
 
   it("counts LinkedIn profile evidence on file and a LinkedIn export document as one source", () => {

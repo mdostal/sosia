@@ -750,3 +750,7 @@ a complete restart. This prevents stale disclosure and lost between-page edits.
 Identity includes token generation and side; permission/switch/side/token edits,
 removal and backup copying clear the relevant cache. The cache writes never
 change a fact or a yes, so the tool is annotated read-only.
+
+### Every job has its employer edge
+
+Every accepted role, project and outcome that names an employer receives an explicit graph edge (`role_at` for a role, `part_of` for a project or outcome) through `src/employer-edges.ts`, both during the format-10 upgrade for facts already on file (own twins only; mirrors are left untouched) and on every subsequent yes in `acceptOne` and `moveEmployer`. When the named employer is not yet on file it is created as `proposed` without raising `countWaiting`; withdrawn employers and facts that already have a live employer edge to another employer are skipped rather than duplicated. Each yes copies its matching passages and "owner said it" row onto the edge (and onto a made employer), links every copy to its original in `piece_copy`, runs `holdEvidence` over the copies, and records its own undo entries so taking a yes back removes only its copies, restores any pre-existing edge row for row, downgrades or removes a yes-created edge when no owner yes or no yes remains, and drops a made employer only when no other yes, edge or owner confirmation rests on it.

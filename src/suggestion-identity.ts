@@ -79,11 +79,19 @@ export interface FactIdentities {
     byId: Map<number, Entry[]>;
     employerKeys: Map<string, string>;
 }
+function parseAttr(raw: string): Record<string, unknown> {
+    try {
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+    } catch {
+        return {};
+    }
+}
 export function factIdentities(db: DatabaseSync): FactIdentities {
     const rows = db.prepare('SELECT n.*, y.said_at FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id=n.id').all() as FactRow[];
     const employerKeys = new Map<string, string>();
     for (const row of rows.filter(r => r.kind === 'employer')) {
-        const attr = JSON.parse(row.attributes), aliases = Array.isArray(attr.aliases) ? attr.aliases : [];
+        const attr = parseAttr(row.attributes), aliases = Array.isArray(attr.aliases) ? attr.aliases : [];
         for (const name of [row.name, ...aliases])
             if (typeof name === 'string')
                 employerKeys.set(careerNodeKey('employer', name), `node:${row.id}`);
@@ -99,8 +107,8 @@ export function factIdentities(db: DatabaseSync): FactIdentities {
     }
     const facts: FactIdentities = { entries: [], byKey: new Map(), byId: new Map(), employerKeys };
     for (const row of rows) {
-        const attr = JSON.parse(row.attributes);
-        const identity = suggestionIdentity({ do: 'fact', kind: row.kind, name: row.name, employer: attr.suggestionEmployer, from: datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr }).from ?? undefined }, facts);
+        const attr = parseAttr(row.attributes);
+        const identity = suggestionIdentity({ do: 'fact', kind: row.kind, name: row.name, employer: typeof attr.suggestionEmployer === 'string' ? attr.suggestionEmployer : undefined, from: datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: attr }).from ?? undefined }, facts);
         const storedEmployer=typeof attr.suggestionEmployerId==='number' && rows.some(n=>n.id===attr.suggestionEmployerId&&n.kind==='employer') ? `node:${attr.suggestionEmployerId}` : identity.employer;
         const scopes = SCOPED.has(row.kind) ? employers.get(row.id) ?? [storedEmployer] : [null];
         for (const employer of new Set(scopes)) {

@@ -77,6 +77,14 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("nextTalk", (db) => [0, 1, 2].map((skip) => nextTalk(db, { skip }))),
   place("careerCards", (db) => careerCards(db, { limit: 100 })),
   place("listEvidence", (db) => listEvidence(db, { limit: 200 })),
+  place("edge evidence", (db) => [
+    ...all(db, "fact").flatMap((link) => {
+      const opened = open(db, link);
+      return opened && "fact" in opened && opened.fact ? opened.fact.edges.map((edge) => edge.evidence) : [];
+    }),
+    ...all(db, "fact").map((link) => listEvidence(db, { fact: link, limit: 200 })),
+    ...(db.prepare("SELECT id FROM career_evidence WHERE target LIKE 'edge:%' ORDER BY id").all() as Array<{ id: number }>).map(({ id }) => open(db, `sosia:evidence/${id}`)),
+  ]),
   place("listFacts", (db) => listFacts(db, { limit: 200 })),
   place("listRecordings", (db) => listRecordings(db, { limit: 200 })),
   place("readRecording", (db) => all(db, "recording").map((link) => readRecording(db, link))),
@@ -176,9 +184,11 @@ function readFrom(home: string, source: string, recording: number): void {
     const potter = upsertCareerNode({ kind: "role", name: "Potter" }, on);
     const glazing = upsertCareerNode({ kind: "skill", name: "Glazing", fluencyTier: "proficient", confirmationState: "owner_confirmed" }, on);
     const ceramics = upsertCareerNode({ kind: "domain", name: "Ceramics" }, on);
-    linkCareerNodes({ fromId: potter.id, toId: kilns.id, relation: "role_at" }, on);
+    const atKilns = linkCareerNodes({ fromId: potter.id, toId: kilns.id, relation: "role_at" }, on);
     linkCareerNodes({ fromId: potter.id, toId: glazing.id, relation: "uses_skill" }, on);
-    addCareerEvidence({ nodeId: potter.id }, from, on);
+    const potterEv = addCareerEvidence({ nodeId: potter.id }, from, on);
+    const atKilnsCopy = addCareerEvidence({ edgeId: atKilns.id }, from, on);
+    db.prepare("INSERT OR IGNORE INTO piece_copy (copy_id, original_id) VALUES (?, ?)").run(atKilnsCopy.id, potterEv.id);
     addCareerEvidence({ nodeId: glazing.id }, { ...from, ownerConfirmed: true }, on);
     addCareerEvidence({ versionId: upsertSkillVersion({ skillId: glazing.id, version: "cone 6" }, on).id }, from, on);
     const carries = linkCareerNodes({ fromId: glazing.id, toId: ceramics.id, relation: "cross_knowledge", rationale: `The ${MARKER} recipe is chemistry` }, on);

@@ -363,7 +363,7 @@ describe("the contents of an upgraded copy", () => {
   it("only a column its step names may differ", () => {
     formatSeven();
     const changes = UPGRADE_CHANGES as Record<number, Record<string, string[]>>;
-    expect(changes).toEqual({});
+    expect(changes).toEqual({ 9: { suggestions: ["undo"] } });
     const change = "UPDATE career_nodes SET summary = 'said anew'";
     expect(spoiled(change)).toMatch(/career_nodes/);
     try {

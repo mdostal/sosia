@@ -10,20 +10,151 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 
+import { resolveEmployerRow, writeEmployerEdge, yesEmployerPassages, type EmployerEdge, type EmployerEdgeSuggestion } from "./employer-edges.ts";
 import { CAREER_EVIDENCE_KINDS, type CareerNodeKind } from "./graph/schema.ts";
-import { datesOfRow, severalEmployers } from "./graph/store.ts";
+import { careerNodeKey, datesOfRow, severalEmployers } from "./graph/store.ts";
 import { holdEvidence } from "./held.ts";
 import { assertTwin, AUTO_TABLES, BUSY_WAIT_MS, CAREER_TABLES, isBusy, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { indexFacts } from "./import-gigradar.ts";
 import { alive, takeLock } from "./lock.ts";
+import { factIdentities } from "./suggestion-identity.ts";
 import { find, open, prove, status } from "./twin.ts";
 import { releaseUpgradeHeld, upgradeHeld, UpgradeHeldError } from "./upgrade-held.ts";
 
 /** Where an upgrade can be stopped, for tests: once there is room and before the copy, after the copy, after the steps ran, after the check, after the snapshot. */
 export type UpgradeStop = "planned" | "copied" | "upgraded" | "checked" | "snapshot";
 
-/** Every job on file gets the link to its employer, in the same step as format 10. The story rt-41 fills it: until then it adds nothing. */
-const addEmployerEdges = (_db: DatabaseSync): Record<string, number> => ({});
+export interface EmployerEdgesReport {
+  edges: number;
+  employers: number;
+  skipped: number;
+  /** Row-count additions per table, checked by upgradeTwin. */
+  tables: Record<string, number>;
+}
+
+function parseAttributes(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every live role, project and outcome on file with a `suggestionEmployer` gets its
+ * employer edge (story rt-41). In a mirror twin, does nothing. Skip rules run once per
+ * fact; then `writeEmployerEdge` runs once per matching yes of that fact, oldest first,
+ * so old and new yeses share the same undo shape.
+ */
+export function addEmployerEdges(db: DatabaseSync, now = new Date().toISOString()): EmployerEdgesReport {
+  if (getMeta(db, "mode") !== "own") return { edges: 0, employers: 0, skipped: 0, tables: {} };
+
+  const candidates = db
+    .prepare("SELECT id, kind, name, attributes FROM career_nodes WHERE kind IN ('role', 'project', 'outcome') AND invalidated_at IS NULL ORDER BY id")
+    .all() as Array<{ id: number; kind: "role" | "project" | "outcome"; name: string; attributes: string }>;
+
+  const hasLiveEmployerEdge = db.prepare(
+    `SELECT 1 FROM career_edges e
+     JOIN career_nodes n ON n.id = e.to_id
+     WHERE e.from_id = ? AND e.relation IN ('role_at', 'part_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL
+     LIMIT 1`,
+  );
+  const hasWithdrawnEdge = db.prepare(
+    "SELECT 1 FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ? AND invalidated_at IS NOT NULL LIMIT 1",
+  );
+  const yesesOf = db.prepare(
+    "SELECT id, from_source, what, passage, sources, undo, accepted_by FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? ORDER BY COALESCE(json_extract(undo, '$.seq'), id), id",
+  );
+  const updateUndo = db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?");
+  const countHeld = db.prepare("SELECT count(*) AS n FROM held_evidence WHERE evidence_id IN (SELECT value FROM json_each(?))");
+
+  const identities = factIdentities(db);
+  let edges = 0;
+  let employers = 0;
+  let skipped = 0;
+  let evidenceAdded = 0;
+  let copiesAdded = 0;
+  let heldAdded = 0;
+
+  for (const fact of candidates) {
+    const attr = parseAttributes(fact.attributes);
+    const employerName = typeof attr?.suggestionEmployer === "string" ? attr.suggestionEmployer.trim() : "";
+    if (!employerName) continue;
+
+    if (hasLiveEmployerEdge.get(fact.id)) {
+      skipped += 1;
+      continue;
+    }
+
+    const relation = fact.kind === "role" ? "role_at" : "part_of";
+    let resolved = resolveEmployerRow(db, employerName, attr, identities.employerKeys);
+    if (resolved?.invalidated_at) {
+      skipped += 1;
+      continue;
+    }
+    if (resolved && hasWithdrawnEdge.get(fact.id, resolved.id, relation)) {
+      skipped += 1;
+      continue;
+    }
+
+    const targetKeys = new Set<string>([careerNodeKey("employer", employerName)]);
+    if (resolved) targetKeys.add(`node:${resolved.id}`);
+
+    const yeses = (yesesOf.all(fact.id) as unknown as EmployerEdgeSuggestion[]).filter((yes) =>
+      yesEmployerPassages(yes, targetKeys, identities.employerKeys).names,
+    );
+    if (!yeses.length) continue;
+
+    let createdEdgeForFact = false;
+    for (const yes of yeses) {
+      const hadEmployer = Boolean(resolved);
+      const by = yes.accepted_by === "auto" ? "auto" : "owner";
+      const result = writeEmployerEdge(db, fact.id, employerName, yes, by, now);
+      if (!result) continue;
+
+      if (!hadEmployer && result.madeEmployer) {
+        employers += 1;
+        resolved = { id: result.madeEmployer.id, name: employerName, confirmation_state: "proposed", invalidated_at: null };
+        identities.employerKeys.set(careerNodeKey("employer", employerName), `node:${result.madeEmployer.id}`);
+        targetKeys.add(`node:${result.madeEmployer.id}`);
+      }
+      if (!createdEdgeForFact) {
+        edges += 1;
+        createdEdgeForFact = true;
+      }
+
+      const newCopies = [...(result.edge.added ?? []), ...(result.madeEmployer?.added ?? [])];
+      if (newCopies.length) {
+        evidenceAdded += newCopies.length;
+        copiesAdded += newCopies.length;
+        heldAdded += Number((countHeld.get(JSON.stringify(newCopies)) as { n: number }).n);
+      }
+
+      const undo = yes.undo ? (JSON.parse(yes.undo) as Record<string, unknown>) : {};
+      const existingEdges = Array.isArray(undo.employerEdges) ? [...(undo.employerEdges as EmployerEdge[])] : [];
+      const matchIdx = existingEdges.findIndex((item) => item.id === result.edge.id);
+      if (matchIdx >= 0) existingEdges[matchIdx] = { ...existingEdges[matchIdx], ...result.edge };
+      else existingEdges.push(result.edge);
+      undo.employerEdges = existingEdges;
+      if (result.madeEmployer) undo.madeEmployer = result.madeEmployer;
+      updateUndo.run(JSON.stringify(undo), yes.id);
+    }
+  }
+
+  const tables: Record<string, number> = {};
+  if (employers) tables.career_nodes = employers;
+  if (edges) tables.career_edges = edges;
+  if (evidenceAdded) tables.career_evidence = evidenceAdded;
+  if (copiesAdded) tables.piece_copy = copiesAdded;
+  if (heldAdded) tables.held_evidence = heldAdded;
+  return { edges, employers, skipped, tables };
+}
+
+function createFormat10Tables(db: DatabaseSync): void {
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('held_evidence') WHERE name = 'source'").get()) db.exec("ALTER TABLE held_evidence ADD COLUMN source TEXT");
+  db.exec(CAREER_TABLES);
+}
 
 /** One step per format: takes a twin of format N, in a transaction, to N + 1. */
 export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record<string, number> | void>> = {
@@ -93,27 +224,31 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record
     }
     db.exec(AUTO_TABLES);
   },
-  // 10 (rt-40b): copies, holds on papers, undos and answers, all empty, and what held evidence quotes, unknown for old rows.
+  // 10 (rt-40b / rt-41): copies, holds on papers, undos and answers, what held evidence quotes, and employer edges for jobs on file.
   9: (db) => {
-    if (!db.prepare("SELECT 1 FROM pragma_table_info('held_evidence') WHERE name = 'source'").get()) db.exec("ALTER TABLE held_evidence ADD COLUMN source TEXT");
-    db.exec(CAREER_TABLES);
-    return addEmployerEdges(db);
+    createFormat10Tables(db);
+    return addEmployerEdges(db).tables;
   },
 };
 
 /**
  * Per step (by the format it starts from), the columns of old rows it may
- * change, by table. Anything else that differs fails the check. No step so far
- * changes an old row. A key column cannot be named: it is how a row is found.
+ * change, by table. Anything else that differs fails the check. Step 9 updates
+ * `suggestions.undo` so old yeses carry the same employer-edge undo as new ones.
+ * A key column cannot be named: it is how a row is found.
  * A view, trigger or index a step changes or drops is named by itself, with [].
  */
-export const UPGRADE_CHANGES: Readonly<Record<number, Record<string, string[]>>> = {};
+export const UPGRADE_CHANGES: Readonly<Record<number, Record<string, string[]>>> = {
+  9: { suggestions: ["undo"] },
+};
 
 export interface UpgradeReport {
   from: number;
   to: number;
   /** The old file's name in the twin's folder, kept to go back to. */
   snapshot: string;
+  /** Counts from adding employer edges when upgrading through format 10. */
+  employerEdges?: { edges: number; employers: number; skipped: number };
 }
 
 const formatOf = (db: DatabaseSync): number => Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
@@ -380,6 +515,7 @@ export function upgradeTwin(home: string, opts: { asked?: boolean; now?: Date; f
     opts.stop?.("copied");
 
     const db = new DatabaseSync(copy);
+    let employerEdges: { edges: number; employers: number; skipped: number } | undefined;
     try {
       db.exec("PRAGMA foreign_keys = ON");
       db.exec("BEGIN IMMEDIATE");
@@ -388,7 +524,15 @@ export function upgradeTwin(home: string, opts: { asked?: boolean; now?: Date; f
           const step = UPGRADE_STEPS[format];
           if (!step) throw new Error(`This Sosia cannot upgrade a twin of format ${format}`);
           // A step declares its intended additions; unexpected changes still fail the count check.
-          const additions = step(db);
+          let additions: Record<string, number> | void;
+          if (format === 9) {
+            createFormat10Tables(db);
+            const report = addEmployerEdges(db, now.toISOString());
+            employerEdges = { edges: report.edges, employers: report.employers, skipped: report.skipped };
+            additions = report.tables;
+          } else {
+            additions = step(db);
+          }
           for (const [table, count] of Object.entries(additions ?? {})) before.set(table, (before.get(table) ?? 0) + count);
         }
         db.exec(`PRAGMA user_version = ${TWIN_FORMAT}`);
@@ -449,7 +593,7 @@ export function upgradeTwin(home: string, opts: { asked?: boolean; now?: Date; f
     } catch {
       // The rename is done. After a power cut the folder has the old twin or the new one, each whole.
     }
-    return { from, to: TWIN_FORMAT, snapshot: path.basename(snapshot) };
+    return { from, to: TWIN_FORMAT, snapshot: path.basename(snapshot), ...(employerEdges ? { employerEdges } : {}) };
   } finally {
     if (original?.db.isOpen) original.db.close();
     for (const end of ["", "-journal", "-wal", "-shm"]) fs.rmSync(`${copy}${end}`, { force: true });
