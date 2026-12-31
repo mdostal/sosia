@@ -101,8 +101,8 @@ interface SharedContext {
 function sharedContext(db: DatabaseSync): SharedContext {
   const source = sourceHolds(db), mirror = fromGigradar(db);
   const aside = once(() => evidenceSetAside(db));
-  const evHolds = once(() => evidenceHolds(db, source));
-  const isHeld = (item: Rest): boolean => evHolds()(item) !== null;
+  const evHolds = evidenceHolds(db, source);
+  const isHeld = (item: Rest): boolean => evHolds(item) !== null;
   const yeses = once(() => readYeses(db));
   const autoTargets = once(() =>
     hasTable(db, "auto_accepts") && hasColumn(db, "auto_accepts", "target")
@@ -110,6 +110,30 @@ function sharedContext(db: DatabaseSync): SharedContext {
       : new Set<string>(),
   );
   return { source, mirror, aside, isHeld, yeses, autoTargets };
+}
+
+const STATED_HELD: Stated = Object.freeze({ state: "held", takenIn: false });
+const STATED_DENIED: Stated = Object.freeze({ state: "denied", takenIn: false });
+const STATED_YES: Stated = Object.freeze({ state: "yes", takenIn: false });
+const STATED_GIGRADAR: Stated = Object.freeze({ state: "gigradar", takenIn: false });
+const STATED_GIGRADAR_AUTO: Stated = Object.freeze({ state: "gigradar", takenIn: true });
+const STATED_TAKEN_IN: Stated = Object.freeze({ state: "taken_in", takenIn: true });
+const STATED_WAITS: Stated = Object.freeze({ state: "waits", takenIn: false });
+
+/** Zero-alloc parser for canonical non-negative safe integer suffix after a known prefix (e.g. `edge:123`). */
+function parsePrefixedId(str: string, offset: number): number {
+  const len = str.length;
+  if (len <= offset) return -1;
+  const first = str.charCodeAt(offset);
+  if (first < 48 || first > 57) return -1;
+  if (first === 48) return len === offset + 1 ? 0 : -1;
+  let n = first - 48;
+  for (let i = offset + 1; i < len; i += 1) {
+    const c = str.charCodeAt(i);
+    if (c < 48 || c > 57) return -1;
+    n = n * 10 + (c - 48);
+  }
+  return Number.isSafeInteger(n) ? n : -1;
 }
 
 /** Single source of truth for piece state rules, shared by `statesFor`, `edgeStates`, and `careerStateSnapshot`. */
@@ -147,22 +171,22 @@ function computeState(
     if (ctx.isHeld(item) || (hasAside && aside.has(Number(item.id)))) continue;
     standingCount += 1;
     if (item.stance === "denies") hasDenial = true;
-    else if (collectStanding) collectStanding.push({ id: Number(item.id), source: item.source, kind: (item as EdgeRest).kind });
+    else if (collectStanding) collectStanding.push(item as EdgeRest);
     if (backsDirectly(item)) hasDirect = true;
   }
   // An automatic edge without evidence of its own rests on the sources of the yeses that made it.
   const allHeld = rests.length ? standingCount === 0 : onlyAuto && made!.every((yes) => yes.sources.every((one) => ctx.source(one) !== null));
-  if (allHeld && !confirmed) return { state: "held", takenIn: false };
+  if (allHeld && !confirmed) return STATED_HELD;
   // The same no as standing() in twin.ts: a denial, and nothing that says otherwise.
-  if (gone !== null || (hasDenial && !hasDirect)) return { state: "denied", takenIn: false };
-  if (confirmed) return { state: "yes", takenIn: false };
+  if (gone !== null || (hasDenial && !hasDirect)) return STATED_DENIED;
+  if (confirmed) return STATED_YES;
   const autoTargets = ctx.autoTargets();
   const takenIn =
     onlyAuto ||
     (kind === "fact" && yeses.autoFacts.has(id)) ||
     (autoTargets.size > 0 && autoTargets.has(kind === "edge" ? `edge:${id}` : `node:${id}`));
-  if (ctx.mirror || fromOrigin) return { state: "gigradar", takenIn };
-  return { state: takenIn ? "taken_in" : "waits", takenIn };
+  if (ctx.mirror || fromOrigin) return takenIn ? STATED_GIGRADAR_AUTO : STATED_GIGRADAR;
+  return takenIn ? STATED_TAKEN_IN : STATED_WAITS;
 }
 
 /** Shared edge-row reader attached to each `statesFor` function so `edgesShown` reuses its loaded edges. */
@@ -328,49 +352,59 @@ export function edgeStates(db: DatabaseSync, edgeIds?: Iterable<number>): Map<nu
  */
 export function careerStateSnapshot(db: DatabaseSync): CareerStateSnapshot {
   const ctx = sharedContext(db);
-  const edgeRows = db
-    .prepare("SELECT id, from_id AS a, to_id AS b, relation, confirmation_state AS confirmation, invalidated_at AS gone FROM career_edges ORDER BY id")
-    .all() as Array<{ id: number; a: number; b: number; relation: string; confirmation: string; gone: string | null }>;
+  const edgeStmt = db.prepare("SELECT id, from_id, to_id, relation, confirmation_state, invalidated_at FROM career_edges ORDER BY id");
+  edgeStmt.setReturnArrays(true);
+  const edgeRows = edgeStmt.all() as unknown as Array<[number, number, number, string, string, string | null]>;
   const edgeMap = new Map<number, Stated>();
   const edgeEvidence = new Map<number, StandingEdgeEvidence[]>();
   const edges: CareerEdgeSummary[] = new Array(edgeRows.length);
 
   if (edgeRows.length > 0) {
-    const evidenceByEdge = new Map<number, EdgeRest[]>();
-    const evidenceRows = db
-      .prepare("SELECT id, target, source, stance, source_kind AS kind FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;'")
-      .all() as unknown as Array<EdgeRest & { target: string }>;
+    const evidenceByEdge = new Map<number, EdgeRest | EdgeRest[]>();
+    const evStmt = db.prepare("SELECT id, target, source, stance, source_kind FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;'");
+    evStmt.setReturnArrays(true);
+    const evidenceRows = evStmt.all() as unknown as Array<[number, string, string, CareerEvidenceStance | null, string]>;
     for (let i = 0; i < evidenceRows.length; i += 1) {
       const row = evidenceRows[i]!;
-      const edgeId = Number(row.target.slice(5));
-      if (!Number.isSafeInteger(edgeId) || row.target !== `edge:${edgeId}`) continue;
-      const list = evidenceByEdge.get(edgeId);
-      if (list) list.push(row);
-      else evidenceByEdge.set(edgeId, [row]);
+      const edgeId = parsePrefixedId(row[1], 5);
+      if (edgeId < 0) continue;
+      const item: EdgeRest = { id: Number(row[0]), source: row[2], stance: row[3], kind: row[4] };
+      const existing = evidenceByEdge.get(edgeId);
+      if (existing === undefined) evidenceByEdge.set(edgeId, item);
+      else if (Array.isArray(existing)) existing.push(item);
+      else evidenceByEdge.set(edgeId, [existing, item]);
     }
 
     const origins = new Set<number>();
     if (!ctx.mirror && hasTable(db, "piece_origin")) {
-      const originRows = db
-        .prepare("SELECT piece FROM piece_origin WHERE piece >= 'sosia:edge/' AND piece < 'sosia:edge0' AND program = 'gigradar'")
-        .all() as Array<{ piece: string }>;
+      const origStmt = db.prepare("SELECT piece FROM piece_origin WHERE piece >= 'sosia:edge/' AND piece < 'sosia:edge0' AND program = 'gigradar'");
+      origStmt.setReturnArrays(true);
+      const originRows = origStmt.all() as unknown as Array<[string]>;
       for (let i = 0; i < originRows.length; i += 1) {
-        const piece = originRows[i]!.piece;
-        const edgeId = Number(piece.slice(11));
-        if (Number.isSafeInteger(edgeId) && piece === `sosia:edge/${edgeId}`) origins.add(edgeId);
+        const edgeId = parsePrefixedId(originRows[i]![0], 11);
+        if (edgeId >= 0) origins.add(edgeId);
       }
     }
 
     const emptyRests: readonly EdgeRest[] = [];
+    const singleBuf: EdgeRest[] = new Array(1);
     const hasOrigins = origins.size > 0;
+    // Prime lazy context tables once before looping across all edges.
+    ctx.yeses();
+    ctx.aside();
+    ctx.autoTargets();
     for (let i = 0; i < edgeRows.length; i += 1) {
       const row = edgeRows[i]!;
-      const id = Number(row.id);
-      const a = Number(row.a);
-      edges[i] = { id, a, b: Number(row.b), relation: row.relation };
-      const rests = evidenceByEdge.get(id) ?? emptyRests;
+      const id = Number(row[0]);
+      const a = Number(row[1]);
+      edges[i] = { id, a, b: Number(row[2]), relation: row[3] };
+      const raw = evidenceByEdge.get(id);
+      let rests: readonly EdgeRest[];
+      if (raw === undefined) rests = emptyRests;
+      else if (Array.isArray(raw)) rests = raw;
+      else { singleBuf[0] = raw; rests = singleBuf; }
       const standing = rests.length > 0 ? ([] as StandingEdgeEvidence[]) : undefined;
-      edgeMap.set(id, computeState(ctx, "edge", id, a, row.confirmation, row.gone, rests, hasOrigins && origins.has(id), standing));
+      edgeMap.set(id, computeState(ctx, "edge", id, a, row[4], row[5], rests, hasOrigins && origins.has(id), standing));
       if (standing && standing.length > 0) edgeEvidence.set(id, standing);
     }
   }

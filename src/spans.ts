@@ -605,23 +605,27 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
       return null;
     };
     const parseWhatStr = (what: string, checked = false): ParsedWhat => {
-      let cached = parsedCache.get(what);
-      if (cached !== undefined) return cached;
-      if (!checked && !mightMatter(what)) {
-        parsedCache.set(what, null);
-        return null;
+      const isTieOrEscaped = what.includes('"tie"') || what.includes("\\u");
+      if (isTieOrEscaped) {
+        const cached = parsedCache.get(what);
+        if (cached !== undefined) return cached;
+        let parsed: ParsedWhat;
+        try {
+          parsed = parseWhatObj(JSON.parse(what));
+        } catch {
+          parsed = null;
+        }
+        parsedCache.set(what, parsed);
+        return parsed;
       }
-      if (!what.includes('"tie"') && !what.includes("\\u") && !what.includes('"role"') && !what.includes('"project"') && !what.includes('"client"') && !what.includes('"employer"')) {
-        parsedCache.set(what, null);
-        return null;
-      }
+      if (relevantWorkKeys.size === 0) return null;
+      if (!checked && !what.includes('"from"') && !what.includes('"to"')) return null;
+      if (!what.includes('"role"') && !what.includes('"project"') && !what.includes('"client"') && !what.includes('"employer"')) return null;
       try {
-        cached = parseWhatObj(JSON.parse(what));
+        return parseWhatObj(JSON.parse(what));
       } catch {
-        cached = null;
+        return null;
       }
-      parsedCache.set(what, cached);
-      return cached;
     };
 
     const addTieSource = (claim: Claim, id: number, source: string): void => {
@@ -687,33 +691,42 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
       }
     };
 
-    for (const r of db.prepare(
+    const suggStmt = db.prepare(
       `SELECT id, from_source, what, NULLIF(sources, '[]') AS sources
        FROM suggestions
        WHERE state = 'waiting'
          AND (
-           what LIKE '%"tie"%' OR what LIKE '%"from"%' OR what LIKE '%"to"%' OR what LIKE '%\\u%'
-           OR (sources <> '[]' AND (sources LIKE '%"tie"%' OR sources LIKE '%"from"%' OR sources LIKE '%"to"%' OR sources LIKE '%\\u%'))
+           instr(what, '"tie"') OR instr(what, '"from"') OR instr(what, '"to"') OR instr(what, '\\u')
+           OR (sources <> '[]' AND (instr(sources, '"change"') OR instr(sources, '\\u')))
          )
        ORDER BY id`,
-    ).all() as Array<{ id: number; from_source: string; what: string; sources: string | null }>) {
-      if (r.sources === null) {
-        if (isHeld(r.from_source)) continue;
-        const parsed = parseWhatStr(r.what, true);
+    );
+    suggStmt.setReturnArrays(true);
+    const suggRows = suggStmt.all() as unknown as Array<[number, string, string, string | null]>;
+    for (let ri = 0; ri < suggRows.length; ri += 1) {
+      const r = suggRows[ri]!;
+      const rId = r[0];
+      const rFrom = r[1];
+      const rWhat = r[2];
+      const rSources = r[3];
+      if (rSources === null) {
+        const parsed = parseWhatStr(rWhat, true);
         if (!parsed || parsed.kind === "skip") continue;
-        if (parsed.kind === "tie") recordTie(parsed, r.id, r.from_source, null);
+        if (parsed.kind === "dated" && seenDated.has(parsed.key)) continue;
+        if (isHeld(rFrom)) continue;
+        if (parsed.kind === "tie") recordTie(parsed, rId, rFrom, null);
         else addDated(parsed.dated, parsed.key);
         continue;
       }
-      if (relevantWorkKeys.size === 0 && !r.what.includes('"tie"') && !r.what.includes("\\u") && !r.sources.includes('"tie"') && !r.sources.includes("\\u")) continue;
-      const mayHaveChange = r.sources.includes('"change"') || r.sources.includes("\\u");
+      if (relevantWorkKeys.size === 0 && !rWhat.includes('"tie"') && !rWhat.includes("\\u") && !rSources.includes('"tie"') && !rSources.includes("\\u")) continue;
+      const mayHaveChange = rSources.includes('"change"') || rSources.includes("\\u");
       if (!mayHaveChange) {
-        const pre = parseWhatStr(r.what);
+        const pre = parseWhatStr(rWhat);
         if (!pre || pre.kind === "skip" || (pre.kind === "dated" && seenDated.has(pre.key))) continue;
       }
       let parsedSources: unknown;
       try {
-        parsedSources = JSON.parse(r.sources);
+        parsedSources = JSON.parse(rSources);
       } catch {
         continue;
       }
@@ -730,10 +743,11 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
       }
       if (!valid) continue;
       if (!kept.length) {
-        if (isHeld(r.from_source)) continue;
-        const parsed = parseWhatStr(r.what);
+        const parsed = parseWhatStr(rWhat);
         if (!parsed || parsed.kind === "skip") continue;
-        if (parsed.kind === "tie") recordTie(parsed, r.id, r.from_source, null);
+        if (parsed.kind === "dated" && seenDated.has(parsed.key)) continue;
+        if (isHeld(rFrom)) continue;
+        if (parsed.kind === "tie") recordTie(parsed, rId, rFrom, null);
         else addDated(parsed.dated, parsed.key);
         continue;
       }
@@ -742,10 +756,10 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
       const allFree = free.length === kept.length;
       const speak = allFree ? free : free.filter((one) => one.change !== undefined);
       if (!speak.length) continue;
-      const firstParsed = allFree ? parseWhatStr(r.what) : parseWhatObj(speak[0]!.change);
+      const firstParsed = allFree ? parseWhatStr(rWhat) : parseWhatObj(speak[0]!.change);
       if (firstParsed?.kind === "skip") continue;
       if (firstParsed?.kind === "tie") {
-        recordTie(firstParsed, r.id, null, speak);
+        recordTie(firstParsed, rId, null, speak);
         continue;
       }
       if (allFree && !mayHaveChange) {
@@ -753,7 +767,7 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
         continue;
       }
       for (const one of speak) {
-        const parsed = one.change === undefined ? parseWhatStr(r.what) : parseWhatObj(one.change);
+        const parsed = one.change === undefined ? parseWhatStr(rWhat) : parseWhatObj(one.change);
         if (parsed?.kind === "dated") addDated(parsed.dated, parsed.key);
       }
     }
