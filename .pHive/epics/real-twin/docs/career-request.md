@@ -164,3 +164,8 @@ The architect's review (`career-architect-review.md`) and the designer's (`caree
   9. After `sosia upgrade back` a mark stops every upgrade, also by the app and `sosia mcp`, until the owner asks for one. `BackReport` lists lost paper holds. The closing page of brief I therefore says: "This version leaves it alone until you ask for the update", with the older version to install; it no longer says that this version would update it again.
   10. rt-48 waits for rt-51.
   11. `question_answers.answer` stores which suggestion was chosen, never its words.
+
+## Planner's answers while building (31 December)
+
+- **D82 The tie's key and its groups** (found by rt-46a). `tieKey` folds every word of the far end the same way before it is frozen: Unicode NFKC, lower case, runs of white space to one space, ends trimmed. Punctuation stays. Whoever asks "was this refused, undone or already said?" uses `sameTie`, never the key alone (rt-47, rt-66, rt-67). `sameTie` is not a grouping: a tie without a start matches several stays. So `waitingSpans` (rt-48) groups by the stay a tie names; one without a start joins a group only when exactly one fits, else it is its own line, "years not said".
+- **D83 Two ways of naming one recording** (`sosia:recording/<id>`, `episode:<tool>:<ext>`) always share one hold decision. A held owner's interview shows no turns and no waiting suggestions in its own view either until it is let go (rt-45).
