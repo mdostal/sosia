@@ -220,6 +220,8 @@ export function freeKey(change: Change, db: DatabaseSync): string {
 /** Coarse bucket only; callers still compare full identities at shared precision. */
 export function suggestionBucket(change: Change, facts: FactIdentities): string { return identityKey({ ...suggestionIdentity(change, facts), start: null }); }
 export function sameSuggestionIdentity(a: Change, b: Change, facts: FactIdentities): boolean {
+    if (a.do === 'tie' || b.do === 'tie')
+        return false;
     if (a.kind === 'certification' && b.kind === 'certification')
         return sameCertificate(a.do === 'fact' ? normalizedDates(a) as CertificateIdentity : { name: a.name }, b.do === 'fact' ? normalizedDates(b) as CertificateIdentity : { name: b.name });
     const x = suggestionIdentity(a, facts), y = suggestionIdentity(b, facts);

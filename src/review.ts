@@ -115,7 +115,7 @@ export function waitingGroups(db: DatabaseSync): Group[] {
   for (const { id, change: c, from } of waiting) {
     // The owner's own words on a facet have no level to say: they get their yes beside the answer, or on Waiting.
     // Certificates need their giver, number and dates shown individually in Waiting.
-    if (c.do === "facet" || c.kind === "certification") continue;
+    if (c.do === "facet" || c.do === "tie" || c.kind === "certification") continue;
     const factKey = aboutOf(c);
     if (factKey === undefined) continue;
     const asks: Asks = c.kind === "skill" || c.do === "level" || c.do === "test" ? "level" : "yes";
