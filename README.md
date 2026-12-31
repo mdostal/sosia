@@ -41,6 +41,15 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
 
+To load years of old papers at once, and let the model you chose read them:
+
+```sh
+node src/cli.ts load /path/to/old-papers --look --leave-out private   # stores nothing; says what would come in and what not, and why
+node src/cli.ts load /path/to/old-papers --leave-out private          # stop it any time; it goes on where it was
+node src/cli.ts read --look      # how many questions that is for your model; sends nothing
+node src/cli.ts read --max 10    # ten papers; what it finds waits for your yes
+```
+
 The feed waits in **Waiting**, grouped by employer with **Show more** for later pages. Existing words and dates stay unchanged on Yes; **Change it first** makes an explicit edit. Refused facts and forgotten sources stay out. Export writers follow the [format-1 contract](docs/neighbours.md#gigradar-export-hand-over-format-1).
 
 On **Add**, you can also open a folder of Markdown notes from another program (such as Mnemosyne): Sosia lists only titles and dates, stores nothing until you tick which notes are about you, respects folders marked never read with zero trace, and shows corrections beside the piece they correct.
@@ -50,11 +59,12 @@ To take ownership early, first open the twin with the current Sosia (older forma
 
 ```sh
 node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar /path/to/gigradar
+node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar-never-asked   # an older GigRadar that never asked Sosia anything
 node src/cli.ts switch back          # names what was written since
 node src/cli.ts switch back --yes    # within fourteen days; keeps those writes in a separate copy
 ```
 
-`now` explicitly skips the two quiet weeks. It requires the owner's `--solid` and a successful GigRadar `npm run --silent sosia:capabilities` response. Under the folder lock it creates its own backup immediately before the final import, restores it privately inside the twin folder and verifies every SQLite database plus counts and hashes against the live files. The backup defaults to `backups/`; optional `--backup <destination>` chooses a new output archive. A final import and link checks precede the atomic switch. Imported confirmations become proposals: “GigRadar says you confirmed this” until the owner confirms each fact in Sosia. The older `switch go` keeps its quiet-period checks.
+`now` explicitly skips the two quiet weeks. It requires the owner's `--solid` and a successful GigRadar `npm run --silent sosia:capabilities` response. An older GigRadar has no such response; if it never asked Sosia anything it does not notice the switch, and `--gigradar-never-asked` takes its place (it refuses when GigRadar's database shows otherwise). Evidence whose target GigRadar had removed stays as it is and is named in `brokenBefore`. Under the folder lock it creates its own backup immediately before the final import, restores it privately inside the twin folder and verifies every SQLite database plus counts and hashes against the live files. The backup defaults to `backups/`; optional `--backup <destination>` chooses a new output archive. A final import and link checks precede the atomic switch. Imported confirmations become proposals: “GigRadar says you confirmed this” until the owner confirms each fact in Sosia. The older `switch go` keeps its quiet-period checks.
 
 An hourly job should run `node src/cli.ts import gigradar --hourly --db /path/to/gigs.db --owner "Your Name"`. It successfully skips an own twin before accessing GigRadar's database. Normal import still refuses an own twin. This command does not install or update a system scheduler; existing jobs must adopt it separately.
 

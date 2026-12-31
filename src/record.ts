@@ -236,17 +236,21 @@ export function write<T>(home: string, work: (db: DatabaseSync) => T, opts: { lo
 
 /** Keeps a document word for word, so the passages taken from it can be checked. The same text is kept once. */
 export function addDocument(home: string, input: { name: string; text: string; file?: string }, opts: { now?: string } = {}): { id: number; link: string; added: boolean } {
+  if (!squeeze(input.text)) throw new Error("The document is empty");
+  return write(home, (db) => addDocumentIn(db, home, input, opts));
+}
+
+/** addDocument(), inside a write that is running. */
+export function addDocumentIn(db: DatabaseSync, home: string, input: { name: string; text: string; file?: string }, opts: { now?: string } = {}): { id: number; link: string; added: boolean } {
   const text = input.text;
   if (!squeeze(text)) throw new Error("The document is empty");
   const hash = createHash("sha256").update(text).digest("hex");
   keptOut(home, "document", [hash]);
-  return write(home, (db) => {
-    const added = db
-      .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
-      .run(input.name.trim() || "document", hash, input.file ?? null, text, opts.now ?? new Date().toISOString());
-    const { id } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
-    return { id, link: `sosia:document/${id}`, added: Number(added.changes) > 0 };
-  });
+  const added = db
+    .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
+    .run(input.name.trim() || "document", hash, input.file ?? null, text, opts.now ?? new Date().toISOString());
+  const { id } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
+  return { id, link: `sosia:document/${id}`, added: Number(added.changes) > 0 };
 }
 
 /**

@@ -1,0 +1,9 @@
+{
+  "summary": "Load everything you ever saved in one go, and let your own model read it for you.",
+  "changes": [
+    "`sosia load` takes in whole folders of old papers at once. It leaves out what you name, counts doubles once, can be stopped and goes on where it was, and tells you what came in and what did not, and why.",
+    "`sosia read` lets the model you chose read every paper it has not read yet. What it finds waits for your yes, now with the employer and the dates beside each job.",
+    "Sosia can become the keeper of your record beside an older GigRadar that never asked it anything. For 14 days you can go back."
+  ],
+  "breaks": []
+}
