@@ -308,7 +308,7 @@ export async function undoAuto(home: string, which: AutoWhich, opts: { stop?: ()
       const reason = workedOnSince(db, took);
       if (reason) { c.kept.push({ id, name: nameOf(db, c.holds, id), reason }); return; }
       undoTakenInIn(db, took, lines.flatMap((line) => suggestionsOf(db, line.id)));
-      for (const line of lines) db.prepare("UPDATE auto_accepts SET state = 'undone' WHERE id = ?").run(line.id);
+      for (const line of lines) db.prepare("UPDATE auto_accepts SET state = 'undone', added = '[]' WHERE id = ?").run(line.id);
       c.took.push(took);
       c.undone.push(...lines.map((line) => line.id));
     },

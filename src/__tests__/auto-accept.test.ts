@@ -283,6 +283,19 @@ describe("undo", () => {
     expect(() => takeBack(home, one.id)).toThrow();
     expect(facts()).toHaveLength(1);
   });
+  it("keeps no evidence in an undone line, and outlives the forgetting of its paper", async () => {
+    const [one, two] = both();
+    await run();
+    expect(JSON.parse(rows("SELECT added FROM auto_accepts")[0]!.added)).toHaveLength(2);
+    await undoAuto(home, { line: 1 });
+    expect(rows("SELECT added, state FROM auto_accepts")).toEqual([{ added: "[]", state: "undone" }]);
+    // Two more papers say it later; then both that the line came from are forgotten.
+    both({}, "-later");
+    for (const { link } of [one, two]) await forget(home, link);
+    expect((await lookAuto(home)).counts).toMatchObject({ take: 0, undone: 1 });
+    expect(await run("wide")).toMatchObject({ taken: 0 });
+    expect(await takeAgain(home, { line: 1 }, at)).toEqual({ taken: 1, left: [], stopped: false });
+  });
 });
 
 describe("take in again", () => {
