@@ -48,11 +48,13 @@ ${w.periods.map((p) => `<line class="tl-grid" x1="${x(p.a)}" x2="${x(p.a)}" y1="
 /** A later year: whether such a job was still going then, nobody knows. So there is no bar, and it is said. */
 const since = (f) => Marks.dates({ from: f.from, to: null })[0].replace(/^from /, "");
 const jobsUnknown = (w) => (state.scale === "years" ? [] : BARS.filter((b) => openEnd(b) && b.a < w.a)).map(({ f }) => `${esc(f.name)} began in ${since(f)}.`);
+/** Over the list: such a job stands only at its start, in the year or month it began. */
+const listSay = (w) => { const u = BARS.filter((b) => openEnd(b) && b.a >= w.a && b.a < w.b).map(({ f }) => `${esc(f.name)} began in ${since(f)}.`); return `${jobsSay(w)}${u.length ? `<p class="yu-others jobs-say">${u.join(" ")} Whether ${u.length > 1 ? "they were" : "it was"} still going after that is not on file.</p>` : ""}`; };
 const jobsSay = (w) => { const u = jobsUnknown(w); return u.length ? `<p class="yu-others jobs-say">${u.join(" ")} Whether ${u.length > 1 ? "they were" : "it was"} still going in ${w.label} is not on file.</p>` : ""; };
 /** What came up, in the chart's lower half: the same ribbons, only lower. A technology that has a tie to work is not here any more. k: px on the screen for one of the drawing. */
 function cameSvg(w, k = 1) {
   const x = (t) => LEFT + ((t - w.a) / (w.b - w.a)) * (RIGHT - LEFT), inside = (m, p) => S(m) >= p.a - 1e-6 && S(m) < p.b - 1e-6, themes = Life.TALKS.map((t, i) => ({ ...t, i })).filter((t) => t.at.some((m) => inside(m, w)));
-  if (!themes.length) return `<p class="yu-others">None of these came up in ${w.label} on file.</p>`;
+  if (!themes.length) return `<p class="yu-others">None of these has a moment on file in ${w.label}.</p>`;
   const counts = themes.map((t) => w.periods.map((p) => t.at.filter((m) => inside(m, p)).length)), most = Math.max(1, ...counts.flat()), h = themes.length * ROW + 8, r = (n) => Math.round(n * 10) / 10, hit = 12.5 / k;
   const path = (c, y) => { const p = [{ x: LEFT, h: 0 }, ...w.periods.map((q, i) => ({ x: (x(q.a) + x(q.b)) / 2, h: (c[i] / most) * (THICK / 2) })), { x: RIGHT, h: 0 }], edge = (l, s) => l.slice(1).map((q, i) => { const o = l[i], m = r((o.x + q.x) / 2); return `C${m},${r(y + s * o.h)} ${m},${r(y + s * q.h)} ${r(q.x)},${r(y + s * q.h)}`; }).join(" "), back = [...p].reverse(); return `M${LEFT},${y} ${edge(p, -1)} L${r(back[0].x)},${y} ${edge(back, 1)} Z`; };
   /** Dots nearer than 24 px on the screen are one target. Each keeps its own dot. */
@@ -62,7 +64,7 @@ function cameSvg(w, k = 1) {
 ${themes.map((t, i) => { const y = i * ROW + ROW / 2; return `<g class="tl-theme" role="button" tabindex="0" data-theme1="${t.i}" aria-pressed="${state.theme === t.i}" aria-label="${t.t}, ${counts[i].reduce((a, b) => a + b, 0)} moments shown"><rect class="hit" x="0" y="${y - ROW / 2}" width="${W}" height="${ROW}"/><line class="tl-base" x1="${LEFT}" x2="${RIGHT}" y1="${y}" y2="${y}"/><text class="tl-name${state.theme === t.i ? " is-picked" : ""}" x="0" y="${y + 5}">${t.t}</text></g>${dots(t, y)}`; }).join("")}</svg>`;
   // In the slider of a narrow window the names stay at the left, as in today's app.
   const pinned = big() ? "" : `<svg class="tl-pinned came-pinned" viewBox="0 0 ${LEFT} ${h}" aria-hidden="true"><rect class="tl-pinned-bg" x="0" y="0" width="${LEFT}" height="${h}"/>${themes.map((t, i) => `<text class="tl-name" x="0" y="${i * ROW + ROW / 2 + 5}">${t.t}</text>`).join("")}</svg>`;
-  return `<div class="came-in">${svg}${pinned}</div>${gone ? `<p class="yu-others">${gone} more did not come up in ${w.label} on file.</p>` : ""}`;
+  return `<div class="came-in">${svg}${pinned}</div>${gone ? `<p class="yu-others">${gone} more ${gone === 1 ? "has" : "have"} no moment on file in ${w.label}.</p>` : ""}`;
 }
 
 const release = () => ({ cannot: VIEW.cannot, copy: VIEW.copy, held: VIEW.held });
@@ -87,7 +89,7 @@ function groupList(w) {
 
 const said = (f) => { const d = Marks.dates({ from: f.from, to: f.kind === "certification" ? f.from : f.to }).join(", "); return f.kind === "certification" ? `earned ${d.replace(/^some time in /, "")}; expiry not on file` : d; };
 function yearsList(w) {
-  const rows = w.periods.map((p) => ({ p, did: BARS.filter((b) => b.a < p.b - 1e-6 && (openEnd(b) ? state.scale === "years" || b.a >= p.a - 1e-6 : b.b === null || b.b > p.a + 1e-6)), came: Life.TALKS.map((t) => [t.t, t.at.filter((m) => S(m) >= p.a - 1e-6 && S(m) < p.b - 1e-6).length]).filter(([, n]) => n) })).filter((r) => r.did.length || r.came.length).reverse();
+  const rows = w.periods.map((p) => ({ p, did: BARS.filter((b) => b.a < p.b - 1e-6 && (openEnd(b) ? b.a >= p.a - 1e-6 : b.b === null || b.b > p.a + 1e-6)), came: Life.TALKS.map((t) => [t.t, t.at.filter((m) => S(m) >= p.a - 1e-6 && S(m) < p.b - 1e-6).length]).filter(([, n]) => n) })).filter((r) => r.did.length || r.came.length).reverse();
   return `<ol class="tl-list" aria-label="${w.n} ${state.scale}, newest first">${rows.map(({ p, did, came }) => `<li><h2 class="tl-list-when">${p.label}</h2>${did.length ? `<h3 class="tl-list-lab">What you did</h3><ul class="tl-list-did">${did.map((b) => `<li><span class="fact-name">${esc(nameOf(b.f))}</span> <span class="soft">${said(b.f)}</span></li>`).join("")}</ul>` : ""}${came.length ? `<h3 class="tl-list-lab">What came up in talks, not tied to any work</h3><ul class="tl-list-came">${came.map(([t, n]) => `<li><button type="button" class="row-button mo-press" aria-expanded="false"><span class="fact-name">${t}</span><span>${n === 1 ? "1 moment" : `${n} moments`}</span></button></li>`).join("")}</ul>` : ""}</li>`).join("")}</ol>`;
 }
 /** For a screen reader: today's table with one column more. All of them count, also those under the button. No cell says more than a bar does. While nothing was read, the column is not there and the caption says why. */
@@ -116,13 +118,13 @@ const FILES = ["old-resume.docx, page 2", "Your profile on LinkedIn", "cv-2016.p
 /** One source: its words, where they stand, and the button that holds this one. */
 const source1 = ([src, words], i, fresh) => `<li${fresh ? ' class="mo-appear"' : ""}><blockquote><p>${words.replaceAll("<mark>", '<mark class="mo-exact">')}</p></blockquote><p class="from1"><a href="#">${esc(src)}</a>${VIEW.copy ? "" : `<button type="button" class="lk" data-hold>Hold this ${/\.(docx|pdf|csv)/.test(src) ? "paper" : "source"}<span class="vh">, ${esc(src)}</span></button>`}</p></li>`;
 const sources = (all, key = "") => { const open = state.all || all.length <= TWO, n = open ? all.length : TWO; return `<ul class="srcs" data-srcs="${key}">${all.slice(0, n).map((q, i) => source1(q, i, false)).join("")}</ul>${open ? "" : `<button type="button" class="btn mo-press" data-sources>Show all ${all.length}</button>`}`; };
-const HOLD = () => (VIEW.copy ? "" : `<p class="wrong">Is this wrong? Hold the paper, and what was found in it goes from here.</p>`);
+const HOLD = (what = "paper") => (VIEW.copy ? "" : `<p class="wrong">Is this wrong? Hold the ${what}, and what was found in it goes from here.</p>`);
 const head = (name, lines) => `<div class="source-head"><div class="ex-head"><h2 id="src-h" tabindex="-1">${esc(name)}</h2>${lines.filter(Boolean).map((l) => `<p>${l}</p>`).join("")}</div><button type="button" class="btn mo-press" data-close>Close</button></div>`;
 /** A piece of a tray: the same panel. What can be done with it (a date, a job) is drawn by briefs E and F. */
 function trayPanel(id) {
   const [tray, n] = id.split(":"), t = Group.trayOf(TRAYS).find((q) => q.id === tray), p = t.pieces[n];
-  if (tray === "repos") return `${head(p[0], ["A project known only from a repository", p[1]])}${sources([[`The repository ${p[0]}`, `<mark>${esc(p[0])}</mark>`]])}${HOLD()}`;
-  return `${head(p.t, [esc(p.who), p.quote ? "No date on file" : esc(p.why)])}${sources([[p.quote || p.why.startsWith("Came up") ? "A recording" : p.src, p.quote ? `“${esc(p.why)}”` : p.who.startsWith("Tech") && p.why.startsWith("Came up") ? `“We talked about <mark>${esc(p.t)}</mark> for a while.”` : `<mark>${esc(p.t)}</mark>`]])}${HOLD()}`;
+  if (tray === "repos") return `${head(p[0], ["A project known only from a repository", p[1]])}${sources([[`The repository ${p[0]}`, `<mark>${esc(p[0])}</mark>`]])}${HOLD("source")}`;
+  return `${head(p.t, [esc(p.who), p.quote ? "No date on file" : esc(p.why)])}${sources([[p.quote || p.why.startsWith("Came up") ? "A recording" : p.src, p.quote ? `“${esc(p.why)}”` : p.who.startsWith("Tech") && p.why.startsWith("Came up") ? `“We talked about <mark>${esc(p.t)}</mark> for a while.”` : `<mark>${esc(p.t)}</mark>`]])}${HOLD(p.quote || p.why.startsWith("Came up") ? "source" : "paper")}`;
 }
 function panel(id) {
   if (id.includes(":")) return trayPanel(id);
@@ -160,7 +162,7 @@ function draw() {
   setTools(document.getElementById("tools"), w); const list = small || !chart;
   put("group", list ? groupList(w) : group(w, wide), list ? "yu yu-list" : "yu");
   if (small && chart) { put("jobs", `<p class="tl-slide soft">Slide the chart sideways to see every year. It opens on the newest.</p>${slide(`<div>${jobsSvg(w, k)}${jobsSay(w)}${CAME}${cameSvg(w, k)}</div>`)}`); put("came", ""); }
-  else { put("jobs", chart ? `<h2 class="vh">What you did</h2>${slide(jobsSvg(w, k))}${jobsSay(w)}` : ""); put("came", chart ? `${CAME}${slide(cameSvg(w, k))}` : `<div${state.zoom || state.step ? ' class="mo-appear"' : ""}>${jobsSay(w)}${yearsList(w)}</div>`); }
+  else { put("jobs", chart ? `<h2 class="vh">What you did</h2>${slide(jobsSvg(w, k))}${jobsSay(w)}` : ""); put("came", chart ? `${CAME}${slide(cameSvg(w, k))}` : `<div${state.zoom || state.step ? ' class="mo-appear"' : ""}>${listSay(w)}${yearsList(w)}</div>`); }
   put("table", chart ? table(w) : ""); put("below", below()); put("trays", trays());
   for (const s of pageEl.querySelectorAll(".tl-scroll")) s.scrollLeft = s.scrollWidth;
   for (const b of pageEl.querySelectorAll("[data-explain]")) { if (!b.hasAttribute("aria-describedby")) tell(b); }
@@ -179,7 +181,7 @@ function tell(b) {
 function place() { const e = document.activeElement; if (!e || !pageEl.contains(e)) return null; if (e.id) return `#${CSS.escape(e.id)}`; for (const a of e.getAttributeNames().filter((n) => n.startsWith("data-"))) return `[${a}="${CSS.escape(e.getAttribute(a))}"]`; return null; }
 const redraw = () => { const y = scrollY; draw(); scrollTo(0, y); };
 /** Up to 760 px the panel fills the screen, so it is a dialog: nothing behind it can be reached. */
-function cover() { const a = document.querySelector(".source"), on = !!a && phone(); if (a) { a.setAttribute("role", on ? "dialog" : "complementary"); if (on) a.setAttribute("aria-modal", "true"); else a.removeAttribute("aria-modal"); } for (const el of document.querySelectorAll("#main > :not(.source), .frame > :not(main)")) el.inert = on; }
+function cover() { const a = document.querySelector(".source"), on = !!a && phone(); if (a) { a.setAttribute("role", on ? "dialog" : "complementary"); if (on) a.setAttribute("aria-modal", "true"); else a.removeAttribute("aria-modal"); } for (const el of document.querySelectorAll("#main > :not(.source), .frame > :not(main)")) el.inert = on; if (on && !a.contains(document.activeElement)) document.getElementById("src-h")?.focus({ preventScroll: true }); }
 const go = (el) => { if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "nearest" }); } };
 
 function openSource(id) {
@@ -191,7 +193,8 @@ function showPanel(id) { const a = document.querySelector(".source"); a.innerHTM
 /** stay: the focus went somewhere else by itself and is left there. */
 function closeSource({ stay = false } = {}) { const id = state.pick; if (!id) return; state.pick = state.inner = null; document.querySelector(".source")?.remove(); cover(); const b = barOf(id); b?.setAttribute("aria-expanded", "false"); why?.light(); if (!stay) Marks.focusQuietly(b ?? document.getElementById("yu-h")); }
 /** Wider than 760 px the page beside the panel can be used. When the focus lands on something the panel covers, the panel goes at once; nothing slides. */
-document.addEventListener("focusin", (e) => { const a = document.querySelector(".source"); if (!a || phone() || a.contains(e.target) || !pageEl.contains(e.target)) return; const p = a.getBoundingClientRect(), r = e.target.getBoundingClientRect(); if (r.width && (r.right - p.left) > r.width / 2) closeSource({ stay: true }); });
+let byHand = false; document.addEventListener("pointerdown", () => { byHand = true; }, true); document.addEventListener("keydown", () => { byHand = false; }, true); // a press by mouse or finger is the click's matter: it closes or changes the panel itself
+document.addEventListener("focusin", (e) => { const a = document.querySelector(".source"); if (!a || byHand || phone() || a.contains(e.target) || !pageEl.contains(e.target)) return; const p = a.getBoundingClientRect(), r = e.target.getBoundingClientRect(); if (r.width && (r.right - p.left) > r.width / 2) closeSource({ stay: true }); });
 
 document.addEventListener("click", (e) => {
   const link = e.target.closest("a"); if (link) { e.preventDefault(); const to = /^#(came|years)$/.exec(link.getAttribute("href")); if (to) { const t = document.getElementById(to[1]); t.focus({ preventScroll: true }); t.scrollIntoView({ block: "start" }); } return; }

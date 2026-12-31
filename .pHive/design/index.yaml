@@ -237,7 +237,7 @@ designs:
   surface_kind: screen
   status: drawn
   created_at: "2026-12-31T13:08:20-06:00"
-  note: brief B of the career plan. What you worked with on today's timeline, its states, release (b), and the four trays; the same rows in the drawn timeline. Frame0 is not installed, so there is no .f0 file; the drawings are HTML
+  note: brief B of the career plan. What you worked with on today's timeline, its states, release (b), and the four trays; the same rows in the drawn timeline. Version 2 is approved by the design review. Frame0 is not installed, so there is no .f0 file; the drawings are HTML
   brief: .pHive/design/career-years/brief.md
   brief_path: .pHive/design/career-years/brief.md
   pieces: .pHive/design/career-years/source/README.md
@@ -245,6 +245,7 @@ designs:
   motion: [row-open, source-open, timeline-zoom]
   rendition: v2
   selected_rendition: 2
+  review: .pHive/audits/design-review/2026-12-31T134059/report.md
   linked_story: rt-31-brief-b-years-and-trays
   source: standalone
   constraints_bundle_path: .pHive/design/career-years/constraints.md

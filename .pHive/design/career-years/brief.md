@@ -1,6 +1,6 @@
 # What you worked with: years of use and trays
 
-Brief B of the career plan (`.pHive/epics/real-twin/docs/career-ui-review.md`, parts 1.1, 1.2 and 5; `career-ui-plan-review.md`, part 4). One rendition, now `v2`; `v1` went through the design review and is replaced. Its second pass is under way. It stands on brief A (`.pHive/design/career-marks/`). The approved drawing (`.pHive/design/real-twin/`) is unchanged. Everybody and everything in it is made up.
+Brief B of the career plan (`.pHive/epics/real-twin/docs/career-ui-review.md`, parts 1.1, 1.2 and 5; `career-ui-plan-review.md`, part 4). One rendition, now `v2`; `v1` went through the design review and is replaced. Status: **approved** by the second pass (`.pHive/audits/design-review/2026-12-31T134059/report.md`). It stands on brief A (`.pHive/design/career-marks/`). The approved drawing (`.pHive/design/real-twin/`) is unchanged. Everybody and everything in it is made up.
 
 **The test:** the owner looks at their timeline and sees which years they used what in, in which job, and which of that still waits for them, without reading a wall of names.
 
@@ -17,7 +17,7 @@ The first pass (`.pHive/audits/design-review/2026-12-31T132509/report.md`) found
 | the table said "Nothing on file" while nothing was read | the column is not there, the caption says why | B3 |
 | the focus went behind the panel | a dialog up to 760 px; wider, the panel goes when the focus lands under it | B4 |
 | the list ignored the year; Months was not sorted; five empty rows | all mended | S1, S2, S3 |
-| "On file, but not on the timeline", over pieces that are drawn above | "Without a date or a job"; each such piece says "Also drawn above." | S4 |
+| "On file, but not on the timeline", over pieces that are drawn above | "Without a date or a job"; each such piece says "Also on your timeline." | S4 |
 | the table was silent about ends not on file | it says so, at each one and in the caption | S5 |
 | "9 of 34 wait · 23 · 2 held" | "Of 34: 9 wait for your yes, 23 taken in automatically, 2 with your yes. 2 more are held, not shown." | S6 |
 | 2 of 4 sources; one Hold button; no undo; a dead end; an Open that did nothing | all of it is in the panel now, see section 4 | S7 to S11 |
@@ -25,6 +25,18 @@ The first pass (`.pHive/audits/design-review/2026-12-31T132509/report.md`) found
 | the search field jumped; messages, the status and the focus ring faded again; fades were missing | parts that say the same stay the same elements; only words fade | S13 to S17 |
 | words of the chart vanished in a contrast theme; dots of 22 px | system colours; 25 px, near ones are one target | S18, S19 |
 | twenty small things | done, C1 to C20. C7 is only written down, under Open points | C1 to C20 |
+
+**The second pass** found 38 of the 43 closed and thirteen new things, none blocking. They are fixed in the same version, after the last of the two rounds, so no reviewer has seen these fixes. Each that can be tried in a browser has a check.
+
+| Before | Now | Finding |
+| --- | --- | --- |
+| the list of years named a job without an end in every year to 2026 | only where it began, and a sentence says that the rest is not on file | N1 |
+| a second press on a line half under the panel opened it again | it closes it: only focus moved by the keys sends the panel away | N2 |
+| the focus was lost when the window got narrow with the panel open | it goes to the panel's title | N3 |
+| in a contrast theme every bar looked pressed | only the pressed one has an outline | N4 |
+| closed bars in one year of the list; "drawn above" where nothing is; lines read without a pause; no tray line on a phone; "paper" for a recording | mended | N5 to N9 |
+| the brief was wider than the drawing in three places | said, in sections 3, 4 and 8 | N10, N11, N13 |
+| "3 more did not come up in 2022 on file" | "3 more have no moment on file in 2022." | N12 |
 
 ## The files
 
@@ -82,7 +94,7 @@ The years of use only sort. The number is never shown, because no source says it
 | no mark | your yes. The key says so when such a bar is in view |
 
 - One bar for each job. Between two bars nothing is said: not "not used".
-- **A bar without a mark that follows a bar in another state stands on its own line.** Else the mark before the first would seem to speak for both.
+- **A bar without a mark that follows a bar in another state within 20 px stands on its own line.** Further away it may share the line (Python). Else the mark before the first would seem to speak for both.
 - Every outline is 1 px, also of what still goes on.
 - Outline and filled speak for this group only. Jobs and projects above keep their approved shapes.
 - **Jobs without an end get the same shape:** a thick start, dashes that stop after 44 px, the name beside it with "end not on file". Today they run to the present year.
@@ -103,7 +115,8 @@ A press opens today's source panel. It lies over the timeline and the chart keep
 - **A technology's name** opens "Where you used it". Each line opens that use; "Back to all of TypeScript" leads back to the line.
 - **Open in a tray** opens the same panel with the reason and the source. What can be done with the piece is drawn by briefs E and F.
 - **Where nobody can answer** there is no link, and a line says why: "This version cannot take your answer yet." or "You cannot answer here: this twin is a copy." A copy has no Hold.
-- **Up to 760 px** the panel fills the screen and is a dialog: the rest is `inert`. **Wider,** it goes at once when the focus lands on something of which it covers more than half. The focus stays there; nothing slides.
+- **Up to 760 px** the panel fills the screen and is a dialog: the rest is `inert`. **Wider,** it goes at once when the focus lands on something of which it covers more than half. The focus stays there; nothing slides. This is for the keys only: a press with the mouse or a finger closes or changes the panel itself. If the window gets narrow while it is open, the focus goes to its title.
+- **The pressed bar can lie under the panel,** late ones from 1100 px and most at 800. The head of the panel has its words, and Close and Escape work.
 
 ## 5. The list form
 
@@ -121,7 +134,7 @@ Each technology: its name (opens the whole), a thin line of years, and a button 
 | loading | "Opening what you worked with…", after 240 ms |
 | copy of GigRadar | "You can look and open, but not answer here: this twin is still a copy of what GigRadar holds." Over the trays: "You cannot give these a date or a job yet." |
 | (b) and a copy, instead of "waits for your yes" | "not yet, you have not said yes". Key of a copy: "Not yet: you have not said yes, or your sources differ." |
-| one year, in Months | "Stock sheets and Lathe began before 2016. Whether you still used them is not on file. 15 more have no use on file in 2016." Jobs: "Workshop manager began in May 2012. Whether it was still going in 2016 is not on file." Talks: "None of these came up in 2016 on file." |
+| one year, in Months | "Stock sheets and Lathe began before 2016. Whether you still used them is not on file. 15 more have no use on file in 2016." Jobs: "Workshop manager began in May 2012. Whether it was still going in 2016 is not on file." Talks: "None of these has a moment on file in 2016." |
 
 In release (b) today's sentence about undated work and its button "28 pieces have no date" stay. In (c) the trays take the place of both, and of the line of undrawn ones.
 
@@ -138,9 +151,9 @@ The heading over them is "Without a date or a job".
 | Work without dates | roles, certificates, and technologies whose job has no years: the 12 of release (b) |
 | Projects known only from a repository | as approved |
 | Moments without a date | moments of talks |
-| **Not tied to any work** | technologies, projects, clients and certificates that no source ties to a job. Those that also stand above say so: "Also drawn above." The tray counts them: "9 of them are also drawn above." |
+| **Not tied to any work** | technologies, projects, clients and certificates that no source ties to a job. Those that also stand above say so: "Also on your timeline." The tray counts them: "9 of them are also on your timeline." |
 
-Each piece says why it is there: "Came up in 5 talks, never with a job." All are closed at first. Ten rows, then Show all 43. From 20 pieces there is a search; it looks through all of them. Nothing found: "Nothing here by that name. That does not mean you never used it." An empty tray is not there. The number on the tray never changes with the search. What waits has the small `?` before its name.
+Each piece says why it is there: "Came up in 5 talks, never with a job." All are closed at first. Ten rows, then Show all 43. From 20 pieces there is a search; it looks through all of them. Nothing found: "Nothing here by that name. That does not mean you never used it." An empty tray is not there. Only 3 of the 28 moments are drawn here; in the app that tray has its search and Show all like the fourth. Under 1100 px the line beside a tray's name stands in the opened tray. The number on the tray never changes with the search. What waits has the small `?` before its name.
 
 **Two departures from the approved drawing,** for the owner to see: the heading was "On file, but not on the timeline"; the first tray was "Jobs and certificates without dates" and now holds technologies too. The order is the approved one, with the new tray last.
 
@@ -194,7 +207,7 @@ From the page as drawn, and the tokens.
 
 ## Checks
 
-259 checks, all good, about one minute: the pictures; 320, 761, 1100, 1280 and 1440 wide; text at 200 %; forced colours; axe-core; mouse, keys and focus; and one or more for each finding of the review that can be tried in a browser. axe-core left some text undecided where one thing lies on another; the table above covers those pairs.
+269 checks, all good, about one minute: the pictures; 320, 761, 1100, 1280 and 1440 wide; text at 200 %; forced colours; axe-core; mouse, keys and focus; and one or more for the findings of both review passes that can be tried in a browser. axe-core left some text undecided where one thing lies on another; the table above covers those pairs.
 
 ## What the app must change
 
@@ -206,6 +219,7 @@ For the builder of rt-50:
 | `.tl-scroll` from 1100 px | slides | `overflow: visible`, or the row of years cannot stick |
 | `main:has(.source)` on the timeline | the chart shrinks | it keeps its size, the panel lies over it |
 | a job without an end | dashed to the present year | a thick start, dashes for 44 px; in a later year a sentence |
+| the same job in the list of years and months | in every later one | only where it began, and over the list: "Workshop manager began in May 2012. Whether it was still going after that is not on file." |
 | dots of talks | 21 to 23 px, some on each other | 24 px or more on the screen, near ones joined |
 | words and shapes in the SVG | keep the app's colours in a contrast theme | `CanvasText`, `Canvas` |
 | `.tl-chart` up to 760 px | asks for 800 px, but a later rule of 720 px wins, so the fixed names do not stand beside their rows | 800 px |
@@ -229,7 +243,6 @@ Frame0 (no `.f0` file); a real screen reader; a real phone; Windows with a real 
 1. **Does "Taken in automatically" read well as the key to so many half squares?** With 23 of 34 taken in, most bars have one. *Watch it in brief D.*
 2. **Text in the SVG does not grow with 200 % text,** as in today's app: jobs, years and the names of talks. Zoom of the browser works. The rows of the group do grow.
 3. **Jobs' names are cut in short bars,** as in today's app. Slice 2 ends that.
-4. **The list of years** still names a job without an end in every later year, with "end not on file" beside it, as today.
 
 ## Gates
 

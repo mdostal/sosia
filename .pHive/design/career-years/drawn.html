@@ -727,6 +727,9 @@ html{overflow-anchor:none} /* the page is moved by hand, so that the pressed bar
 .off .p1 .mk-alone{vertical-align:-.15em}
 @media(forced-colors:active){.it.use .fuzzy{background:Canvas;border-color:CanvasText;forced-color-adjust:none}.use-tip{fill:Canvas;stroke:CanvasText}}
 .find1,.off [data-list]{overflow-anchor:none}@media(max-width:760px){.find1 p{flex:1 0 100%;min-height:2.9em;line-height:1.4}} /* room for two lines, so nothing moves while typing */
+.off .about1{display:none;margin:0;padding:2px 4px 8px;font-size:var(--text-sm)}@media(max-width:1099px){.off .about1{display:block}} /* narrow: the line has no room beside the name, so it stands in the opened tray */
+.strip.use-strip i.cut-l{border-left:0;border-top-left-radius:0;border-bottom-left-radius:0}.strip.use-strip i.cut-r{border-right:0;border-top-right-radius:0;border-bottom-right-radius:0}
+@media(forced-colors:active){.it.use .s,.it.use .tip{box-shadow:none!important}.it.use[aria-expanded=true] .s,.it.use[aria-expanded=true] .tip{outline:2px solid Highlight;outline-offset:1px}}
 
 .know2 .nm .skill{padding-left:20px}.yu .yu-all{padding-left:0}.sect.came{font-weight:400;color:var(--soft)}.yu-head{margin-top:6px;padding-top:12px;z-index:2;background:var(--paper)}.lk{cursor:pointer}
 </style></head><body>
@@ -1248,8 +1251,8 @@ globalThis.Life = (() => {
     ...["Haskell", "Makefile", "LaTeX", "Quillsheet", "Inkwell CMS", "Gridsmith", "Typecase", "Papertrail Desk", "Svelte", "Vim"].map((t) => [t, "Technology", paper("old-resume.docx")]),
     ...[["Bench clock", 1], ["Tool library", 2], ["Bell tuner", 1], ["Rain gauge", 1], ["Shed inventory", 1]].map(([t, n]) => [t, "Project", talk(n)]), ...["Pocket atlas", "Street signs", "Recipe cards", "Choir rota"].map((t) => [t, "Project", paper("cv-2016.pdf")]),
     ...["Osprey Yard", "Gristmill Theatre", "Fernhollow Radio"].map((t) => [t, "Client", paper("invoices.csv")]),
-    ...[["First aid", "2023"], ["Brazing level 2", "2019"], ["Wheel truing", "2017"], ["Web accessibility", "2015"]].map(([t, y]) => [t, "Certificate", `No source says for which job. Also drawn above, at ${y}.`]), ["Forklift licence", "Certificate", "No source says when, or for which job."], ["Loom maintenance", "Technology", paper("cv-2016.pdf")], ["Type specimens", "Technology", paper("cv-2016.pdf")],
-  ].map(([t, who, why]) => ({ t, who, why: ABOVE.includes(t) ? `${why} Also drawn above.` : why, above: ABOVE.includes(t) || / Also drawn above/.test(why), src: "old-resume.docx, page 2" }));
+    ...[["First aid", "2023"], ["Brazing level 2", "2019"], ["Wheel truing", "2017"], ["Web accessibility", "2015"]].map(([t, y]) => [t, "Certificate", `No source says for which job. Also on your timeline, at ${y}.`]), ["Forklift licence", "Certificate", "No source says when, or for which job."], ["Loom maintenance", "Technology", paper("cv-2016.pdf")], ["Type specimens", "Technology", paper("cv-2016.pdf")],
+  ].map(([t, who, why]) => ({ t, who, why: ABOVE.includes(t) ? `${why} Also on your timeline.` : why, above: ABOVE.includes(t) || / Also on your timeline/.test(why), src: "old-resume.docx, page 2" }));
   const REPOS = [["tube-miter-core", "2019 to 2021"], ["jig-planner-cli", "2022 to 2023"], ["print-queue-worker", "2010 to 2012"], ["map-tiles-proxy", "2013 to 2015"], ["orders-sync-api-v2", "began 2020, end not on file"], ["frame-geometry-wasm", "2023"], ["react-spoke-calc", "2021"], ["eslint-config-bench", "no date"], ["parts-db-migrations", "no date"], ["shop-site-next", "no date"], ["dotfiles", "no date"], ["tmp-cutlist-test-2", "no date"]];
   const MOMENTS = [["Kubernetes", "I have read about Kubernetes but never ran it."], ["Letterpress", "My aunt had a small press in the shed."], ["Bell tuner", "One day I want to finish the bell tuner."]];
   /** Only what no source ties to work. A technology with a tie stands in the group, and its talks are counted in its explanation. */
@@ -1341,8 +1344,11 @@ globalThis.Group = (() => {
     const seen = (s) => s.uses.filter(shown).map((u) => clip(u, year.a, year.b, now)?.u).filter(Boolean), then = year && rows(skills, { a: year.a, b: year.b, now, x: (t) => t * 100 });
     if (year) { from = year.a; } const p = year ? { all: skills.length, first: byStart(skills.filter((s) => seen(s).length)), rest: [] } : pick(skills, now, n), up = (t) => t.charAt(0).toUpperCase() + t.slice(1), press = (id) => `data-explain="${esc(id)}" aria-expanded="${picked === id}"`;
     // A small shape before the line for what waits or was taken in; only a dispute has a pill: it is rare and says more than one word.
-    const use = (u) => { const w = M.explainWords(u, { on: "chart" }), [when, ...rest] = w.whenParts, s = drawn(u), pill = ["conflict", "disagree"].includes(s); return `<li><button type="button" class="role" ${press(u.id)}><span class="m">${!pill && STATES[s].shape ? M.mark(s, { alone: true, quiet: true }) : ""}</span><span class="w"><span class="vh">${esc(u.name)}, </span><b>${esc(up(when))}</b><small>${esc(up(rest.join(", ")))}${pill ? ` ${M.mark(s)}` : `<span class="vh">, ${STATES[s].spoken ?? STATES[s].word}</span>`}</small></span></button></li>`; };
-    const item = (s, isNew) => `<li class="em"><div${isNew ? ' class="mo-appear"' : ""}><h3><button type="button" class="skill" ${press(s.id)}><b>${esc(s.name)}</b></button></h3><div class="u">${B.strip(year ? seen(s) : s.uses, { from, now: year ? year.b : now })}<ul>${s.uses.filter(shown).filter((u) => !year || clip(u, year.a, year.b, now)).map(filled).map(use).join("")}</ul></div></div></li>`;
+    const HEARD = (s) => ({ yes: "you said yes", auto: "taken in automatically", waiting: globalThis.NOTYET ?? "waits for your yes", one: globalThis.NOTYET ?? "waits for your yes" })[s] ?? STATES[s].word; // the same words as a bar on the chart
+    const use = (u) => { const w = M.explainWords(u, { on: "chart" }), [when, ...rest] = w.whenParts, s = drawn(u), pill = ["conflict", "disagree"].includes(s); return `<li><button type="button" class="role" ${press(u.id)}><span class="m">${!pill && STATES[s].shape ? M.mark(s, { alone: true, quiet: true }) : ""}</span><span class="w"><span class="vh">${esc(u.name)}, </span><b>${esc(up(when))}</b><span class="vh">, </span><small>${esc(up(rest.join(", ")))}${pill ? ` ${M.mark(s)}` : `<span class="vh">, ${HEARD(s)}</span>`}</small></span></button></li>`; };
+    /** The line of one year: a bar that goes on outside it is open at that side, as on the chart. */
+    const yearStrip = (s) => `<div class="strip use-strip" aria-hidden="true">${s.uses.filter(shown).map((u) => clip(u, year.a, year.b, now)).filter(Boolean).map((c) => { const t = document.createElement("div"); t.innerHTML = B.strip([c.u], { from: year.a, now: year.b }); const k = t.firstElementChild.children; if (/cut-l/.test(c.cut)) k[0]?.classList.add("cut-l"); if (/cut-r/.test(c.cut)) k[k.length - 1]?.classList.add("cut-r"); return t.firstElementChild.innerHTML; }).join("")}</div>`;
+    const item = (s, isNew) => `<li class="em"><div${isNew ? ' class="mo-appear"' : ""}><h3><button type="button" class="skill" ${press(s.id)}><b>${esc(s.name)}</b></button></h3><div class="u">${year ? yearStrip(s) : B.strip(s.uses, { from, now })}<ul>${s.uses.filter(shown).filter((u) => !year || clip(u, year.a, year.b, now)).map(filled).map(use).join("")}</ul></div></div></li>`;
     return `${heading(skills, { ...release, list: true, seen: year ? skills.flatMap(seen) : null })}<div class="scale" aria-hidden="true"><span>${year ? `Jan ${year.label}` : from}</span><span>${year ? `Dec ${year.label}` : "today"}</span></div><ul class="yu-items">${p.first.map((s) => item(s, false)).join("")}</ul>${p.rest.length ? `${all(p.all, open)}<div id="yu-rest"${open ? "" : " hidden"}>${open ? `<ul class="yu-items" aria-label="The other ${p.rest.length}, oldest first">${p.rest.map((s) => item(s, fresh)).join("")}</ul>${fewer}` : ""}</div>` : ""}${year ? others(then, year.label) : ""}`;
   }
 
@@ -1366,7 +1372,7 @@ globalThis.Group = (() => {
   /** tray: { id, name, pieces: [{ t, who, why, wait? }], count? }. ui: { open: Set, full: Set, q: { id: words }, fresh }. A tray that would be empty is not there. */
   function tray({ id, name, about, pieces, count = pieces.length, body }, ui) {
     if (!count) return ""; const on = ui.open.has(id);
-    return `<div><h3><button type="button" data-tray="${id}" aria-expanded="${on}" aria-controls="tray-${id}">${arrow}<b>${name}</b><span class="n">${count}</span>${about ? `<span class="soft d">${about}</span>` : ""}</button></h3><div id="tray-${id}"${on ? "" : " hidden"}>${on ? `<div class="${ui.fresh === id ? "mo-appear" : ""}">${body ?? pieceList({ id, name, pieces, count }, ui)}</div>` : ""}</div></div>`;
+    return `<div><h3><button type="button" data-tray="${id}" aria-expanded="${on}" aria-controls="tray-${id}">${arrow}<b>${name}</b><span class="n">${count}</span>${about ? `<span class="soft d">${about}</span>` : ""}</button></h3><div id="tray-${id}"${on ? "" : " hidden"}>${on ? `<div class="${ui.fresh === id ? "mo-appear" : ""}">${about ? `<p class="about1 soft">${about}</p>` : ""}${body ?? pieceList({ id, name, pieces, count }, ui)}</div>` : ""}</div></div>`;
   }
   const NONE = "Nothing here by that name. That does not mean you never used it.";
   function pieceList({ id, name, pieces, count }, ui, part = false) {
@@ -1387,7 +1393,7 @@ globalThis.Group = (() => {
     { id: "work", name: "Work without dates", about: "No source gives their years.", pieces: d.undated },
     { id: "repos", name: "Projects known only from a repository", about: "Not shown above.", pieces: d.repos, body: `<ul class="repos">${d.repos.map(([t, y], i) => `<li><button type="button" data-open="repos:${i}" aria-expanded="false"><span>${esc(t)}</span><small>${y}</small></button></li>`).join("")}</ul>` },
     { id: "moments", name: "Moments without a date", about: "Things that came up, but not when.", count: d.momentCount, pieces: d.moments.map(([t, q]) => ({ t, who: "A moment in a talk", why: q, quote: true })) },
-    { id: "untied", name: "Not tied to any work", about: `No source says where they belong.${above ? ` ${above} of them are also drawn above.` : ""}`, pieces: d.untied },
+    { id: "untied", name: "Not tied to any work", about: `No source says where they belong.${above ? ` ${above} of them are also on your timeline.` : ""}`, pieces: d.untied },
   ]; };
   function trays(d, ui, { copy = false } = {}) {
     const all = trayOf(d).map((t) => tray(t, ui)).join("");
