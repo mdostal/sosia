@@ -55,6 +55,8 @@ interface Props {
 const PHONE = "(max-width: 760px)";
 const FLY_KEYS = 420;
 const AIR_MAX = 2;
+/** How far a finger moves before it is a swipe and not a tap, in px. */
+const TOUCH_SLOP = 12;
 
 const css = (name: string, fallback: number): number => {
   const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -256,7 +258,7 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
     d.dx = e.clientX - d.x;
     d.dy = e.clientY - d.y;
     if (!d.on) {
-      if (Math.hypot(d.dx, d.dy) < (d.touch ? 12 : 5)) return;
+      if (Math.hypot(d.dx, d.dy) < (d.touch ? TOUCH_SLOP : 5)) return;
       d.on = true;
       moved.current = true;
       e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -302,6 +304,35 @@ export const Deck = forwardRef<DeckHandle, Props>(function Deck(props, ref) {
     lastSpeed.current = Math.hypot(vx, vy) * 1000 || null;
     act();
   };
+
+  // The browser starts its own flick at the end of a swipe, also where touch-action lets nothing scroll. While
+  // that flick runs, unseen, the next tap only stops it and never becomes a click. So a swipe the page may not
+  // scroll by (any on the strip, a sideways one elsewhere) is claimed: no flick. An up-and-down one elsewhere
+  // still scrolls the page. React's own touchmove cannot be claimed, so these are the DOM's.
+  useLayoutEffect(() => {
+    const el = card.current;
+    if (!el) return;
+    let from: { id: number; x: number; y: number; strip: boolean; ours: boolean } | null = null;
+    const start = (e: TouchEvent) => {
+      const at = e.touches[0];
+      const target = e.target as Element;
+      from = at && e.touches.length === 1 && !target.closest("textarea, input, select") ? { id: at.identifier, x: at.clientX, y: at.clientY, strip: !!target.closest(".vc-strip"), ours: false } : null;
+    };
+    const slide = (e: TouchEvent) => {
+      const at = e.touches[0];
+      if (!from || !at || at.identifier !== from.id) return;
+      const dx = Math.abs(at.clientX - from.x);
+      const dy = Math.abs(at.clientY - from.y);
+      if (Math.hypot(dx, dy) >= TOUCH_SLOP && (from.strip || dx > dy)) from.ours = true;
+      if (from.ours && e.cancelable) e.preventDefault();
+    };
+    el.addEventListener("touchstart", start, { passive: true });
+    el.addEventListener("touchmove", slide, { passive: false });
+    return () => {
+      el.removeEventListener("touchstart", start);
+      el.removeEventListener("touchmove", slide);
+    };
+  }, []);
 
   // A drag ends if the window loses the focus.
   useLayoutEffect(() => {
