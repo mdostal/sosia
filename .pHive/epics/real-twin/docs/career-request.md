@@ -117,3 +117,9 @@ The architect's review (`career-architect-review.md`) and the designer's (`caree
 - **D65** Format 10 makes every table slice 1 needs, so no other breaking release comes before slice 2. Waiting for late work as written there.
 - **D66** Brief I: holding a paper (on Add, on an opened paper, in the list before "Read my papers") and the way back after an upgrade in Settings. Drawn before release (b).
 - **D67** The limits marked † and the title rule are starting values; their stories test and tune them on made-up papers.
+
+## Planner's answers after grill round 3, the last (31 December)
+
+- **D68 (U1) GigRadar's own record never loses by a pass.** What `piece_origin` names as from the program `gigradar` keeps today's treatment in every reader, also when a pass agrees with it: it stays in resumes, neighbours' answers and years. The pass only adds its sources and the mark "taken in automatically" beside "from GigRadar", and undoing it takes away just that. Test: a switched made-up twin, every reader's answers before and after a pass; nothing is lost, and only the marks are new.
+- **D69** Papers already in a twin are looked at for D48 once, at the first start after the update, before any reading may begin; until then `toRead` gives none of them out.
+- **D70** The Notes of round 3 are taken over as written there. "Not tied to any work" asks a project only for its employer.

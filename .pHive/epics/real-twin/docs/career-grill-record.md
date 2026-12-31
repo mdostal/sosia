@@ -1,141 +1,110 @@
 # Grill Record — real-twin (the career is in the twin)
 
-**Source draft:** `.pHive/epics/real-twin/docs/career-design-discussion.md` (second draft, commit 334e8ff)
+**Source draft:** `.pHive/epics/real-twin/docs/career-design-discussion.md` (third draft, commit a8152c2)
 **CONTEXT.md substrate:** present
-**inconsistency_risk_signals:** present (`career-research-brief.md`, 28 signals)
-**round_number:** 2
-**unresolved_count:** 9
-**Generated:** 2026-12-31T17:34:50Z
+**inconsistency_risk_signals:** present (`career-research-brief.md`)
+**round_number:** 3
+**unresolved_count:** 1
+**Generated:** 2026-12-31T17:48:24Z
 
-Run by the tpm persona, who did not write the draft. Read against `career-request.md` (O1-O16, D1-D47), both reviews, round 1 (`career-grill-record-round-1.md`), `.pHive/CONTEXT.md`, the code of this worktree and the branch `origin/pant-4792-auto-accept` (read with `git show`). D46 and D47 are newer than the draft and are counted as settled. No code was run, no twin was opened, and pull requests 208 and 210 were not read.
+Run by the tpm persona, who did not write the draft. Third and last round. Read against `career-request.md` (O1-O16, D1-D67), the three reviews, rounds 1 and 2 (`career-grill-record-round-1.md`, `career-grill-record-round-2.md`), `.pHive/CONTEXT.md`, the code of this worktree and the branch `origin/pant-4792-auto-accept` at 720420e (read with `git show`). D64 to D67 are newer than the draft and are counted as settled. No code was run and no twin was opened. Of pull requests 208, 210 and 211 only the state and the file list were read.
 
 "L" is a line of the draft. Code is cited as `file:line` in this worktree; "branch" means `origin/pant-4792-auto-accept`.
 
+Only what would make a story writer build the wrong thing, or what the planner must still decide, is a finding. Everything smaller is in Notes, with the line and the wording that fixes it.
+
 ## Summary
 
-- Vocabulary mismatches: 1 finding
-- Hidden assumptions: 3 findings
-- Unresolved tensions: 3 findings
-- Convention violations: 1 finding
-- Posture mismatches: 1 finding
+- Vocabulary mismatches: clean (two wording points in Notes)
+- Hidden assumptions: clean
+- Unresolved tensions: 1 finding
+- Convention violations: clean
+- Posture mismatches: clean
 
-Of the 34 findings of round 1, 29 are answered and the answer holds. Two answers do not hold against the code (V1, U11). Three hold but leave a rest that is a new finding here (H1, H2 with U9, U8). The new findings come mostly from D47 meeting the order of steps, and from one fact the draft does not know: after the switch, everything imported is stored `proposed`.
+All 9 findings of round 2 and all 8 critical items of the security review are answered in the text, and the answers hold against the code. One of them (V1, the states) holds as written but meets D56 in a place the draft does not list in its part 6: what happens to something from GigRadar when a pass takes it in.
 
-## Round 1, finding by finding
+## Round 2, finding by finding
 
 | Id | Answered in the text? | Holds against the code? |
 | --- | --- | --- |
-| V1 | yes, L15-17, D19 | **no**: see V1 below |
-| V2 | yes, L15, L19 | yes |
-| V3 | yes, L11, L23 | yes |
-| V4 | yes, L18 | yes (the briefs still say "round", see Notes) |
-| H1 | yes, L62, D21 | the rule is code now; its reach has no end: H1 below |
-| H2 | yes, L124, step 6 | yes for work at an employer; not for other far ends: H3 below |
-| H3 | yes, table at L68-75 | yes |
-| H4 | yes, L142 | yes |
-| H5 | yes, L142 | yes |
-| H6 | yes, L142 | yes: a fact without the owner's yes is put on its employer's card (`src/career-cards.ts:168`) |
-| H7 | yes, L109, D25 | yes, once V1 says what "automatic" is (`src/owner.ts:150-157` reads no state today) |
-| H8 | yes, L90, L208 | yes |
-| H9 | yes, L64, D27 | yes; one paper can be read from the window today (`src/app/server.ts:1173`), so step 4's check works before step 9 |
-| H10 | yes, L142, D28 | yes |
-| H11 | yes, L94, D29 | yes (`src/certificates.ts` is the reader) |
-| H12 | yes, L92, D30 | yes |
-| U1 | yes, L122-124 | yes (`web/src/screens/Timeline.tsx:22`, `:188` is what changes) |
-| U2 | yes, L122, L124 | yes |
-| U3 | yes, L160-173 | yes |
-| U4 | yes, L94, D32 | yes |
-| U5 | yes, L124, L146 | yes |
-| U6 | yes, L229, D34 | yes, it can be tested |
-| U7 | yes, L55, D35 | yes |
-| U8 | yes, L90, D36 | the count is settled; what is drawn is not: U3 below |
-| U9 | yes, L64, D37 | the field is settled; where the yes is given is not: H3 below |
-| U10 | yes, L53, L180, D38 | yes |
-| U11 | yes, L154 | **no**: see H2 below |
-| U12 | yes, L150 | yes |
-| U13 | yes, L57 | yes |
-| C1 | yes, table at L104-118 | yes, once V1 says what "automatic" is |
-| C2 | yes, L40-48, D41 | yes (`src/graph/schema.ts:38-50`; the store checks no kinds, `src/graph/store.ts:522-525`) |
-| C3 | yes, L126, L212 | yes as a plan; `epic.yaml` still ends at rt-25, which the draft says |
-| P1 | yes, table at L128-138 | the order holds; D47's releases cut it in new places: U1, U2, C1 below |
-| P2 | yes, L158, D44 | yes for the last release only: U2 below |
+| V1 | yes, L64-71, D56 | yes: an edge has its own state (`src/graph/store.ts:537`), the switch sets imports to `proposed` and keeps the trace in `piece_origin` (`src/switch.ts:260-271`), and `accepted_by` comes with format 9 (branch `src/home.ts:83`). The order of rules 4 and 5 is U1 below |
+| H1 | yes, L81-88, D58, D67 | yes: four ends and four test rows; `partsOf` cuts by length today (`src/material/suggest.ts:166`), which the text says it changes |
+| H2 | yes, L214, D61 | yes: the script trains a PEFT add-on only (`training/voice.py:130-138`); vt-10 to vt-14 are pending (`.pHive/epics/voice-training/epic.yaml:84-116`), and the text no longer waits for them |
+| H3 | yes, L171, D59 | yes: lines are employer, role, project and outcome today, and a line with no employer is skipped (`src/career-cards.ts:18`, `:146`); the giver's card and "No employer named" are new in step 6 |
+| U1 | yes, L129, D57 | yes: the doors are `/api/auto/{look,set,run,undo,rate}` (branch `src/app/server.ts:968-985`) and `sosia auto` (branch `src/cli.ts:350`); nothing starts a pass by itself |
+| U2 | yes, L237-245, D60 | yes: one paper can be read from the window today, and no card screen exists yet (`src/app/server.ts:964` is a route only), so "a tie cannot be answered yet" in (b) is true |
+| U3 | yes, L160-165, D62 | yes, it can be tested from the table |
+| C1 | yes, L9, L196, L240, D60, D65 | yes: a newer format is refused (`src/home.ts:75`); 9 and 10 go out together |
+| P1 | yes, L131, L210, L222, D63 | yes as a plan: the branch still has `line_name`, `employer`, `node_id` and `round_id` (branch `src/home.ts:35-48`), which the text names as owed before the merge |
+
+## Security review, critical items
+
+| Item | Answered in the text? | Holds against the code? |
+| --- | --- | --- |
+| 1 papers sent | yes, L75, step 3b, D48 | yes: a document is never held today (`src/owner.ts:588-593`), `toRead` takes all (`src/material/read-all.ts:49-68`), health is by file name only (`src/load.ts:77`) |
+| 2 held tie speaks | yes, L64-73 (`edgeShown`, rule 1) | yes: only evidence is filtered today (`src/twin.ts:153`); `bears` is the one reader that drops the edge (`src/twin.ts:571-575`) |
+| 3 copies | yes, L77, L202, D50 | yes as designed; the yes after the upgrade is in Notes |
+| 4 held in one place | yes, L64, L278, D49 | yes: `holdEvidence` knows recordings only (`src/held.ts:62-86`) |
+| 5 names in the log | yes, L131, L133, D51 | yes: owed by the builder; see P1 above |
+| 6 undone comes back | yes, L57, L133, D52 | yes: the branch keeps only "rated wrong" out, by key (branch `src/auto-accept.ts:157-178`) |
+| 7 upgrade | yes, L202, D53 | yes: counts only today (`src/upgrade.ts:97-99`, `:155-175`), no way back in `src` |
+| 8 a paper talks | yes, L81-90, D54 | yes: the fence is fixed today (`src/material/suggest.ts:58-60`) |
 
 ## Vocabulary mismatches
 
-- **V1** — "Taken in" is defined as stored `proposed`, and so is everything the owner brought from GigRadar.
-  - Draft location: L16-17 ("taken in … stored `proposed`, named in the automatic log"), L102 ("A taken-in edge must never read as the owner's"), L106-111 (readers: "an automatic edge", "only the owner's edges", "leave out automatic edges", "give the state"), L122 (a span has one of five states), L142 ("an unconfirmed imported edge waits")
-  - Reference: D19, D40. The switch sets every imported fact and edge that was confirmed in GigRadar to `proposed` and keeps the yes only in `piece_origin.said_yes` (`src/switch.ts:262-271`; `src/owner.ts:171` shows it as "GigRadar says you confirmed this"). The readers named in the table look at no state today (`src/owner.ts:150-157`, `src/twin.ts:440`, `src/skills.ts:77-84`). So after slice 1 a `proposed` edge can be: taken in by a pass, imported with GigRadar's yes, imported without one, made by the upgrade, or dropped there by a forget (L57). Only the first is in the automatic log.
-  - Why a story writer builds the wrong thing: "tell states apart" read as "`proposed` is not the owner's" takes every imported job out of resumes, out of a neighbour's `how: "job"` and out of the years, on exactly the twin the owner will test. Read the other way, a span cannot say which of the five states an imported edge has, and if it "waits" there is no waiting row to say yes to.
-  - Question for planner: by which stored fact does a reader tell "taken in" from the other `proposed` edges (the state, or the log), which of the five states does an imported edge have with and without GigRadar's yes, and where does the owner answer one?
+Clean. Two wording points are in Notes ("tie" and a project's employer; `piece_origin` names other programs too).
 
 ## Hidden assumptions
 
-- **H1** — The heading rule assumes a heading stops by itself.
-  - Draft location: L62 ("the nearest earlier line that names an employer or role found in this paper, with no other such line between"), L208 ("A heading can mislead … two papers by one author can repeat the mistake"), L158 (the check takes a tie in with two distinct sources)
-  - Why this matters: only another job line ends a heading's reach. A list of skills, an education block or a line about hobbies below the last job of a paper has no such line above it but that job. A resume lists the newest job first, so the last heading is the first job: the whole skills list passes the code check as "used at the first job". The website and a resume are distinct sources with the same build (D32 joins them only when the page is nearly the resume), so `careful` takes those ties in. That is a made-up answer to O1 and O2. `partsOf` carries the line into the next part without knowing where its block ended (`src/material/suggest.ts:166-178`). The draft names the risk in part 4 and gives no rule and no test row for it; the verification list (L228-232) has no heading case at all.
-  - Question for planner: what ends a heading's reach besides the next job line, and which test row shows that a skills list under the last job makes no tie?
-
-- **H2** — "The voice waits only for the packed `llama-server`" is not what the code and the voice epic say.
-  - Draft location: L154 ("It waits only for the packed `llama-server`. The training script writes a GGUF add-on"), L212 ("the voice reuses `voice-training` vt-13 and vt-14"), L272
-  - Why this matters: the training script writes a PEFT add-on and nothing else (`training/voice.py:132-138`); no file in the repo makes a GGUF from it, and the voice epic only names an outside script that needs torch and transformers (`.pHive/epics/voice-training/docs/research-brief.md:122`). vt-14 ("Serve a voice, with both checks") is pending and depends on vt-10 and vt-11, both pending; vt-13 depends on vt-12 and so-16 (`.pHive/epics/voice-training/epic.yaml:84-116`). So either the voice waits for five stories of another epic, or this epic builds its own serving and checks and doubles vt-13 and vt-14.
-  - Question for planner: which story makes the file Settings takes, and are vt-13 and vt-14 built here without vt-10 to vt-12, or does the voice wait for them?
-
-- **H3** — Every tie is assumed to have a job card to be answered on.
-  - Draft location: L58 ("`countWaiting`, `listWaiting` and `review.ts` leave ties out: no row of their own"), L64 ("ticked under the certificate on its card"), L114 ("ties as ticked lines under their far end"), L46-47 (skill → client, skill → certification)
-  - Why this matters: a card is one employer, and its lines are employer, role, project and outcome only (`src/career-cards.ts:18`, `:145-146`). A certificate has no career card; it is a row on Waiting today, and ties are taken out of Waiting. The same holds for a tie whose far end is a client, and for work on file with no employer. In slice 1 such a tie is drawn with `?` and has no place for a yes; "Say where" is slice 2 (L146). D37 moved a certificate's skills from the certificate's own yes into ties, so today's one press becomes none.
-  - Question for planner: on which screen of slice 1 does the owner say yes to a tie whose far end is a certificate, a client, or work without an employer?
+Clean.
 
 ## Unresolved tensions
 
-- **U1** — D47 releases the pass engine twice before its screen and its source count.
-  - Draft location: L126 ("Then rt-27 (format 9)" before step 1), L134 (step 5: distinct sources), L136 (step 7: passes, switch, log, undo), L79 ("`distinctSources` replaces the three ways of counting")
-  - Tension: D17 says no pass starts in the app before switch, log and undo are on a screen, and D4 says tailored copies count as one. rt-27 merges before step 1, and D47 puts a release after steps 3 and 6. The branch starts a pass from `POST /api/auto/run` and `sosia auto run` (branch `src/app/server.ts:968-1005`, `src/cli.ts:360`), it is on unless turned off, and its `distinctSources` is the number of different contents, nothing more (branch `src/career-cards.ts:70-72`). Nothing starts a pass by itself, which is good. But the first two releases carry a pass that anyone at the terminal or any caller of the route can run, with no log on screen and with two tailored resumes counted as two.
-  - Question for planner: in the releases after steps 3 and 6, can a pass be started at all, and if it can, with which count of sources and which way to see and undo it?
-
-- **U2** — What the first two releases show, and what checks them, is not written.
-  - Draft location: L9 ("Each is a release"), L126 ("Slice 1 is one release"), L128-138 (one check per step), L158 (the check that stands for the owner), L177-183 (one row for slice 1)
-  - Tension: these lines must be brought in line with D47 in any case. Beyond wording: after step 3 the group "What you worked with" is built (step 2), and no reading asks for ties before step 4, so in the first release it can only be empty. Its empty state is a button to "Read my papers" (`career-ui-review.md` 1.1), which is step 9. After step 6 the ties and the job card are there, and reading is still one paper at a time. D44's check needs a pass, so it can pass only in the last release; D47 wants each release "complete in itself and tested".
-  - Question for planner: for the release after step 3 and the one after step 6, what does the owner see in "What you worked with", and which check on the made-up twin stands for each?
-
-- **U3** — One use per stay, and "the project comes first", draw two different things.
-  - Draft location: L122 ("A dated project comes first, then client, role, employer"), L124 ("filled for a project's dates, outline for the job's"), L219 with D46 (2) ("the job's years in outline, each dated project filled inside it")
-  - Tension: when the only tie of a technology at a stay is to a six-month project, L122 gives one span, the project's. D46 (2) draws the job's years in outline around it. The outline says "from your time at …" for years that no passage speaks about (D2: the time comes "by a passage that says so"). The architect's rule was the first reading ("shows the project; the job is in 'via'"). `spans` and brief B are both written from these lines.
-  - Question for planner: when a technology is tied only to a dated project, is the job's outline drawn around it, or only when a source ties it to the job or the employer itself?
+- **U1** — A pass that takes in something from GigRadar moves it from "as today" to "taken in", so agreement between two papers takes it out of resumes, a neighbour's answer and the years.
+  - Draft location: L69-70 (rule 4, "taken in: … also when it came from GigRadar's feed", stands before rule 5, "waits, from GigRadar … treat it as they do today"), L56 ("an imported edge is reused"), L141-144 (resumes: "a taken-in edge adds no job"; neighbours: "the owner's and GigRadar's edges say `how: \"job\"`"; years: "leave out taken-in edges"), L281 (the test compares before and after the upgrade only)
+  - Tension: D56 says what came from GigRadar "keeps today's treatment in every reader: it stays in resumes, neighbours' answers and years". D25 says an automatic tie never changes a skill's years. The first match wins, so a piece that is both imported and named by the automatic log is "taken in". This will be the common case on the switched twin the owner tests: a pass takes any line whose fact is on file and not confirmed by the owner (branch `src/auto-accept.ts:175` leaves out only `line.fact?.confirmed`), the papers read in step 9 name the same jobs and technologies as the import, and `liveEdge` reuses the imported edge. Today these edges count: the years reader looks at no state (`src/owner.ts:150-157`), nor does `resumeFacts` (`src/twin.ts:440`) or the neighbour's `how` (`src/skills.ts:77-84`). So after the first pass of release (d) a skill loses years, and a job leaves a resume, because two papers agreed about it. Read the other way (origin first), an edge taken in by a pass counts as a job, which L137 and D40 forbid for anything that did not come from GigRadar. Part 6 does not list this meeting, and no test in part 7 runs a pass over an imported twin.
+  - Question for planner: when a pass takes in a fact or an edge that `piece_origin` names as GigRadar's, do the readers keep today's treatment for it (D56) or the taken-in one (rule 4), and which test on a switched made-up twin holds that after a pass?
 
 ## Convention violations
 
-- **C1** — Format changes are breaking releases, and the draft calls every release a plain minor one.
-  - Draft location: L9 ("Each is a release by the updater, minor version"), L126, L142 ("The release note says an old running copy … stops answering")
-  - Convention: `CLAUDE.md`: "Mark a breaking change with `!` in the subject (`feat!: ...`); updaters hold those back." The updater installs nothing breaking until the owner agrees, and its own example is a new twin format (`src/__tests__/update.test.ts:70`, `:213`; `scripts/package:249`).
-  - Evidence: format 9 (rt-27) and format 10 (step 1) both make an older Sosia refuse the twin (branch `src/home.ts:125`). With D47, format 10 goes out in the first of three releases, and the draft does not say in which release format 9 goes out. The upgrade section knows one format for the whole slice, but steps 4 to 9 store new things after it is released: a reading that survives a restart and remembers Stop (L64), the widened log (L98), the list of site pages (L94).
-  - Question for planner: which of the releases before and inside slice 1 are `feat!` and wait for the owner's agreement, and does anything stored in steps 4 to 9 need a format of its own after format 10 is out?
+Clean. Release (b) is marked breaking and waits for the owner's yes (L9, L240), as `CLAUDE.md` asks.
 
 ## Posture mismatches
 
-- **P1** — Three pieces of work that the order rests on have nobody who does them.
-  - Draft location: L98 ("Before rt-27 merges it needs …": the log's `target`, "pass" for "round", `forget` reaching the kept names, the D30 date rule), L150 ("Mnemosyne needs, in its own repo and first": release, parent watch, wipe, instance id, score floor), L160-173 (briefs A to H "are drawn and checked before their screens")
-  - Posture reference: tpm, "Nothing silently falls off the plan"; request L3, "every number must be covered by a story"
-  - Evidence: PANT-4792 is in progress in another hand, and its branch still has `node_id`, `round_id` and "round" in its words (branch `src/auto-accept.ts:249`, `:295`, `:332-337`). The four changes are asked of it and are in no ticket the draft names. Mnemosyne's five changes are in another repo with no ticket. The eight briefs gate steps 2, 6, 7 and 9 and have no story, no number and no place in the nine steps.
-  - Question for planner: who carries each of the three (ticket or story), and what do step 1, step 7 and slice 3 do when theirs is late?
+Clean. The three pieces of work without a carrier in round 2 have one (D63), and L198 says what waits when one is late.
 
 ## Notes
 
-Small things, and places where the draft only has to be brought in line with D46 and D47. None is counted.
+None is counted. Each names the line and the wording that fixes it.
 
-- **D46 (1):** L218 still says press and focus only; pointing is now in slice 1 for the new rows. L193 (O5, "2") and the brief table (L166) should say so.
-- **D46 (5):** L222 says step 9; it is step 8. L137 (step 8) does not name the owner's own turns.
-- **D46 (2) to (4):** part 6 still lists them as open; they are settled. L3 says "D1-D45".
-- **D47:** L9, L126, L177-183 and L230-232 speak of one release for slice 1 (see U2).
-- **D46 (4):** a certificate with no skill stands in the years and in "Not tied to any work". The tray's rule is that what is drawn and what is in trays adds up (`career-ui-review.md` 1.2); this piece is counted twice. And a certificate is never tied to work at all (L50), so the tray's name says something odd about it.
-- **Briefs:** L162 says to read "pass" for "round", but the brief texts are what `/plugin-hive:design` is given, and brief D asks for a log "by round and job". The drawings will say "round" unless the texts change.
-- **Step 2 waits for briefs A and B** (L131), and the steps are in order. D31 says data stories do not wait. The plan should say that steps 3 to 5 may go on while step 2's screen waits.
-- **Dev between steps 1 and 2:** format 10 arrives with step 1, the tie claim with step 2. A dev twin at format 10 opened by a step 1 build throws on a tie row. Only dev sees it, since both are in one release.
-- **The re-read table** (L68-75) has no row for a tie: a waiting tie, a tie with a yes and a refused tie met again by a newer reading. The rules at L52 and L56 give the answers; the test should hold them.
-- **"A later story widens it to ties and every kind"** (L98) has no step. D44 needs it by step 7.
-- **Concepts and methodologies:** L44 writes `uses_skill` to them; the shared graph's comment names only a skill as its far end (`src/graph/schema.ts:40`). Nothing enforces it (`src/graph/store.ts:522-525`), so it is a wording matter for the fix-in-both rule.
-- **"Questions under 10 after 100 made-up papers"** (L230): the rich made-up career is not said to have 100 papers.
-- Checked and found as the draft says: the timeline picks five themes by talk (`Timeline.tsx:22`, `:188`); years are read with no look at the state (`owner.ts:150-157`); only a second `role_at` edge removes written dates, a `part_of` to a client does not (`store.ts:208-228`); matching scopes by edges to an employer only (`suggestion-identity.ts:71`); the branch is format 9 and no pass starts by itself.
-- For the next gate: `ui:major` stands as in round 1. V1 and U1 touch what leaves the twin toward a neighbour and what is taken in without a yes (`security:plan-audit`).
+Bring in line with D64 to D67 and with this round:
+
+- **L3:** "D1-D63" is D1-D67, and the link "[2](career-grill-record.md)" must point to `career-grill-record-round-2.md`; this file is round 3 now. L263: "D46 to D67". L314: drop "no third grill".
+- **L171 (D64):** after "whatever its number of sources" add "; a line with one source says so".
+- **L222 and the brief table (D66):** replace "The planner adds them to a brief" with "Brief I draws them"; add the row "I | holding a paper (Add, an opened paper, the list before reading) and the way back in Settings | step 3b, step 1; before release (b)".
+- **L196 (D65):** "No decision says this; it is my rule" can go; D65 says it.
+
+Wording a story writer could take wrongly:
+
+- **"Tie" and a project's employer.** L11-15 define a tie as the claim `do: "tie"`, and L52 says a project needs no tie to its employer. L169 then says "A project is tied to an employer", and L169 and L282 put "every … project with no tie" into "Not tied to any work". Read by the letter, every project that has an employer and no client or technology lands in the tray. Fix at L169 and L282: "with no tie and no employer edge".
+- **L70, rule 5:** "`piece_origin` names it" should read "`piece_origin` names it with the program `gigradar`". The table also holds other origins, for example the notes of corrections (`src/load.ts:263`), and rows for suggestions (`src/record.ts:364`).
+- **L52:** `suggestIn` parses with `NewKeptChangeSchema`, which is built from positions too (`src/record.ts:81`, `:274`). Add: "and joins `NewKeptChangeSchema`, or `suggestIn` refuses a tie before it can branch".
+- **L57:** today taking back a yes stops when a later yes changed the same fact (`src/record.ts:1017-1018`) and reads `undo.nodeId` throughout (`:1020`). Add: "a tie's undo is branched at the top of `takeBack`, and a tie is never the 'later yes' that blocks a fact".
+- **L202:** "`acceptOne` does the same for each new yes" stands after the checks before the rename. Say: "`acceptOne` writes the same edge for each new yes and enters its copied passages in `piece_copy`"; security item 3 names step 2 as well as step 1.
+- **L202:** "A missing one is made, `proposed`": by `stateOf` that employer waits (rule 6) while its edge is the owner's. Add where it is answered: "it waits on its job card".
+- **L75:** say when papers already in the twin are checked by their words: "at the upgrade to format 10, before the list is first shown", and that a paper held then takes its evidence out as a held recording does. Otherwise a story checks only new papers.
+- **L129 (D57):** the branch has five routes and no MCP tool. Say which are shut: "`run`, `set`, `undo` and `rate` answer 'not yet'; `look` may answer".
+- **L169:** "first one for each dated job that has any, … up to 12 wide or 8 on a phone" does not say what happens with more dated jobs than rows. D31 says the earliest are always in. Add: "with more jobs than rows, the earliest first, the rest under 'All'".
+- **L240, release (b):** from step 4 the reader no longer fills a certificate's `skills` (L92), and ties cannot be answered before (c). So between (b) and (c) a yes to a certificate on Waiting brings no skill. Say so in the row, or keep filling `skills` until step 6.
+- **L281:** "the same answers before and after the upgrade" cannot hold for the employer lookup (the upgrade adds edges) or for an edge whose evidence is all held (rule 1). Add: "except the employer edges the upgrade adds and edges that `edgeShown` hides".
+- **Brief F (L231):** name the giver's card and "No employer named"; both are built in step 6 and no brief lists them.
+- **Voice (L214, L245 "none planned"):** security item 13 copies the voice file into the twin by its hash, and vt-13 must know what a voice was trained on. Say where that is kept (a file in the twin folder, like the reading's progress), or that it is format 11.
+- **Security items taken over by reference:** L286 says the items are the review's, so these hold without being written out: "upgrades and passes do not count as owner edits" (item 6), lessons written to a file (item 5), "a failed delete says so" (item 10), addresses that differ only in their query (item 12), the backup saying whether the voice file is in it (item 13). A story writer who reads only the draft will miss them; one line at L133 and in rows 10, 12 and 13 would carry them.
+- **Small:** PR 210 and the branch both bring `src/recording-hold.ts`; rt-27 merges after (a), so the second one meets the first. The branch must also read past tie rows from step 2 on, though passes are shut.
+
+Checked and found as the draft says: the timeline shows five themes by talk (`web/src/screens/Timeline.tsx:22`, `:188`); the twin format is 8 here and 9 on the branch; `KeptChangeSchema` picks options by position and `facet` is the last (`src/record.ts:59-63`); `mcp.ts` takes `ChangeSchema`, so a neighbour cannot send a tie (`src/mcp.ts:159`); a yes keeps the employer as an attribute and screens read edges (`src/record.ts:688`, `src/owner.ts:90-98`); the fetcher refuses nothing by host after a redirect (`src/material/page.ts:225-236`). Not checked again: Mnemosyne's repo, `llama-server`, and the claims about `find_index` and `connections.ts`, which rounds 1 and 2 and the architect read.
+
+For the next gate: `ui:major` stands as before. U1 touches what leaves the twin toward a neighbour and a resume after an automatic pass (`security:plan-audit`, for the story of step 3 and of step 7).
 
 ## Out of scope (this pass)
 
