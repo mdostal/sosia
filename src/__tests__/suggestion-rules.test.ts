@@ -342,3 +342,35 @@ it('a later yes to the fact does not reopen a level, a test or a source that was
     accept(home, [waiting()[0]!.id], { now: '2022-01-01T00:00:00Z' });
     expect([offer(level, 'fiction:d'), offer(exam, 'fiction:d'), offer(fact, 'fiction:b')]).toEqual(['seen', 'seen', 'seen']);
 });
+it.each(['owner_confirmed', 'proposed'] as const)('an unclear ask never gives a %s fact an end before its start', state => {
+    const { id } = linked('project');
+    write(home, db => db.prepare('UPDATE career_nodes SET confirmation_state=?,valid_from=?,valid_to=NULL WHERE id=?').run(state, '2022', id));
+    addOwnFact(home, { do: 'fact', kind: 'project', name: 'Potter', employer: 'Southwind', from: '2020' });
+    offer({ do: 'fact', kind: 'project', name: 'Potter', to: '2020' });
+    expect(() => accept(home, [waiting()[0]!.id], { change: { do: 'fact', kind: 'project', name: 'Potter', employer: 'Northwind', to: '2020' } })).toThrow(/on file from 2022/);
+    expect(filed(id)).toMatchObject({ valid_from: '2022', valid_to: null });
+    expect(waiting()).toHaveLength(1);
+});
+it('a level or test refused before the skill was confirmed stays refused after another level is', () => {
+    const level = (name: string) => ({ do: 'level', kind: 'skill', name: 'Woodfiring', level: name }) as Change;
+    const exam = { ...level('expert'), do: 'test', test: 'Kiln exam' } as Change;
+    offer(level('expert')); offer(exam);
+    refuse(home, waiting().map(row => row.id), { now: '2021-01-01T00:00:00Z' });
+    offer(level('intermediate'), 'fiction:c');
+    accept(home, [waiting()[0]!.id], { now: '2022-01-01T00:00:00Z' });
+    expect([offer(level('expert'), 'fiction:d'), offer(exam, 'fiction:d')]).toEqual(['seen', 'seen']);
+    write(home, db => db.prepare("UPDATE suggestions SET undo=json_set(undo,'$.refusal.whole',json('true')) WHERE state='no'").run());
+    expect([offer(level('expert'), 'fiction:e'), offer(exam, 'fiction:e')]).toEqual(['seen', 'seen']);
+});
+it('an employer is not changed into one that has the same role under an older key', () => {
+    const ids = write(home, db => ['Northwind', 'Southwind'].map(employer => {
+        const e = upsertCareerNode({ kind: 'employer', name: employer }, { db });
+        const n = upsertCareerNode({ kind: 'role', name: 'Potter', identityKey: `old:${employer}`, validFrom: '2019' }, { db });
+        linkCareerNodes({ fromId: n.id, toId: e.id, relation: 'role_at' }, { db });
+        return n.id;
+    }));
+    offer(potter({ employer: 'Northwind', from: '2019' }));
+    const before = links(ids[0]!);
+    expect(() => accept(home, [waiting()[0]!.id], { change: potter({ employer: 'Southwind', from: '2019' }) })).toThrow(/already identify another fact/);
+    expect(links(ids[0]!)).toEqual(before);
+});

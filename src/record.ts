@@ -542,6 +542,13 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
 
 const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
 
+/** Whether a fact would end before it starts, compared at the precision both dates have. */
+function backwards(change: Change): boolean {
+  if (change.do !== "fact" || !change.from || !change.to) return false;
+  const shared = Math.min(change.from.length, change.to.length);
+  return change.from.slice(0, shared) > change.to.slice(0, shared);
+}
+
 /**
  * The owner named another employer, or none: the links to the old one close,
  * since they say where a fact belongs. The new one is linked when it is on file.
@@ -581,7 +588,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   }
   if(edited && change.do!=='fact' && change.name!==kept.name) throw new DecisionError('decided','Rename the fact in Record before editing this evidence or level');
   if (edited && change.kind !== kept.kind) throw new DecisionError("decided", "An edit must keep the kind of fact");
-  if (change.do === 'fact' && change.from && change.to && change.from.slice(0,Math.min(change.from.length,change.to.length)) > change.to.slice(0,Math.min(change.from.length,change.to.length))) throw new Error('Start must not be after end');
+  if (backwards(change)) throw new Error('Start must not be after end');
   const identities=factIdentities(db);
   const unclear=factChoices(kept,identities).length>0;
   // On an unclear ask the emptied box held the ask's employer, not one a fact on file has.
@@ -605,6 +612,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
       if (value) merged[field] = value; else delete merged[field];
     }
     if (firm && employerOf(Number(before.id), identities)) delete merged.employer;
+    if (backwards(merged)) throw new DecisionError("decided", `That fact is on file from ${filed.from ?? "unknown"} to ${filed.to ?? "unknown"}, which does not fit these dates. Change the dates first`);
     change = merged;
   }
   let certificate = change.do === "fact" && change.kind === "certification" ? change : null;
@@ -648,7 +656,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const same=change.kind!=='certification' && suggestionKey(meant,identities)===suggestionKey(was,identities);
     const newKey = change.kind === 'certification' ? certificateKey(change) : same ? key : graphKey(meant);
     const holder=db.prepare('SELECT id FROM career_nodes WHERE kind=? AND key=? AND id<>?').get(change.kind,newKey,id) as {id:number}|undefined;
-    const collision=holder && (change.kind==='certification' || factMatches(meant,identities).sure.some(other=>other.id===holder.id));
+    // An older fact can have another key, so facts are compared by what they are.
+    const collision=change.kind==='certification' ? holder : !same && factMatches(meant,identities).sure.some(other=>other.id!==id);
     if(collision) throw new DecisionError('decided','That name and dates already identify another fact. Review both facts separately');
     if(change.kind==='employer' && change.name!==before.name) {
       const attributes=JSON.parse(String(before.attributes));

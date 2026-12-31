@@ -10,10 +10,10 @@ type Refusal = {
     target: string | null;
     whole: boolean;
 };
-/** A no covers the whole fact only when nothing the owner confirmed could be meant. */
+/** A no to a level, test or source never covers the fact. A no to the fact covers all of it only when nothing the owner confirmed could be meant. */
 function reach(change: Change, facts: FactIdentities): { target: string | null; whole: boolean } {
     const node = matchingFact(change, facts);
-    return { target: node ? `node:${node.id}` : null, whole: !factMatches(change, facts).maybe.some(row => row.confirmation_state === 'owner_confirmed') };
+    return { target: node ? `node:${node.id}` : null, whole: change.do === 'fact' && !factMatches(change, facts).maybe.some(row => row.confirmation_state === 'owner_confirmed') };
 }
 export function recordRefusal(db: DatabaseSync, id: number, now: string): void {
     const row = db.prepare('SELECT what FROM suggestions WHERE id=?').get(id) as {
@@ -37,7 +37,7 @@ export function refusalIndex(db: DatabaseSync) {
             change?: Change;
         }>;
         for (const source of sources.length ? sources : [{ source: row.from_source, change }])
-            found.push({ change: source.change ?? change, source: source.source, at: row.decided_at, target: saved?.target ?? now.target, whole: saved?.whole ?? now.whole });
+            found.push({ change: source.change ?? change, source: source.source, at: row.decided_at, target: saved?.target ?? now.target, whole: change.do === 'fact' && (saved?.whole ?? now.whole) });
     }
     for (const { row } of facts.entries)
         if (row.invalidated_at)
