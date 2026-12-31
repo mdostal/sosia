@@ -1,0 +1,70 @@
+id: rt-13-feed-from-gigradar
+epic: real-twin
+title: Everything GigRadar gathered comes over
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-11-own-now
+description: |-
+  GigRadar's half: `gigradar export --for-sosia DIR` writes a folder only the owner's user can open: the profile by employer, dates with their sources, the originals by hash, new recordings, and the encrypted resumes opened with GigRadar's own key. Sosia's half: an adapter, src/material/gigradar-profile.ts, reads that folder, keeps the originals, and makes suggestions with their origin. Nothing in a feed is confirmed. The folder is emptied after it was read. Resumes a program tailored are marked as copies of their base and never count as a new source.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given an export, when read twice, then the second time adds nothing.
+- Given a feed, when read, then nothing new is confirmed and no fact the owner refused comes back.
+- Given a job named in several files with the same text, when read, then it counts as one source.
+- Given the export folder, when written, then its mode is 0700 and its files 0600, and it is empty after Sosia has read it.
+- Given a piece from the feed, when its side is asked, then it is GigRadar's side.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/material/linkedin.ts
+    purpose: An adapter that makes suggestions.
+files_to_modify:
+- file: src/material/gigradar-profile.ts
+  change: 'new: the adapter'
+- file: src/record.ts
+  change: origin on a suggestion, and one refusal for every source
+- file: 'GigRadar: a new export command'
+  change: the folder
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: GigRadar then feeds Sosia through a small export. An adapter reads that folder and makes suggestions.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.
