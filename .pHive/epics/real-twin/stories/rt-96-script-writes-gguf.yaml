@@ -1,7 +1,7 @@
 id: rt-96-script-writes-gguf
 epic: real-twin
 title: The training script writes the GGUF
-status: pending
+status: in_progress
 complexity: medium
 methodology: tdd
 repo: sosia
