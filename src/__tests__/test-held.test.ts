@@ -112,8 +112,9 @@ describe.each(sources)("a test from %s", (_what, link, why) => {
   it("beside a free source shows only the free words, and a yes takes in only those", () => {
     const free = "https://tests.example/1";
     const id = leave(free, test("Zig", "advanced"), [{ source: free, passage: "Passed." }, { source: link(), passage: SECRET }]);
-    expect(row(id)).toMatchObject({ held: null, sources: [{ held: null, passage: "Passed." }, { held: why, passage: null }] });
-    expect(JSON.stringify(row(id))).not.toContain(SECRET);
+    // Nothing of the held one: no words, no link, no reason, no count.
+    expect(row(id)).toMatchObject({ held: null, sources: [{ held: null, passage: "Passed.", source: free }] });
+    for (const hidden of [SECRET, link(), why]) expect(JSON.stringify(row(id))).not.toContain(hidden);
     accept(home, [id], at);
     const zig = read((db) => prove(db, "Zig")) as { proof: number; evidence: Array<{ from: string; says: string }> };
     expect(zig.proof).toBe(3);
