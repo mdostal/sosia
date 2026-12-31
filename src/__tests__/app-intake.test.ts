@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
+import { finishIntakeRead } from "../intake.ts";
 import { DEMO_OWNER, makeDemo } from "../demo.ts";
 
 let dir: string;
@@ -71,14 +72,18 @@ describe("/api/intake", () => {
     expect((await send(port, key, "GET", "/api/intake")).json().folders).toHaveLength(1);
     expect(fs.existsSync(path.join(home, "intake.json"))).toBe(true);
 
-    const report = await send(port, key, "POST", "/api/intake/sync");
-    expect(report.status).toBe(200);
-    expect(report.json().added).toHaveLength(1);
-    expect(report.json().added[0]).toMatchObject({ name: "standup.md", as: "recording" });
-    expect(report.json().refused).toBe(1);
-    const again = await send(port, key, "POST", "/api/intake/sync");
-    expect(again.json().added).toHaveLength(0);
-    expect(again.json().unchanged).toBe(1);
+    const started = await send(port, key, "POST", "/api/intake/sync");
+    expect(started.status).toBe(202);
+    await finishIntakeRead(home);
+    const report = (await send(port, key, "GET", "/api/intake/status")).json().report;
+    expect(report.added).toHaveLength(1);
+    expect(report.added[0]).toMatchObject({ name: "standup.md", as: "recording" });
+    expect(report.refused).toBe(1);
+    await send(port, key, "POST", "/api/intake/sync");
+    await finishIntakeRead(home);
+    const again = (await send(port, key, "GET", "/api/intake/status")).json().report;
+    expect(again.added).toHaveLength(0);
+    expect(again.unchanged).toBe(1);
   });
 
   it("refuses a part of a path and a list that is not one", async () => {

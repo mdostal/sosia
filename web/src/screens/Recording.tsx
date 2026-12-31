@@ -2,7 +2,7 @@
 // its title and words come only after a deliberate "Show it to me".
 import { useEffect, useRef, useState } from "react";
 
-import { ApiError, get, type Recording as Whole } from "../api.ts";
+import { ApiError, get, send, type Recording as Whole } from "../api.ts";
 import { Mark } from "../parts/Marks.tsx";
 import { State } from "../parts/State.tsx";
 import { day, heldSays, Turn } from "../parts/Turns.tsx";
@@ -12,6 +12,19 @@ type Loaded = { state: "loading" } | { state: "failed"; message: string } | { st
 export function Recording({ id, turn, onSessionEnded }: { id: number; turn: number | null; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const here = useRef<HTMLLIElement>(null);
+  const [visible, setVisible] = useState(20);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const choose = async (speaker: string, owner: boolean) => {
+    setBusy(true); setProblem(null);
+    try {
+      await send("POST", `/api/recordings/${id}/${owner ? "unname" : "speaker"}`, { speaker });
+      read(true);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
+      else setProblem("Sosia could not change this passage.");
+    } finally { setBusy(false); }
+  };
 
   const read = (show: boolean) => {
     let live = true;
@@ -33,14 +46,19 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
 
   useEffect(() => {
     setLoaded({ state: "loading" });
+    setVisible(Math.max(20, (turn ?? 0) + 1));
     return read(false);
   }, [id]);
+
+  useEffect(() => {
+    if (turn !== null) setVisible(n => Math.max(n, turn + 1));
+  }, [turn]);
 
   useEffect(() => {
     if (loaded.state !== "open" || !here.current) return;
     here.current.focus();
     here.current.scrollIntoView?.({ block: "center" });
-  }, [loaded.state, turn]);
+  }, [loaded.state, turn, visible]);
 
   if (loaded.state === "loading")
     return (
@@ -89,15 +107,22 @@ export function Recording({ id, turn, onSessionEnded }: { id: number; turn: numb
         {day(recording.date)} · {recording.turns.length.toLocaleString("en")} {recording.turns.length === 1 ? "turn" : "turns"}
       </p>
       <p className="soft">Only your own words are searched. What others said is kept for context.</p>
+      {recording.localMedia && <p className="soft">Check the original. Choose only passages where every word is yours.</p>}
+      {problem && <p role="alert">{problem}</p>}
       {recording.turns.length === 0 && recording.text ? (
         <p className="recording-text">{recording.text}</p>
       ) : (
         <ol className="turns" aria-label="What was said">
-          {recording.turns.map((line, i) => (
-            <Turn key={line.link} ref={i === turn ? here : undefined} turn={line} here={i === turn} />
+          {(recording.localMedia ? recording.turns.slice(0, visible) : recording.turns).map((line, i) => (
+            <Turn key={line.link} ref={i === turn ? here : undefined} turn={line} here={i === turn}>
+              {recording.localMedia && line.speaker && <button type="button" className="btn mo-press" disabled={busy} onClick={() => void choose(line.speaker!, line.owner)}>
+                {line.owner ? "That is not me" : "That is me"}
+              </button>}
+            </Turn>
           ))}
         </ol>
       )}
+      {recording.localMedia && visible < recording.turns.length && <button type="button" className="btn mo-press" onClick={() => setVisible(n => n + 20)}>Show more</button>}
     </div>
   );
 }

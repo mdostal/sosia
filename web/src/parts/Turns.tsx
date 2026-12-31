@@ -1,5 +1,5 @@
 // Turns of a recording, as text. The owner's own words are searched; somebody else's never are.
-import { forwardRef } from "react";
+import { forwardRef, type ReactNode } from "react";
 
 export interface TurnLine {
   at: string | null;
@@ -8,7 +8,7 @@ export interface TurnLine {
   text: string;
 }
 
-export const Turn = forwardRef<HTMLLIElement, { turn: TurnLine; here: boolean }>(function Turn({ turn, here }, ref) {
+export const Turn = forwardRef<HTMLLIElement, { turn: TurnLine; here: boolean; children?: ReactNode }>(function Turn({ turn, here, children }, ref) {
   return (
     <li ref={ref} className={here ? "turn here" : "turn"} tabIndex={here ? -1 : undefined} aria-current={here ? "location" : undefined}>
       <span className="turn-meta soft">
@@ -16,6 +16,7 @@ export const Turn = forwardRef<HTMLLIElement, { turn: TurnLine; here: boolean }>
         <span className="turn-who">{turn.owner ? "You" : `${turn.speaker ?? "Somebody else"}, not searched`}</span>
       </span>
       <span className="turn-text">{turn.text}</span>
+      {children}
     </li>
   );
 });

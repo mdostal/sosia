@@ -8,7 +8,7 @@ import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certific
 import { computeFreshness, getCareerNode, getCareerNodes, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness } from "./graph/index.ts";
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
-import { CHECKED_SOURCES } from "./index-recordings.ts";
+import { CHECKED_SOURCES, metadataOf } from "./index-recordings.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, type Change } from "./record.ts";
 import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
@@ -325,7 +325,7 @@ export interface RecordingTurn {
 }
 export type Recording =
   | { link: string; source: string; date: string; held: string; turns: null }
-  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string };
+  | { link: string; source: string; date: string; held: string | null; title: string; url: string | null; turns: RecordingTurn[]; text?: string; localMedia?: boolean };
 
 /**
  * A whole recording, every turn. A held one opens to its link, date and
@@ -350,6 +350,7 @@ export function readRecording(db: DatabaseSync, id: number | string, opts: { sho
     url: urlOf(row.metadata),
     turns: turns.map((turn) => ({ link: `${link}#turn=${turn.seq}`, at: turn.atSeconds === null ? null : clock(turn.atSeconds), speaker: turn.speaker, owner: turn.own, text: turn.text })),
     ...(turns.length ? {} : { text: row.body }),
+    ...(metadataOf(row.metadata).localMedia === true ? { localMedia: true } : {}),
   };
 }
 

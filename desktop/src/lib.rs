@@ -34,8 +34,8 @@ use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 /// The first start may upgrade an older twin; give it time.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long the server gets to close after SIGTERM before it is killed. Under a second in all.
-const STOP_GRACE: Duration = Duration::from_millis(700);
+/// Allows the local speech worker its two-second TERM/KILL grace and cleanup.
+const STOP_GRACE: Duration = Duration::from_secs(5);
 const READY_PREFIX: &str = "SOSIA_DESKTOP_READY ";
 /// The server's own log, in the app's log folder (never the twin's folder).
 const SERVER_LOG: &str = "server.log";
@@ -176,7 +176,8 @@ fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHan
         .env("SOSIA_PARENT_PID", std::process::id().to_string())
         .env("SOSIA_BROWSER", "none")
         .envs(package_env())
-        .stdin(if handle.is_some() && restart_package().is_some() { Stdio::piped() } else { Stdio::null() })
+        .env("SOSIA_CLOSE_ON_EOF", if cfg!(windows) { "1" } else { "0" })
+        .stdin(if cfg!(windows) || (handle.is_some() && restart_package().is_some()) { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(log);
 
@@ -212,6 +213,8 @@ fn spawn_server(node: &Path, entry: &Path, log: fs::File, handle: Option<&AppHan
 
 /// Presence snapshots may be dropped, but a rejection must eventually unfreeze the server.
 fn reply_restart(handle: &AppHandle, accepted: bool) {
+    // The Windows pipe carries EOF only, never bytes.
+    if cfg!(windows) { return; }
     // One write smaller than PIPE_BUF is atomic, including on the nonblocking pipe.
     let line = format!("SOSIA_DESKTOP_RESTART_{}\n", if accepted { "ACCEPTED" } else { "REJECTED" });
     loop {
@@ -278,19 +281,22 @@ fn stop_server(child: &mut Child) {
     if let Ok(Some(_)) = child.try_wait() {
         return;
     }
+    // Windows never writes to this pipe: dropping it cannot block on a stuck server.
+    #[cfg(windows)]
+    drop(child.stdin.take());
     #[cfg(unix)]
     {
         // SAFETY: plain kill(2) on our own child.
         unsafe {
             libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
         }
-        let deadline = Instant::now() + STOP_GRACE;
-        while Instant::now() < deadline {
-            if let Ok(Some(_)) = child.try_wait() {
-                return;
-            }
-            thread::sleep(Duration::from_millis(25));
+    }
+    let deadline = Instant::now() + STOP_GRACE;
+    while Instant::now() < deadline {
+        if let Ok(Some(_)) = child.try_wait() {
+            return;
         }
+        thread::sleep(Duration::from_millis(25));
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -409,10 +415,12 @@ pub fn run() {
                 // stops the server under the open window. So it stays for as long as Sosia runs.
                 loop {
                     let visible = handle.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(true);
-                    if let Ok(mut server) = handle.state::<Server>().0.lock() {
-                        if let Some(stdin) = server.as_mut().and_then(|child| child.stdin.as_mut()) {
-                            let line = if visible { b"SOSIA_DESKTOP_VISIBILITY visible\n".as_slice() } else { b"SOSIA_DESKTOP_VISIBILITY hidden\n".as_slice() };
-                            let _ = stdin.write_all(line);
+                    if restart_package().is_some() {
+                        if let Ok(mut server) = handle.state::<Server>().0.lock() {
+                            if let Some(stdin) = server.as_mut().and_then(|child| child.stdin.as_mut()) {
+                                let line = if visible { b"SOSIA_DESKTOP_VISIBILITY visible\n".as_slice() } else { b"SOSIA_DESKTOP_VISIBILITY hidden\n".as_slice() };
+                                let _ = stdin.write_all(line);
+                            }
                         }
                     }
                     thread::sleep(Duration::from_millis(250));

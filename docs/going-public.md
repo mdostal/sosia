@@ -49,6 +49,7 @@ On 2026-12-30, on a copy with every branch and every pull request:
 
 | commit | file | rule |
 |---|---|---|
+| 410e9f77ad0d | src/__tests__/sound-followup.test.ts | private-host |
 | 6ab3c90 | src/__tests__/meaning.test.ts | private-host |
 | 9e6de8e | src/__tests__/model.test.ts | api-key |
 | 9e6de8e | src/__tests__/model.test.ts | private-host |
@@ -74,3 +75,5 @@ The row for `079d136` is a made-up key in the tests of backing up (ap-10), there
 The rows for `7f78bf14` and `600dce5c` are made up too: the home folder of the test user `person` in a clean container, and a build address that stands for nobody (PANT-4421). The next commit replaced both.
 
 The rows for `12b6722`, `76fe8c8` and `799d0f2` are on branches that were never merged as they were: a tool's name with its version (`name@1`), an icon file name with `@2x` in it, and a made-up token in a test.
+
+The sound-test row is a JavaScript property access mistaken for a private hostname. A later commit calls a destructured function instead.
