@@ -1,0 +1,227 @@
+<!-- sheet: Timeline -->
+<main><div id="page"></div></main>
+<script>
+// Today's timeline (web/src/screens/Timeline.tsx), drawn with its own measures and the app's own style, and the new group in it.
+const R = (kind, name, from, to, who = "") => ({ kind, name, from, to, who });
+const DID = [
+  R("role", "Frame builder and tools developer", "2018-03", "going", "Bramblewick Cycles"), R("role", "Evening class teacher", "2021-01", "going", "Hollowbrook College"), R("role", "Web developer, freelance", "2016-04", "2018-02"),
+  R("role", "Software developer", "2012-09", "2014-05", "Larkspur Maps"), R("role", "Senior software developer", "2014-06", "2018-02", "Larkspur Maps"), R("role", "Workshop manager", "2012-05", null, "Thistledown Tools"), R("role", "Software developer", "2009-03", "2012-08", "Corrigan & Vale Print"),
+  R("project", "Print queue", "2010-04", "2012-07"), R("project", "Map tile service", "2013-03", "2015-10"), R("project", "Print orders", "2016-02", "2017-08"), R("project", "Order book", "2019", "2020-05"), R("project", "Jig planner", "2022-01", null), R("project", "Cut list printer", "2024-03", "2024-09"),
+  R("education", "Metalwork diploma", "2008", "2008"), R("certification", "Web accessibility", "2015-10"), R("certification", "Wheel truing", "2017"), R("certification", "Brazing level 2", "2019-03"), R("certification", "First aid", "2023-11"),
+].map((f, i) => ({ ...f, id: `d${i}` }));
+const NODATE = ["Consultant", "Volunteer mechanic, Saddler’s Lane Bike Kitchen", "Board treasurer, Copperbeech Allotments", "Guest lecturer", "Lathe safety"];
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], NOW = 2027, FIRST = 2008, W = 988, LEFT = 150, RIGHT = 968, LANE = 36, BAR = 30, ROW = 40, THICK = 18;
+const S = Marks.start, E = Marks.end, kind = ask.get("state") ?? "full";
+/** The states of the group, in the address: ?state=... `b` is release (b): nothing can be answered, and there are no trays. */
+const VIEW = {
+  full: { skills: Life.FULL, held: 2, trays: true }, few: { skills: Life.FEW, trays: true }, waiting: { skills: Life.WAITING, trays: true }, disputed: { skills: Life.DISPUTED, trays: true },
+  b: { skills: Life.B, cannot: true, undrawn: Life.UNDRAWN }, copy: { skills: Life.WAITING, copy: true, trays: true },
+  empty: { skills: [], say: "empty" }, "empty-read": { skills: [], say: "empty-read", trays: true }, error: { skills: [], say: "error", trays: true }, loading: { skills: [], say: "loading", trays: true },
+}[kind];
+if (!VIEW) throw new Error(`No such state: ${kind}`);
+/** Release (b) and a copy of GigRadar: nobody can answer there, so no word promises that something waits for a yes. */
+if (VIEW.cannot || VIEW.copy) globalThis.NOTYET = "not yet, you have not said yes";
+const TRAYS = { undated: Life.UNDATED, untied: Life.UNTIED, repos: Life.REPOS, moments: Life.MOMENTS, momentCount: Life.MOMENT_COUNT };
+const state = { scale: ask.get("scale") ?? "years", year: +(ask.get("year") ?? 2016), view: ask.get("view"), open: ask.has("all"), fresh: false, names: +(ask.get("names") ?? 0), freshName: 99, pick: null, inner: null, trying: false, theme: null, zoom: "", step: false, all: false }; // zoom: "mo-closer" or "mo-further", only while the scale changes; step: Earlier, Later, Chart, List
+const ui = { open: new Set((ask.get("tray") ?? "").split(",").filter(Boolean)), full: new Set((ask.get("fulltray") ?? "").split(",").filter(Boolean)), q: ask.has("q") ? { untied: ask.get("q") } : {}, fresh: null, freshFrom: null };
+const pieces = new Map(); for (const s of VIEW.skills) { pieces.set(s.id, s); for (const u of s.uses) pieces.set(u.id, u); } for (const u of Life.UNDRAWN) pieces.set(u.id, u);
+const asPiece = (id) => ({ ...pieces.get(id), open: state.pick === id });
+const pageEl = document.getElementById("page"), big = () => innerWidth >= 1100, phone = () => innerWidth <= 760, viewNow = () => state.view ?? (phone() ? "list" : "chart");
+const win = () => (state.scale === "years" ? { a: FIRST, b: NOW, label: `${FIRST} to 2026`, n: NOW - FIRST, periods: Array.from({ length: NOW - FIRST }, (_, i) => ({ a: FIRST + i, b: FIRST + i + 1, label: String(FIRST + i) })) } : { a: state.year, b: state.year + 1, label: String(state.year), n: 12, periods: MON.map((m, i) => ({ a: state.year + i / 12, b: state.year + (i + 1) / 12, label: m })) });
+const stop = (f) => (f.kind === "certification" ? S(f.from) + 1 / 366 : f.to === "going" || !f.to ? null : E(f.to));
+/** barsOf() of Timeline.tsx: the first lane that is free. */
+const BARS = (() => { const lanes = []; return [...DID].sort((a, b) => S(a.from) - S(b.from)).map((f) => { let l = lanes.findIndex((e) => e <= S(f.from)); if (l < 0) l = lanes.length; lanes[l] = f.kind === "certification" ? Infinity : stop(f) ?? Infinity; return { f, a: S(f.from), b: stop(f), lane: l }; }); })();
+const nameOf = (f) => [f.name, f.who].filter(Boolean).join(", ");
+
+const slide = (html) => `<div class="tl-scroll">${html}</div>`;
+/** A job or project without an end on file: a thick start and dashes that stop after 44 px, as in the rows below and on the drawn timeline. Its name stands beside it. Never drawn to today. */
+const openEnd = (b) => b.b === null && b.f.to !== "going" && b.f.kind !== "certification";
+function jobsSvg(w, k = 1) {
+  const x = (t) => LEFT + ((Math.min(Math.max(t, w.a), w.b) - w.a) / (w.b - w.a)) * (RIGHT - LEFT), seen = BARS.filter((b) => b.a < w.b && (openEnd(b) ? b.a >= w.a : b.b === null || b.b > w.a)), lanes = Math.max(1, ...seen.map((b) => b.lane + 1)), h = 60 + lanes * LANE + 8, R = (n) => Math.round(n * 10) / 10;
+  const one = (b) => { const { f, a, lane } = b, x1 = x(a), x2 = b.b === null ? RIGHT : x(b.b), y = 60 + lane * LANE, cid = `c-${f.id}`, name = (at, clip) => `<text class="tl-job-name" x="${at}" y="${y + 20}"${clip ? ` clip-path="url(#${cid})"` : ""}>${esc(nameOf(f))}`;
+    if (openEnd(b)) { const e = Math.min(x1 + 44 / k, RIGHT); return `<g class="tl-bar tl-open"><path class="job" data-job="${f.id}" d="M${R(e)},${y}H${R(x1)}V${y + BAR}H${R(e)}"/><rect class="tl-start" x="${x1 - 0.75}" y="${y - 0.75}" width="4.5" height="${BAR + 1.5}"/>${name(e + 6)}<tspan class="soft"> end not on file</tspan></text></g>`; }
+    return `<g class="tl-bar"><clipPath id="${cid}"><rect x="${x1}" y="${y}" width="${f.kind === "certification" ? Math.max(RIGHT - x1, 1) : Math.max(x2 - x1, 1)}" height="${BAR}"/></clipPath>${f.kind === "certification" ? `<circle class="job" cx="${x1}" cy="${y + 15}" r="6"/>` : `<rect class="job" data-job="${f.id}" x="${x1}" y="${y}" width="${Math.max(x2 - x1, 1)}" height="${BAR}" rx="4"/>`}${name(x1 + 8, true)}</text></g>`; };
+  return `<svg class="tl-chart" viewBox="0 0 ${W} ${h}" role="group" aria-label="${w.n} ${state.scale === "years" ? "years" : `months of ${w.label}`}: what you did">
+${w.periods.map((p) => `<line class="tl-grid" x1="${x(p.a)}" x2="${x(p.a)}" y1="26" y2="${h}"/><text class="yr" x="${x(p.a) + 4}" y="18">${p.label}</text>`).join("")}<text class="lab" x="0" y="80" aria-hidden="true">What you did</text>
+<g${state.zoom || state.step ? ' class="mo-appear"' : ""}>${seen.map(one).join("")}</g></svg>`;
+}
+/** A later year: whether such a job was still going then, nobody knows. So there is no bar, and it is said. */
+const since = (f) => Marks.dates({ from: f.from, to: null })[0].replace(/^from /, "");
+const jobsUnknown = (w) => (state.scale === "years" ? [] : BARS.filter((b) => openEnd(b) && b.a < w.a)).map(({ f }) => `${esc(f.name)} began in ${since(f)}.`);
+const jobsSay = (w) => { const u = jobsUnknown(w); return u.length ? `<p class="yu-others jobs-say">${u.join(" ")} Whether ${u.length > 1 ? "they were" : "it was"} still going in ${w.label} is not on file.</p>` : ""; };
+/** What came up, in the chart's lower half: the same ribbons, only lower. A technology that has a tie to work is not here any more. k: px on the screen for one of the drawing. */
+function cameSvg(w, k = 1) {
+  const x = (t) => LEFT + ((t - w.a) / (w.b - w.a)) * (RIGHT - LEFT), inside = (m, p) => S(m) >= p.a - 1e-6 && S(m) < p.b - 1e-6, themes = Life.TALKS.map((t, i) => ({ ...t, i })).filter((t) => t.at.some((m) => inside(m, w)));
+  if (!themes.length) return `<p class="yu-others">None of these came up in ${w.label} on file.</p>`;
+  const counts = themes.map((t) => w.periods.map((p) => t.at.filter((m) => inside(m, p)).length)), most = Math.max(1, ...counts.flat()), h = themes.length * ROW + 8, r = (n) => Math.round(n * 10) / 10, hit = 12.5 / k;
+  const path = (c, y) => { const p = [{ x: LEFT, h: 0 }, ...w.periods.map((q, i) => ({ x: (x(q.a) + x(q.b)) / 2, h: (c[i] / most) * (THICK / 2) })), { x: RIGHT, h: 0 }], edge = (l, s) => l.slice(1).map((q, i) => { const o = l[i], m = r((o.x + q.x) / 2); return `C${m},${r(y + s * o.h)} ${m},${r(y + s * q.h)} ${r(q.x)},${r(y + s * q.h)}`; }).join(" "), back = [...p].reverse(); return `M${LEFT},${y} ${edge(p, -1)} L${r(back[0].x)},${y} ${edge(back, 1)} Z`; };
+  /** Dots nearer than 24 px on the screen are one target. Each keeps its own dot. */
+  const dots = (t, y) => { const near = []; for (const m of t.at.filter((q) => inside(q, w))) { const cx = x(S(m) + 0.04), last = near.at(-1); if (last && cx - last.at(-1).cx < 2 * hit) last.push({ m, cx }); else near.push([{ m, cx }]); } const say = (m) => Marks.dates({ from: m, to: m })[0].replace(/^in /, "");
+    return near.map((g) => `<g class="tl-moment" role="button" tabindex="0" aria-label="${t.t}: ${g.length > 1 ? `${g.length} moments, ${g.map((q) => say(q.m)).join(" and ")}` : say(g[0].m)}"><rect class="tl-hit" x="${r(g[0].cx - hit)}" y="${r(y - hit)}" width="${r(g.at(-1).cx - g[0].cx + 2 * hit)}" height="${r(2 * hit)}" rx="${r(hit)}"/>${g.map((q) => `<circle class="tl-dot" cx="${r(q.cx)}" cy="${y}" r="3"/>`).join("")}</g>`).join(""); };
+  const gone = Life.TALKS.length - themes.length, picked = Life.TALKS[state.theme]?.at.find((m) => inside(m, w)), svg = `<svg class="tl-chart" viewBox="0 0 ${W} ${h}" role="group" aria-label="How often ${themes.length} themes came up">${w.periods.map((p) => `<line class="tl-grid" x1="${x(p.a)}" x2="${x(p.a)}" y1="0" y2="${h}"/>`).join("")}<g class="tl-ribbons ${state.zoom || (state.step ? "mo-appear" : "")}" style="--mo-x:${r(picked ? x(S(picked)) : (LEFT + RIGHT) / 2)}px" aria-hidden="true">${counts.map((c, i) => `<path class="tl-ribbon${state.theme === themes[i].i ? " is-picked" : ""}" d="${path(c, i * ROW + ROW / 2)}"/>`).join("")}</g>
+${themes.map((t, i) => { const y = i * ROW + ROW / 2; return `<g class="tl-theme" role="button" tabindex="0" data-theme1="${t.i}" aria-pressed="${state.theme === t.i}" aria-label="${t.t}, ${counts[i].reduce((a, b) => a + b, 0)} moments shown"><rect class="hit" x="0" y="${y - ROW / 2}" width="${W}" height="${ROW}"/><line class="tl-base" x1="${LEFT}" x2="${RIGHT}" y1="${y}" y2="${y}"/><text class="tl-name${state.theme === t.i ? " is-picked" : ""}" x="0" y="${y + 5}">${t.t}</text></g>${dots(t, y)}`; }).join("")}</svg>`;
+  // In the slider of a narrow window the names stay at the left, as in today's app.
+  const pinned = big() ? "" : `<svg class="tl-pinned came-pinned" viewBox="0 0 ${LEFT} ${h}" aria-hidden="true"><rect class="tl-pinned-bg" x="0" y="0" width="${LEFT}" height="${h}"/>${themes.map((t, i) => `<text class="tl-name" x="0" y="${i * ROW + ROW / 2 + 5}">${t.t}</text>`).join("")}</svg>`;
+  return `<div class="came-in">${svg}${pinned}</div>${gone ? `<p class="yu-others">${gone} more did not come up in ${w.label} on file.</p>` : ""}`;
+}
+
+const release = () => ({ cannot: VIEW.cannot, copy: VIEW.copy, held: VIEW.held });
+/** The group on the chart, from 1100 px. The year row stands above its rows and stays in sight while they pass. */
+function group(w, width) {
+  if (VIEW.say) return Group.STATE[VIEW.say]();
+  const left = (width * LEFT) / W, room = (width * (RIGHT - LEFT)) / W, rem = parseFloat(getComputedStyle(document.documentElement).fontSize), scale = { x: (t) => ((Math.min(Math.max(t, w.a), w.b) - w.a) / (w.b - w.a)) * room, now: NOW, rem, a: w.a, b: w.b }, step = [1, 2, 5].find((s) => (room / w.n) * s >= rem * 2.3) ?? 10;
+  const p = state.scale === "years" ? Group.pick(VIEW.skills, NOW, Group.WIDE) : { all: VIEW.skills.length, first: Bars.rows(VIEW.skills), rest: [] }; // in one year: all that were used in it
+  const first = Group.rows(p.first, scale), rest = state.open ? Group.rows(p.rest, scale, { fresh: state.fresh }) : { html: "" };
+  return `<a class="yu-skip" href="#came">Skip what you worked with</a>${Group.heading(VIEW.skills, { ...release(), seen: state.scale === "years" ? null : VIEW.skills.flatMap((k) => k.uses).filter(Marks.shown).map((u) => Group.clip(u, w.a, w.b, NOW)?.u).filter(Boolean) })}
+<div class="tl${left < rem * 7.5 ? " names-above" : ""}" style="--names:${left.toFixed(2)}px;--gut:${((width * (W - RIGHT)) / W).toFixed(2)}px"><div class="grid" aria-hidden="true">${w.periods.map((q) => `<i style="left:${scale.x(q.a).toFixed(1)}px"></i>`).join("")}</div>
+<div class="axis" aria-hidden="true"><span></span><div class="plot">${w.periods.map((q, i) => (i % step === 0 ? `<b style="left:${scale.x(q.a).toFixed(1)}px">${q.label}</b>` : "")).join("")}</div></div>
+<ul class="know know2${state.zoom || state.step ? " mo-appear" : ""}" aria-labelledby="yu-h">${first.html}</ul>${p.rest.length ? `${Group.all(p.all, state.open)}<div id="yu-rest"${state.open ? "" : " hidden"}>${state.open ? `<ul class="know know2" aria-label="The other ${p.rest.length}, oldest first">${rest.html}</ul>${Group.fewer}` : ""}</div>` : ""}</div>
+${state.scale === "years" ? "" : Group.others(first, w.label)}${VIEW.undrawn ? Group.undrawn(VIEW.undrawn, { shown: state.names, fresh: state.freshName }) : ""}`;
+}
+/** The group as a list: under 1100 px, and with the view List. */
+function groupList(w) {
+  if (VIEW.say) return Group.STATE[VIEW.say]();
+  const year = big() && state.scale !== "years" ? w : null; // under 1100 px the group stands above the buttons and keeps all its years
+  return `${Group.list(VIEW.skills, { from: FIRST, now: NOW, open: state.open, n: Group.PHONE, fresh: state.fresh, release: release(), year })}${VIEW.undrawn ? Group.undrawn(VIEW.undrawn, { shown: state.names, fresh: state.freshName }) : ""}`;
+}
+
+const said = (f) => { const d = Marks.dates({ from: f.from, to: f.kind === "certification" ? f.from : f.to }).join(", "); return f.kind === "certification" ? `earned ${d.replace(/^some time in /, "")}; expiry not on file` : d; };
+function yearsList(w) {
+  const rows = w.periods.map((p) => ({ p, did: BARS.filter((b) => b.a < p.b - 1e-6 && (openEnd(b) ? state.scale === "years" || b.a >= p.a - 1e-6 : b.b === null || b.b > p.a + 1e-6)), came: Life.TALKS.map((t) => [t.t, t.at.filter((m) => S(m) >= p.a - 1e-6 && S(m) < p.b - 1e-6).length]).filter(([, n]) => n) })).filter((r) => r.did.length || r.came.length).reverse();
+  return `<ol class="tl-list" aria-label="${w.n} ${state.scale}, newest first">${rows.map(({ p, did, came }) => `<li><h2 class="tl-list-when">${p.label}</h2>${did.length ? `<h3 class="tl-list-lab">What you did</h3><ul class="tl-list-did">${did.map((b) => `<li><span class="fact-name">${esc(nameOf(b.f))}</span> <span class="soft">${said(b.f)}</span></li>`).join("")}</ul>` : ""}${came.length ? `<h3 class="tl-list-lab">What came up in talks, not tied to any work</h3><ul class="tl-list-came">${came.map(([t, n]) => `<li><button type="button" class="row-button mo-press" aria-expanded="false"><span class="fact-name">${t}</span><span>${n === 1 ? "1 moment" : `${n} moments`}</span></button></li>`).join("")}</ul>` : ""}</li>`).join("")}</ol>`;
+}
+/** For a screen reader: today's table with one column more. All of them count, also those under the button. No cell says more than a bar does. While nothing was read, the column is not there and the caption says why. */
+const UNREAD = { error: "What you worked with could not be read just now.", loading: "What you worked with is still being read.", empty: "No source says yet where you used what." }[VIEW.say];
+function table(w) {
+  const uses = VIEW.skills.flatMap((s) => s.uses.filter(Marks.shown).map((u) => ({ ...Marks.filled(u), name: s.name }))), by = {}; for (const u of uses) if (u.from && !u.to) (by[since(u)] ??= []).push(u.name);
+  const mark = (u) => { const s = Marks.drawn(u), no = globalThis.NOTYET ?? "not yet"; return [u.project ? "dates of a project" : "years of the job", !u.to && "end not on file", { waiting: no, one: no, conflict: "sources differ", disagree: "sources disagree", auto: "taken in automatically", yes: "you said yes" }[s]].filter(Boolean).join(", "); };
+  const list = (n) => (n.length > 1 ? `${n.slice(0, -1).join(", ")} and ${n.at(-1)}` : n[0]), tail = UNREAD ?? [...Object.entries(by).map(([y, n]) => `${list(n)}: from ${y}, end not on file.`), VIEW.undrawn && `${VIEW.undrawn.length} more belong to a job whose years are not on file, so they are not in the table.`].filter(Boolean).join(" ");
+  const did = (b) => `${esc(nameOf(b.f))}${openEnd(b) ? " (end not on file)" : ""}`, inJob = (b, p) => b.a < p.b && (openEnd(b) ? b.a >= p.a : b.b === null || b.b > p.a);
+  return `<div class="tl-table"><table><caption>The same years as a table: what you did${UNREAD ? "" : ", and what you worked with"}. ${BARS.filter(openEnd).map((b) => `${b.f.name}: from ${since(b.f)}, end not on file.`).join(" ")} ${tail}</caption><thead><tr><th scope="col">${state.scale === "years" ? "Year" : "Month"}</th><th scope="col">What you did</th>${UNREAD ? "" : '<th scope="col">What you worked with</th>'}</tr></thead><tbody>${w.periods.map((p) => `<tr><th scope="row">${p.label}</th><td>${BARS.filter((b) => inJob(b, p)).map(did).join("; ") || "Nothing on file"}</td>${UNREAD ? "" : `<td>${uses.filter((u) => Group.clip(u, p.a, p.b, NOW)).map((u) => `${u.name} (${mark(u)})`).join("; ") || "Nothing on file"}</td>`}</tr>`).join("")}</tbody></table></div>`;
+}
+const tabs = (label, all, on, key) => `<div class="tabs" role="group" aria-label="${label}">${all.map((t) => `<button type="button" class="tab mo-press" data-${key}="${t.toLowerCase()}" aria-pressed="${on === t.toLowerCase()}">${t}</button>`).join("")}</div>`;
+/** Built once. Only the pressed one, the year and Earlier and Later change, so the line of the window stays the same status element. */
+const TOOLS = `${tabs("Show", ["Chart", "List"], "", "view")}<div class="tl-tools">${tabs("How close", ["Years", "Months", "Days"], "", "scale")}<p class="tl-window" role="status"></p><div class="tl-steps"><button type="button" class="btn mo-press" data-step="-1">Earlier</button><button type="button" class="btn mo-press" data-step="1">Later</button></div></div>`;
+function setTools(el, w) {
+  for (const [key, on] of [["view", viewNow()], ["scale", state.scale]]) for (const b of el.querySelectorAll(`[data-${key}]`)) b.setAttribute("aria-pressed", String(b.dataset[key] === on)); el.querySelector(".tl-steps").hidden = state.scale === "years";
+  const n = VIEW.skills.filter((s) => s.uses.some((u) => Marks.shown(u) && Group.clip(u, w.a, w.b, NOW))).length, text = state.scale !== "years" && big() && VIEW.skills.length ? `${w.label}: ${n} of ${VIEW.skills.length} technologies` : w.label, line = el.querySelector(".tl-window"); if (line.textContent !== text) line.textContent = text;
+}
+const COPY = `<section class="state tone-plain"><div class="state-head"><h2 class="state-title">GigRadar owns this</h2></div><p class="state-says">This twin is a copy. Change it in GigRadar.</p><p class="todo">Read here; make changes in GigRadar, and they arrive at the next import.</p></section>`;
+/** Below the years, as today. From release (c) on the trays take the place of the sentence of names and of the pieces without a date. */
+const below = () => { const words = `<div class="tl-below"><section class="tl-moment-words"><p class="soft">Pick a moment to see its words. Pick a theme to see when it came up.</p></section><section class="tl-theme-about">${state.theme === null ? "" : `<h2>${Life.TALKS[state.theme].t}</h2><p class="soft">${Life.TALKS[state.theme].at.length} moments, all with a date</p>`}</section></div>`; return VIEW.trays ? words : `<p class="soft">${NODATE.length} of what you did has no date, so it is not drawn: ${NODATE.join("; ")}.</p>${words}`; };
+const trays = () => (VIEW.trays ? `<div class="tr">${Group.trays(TRAYS, ui, { copy: VIEW.copy })}</div>` : `<div class="tl-undated"><button type="button" class="btn mo-press" aria-expanded="false">28 pieces have no date: they stand in no year. List them</button></div>`);
+
+// ---- the opened source: today's panel, with the words of the box as its head
+const FILES = ["old-resume.docx, page 2", "Your profile on LinkedIn", "cv-2016.pdf, page 1", "Your website, /work"], TWO = 2;
+/** One source: its words, where they stand, and the button that holds this one. */
+const source1 = ([src, words], i, fresh) => `<li${fresh ? ' class="mo-appear"' : ""}><blockquote><p>${words.replaceAll("<mark>", '<mark class="mo-exact">')}</p></blockquote><p class="from1"><a href="#">${esc(src)}</a>${VIEW.copy ? "" : `<button type="button" class="lk" data-hold>Hold this ${/\.(docx|pdf|csv)/.test(src) ? "paper" : "source"}<span class="vh">, ${esc(src)}</span></button>`}</p></li>`;
+const sources = (all, key = "") => { const open = state.all || all.length <= TWO, n = open ? all.length : TWO; return `<ul class="srcs" data-srcs="${key}">${all.slice(0, n).map((q, i) => source1(q, i, false)).join("")}</ul>${open ? "" : `<button type="button" class="btn mo-press" data-sources>Show all ${all.length}</button>`}`; };
+const HOLD = () => (VIEW.copy ? "" : `<p class="wrong">Is this wrong? Hold the paper, and what was found in it goes from here.</p>`);
+const head = (name, lines) => `<div class="source-head"><div class="ex-head"><h2 id="src-h" tabindex="-1">${esc(name)}</h2>${lines.filter(Boolean).map((l) => `<p>${l}</p>`).join("")}</div><button type="button" class="btn mo-press" data-close>Close</button></div>`;
+/** A piece of a tray: the same panel. What can be done with it (a date, a job) is drawn by briefs E and F. */
+function trayPanel(id) {
+  const [tray, n] = id.split(":"), t = Group.trayOf(TRAYS).find((q) => q.id === tray), p = t.pieces[n];
+  if (tray === "repos") return `${head(p[0], ["A project known only from a repository", p[1]])}${sources([[`The repository ${p[0]}`, `<mark>${esc(p[0])}</mark>`]])}${HOLD()}`;
+  return `${head(p.t, [esc(p.who), p.quote ? "No date on file" : esc(p.why)])}${sources([[p.quote || p.why.startsWith("Came up") ? "A recording" : p.src, p.quote ? `“${esc(p.why)}”` : p.who.startsWith("Tech") && p.why.startsWith("Came up") ? `“We talked about <mark>${esc(p.t)}</mark> for a while.”` : `<mark>${esc(p.t)}</mark>`]])}${HOLD()}`;
+}
+function panel(id) {
+  if (id.includes(":")) return trayPanel(id);
+  const p = asPiece(id), w = Marks.explainWords(p, { on: "chart" }), name = `<mark>${esc(p.name)}</mark>`, ask = p.kind !== "skill" && Marks.STATES[Marks.drawn(p)].shape === "ask", up = (t) => t.charAt(0).toUpperCase() + t.slice(1), talked = w.parts.filter((q) => /^also came up/.test(q.text)), sure = w.parts.filter((q) => !talked.includes(q));
+  const blind = VIEW.cannot ? "This version cannot take your answer yet." : VIEW.copy ? "You cannot answer here: this twin is a copy." : "", waits = p.kind === "skill" ? p.uses.some((u) => Marks.STATES[Marks.drawn(u)].shape === "ask") : ask;
+  const top = head(p.name, [esc(w.when), Marks.partsHtml(sure), talked.length && esc(up(talked[0].text)), waits && blind]), back = state.inner ? `<button type="button" class="lk back" data-back>Back to all of ${esc(p.name)}</button>` : "";
+  if (p.kind === "skill") return `${top}<h3>Where you used it</h3><ul class="uses1">${p.uses.filter(Marks.shown).map((u) => { const q = Marks.explainWords(u, { on: "chart" }); return `<li><button type="button" data-inner="${esc(u.id)}"><b>${esc(q.when)}</b><small>${Marks.partsHtml(q.parts)}</small></button></li>`; }).join("")}</ul>`;
+  let body, n = 0; const line = (words) => [FILES[n++ % FILES.length], words];
+  if (p.differ?.values) body = p.differ.values.map((v, i) => `<h3>${v.sources === 1 ? "1 source says" : `${v.sources} sources say`} ${v.value === "going" ? "it is still going" : Marks.dates({ from: v.value, to: v.value })[0].replace("some time in ", "")}</h3>${sources(Array.from({ length: v.sources }, () => line(`Worked with ${name} on the ${esc((p.project ?? p.job ?? "") || "job")}, ${p.differ.what === "from" ? `from ${v.value.slice(0, 4)}` : v.value === "going" ? "to this day" : `until ${v.value.slice(0, 4)}`}.`)), i)}`).join("");
+  else if (p.differ) body = `<h3>${p.differ.yes} say you used it there</h3>${sources([line(`Kept the map scripts going in ${name}.`), line(`Skills there: ${name}, SQL.`)], 0)}<h3>${p.differ.no} says no</h3>${sources([line(`By then the last ${name} scripts were gone.`)], 1)}`;
+  else { const own = Life.PAPER[id], all = [own ?? line(`Used ${name} at ${esc(p.job || "my own clients")}.`)]; for (const f of FILES) if (all.length < (p.sources ?? 1) && !all.some((q) => q[0] === f)) all.push([f, [`Skills: ${name}.`, `${name}, every day at ${esc(p.job || "my own clients")}.`, `Built with ${name}.`][all.length - 1]]); body = `<h3>Where it is written</h3>${sources(all)}`; }
+  const where = esc(p.job || "your freelance work"), answer = blind ? "" : ask ? `<p><a href="#/waiting">${p.differ ? "Choose" : "Say yes or no"}, with the rest of ${where}</a></p>` : Marks.stateOf(p) === "auto" ? `<p><a href="#/taken-in">Undo it, in the list of what was taken in</a></p>` : "";
+  return `${back}${top}${answer}${body}${HOLD()}`;
+}
+
+let why = null;
+const barOf = (id) => pageEl.querySelector(`[data-explain="${CSS.escape(id)}"], [data-open="${CSS.escape(id)}"]`), jobs = BARS.filter((b) => b.f.kind === "role").map((b) => b.f);
+/** The job or the project a use takes its years from: its rectangle in the chart above. */
+function from1(u) { const at = (f) => pageEl.querySelector(`[data-job="${f.id}"]`); if (!u.from) return []; if (u.project) { const f = DID.find((d) => d.kind === "project" && d.name === u.project); return f ? [at(f)] : []; } return Bars.covering(jobs.filter((r) => (u.job ? r.who === u.job : !r.who)), u, NOW).map(at); }
+const outline = (id) => { const p = pieces.get(id), all = p.kind === "skill" ? p.uses.filter(Marks.shown) : [p]; return p.kind === "skill" && new Set(all.map((u) => u.job)).size > 2 ? [] : all.flatMap(from1); };
+const avoid = (id) => { const s = VIEW.skills.find((k) => k.id === id || k.uses.some((u) => u.id === id)); return s ? [s, ...s.uses].filter((u) => u.id !== id).map((u) => barOf(u.id)) : []; };
+const stuck = () => { const r = pageEl.querySelector(".axis")?.getBoundingClientRect(); return r && r.top <= 0.5 ? r.bottom : 0; };
+
+/** The page is built once for wide and once for narrow windows. After that only the parts that say something else are put in anew: a message, a field, a status line that is the same stays the same element, so it does not fade or speak again. */
+let built = null; const parts = {};
+function build(small) {
+  const slot = (n, tag = "div", more = "") => `<${tag} data-part="${n}"${more}></${tag}>`, copy = VIEW.copy ? COPY : "";
+  pageEl.innerHTML = `<h1>Your life, and what keeps coming back</h1><div class="timeline">${copy}${small ? `<p style="margin:0"><a class="to-years" href="#years">Skip to your jobs, year by year</a></p>${slot("group", "section", ' aria-labelledby="yu-h"')}<h2 id="years" tabindex="-1" class="vh">Your years</h2>` : ""}<div id="tools">${TOOLS}</div>${slot("jobs")}${small ? "" : slot("group", "section", ' aria-labelledby="yu-h"')}${slot("came")}${slot("table")}${slot("below")}${slot("trays")}</div>`;
+  for (const k of Object.keys(parts)) delete parts[k]; built = small;
+}
+function put(name, html, kind = "") { const el = pageEl.querySelector(`[data-part="${name}"]`); if (kind && el.className !== kind) el.className = kind; if (parts[name] === html) return false; parts[name] = html; el.innerHTML = html; return true; }
+const CAME = `<h2 class="came-h" id="came" tabindex="-1"><span>What came up in talks, not tied to any work</span></h2>`;
+function draw() {
+  why?.stop(); why = null; const small = !big(), held = place(), w = win(), chart = viewNow() === "chart"; if (built !== small) build(small); const wide = pageEl.querySelector(".timeline").clientWidth, k = Math.max(wide, small ? (phone() ? 800 : 720) : 0) / W;
+  setTools(document.getElementById("tools"), w); const list = small || !chart;
+  put("group", list ? groupList(w) : group(w, wide), list ? "yu yu-list" : "yu");
+  if (small && chart) { put("jobs", `<p class="tl-slide soft">Slide the chart sideways to see every year. It opens on the newest.</p>${slide(`<div>${jobsSvg(w, k)}${jobsSay(w)}${CAME}${cameSvg(w, k)}</div>`)}`); put("came", ""); }
+  else { put("jobs", chart ? `<h2 class="vh">What you did</h2>${slide(jobsSvg(w, k))}${jobsSay(w)}` : ""); put("came", chart ? `${CAME}${slide(cameSvg(w, k))}` : `<div${state.zoom || state.step ? ' class="mo-appear"' : ""}>${jobsSay(w)}${yearsList(w)}</div>`); }
+  put("table", chart ? table(w) : ""); put("below", below()); put("trays", trays());
+  for (const s of pageEl.querySelectorAll(".tl-scroll")) s.scrollLeft = s.scrollWidth;
+  for (const b of pageEl.querySelectorAll("[data-explain]")) { if (!b.hasAttribute("aria-describedby")) tell(b); }
+  for (const b of pageEl.querySelectorAll("[data-explain], [data-open]")) b.setAttribute("aria-expanded", String(state.pick === (b.dataset.explain ?? b.dataset.open)));
+  if (big() && chart) why = Marks.explain(pageEl, { piece: asPiece, outline: (id) => (id?.includes(":") ? [] : outline(id)), avoid, kept: () => { const id = state.inner ?? state.pick; return id?.includes(":") ? null : id; }, top: stuck });
+  why?.light(); document.documentElement.style.scrollPaddingTop = "44px"; cover();
+  if (held && !document.activeElement?.matches(held)) Marks.focusQuietly(pageEl.querySelector(held)); state.fresh = state.step = false; state.zoom = ""; state.freshName = 99; ui.fresh = ui.freshFrom = null;
+}
+/** The name of a technology stays only its name, so that a heading is one word; when and how sure stand in its description. */
+function tell(b) {
+  const p = asPiece(b.dataset.explain), own = !b.matches(".it"); Marks.describe(b, p, { ownName: own, on: "chart" });
+  if (b.matches(".nm .skill")) { const w = Marks.explainWords(p, { on: "chart" }), d = document.getElementById(`why-${p.id}`); if (d) d.textContent = `${w.when}. ${w.sure}`; }
+  if (b.matches(".it") && Marks.drawn(p) === "yes") b.setAttribute("aria-label", `${b.getAttribute("aria-label")}, you said yes`);
+}
+/** Where the focus is, in words that still hold after a redraw. */
+function place() { const e = document.activeElement; if (!e || !pageEl.contains(e)) return null; if (e.id) return `#${CSS.escape(e.id)}`; for (const a of e.getAttributeNames().filter((n) => n.startsWith("data-"))) return `[${a}="${CSS.escape(e.getAttribute(a))}"]`; return null; }
+const redraw = () => { const y = scrollY; draw(); scrollTo(0, y); };
+/** Up to 760 px the panel fills the screen, so it is a dialog: nothing behind it can be reached. */
+function cover() { const a = document.querySelector(".source"), on = !!a && phone(); if (a) { a.setAttribute("role", on ? "dialog" : "complementary"); if (on) a.setAttribute("aria-modal", "true"); else a.removeAttribute("aria-modal"); } for (const el of document.querySelectorAll("#main > :not(.source), .frame > :not(main)")) el.inert = on; }
+const go = (el) => { if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "nearest" }); } };
+
+function openSource(id) {
+  if (state.pick) barOf(state.pick)?.setAttribute("aria-expanded", "false"); state.pick = id; state.inner = null; state.all = false; barOf(id).setAttribute("aria-expanded", "true");
+  let a = document.querySelector(".source"); if (!a) { a = document.createElement("aside"); a.className = "source mo-source"; a.setAttribute("aria-labelledby", "src-h"); document.getElementById("main").append(a); } cover(); showPanel(id);
+}
+/** New words in the panel: the panel stays, the marked words show themselves again, and the focus goes to the title. */
+function showPanel(id) { const a = document.querySelector(".source"); a.innerHTML = panel(id); a.scrollTop = 0; why?.light(); document.getElementById("src-h").focus({ preventScroll: true }); }
+/** stay: the focus went somewhere else by itself and is left there. */
+function closeSource({ stay = false } = {}) { const id = state.pick; if (!id) return; state.pick = state.inner = null; document.querySelector(".source")?.remove(); cover(); const b = barOf(id); b?.setAttribute("aria-expanded", "false"); why?.light(); if (!stay) Marks.focusQuietly(b ?? document.getElementById("yu-h")); }
+/** Wider than 760 px the page beside the panel can be used. When the focus lands on something the panel covers, the panel goes at once; nothing slides. */
+document.addEventListener("focusin", (e) => { const a = document.querySelector(".source"); if (!a || phone() || a.contains(e.target) || !pageEl.contains(e.target)) return; const p = a.getBoundingClientRect(), r = e.target.getBoundingClientRect(); if (r.width && (r.right - p.left) > r.width / 2) closeSource({ stay: true }); });
+
+document.addEventListener("click", (e) => {
+  const link = e.target.closest("a"); if (link) { e.preventDefault(); const to = /^#(came|years)$/.exec(link.getAttribute("href")); if (to) { const t = document.getElementById(to[1]); t.focus({ preventScroll: true }); t.scrollIntoView({ block: "start" }); } return; }
+  const t = e.target.closest("[data-theme1]"); if (t) { state.theme = state.theme === +t.dataset.theme1 ? null : +t.dataset.theme1; return redraw(); }
+  const b = e.target.closest("button"); if (!b) return; const d = b.dataset;
+  if ("close" in d) return closeSource();
+  if ("back" in d) { const u = state.inner; state.inner = null; state.all = false; showPanel(state.pick); return document.querySelector(`[data-inner="${CSS.escape(u)}"]`).focus(); }
+  if (d.inner) { state.inner = d.inner; state.all = false; return showPanel(d.inner); }
+  if ("sources" in d) { const list = b.previousElementSibling, n = list.children.length; state.all = true; const id = state.inner ?? state.pick, t = document.createElement("div"); t.innerHTML = panel(id); const now = t.querySelector(`[data-srcs="${list.dataset.srcs}"]`); [...now.children].slice(n).forEach((li) => { li.querySelector("blockquote").className = "mo-appear"; li.querySelector("mark")?.classList.remove("mo-exact"); list.append(li); }); b.remove(); state.all = false; return list.children[n].querySelector("a").focus(); }
+  if (d.open) return state.pick === d.open ? closeSource() : openSource(d.open);
+  if (d.explain) return state.pick === d.explain ? closeSource() : openSource(d.explain);
+  if ("all" in d) { const inside = document.getElementById("yu-rest")?.querySelector(`[data-explain="${CSS.escape(state.pick ?? "")}"]`); if (state.open && inside) closeSource(); state.open = !state.open; state.fresh = state.open; redraw(); return Marks.focusQuietly(pageEl.querySelector("[data-all]")); }
+  if ("fewer" in d) { if (document.getElementById("yu-rest").querySelector('[aria-expanded="true"]')) closeSource(); state.open = false; redraw(); return go(pageEl.querySelector("[data-all]")); }
+  if ("undrawn" in d) { state.names = state.names ? 0 : Group.TEN; state.freshName = 0; redraw(); return pageEl.querySelector("[data-undrawn]").focus({ preventScroll: true }); }
+  if ("names" in d) { const n = state.names; state.freshName = n; state.names += Group.TEN; redraw(); return go(pageEl.querySelectorAll(".nm1")[n]); }
+  if (d.tray) { if (!ui.open.delete(d.tray)) { ui.open.add(d.tray); ui.fresh = d.tray; } return redraw(); }
+  if (d.full) { ui.full.add(d.full); ui.freshFrom = { id: d.full, n: Group.TEN }; redraw(); return go(pageEl.querySelectorAll(`#tray-${d.full} [data-open]`)[Group.TEN]); }
+  if (d.view) { state.step = d.view !== viewNow(); state.view = d.view; return redraw(); }
+  if (d.scale) { if (d.scale === "days") return; state.zoom = d.scale === state.scale ? "" : d.scale === "months" ? "mo-closer" : "mo-further"; state.scale = d.scale; return redraw(); }
+  if (d.step) { state.step = true; state.year = Math.min(2026, Math.max(FIRST, state.year + +d.step)); return redraw(); }
+  // The message and the button stay the same elements. After 240 ms the button says that it tries; if it failed again, the message is only said again.
+  if ("again" in d && !state.trying) { state.trying = true; b.setAttribute("aria-disabled", "true"); setTimeout(() => { b.textContent = "Trying again"; }, 240); setTimeout(() => { state.trying = false; b.removeAttribute("aria-disabled"); b.textContent = "Try again"; const m = pageEl.querySelector(".yu-blank [role=alert]"), t = m.textContent; m.classList.remove("mo-appear"); m.textContent = ""; m.textContent = t; }, 1200); }
+});
+document.addEventListener("input", (e) => { const id = e.target.dataset?.q; if (!id) return; if (state.pick?.startsWith(`${id}:`)) closeSource({ stay: true }); ui.q[id] = e.target.value; Group.search(TRAYS, ui, id); });
+document.addEventListener("keydown", (e) => {
+  const f = e.target.dataset?.q; if (e.key === "Escape" && f && e.target.value) { e.preventDefault(); ui.q[f] = e.target.value = ""; return Group.search(TRAYS, ui, f); }
+  if ((e.key === "Enter" || e.key === " ") && e.target.closest?.("[data-theme1]")) { e.preventDefault(); return e.target.closest("[data-theme1]").dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+  if (e.key === "Escape" && !e.defaultPrevented && state.pick) { e.preventDefault(); closeSource(); }
+});
+let was = innerWidth; addEventListener("resize", () => { if (innerWidth !== was) { was = innerWidth; for (const k of Object.keys(parts)) delete parts[k]; draw(); } });
+if (ask.has("text")) document.documentElement.style.fontSize = `${ask.get("text")}%`;
+Promise.all(['500 17px "Alegreya"', '700 17px "Alegreya"', '400 17px "Alegreya Sans"', '700 17px "Alegreya Sans"'].map((f) => document.fonts.load(f))).then(() => { draw(); const p = ask.get("press"); if (p) { if (!barOf(p)) throw new Error(`Nothing drawn by the name ${p}`); barOf(p).scrollIntoView({ block: "center" }); openSource(p); const inner = ask.get("inner"); if (inner) { state.inner = inner; showPanel(inner); } if (ask.has("sources")) document.querySelector("[data-sources]").click(); } document.body.dataset.ready = "1"; });
+</script>

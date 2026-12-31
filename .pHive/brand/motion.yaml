@@ -155,6 +155,7 @@ moments:
     less_motion: "It fades in with the words already marked"
     why: "The text beside it does not move, so the place in it is kept."
     build: "Focus goes in, Escape closes, focus goes back to the claim. Narrow window: it opens under its claim and the space is there at once."
+    on_todays_timeline: "Until the drawn timeline is built, a bar in What you worked with opens the panel from the right, as above. The chart keeps its size. A second bar changes the words and the exact ones are marked again; the panel does not come again (career-years)."
     on_the_timeline: >-
       A bar, a certificate, a moment on a ribbon, a piece in a tray, a role on the phone, and Say when: it opens directly under
       its row at every width, as row-open does. It fades in (mo-appear, quick) and nothing comes from the right. Only the rows
@@ -229,6 +230,7 @@ moments:
     less_motion: "One view fades into the other. Nothing slides (ap-26)"
     why: "The moment stays under your eye, so you know where you are in the larger view."
     build: "Set --mo-x to the picked moment, or to the middle. Only the ribbons are stretched, never text or dots. The bars of the jobs hold names and outlines, so they are not stretched either: they fade in at their new place with mo-appear. The row with the buttons is the same height at every scale, so the pressed button stays under the pointer (rt-04)."
+    in_what_you_worked_with: "Its bars fade in at their new place with mo-appear, all at once, like the bars of the jobs. Never stretched: on the way they would show wrong years (career-years)."
   - id: timeline-step
     name: "Another part of the timeline"
     trigger: "Earlier or Later; Chart or List"
@@ -251,6 +253,7 @@ moments:
     less_motion: "The same, 120 ms"
     why: "Opened many times in a row, so it must not be something to watch. Closing has no movement."
     build: "Focus stays on the button that opened it. Only the thing just opened gets the class: not the chart, and not what was open already. It never plays again on a redraw, a new window size or on loading (rt-04)."
+    in_what_you_worked_with: "All 34 technologies, ten more names, and Show all in a tray are this too, not show-all. Only the new ones fade. Where focus goes to a new one, the class is on its text, so the focus ring is there at once (career-years)."
   - id: timeline-pick
     name: "Picking a moment"
     trigger: "Click, Enter or arrow keys on a moment"
