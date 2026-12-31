@@ -80,3 +80,16 @@ it('still scrubs credential words in other columns of a registered LinkedIn row'
  addLinkedIn(home,{name:'note.zip',bytes:makeZip({'Certifications.csv':`Name,Authority,License Number,Started On,Finished On,Notes\n${row}\nForge Certificate,Guild,SECRET-OTHER-9981,2019,2022,`})});
  expect(scrubCertificateText(row,certificateNumbers(db))).toBe('Kiln Certificate,Guild,[certificate number],2019,2022,Credential ID: [certificate number]; other number [certificate number]');
 });
+it('keeps date columns stable when credential words also occur before their own field',async()=>{
+ const row='Kiln SECRET-OTHER-9981 Certificate,Guild,2019,2019,2022';
+ addLinkedIn(home,{name:'compound.zip',bytes:makeZip({'Certifications.csv':`Name,Authority,License Number,Started On,Finished On\n${row}\nForge Certificate,Guild,SECRET-OTHER-9981,2019,2022`})});
+ const numbers=certificateNumbers(db);
+ const expected='Kiln [certificate number] Certificate,Guild,[certificate number],2019,2022';
+ expect(scrubCertificateText(row,numbers)).toBe(expected);
+ expect(scrubCertificateText(expected,numbers)).toBe(expected);
+ accept(home,listSuggestions(db,'waiting').map(s=>s.id));
+ const {Client}=await import('@modelcontextprotocol/sdk/client/index.js'); const {InMemoryTransport}=await import('@modelcontextprotocol/sdk/inMemory.js'); const {buildServer}=await import('../mcp.ts');
+ const server=buildServer(home); const client=new Client({name:'compound-fixture',version:'1'}); const [a,b]=InMemoryTransport.createLinkedPair(); await server.connect(a); await client.connect(b);
+ try { expect(JSON.stringify(await client.callTool({name:'twin_find',arguments:{query:'Kiln'}}))).toContain(expected); }
+ finally { await client.close(); await server.close(); }
+});

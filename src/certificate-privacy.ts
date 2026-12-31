@@ -3,7 +3,7 @@ import { getCareerNode } from "./graph/index.ts";
 
 /** Numbers remain owner-only, including pending, rejected and withdrawn certificates.
  * Undo records retain old numbers when a certificate is corrected. */
-interface LinkedInRow { redacted: string; start: number; end: number; dates: Array<{ start: number; end: number }> }
+interface LinkedInRow { start: number; end: number; dates: Array<{ start: number; end: number }> }
 
 export interface CertificateNumbers extends ReadonlyArray<string> {
   /** Exact imported LinkedIn rows and their credential field, never guessed from prose. */
@@ -40,7 +40,7 @@ export function certificateNumbers(db: DatabaseSync): CertificateNumbers {
       if (!field?.value.trim()) continue;
       numbers.add(field.value.trim());
       const start = row[0]!.start, end = row.at(-1)!.end;
-      linkedinRows.set(section.slice(start, end), { redacted: section.slice(start, field.start) + "[certificate number]" + section.slice(field.end, end), start: field.start - start, end: field.end - start, dates: dateColumns.flatMap(i => row[i] ? [{ start: row[i]!.start - start, end: row[i]!.end - start }] : []) });
+      linkedinRows.set(section.slice(start, end), { start: field.start - start, end: field.end - start, dates: dateColumns.flatMap(i => row[i] ? [{ start: row[i]!.start - start, end: row[i]!.end - start }] : []) });
     }
   }
   return Object.assign([...numbers].sort((a, b) => b.length - a.length), { linkedinRows });
@@ -76,9 +76,12 @@ export function scrubCertificateText(text: string, numbers: CertificateNumbers):
   // so repeated boundary passes preserve the neighbouring dates.
   const spans: Array<{ start: number; end: number; text: string }> = [];
   for (const [row, field] of numbers.linkedinRows ?? []) {
-    for (const raw of [row, field.redacted]) {
-      const fieldEnd = raw === row ? field.end : field.start + "[certificate number]".length;
-      const prefix = raw.slice(0, fieldEnd);
+    // Recognize both the original row and its canonical redacted form. All
+    // prose columns are transformed together; field offsets are recomputed,
+    // so another number in a name/issuer cannot shift or erase date columns.
+    const canonical = redactedRow(row, field, numbers);
+    for (const [raw, fields] of [[row, field], [canonical.text, canonical.fields]] as const) {
+      const prefix = raw.slice(0, fields.end);
       let start = text.indexOf(prefix);
       while (start !== -1) {
         const next = text[start + prefix.length];
@@ -86,19 +89,15 @@ export function scrubCertificateText(text: string, numbers: CertificateNumbers):
           start = text.indexOf(prefix, start + prefix.length);
           continue;
         }
-        // Door answers clip the end of a passage. Match its actual imported
-        // prefix through the credential column, then as much of the known
-        // row as remains, never treating an unrelated CSV column as an ID.
+        // Match only an actual imported prefix, including its whole field.
+        // Door answers may have clipped the rest of this known passage.
         let length = prefix.length;
         while (length < raw.length && text[start + length] === raw[length]) length++;
-        spans.push({ start: start + field.start, end: start + fieldEnd, text: "[certificate number]" });
-        const shift = fieldEnd - field.end;
-        for (const date of field.dates) {
-          const dateStart = date.start + (date.start >= field.end ? shift : 0);
-          const dateEnd = date.end + (date.end >= field.end ? shift : 0);
-          if (dateStart >= length) continue;
-          const end = Math.min(dateEnd, length);
-          spans.push({ start: start + dateStart, end: start + end, text: raw.slice(dateStart, end) });
+        spans.push({ start: start + fields.start, end: start + fields.end, text: "[certificate number]" });
+        for (const date of fields.dates) {
+          if (date.start >= length) continue;
+          const end = Math.min(date.end, length);
+          spans.push({ start: start + date.start, end: start + end, text: raw.slice(date.start, end) });
         }
         start = text.indexOf(prefix, start + length);
       }
@@ -125,6 +124,23 @@ export function scrubCertificateText(text: string, numbers: CertificateNumbers):
     at = span.end;
   }
   return result + prose(text.slice(at));
+}
+
+/** Produce one canonical row using the same prose policy and explicit field
+ * offsets. Passing plain numbers avoids recursively treating it as CSV. */
+function redactedRow(row: string, fields: LinkedInRow, numbers: CertificateNumbers): { text: string; fields: LinkedInRow } {
+  const protectedFields = [{ ...fields, credential: true }, ...fields.dates.map(date => ({ ...date, credential: false }))].sort((a, b) => a.start - b.start);
+  const out: LinkedInRow = { start: 0, end: 0, dates: [] };
+  let text = "", at = 0;
+  for (const field of protectedFields) {
+    text += scrubCertificateText(row.slice(at, field.start), [...numbers]);
+    const start = text.length;
+    text += field.credential ? "[certificate number]" : row.slice(field.start, field.end);
+    if (field.credential) { out.start = start; out.end = text.length; }
+    else out.dates.push({ start, end: text.length });
+    at = field.end;
+  }
+  return { text: text + scrubCertificateText(row.slice(at), [...numbers]), fields: out };
 }
 
 /** Named human-readable fields only. Unknown/structural strings are never edited.
