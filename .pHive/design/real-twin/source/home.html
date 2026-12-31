@@ -1,0 +1,28 @@
+<!-- screen: Home | Your twin -->
+<style>
+.home{display:grid;gap:24px;margin-top:16px}.home>div{display:grid;gap:24px;align-content:start;min-width:0}
+@media(min-width:1100px){.counts{grid-template-columns:repeat(4,1fr)!important}.home{grid-template-columns:minmax(0,1fr) 380px;gap:40px}.trio{grid-template-columns:1fr 1fr}.trio .ask{grid-column:1/-1}}
+.trio{display:grid;gap:16px}.box1{background:var(--lift);border:1px solid var(--line);border-radius:var(--radius-large);padding:18px 22px}.box1 h2+*{margin-top:4px}.box1 .btn{margin-top:12px}
+.ask a{font:400 var(--text-lg)/1.35 var(--font-heading);display:inline-block;min-height:44px;padding:6px 0}
+.first li{display:flex;gap:10px;align-items:center;min-height:32px}.first .ic{width:16px;height:16px;stroke-width:3.4;color:var(--done)}.first .to::before{content:"";width:12px;height:12px;margin:0 2px;border:1.5px solid var(--edge);border-radius:9px}.first a{min-height:44px;display:inline-flex;align-items:center}
+.counts{display:grid;grid-template-columns:1fr 1fr;margin-top:8px;border-top:1.5px solid var(--edge)}.counts a{display:block;min-height:44px;padding:10px 16px 10px 0;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none}.counts strong{font:700 var(--text-lg)/1.2 var(--font-heading)}.counts small{display:block;color:var(--soft)}@media(hover:hover){.counts a:hover span{text-decoration:underline;text-underline-offset:4px}}
+.miss{margin:6px 0 0}.miss li{display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line)}.miss .q{display:grid;place-items:center;flex:none;width:24px;height:24px;border:1.5px solid var(--ink);border-radius:99px;background:var(--you-pale);font-weight:700}.miss .q.held{background:none;border:1.5px dashed var(--soft);border-radius:4px}
+.wait li{padding:10px 0;border-top:1px solid var(--line)}.wait .w1{display:flex;justify-content:space-between;align-items:center;gap:12px}.wait button.n{display:block;padding:0;border:0;background:none;min-height:44px}.wait b{display:block;font:700 1.125rem/1.3 var(--font-heading);text-decoration:underline;text-decoration-thickness:1.5px;text-underline-offset:4px}.wait small{color:var(--soft);display:block}.yn{display:flex;gap:8px;flex:none}.yn .btn{min-width:52px;padding:8px 12px}
+.copy{padding:8px 14px;border-left:4px solid var(--edge);background:var(--lift);margin-top:12px;max-width:88ch}.copy .lk{display:inline-block;min-height:24px;line-height:24px}@media(max-width:760px){.copy .lk{display:flex;min-height:44px}}
+</style>
+<main><div id="page"></div></main>
+<script>
+// The numbers agree with the other drawings: 6 wait (4 facts, 2 suggestions), and the cards stopped at 3 of 5.
+const own = ask.has("own");
+const WAIT = [["Wheel truing", "certificate, 2017, from your profile on LinkedIn"], ["Lathe safety", "certificate, no date, from old-resume.docx"], ["Wheel building", "suggested skill, from an interview"], ["Stock planning", "suggested skill, from order-book-notes.md"], ["Paint mixing", "skill, level not set"]];
+const count = (n, what, sub) => `<li><a href="#"><strong>${n}</strong> <span>${what}</span><small>${sub}</small></a></li>`;
+const miss = (n, what, held) => `<li><span class="q${held ? " held" : ""}" aria-hidden="true">${held ? "" : "?"}</span><span><strong>${n}</strong> ${what}</span></li>`;
+document.getElementById("page").innerHTML = `<h1>Your twin</h1>${own ? "" : `<p class="copy">It is a copy of what GigRadar holds. You can look at everything here; a yes or a no is said in GigRadar until your twin holds its own records. <a class="lk" href="#">Make it my own</a></p>`}
+<div class="home"><div><div class="trio"><section class="box1 ask"><h2>Try a question</h2><p><a href="#">“What am I best at, and what shows it?”</a></p><p class="soft">Each sentence of the answer links to where it came from.</p></section>
+<section class="box1"><h2>First steps</h2><p class="soft">3 of 4 done</p><ol class="first">${["Add a file", "Say yes to a fact", "Choose who thinks with your twin"].map((s) => `<li>${icon("tick")}<span>${s}<span class="vh">, done</span></span></li>`).join("")}<li class="to"><a href="#">Ask your twin something</a></li></ol></section>
+<section class="box1"><h2>How you sound</h2><p>You stopped at card 3 of 5. It is as you left it.</p><a class="btn yes" href="#">Go on</a></section></div>
+<section><h2>In it</h2><ul class="counts">${count(64, "facts", "60 confirmed by you")}${count(18, "skills", "15 with a level")}${count(41, "pieces of evidence", "from files and recordings")}${count(37, "passages", "in your own words")}</ul></section></div>
+<div><section><h2>What is missing</h2><ul class="miss">${miss(4, "facts wait for your yes")}${miss(2, "suggestions wait for your yes")}${miss(3, "skills have no level yet")}${miss(2, "pieces are held: they stay out of every answer", true)}</ul></section>
+<section><h2>Waiting for your yes</h2><ul class="wait" style="margin-top:6px">${WAIT.map(([n, about]) => `<li class="w1"><button type="button" class="n"><b>${n}</b><small>${about}</small></button>${own ? `<span class="yn"><button type="button" class="btn yes" aria-label="Yes, ${n}">Yes</button><button type="button" class="btn" aria-label="No, ${n}">No</button></span>` : ""}</li>`).join("")}</ul><a class="lk" href="#">and 1 more waits for your yes</a></section></div></div>`;
+document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
+</script>

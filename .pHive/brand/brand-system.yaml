@@ -174,5 +174,5 @@ concept_directions:
 
 # Judged by Ariadne on 2026-12-28, light and dark: no text under WCAG AA. Two floors came out of it.
 minimums:
-  touch_target: "44px high, also for words and dots you can press on the map and timeline (the area may be larger than the shape)"
+  touch_target: "44px high on a phone for everything, and on every window for buttons and the words on the map (the area may be larger than the shape). On a wide window what stands in the timeline's chart may be smaller: dots 24px, ribbon rows 30px, never under 24. Dots closer than 24px join into one target that the arrows step through (owner, 2026-12-30)"
   text: "13px, note numbers included"
