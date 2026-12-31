@@ -722,7 +722,7 @@ function waitAgain(db: DatabaseSync, row: SuggestionRow): void {
 
 /** The original files the owner added, kept under the twin's folder by their hash. */
 export const FILES_DIR = "files";
-const EXTENSIONS = new Set([".pdf", ".docx", ".txt", ".md", ".vtt", ".srt", ".text"]);
+const EXTENSIONS = new Set([".pdf", ".docx", ".doc", ".odt", ".rtf", ".html", ".htm", ".txt", ".md", ".vtt", ".srt", ".text"]);
 
 /** Only the file's own name: a folder it came from can say more than the owner meant to. */
 export const fileName = (name: string): string => path.basename(name.replaceAll("\\", "/")).trim().slice(0, 200) || "document";
@@ -730,7 +730,7 @@ export const fileName = (name: string): string => path.basename(name.replaceAll(
 /** Keeps the original bytes once, as files/<sha256><ext>, and gives that name back. */
 function keptName(hash: string, name: string, read: Read): string {
   const ext = path.extname(name).toLowerCase();
-  return `${hash}${EXTENSIONS.has(ext) ? ext : read.kind === "pdf" ? ".pdf" : read.kind === "docx" ? ".docx" : ".txt"}`;
+  return `${hash}${EXTENSIONS.has(ext) ? ext : read.kind === "text" ? ".txt" : `.${read.kind}`}`;
 }
 
 function writeKept(home: string, kept: string, bytes: Uint8Array): void {
@@ -744,7 +744,7 @@ function writeKept(home: string, kept: string, bytes: Uint8Array): void {
 }
 
 export type Added =
-  | { as: "document"; link: string; id: number; name: string; added: boolean; lines: number; pages: number | null; note: "no text" | null }
+  | { as: "document"; link: string; id: number; name: string; added: boolean; lines: number; pages: number | null; note: "no text" | "pictures only" | null }
   | { as: "recording"; link: string; id: number; name: string; added: boolean; turns: number; held: string | null; searchable: number };
 
 /**
@@ -763,8 +763,8 @@ export async function addFile(home: string, input: { name: string; bytes: Uint8A
   return write(home, (db) => {
     const now = opts.now ?? new Date().toISOString();
     writeKept(home, kept, input.bytes);
-    const added = db.prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING").run(name, hash, kept, read.text, now);
-    const row = db.prepare("SELECT id, name, text FROM documents WHERE hash = ?").get(hash) as { id: number; name: string; text: string };
+    const added = db.prepare("INSERT INTO documents (name, hash, file, text, added_at, read_note) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING").run(name, hash, kept, read.text, now, read.note ?? null);
+    const row = db.prepare("SELECT id, name, text, read_note FROM documents WHERE hash = ?").get(hash) as { id: number; name: string; text: string; read_note: "pictures only" | null };
     return {
       as: "document",
       link: `sosia:document/${row.id}`,
@@ -773,7 +773,7 @@ export async function addFile(home: string, input: { name: string; bytes: Uint8A
       added: Number(added.changes) > 0,
       lines: row.text ? row.text.split("\n").length : 0,
       pages: read.pages,
-      note: row.text.trim() ? null : "no text",
+      note: row.text.trim() ? null : row.read_note ?? "no text",
     };
   });
 }
@@ -788,7 +788,7 @@ export function addTranscript(home: string, input: { name: string; text: string;
   if (!turns.length) throw new ReadError("No one speaks in this text. A transcript has lines like \"Name: what they said\", with or without a time.");
   const body = writeTranscript(turns);
   const hash = createHash("sha256").update(body).digest("hex");
-  const title = input.name.trim().replace(/\.(txt|md|vtt|srt|text|pdf|docx)$/i, "") || "Transcript";
+  const title = input.name.trim().replace(/\.(txt|md|vtt|srt|text|pdf|docx|doc|odt|rtf|html?)$/i, "") || "Transcript";
   keptOut(home, "recording", [hash, recordingPrint("transcript", hash), ...(input.bytes ? [createHash("sha256").update(input.bytes).digest("hex")] : [])]);
   return write(home, (db) => {
     const now = opts.now ?? new Date().toISOString();

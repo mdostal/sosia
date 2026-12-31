@@ -4,6 +4,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { NAV } from "../parts/Frame.tsx";
 import { readRoute } from "../route.ts";
 import { Add } from "../screens/Add.tsx";
@@ -97,6 +98,26 @@ describe("the Add screen", () => {
     const added = await screen.findByRole("list", { name: "Added lately" });
     expect(within(added).getByText(/found no text in it/)).toBeTruthy();
     expect(within(added).queryByRole("button", { name: "Read and mark" })).toBeNull();
+  });
+
+  it("identifies a retained scan as pictures only in Add", async () => {
+    fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": { body: { items: [doc(2, "scan.pdf", { note: "pictures only", lineCount: 0 })] } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    const added = await screen.findByRole("list", { name: "Added lately" });
+    expect(within(added).getByText("Pictures only")).toBeTruthy();
+    expect(within(added).getByText(/The file is kept.*holds pictures only/)).toBeTruthy();
+    expect(within(added).queryByRole("button", { name: "Read and mark" })).toBeNull();
+    expect(within(added).queryByText("No text")).toBeNull();
+  });
+
+  it("identifies a retained scan as pictures only when its source is opened", async () => {
+    fakeServer({ "/api/open": { body: { link: "sosia:document/2", name: "scan.pdf", note: "pictures only", lineCount: 0, lines: [] } } });
+    render(<SourcePanel link="sosia:document/2" onClose={() => {}} onSessionEnded={() => {}} />);
+    expect(await screen.findByText(/The file is kept.*holds pictures only/)).toBeTruthy();
+    expect(screen.queryByText(/found no text in it/)).toBeNull();
   });
 
   it("takes a LinkedIn export and says what waits for a yes (ap-22)", async () => {
