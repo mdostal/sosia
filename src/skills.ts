@@ -5,7 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { backsDirectly, getCareerNode, getCareerNodeDetail, listCareerNodes } from "./graph/index.ts";
 import { proveFor, withinSide, seenLimit, scrubText, unnamedClients } from "./for-others.ts";
 import { proveNode } from "./twin.ts";
-import { evidenceHold, originOf } from "./held.ts";
+import { evidenceHolds, originOf } from "./held.ts";
 import { openChoices, pieceSeen } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
 import { openTwin } from "./home.ts";
@@ -62,6 +62,7 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
   };
   const aside = new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map(row => row.id));
   const nodes = listCareerNodes({ current: true }, { db }).filter(n => ["skill", "concept", "methodology"].includes(n.kind));
+  const holds = evidenceHolds(db);
   for (const node of nodes) {
     const link = `sosia:fact/${node.id}`;
     if (!visible(link)) continue;
@@ -88,7 +89,7 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
     // source address or an unbacked skill-to-skill edge is not co-use.
     for (const item of said) {
       if (!backsDirectly(item) || aside.has(item.id)) continue;
-      if (evidenceHold(db, item.id) || !visible(`sosia:evidence/${item.id}`)) continue;
+      if (holds(item) || !visible(`sosia:evidence/${item.id}`)) continue;
       const origin = originOf(db, item);
       if (origin.from === "recording" && "link" in origin) {
         if (visible(origin.link)) addPiece(origin.link, link);

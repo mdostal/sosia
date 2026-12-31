@@ -40,7 +40,7 @@ import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
-import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
+import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
@@ -837,11 +837,19 @@ function chatsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptio
 
 const SuggestionId = z.number().int().positive();
 const DECISIONS = {
+  // `label`: the words the owner said yes to, as /api/waiting gave them; left out, they are not checked.
   // One yes at a time, and at most one other side refused with it: there is no yes to everything.
-  accept: z.object({ id: SuggestionId, target: z.union([SuggestionId, z.literal("new")]).optional(), change: EditedChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional() }).strict(),
+  accept: z.object({ id: SuggestionId, target: z.union([SuggestionId, z.literal("new")]).optional(), change: EditedChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional(), label: z.string().max(2000).nullable().optional() }).strict(),
   refuse: z.object({ id: SuggestionId }).strict(),
   "take-back": z.object({ id: SuggestionId }).strict(),
 } as const;
+
+/** Stops a yes to words that no longer say what it does. One that does not wait any more is said by the yes itself. */
+function sameWords(db: DatabaseSync, id: number, shown: string | null): void {
+  const now = waitingLabel(db, id);
+  if (now === undefined || now === shown) return;
+  throw new AppError(409, "changed", `This changed since it was shown. Nothing was stored. ${now === null ? "Its recording is held now" : `It now says: ${now}`}.`);
+}
 
 /**
  * POST /api/suggestions/{accept,refuse,take-back} (story ap-23): the owner's
@@ -857,8 +865,8 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
   const { id } = parsed.data;
   try {
     if (which === "accept") {
-      const { change, target, refuse: others } = parsed.data as z.infer<typeof DECISIONS.accept>;
-      const [done] = accept(opts.home, [id], { ...(target===undefined?{}:{target}), ...(change ? { change } : {}), ...(others?.length ? { refuse: others } : {}) });
+      const { change, target, refuse: others, label } = parsed.data as z.infer<typeof DECISIONS.accept>;
+      const [done] = accept(opts.home, [id], { ...(target===undefined?{}:{target}), ...(change ? { change } : {}), ...(others?.length ? { refuse: others } : {}), ...(label === undefined ? {} : { check: (db: DatabaseSync) => sameWords(db, id, label) }) });
       return json(res, 200, { id, state: "yes", fact: done!.link, refused: others ?? [] });
     }
     if (which === "refuse") {
@@ -868,7 +876,7 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
     takeBack(opts.home, id);
     return json(res, 200, { id, state: "waiting" });
   } catch (error) {
-    throw decisionError(error);
+    throw error instanceof AppError ? error : decisionError(error);
   }
 }
 

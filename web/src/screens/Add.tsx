@@ -479,7 +479,7 @@ function RecordingRow({ item, onChanged, ended }: { item: AddedRecording; onChan
     <li className="f">
       <b>
         <a className="mo-link" href={recordingHref(item.id)}>
-          {item.name}
+          {item.name ?? "A held recording"}
         </a>
       </b>
       <span>{item.held ? <Mark tone="held">{heldSays(item.held)}</Mark> : <Mark tone="ok">Searchable</Mark>}</span>
