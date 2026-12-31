@@ -372,7 +372,7 @@ export interface AgainstRow {
 
 export interface WaitingRow {
   matches?: Array<{link:string;name:string;employer:string|null;from:string|null;to:string|null;summary?:string|null;confirmed?:boolean}>;
-  existing?: { confirmed?: boolean; name: string; summary: string | null; from: string | null; to: string | null };
+  existing?: { confirmed?: boolean; name: string; employer?: string | null; summary: string | null; from: string | null; to: string | null };
   sources?: Array<{ change?: Change; source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner can say yes or no here. "proposal": it came with an import, and only waits. */
@@ -466,6 +466,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
       const known=change.kind==='certification'?matchingFact(change,facts):undefined;
       const matches=factChoices(change,facts);
       const existing = matches.length || key === null ? undefined : db.prepare("SELECT name, summary, confirmation_state = 'owner_confirmed' AS confirmed, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL").get(change.kind, key) as WaitingRow['existing'];
+      if(existing && !known) existing.employer=employerOf(Number((db.prepare('SELECT id FROM career_nodes WHERE kind=? AND key=?').get(change.kind,key) as {id:number}).id),facts);
       if(existing && known) { const dates=certificateIdentity(known);existing.from=dates.from??null;existing.to=dates.to??null; }
       items.push({
         ...(!held && matches.length ? {matches:matches.map(n=>({link:`sosia:fact/${n.id}`,name:n.name,employer:employerOf(n.id,facts),from:n.valid_from,to:n.valid_to,summary:n.summary,confirmed:n.confirmation_state==='owner_confirmed'}))} : {}),

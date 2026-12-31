@@ -595,7 +595,7 @@ function ChangeForm({ change, existing, busy, onSave, onCancel }: { change: Chan
   const [summary, setSummary] = useState(existing ? existing.summary ?? "" : change.do === "fact" ? (change.summary ?? "") : "");
   const [from, setFrom] = useState(existing ? existing.from ?? "" : change.do === "fact" ? change.from ?? "" : "");
   const [to, setTo] = useState(existing ? existing.to ?? "" : change.do === "fact" ? change.to ?? "" : "");
-  const [employer, setEmployer] = useState(change.do === "fact" ? change.employer ?? "" : "");
+  const [employer, setEmployer] = useState(existing?.employer ?? (change.do === "fact" ? change.employer ?? "" : ""));
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
 
@@ -606,7 +606,7 @@ function ChangeForm({ change, existing, busy, onSave, onCancel }: { change: Chan
     if (change.do === "level" || change.do === "test") return onSave({ ...change, name: named, level });
     if (change.do === "fact") {
       const { summary: _old, from: _from, to: _to, employer: _employer, ...rest } = change;
-      return onSave({ ...rest, name: named, ...(employer.trim() ? { employer: employer.trim() } : {}), ...(from.trim() ? { from: from.trim() } : {}), ...(to.trim() ? { to: to.trim() } : {}), ...(summary.trim() ? { summary: summary.trim() } : {}) });
+      return onSave({ ...rest, name: named, ...(employer.trim() ? { employer: employer.trim() } : existing?.employer || change.employer ? { employer: null } : {}), ...(from.trim() ? { from: from.trim() } : {}), ...(to.trim() ? { to: to.trim() } : {}), ...(summary.trim() ? { summary: summary.trim() } : {}) });
     }
     onSave({ ...change, name: named });
   };

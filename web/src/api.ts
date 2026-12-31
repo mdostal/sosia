@@ -263,7 +263,7 @@ export type Recording =
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** What a yes writes (record.ts ChangeSchema). */
 export type Change =
-  | { do: "fact"; kind: string; name: string; employer?: string; summary?: string; from?: string; to?: string; issuer?: string; credentialId?: string; skills?: string[] }
+  | { do: "fact"; kind: string; name: string; employer?: string | null; summary?: string; from?: string; to?: string; issuer?: string; credentialId?: string; skills?: string[] }
   | { do: "level"; kind: string; name: string; level: Level }
   | { do: "test"; kind: string; name: string; level: Level; test: string }
   | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" }
@@ -284,7 +284,7 @@ export interface AgainstRow {
 
 export interface WaitingRow {
   matches?: Array<{link:string;name:string;employer:string|null;from:string|null;to:string|null;summary?:string|null;confirmed?:boolean}>;
-  existing?: { confirmed?: boolean; name: string; summary: string | null; from: string | null; to: string | null };
+  existing?: { confirmed?: boolean; name: string; employer?: string | null; summary: string | null; from: string | null; to: string | null };
   sources?: Array<{ change?: Change; source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner says yes or no here. "proposal": it came with an import and only waits. */

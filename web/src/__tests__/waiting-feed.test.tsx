@@ -71,6 +71,16 @@ it('lets the owner say that an unclear one is new, or change it first with its e
  await userEvent.click(screen.getByRole('button',{name:'Yes, as changed'}));
  expect(JSON.parse(String(second.calls.find(c=>c.url.pathname==='/api/suggestions/accept')!.init.body)).change.employer).toBe('Eastwind');
 });
+it('the form shows the employer on file, and an emptied one is sent as none',async()=>{
+ const row={...item(1),existing:{confirmed:true,name:'Kiln',summary:null,from:null,to:null,employer:'Southwind'}};
+ const {calls}=fakeServer({'/api/status':{body:{twin:{...STATUS,mode:'own'}}},'/api/facts':{body:{items:[],next:null}},'/api/waiting':{body:{items:[row],next:null}},'/api/suggestions/accept':{body:{id:1,fact:'sosia:fact/9',state:'yes',refused:[]}}});
+ render(<Waiting onSessionEnded={()=>{}}/>);
+ await userEvent.click(await screen.findByRole('button',{name:'Change it first, Kiln upgrade 1'}));
+ const field=screen.getByLabelText('Employer');expect((field as HTMLInputElement).value).toBe('Southwind');
+ await userEvent.clear(field);
+ await userEvent.click(screen.getByRole('button',{name:'Yes, as changed'}));
+ expect(JSON.parse(String(calls.find(c=>c.url.pathname==='/api/suggestions/accept')!.init.body)).change.employer).toBeNull();
+});
 it('picking one side of a dispute gives no answer to the same name at another employer',async()=>{
  const side=(id:number,stance:'affirms'|'denies')=>({link:`sosia:suggestion/${id}`,suggestion:id,source:`fiction:${id}`,sourceName:null,says:`Words ${id}`,held:null,stance});
  const denial={...item(3),change:{do:'evidence',kind:'project',name:'Kiln upgrade',stance:'denies'},against:[side(1,'affirms'),side(2,'affirms')]};

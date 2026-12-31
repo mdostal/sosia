@@ -56,7 +56,8 @@ export function refusedAcross(db: DatabaseSync, change: Change, index = refusalI
     const covers = (no: Refusal, node?: FactRow): boolean => {
         if (no.target ? no.target !== `node:${node?.id}` : !sameSuggestionIdentity(no.change, change, index.facts))
             return false;
-        if (node && !node.invalidated_at && node.said_at && Date.parse(node.said_at) > Date.parse(no.at))
+        // A later yes to the fact settles a no to the fact itself, never a no to one level, test or source of it.
+        if (no.whole && node && !node.invalidated_at && node.said_at && Date.parse(node.said_at) > Date.parse(no.at))
             return false;
         const kept = no.change;
         if (kept.do === 'fact' && no.whole)

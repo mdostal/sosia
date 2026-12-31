@@ -33,7 +33,7 @@ import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts
 import type { Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
 
-import { suggestionBucket, sameSuggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
+import { SCOPED, suggestionBucket, sameSuggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
 
 import { refusalIndex, refusedAcross, recordRefusal } from "./suggestion-refusals.ts";
 export { changeKey } from "./suggestion-identity.ts";
@@ -62,10 +62,13 @@ export const KeptChangeSchema = z.discriminatedUnion("do", [
 ]);
 /** Owner edits accept written dates only after comparison with the stored suggestion. */
 export const EditedChangeSchema = z.discriminatedUnion("do", [
-  KeptChangeSchema.options[0], ...ChangeSchema.options.slice(1),
+  // Null takes the employer away; left out, it stays as it is on file.
+  KeptChangeSchema.options[0].extend({ employer: name.nullable().optional() }), ...ChangeSchema.options.slice(1),
 ]);
-function editedChange(input: Change, own: Change): Change {
-  const change = EditedChangeSchema.parse(input);
+export type EditedChange = Change | z.infer<typeof EditedChangeSchema>;
+function editedChange(input: EditedChange, own: Change): Change {
+  const { employer, ...rest } = EditedChangeSchema.parse(input) as Extract<EditedChange, { do: "fact" }>;
+  const change = { ...rest, ...(employer ? { employer } : {}) } as Change;
   if (change.do === "fact") {
     for (const field of ["from", "to"] as const) {
       const value = change[field];
@@ -449,6 +452,8 @@ interface Undo {
   added?: number[];
   /** Evidence links created by this yes; pre-existing links are left alone. */
   certificateEdges?: number[];
+  /** Links to an employer this yes closed or made, as they were; `was` is undefined for one it made. */
+  employerEdges?: Array<{ id: number; was?: string | null }>;
   /** Evidence that was there before and that the yes marked, as it was. No passages: a held passage must not live on here. */
   marked?: Marked[];
   /** Written before `added`: every piece of evidence before the yes, passages included. Read only to take an old yes back. */
@@ -537,10 +542,36 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
 
 const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
 
+/**
+ * The owner named another employer, or none: the links to the old one close,
+ * since they say where a fact belongs. The new one is linked when it is on file.
+ * Only the employer that was shown is replaced, if the fact has more than one.
+ */
+function moveEmployer(db: DatabaseSync, id: number, change: Extract<Change, { do: "fact" }>, facts: ReturnType<typeof factIdentities>, none: boolean, now: string): NonNullable<Undo["employerEdges"]> {
+  const wanted = change.employer ? facts.employerKeys.get(careerNodeKey("employer", change.employer)) ?? careerNodeKey("employer", change.employer) : null;
+  if (!SCOPED.has(change.kind)) return [];
+  const shown = facts.byId.get(id)?.[0]?.identity.employer;
+  if (!none && (!wanted || facts.byId.get(id)?.some((entry) => entry.identity.employer === wanted))) return [];
+  const moved: NonNullable<Undo["employerEdges"]> = [];
+  for (const edge of db.prepare("SELECT e.id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('part_of', 'role_at') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND 'node:' || e.to_id = ?").all(id, shown ?? null) as Array<{ id: number }>) {
+    db.prepare("UPDATE career_edges SET invalidated_at = ?, updated_at = ? WHERE id = ?").run(now, now, edge.id);
+    moved.push({ id: edge.id, was: null });
+  }
+  db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.suggestionEmployer', '$.suggestionEmployerId') WHERE id = ?").run(id);
+  const to = wanted?.startsWith("node:") ? Number(wanted.slice(5)) : null;
+  if (none || to === null || !moved.length) return moved;
+  const relation = change.kind === "role" ? "role_at" : "part_of";
+  const had = db.prepare("SELECT id, invalidated_at FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ?").get(id, to, relation) as { id: number; invalidated_at: string | null } | undefined;
+  const edge = linkCareerNodes({ fromId: id, toId: to, relation, confirmationState: "owner_confirmed" }, { db, now });
+  db.prepare("UPDATE career_edges SET invalidated_at = NULL WHERE id = ?").run(edge.id);
+  moved.push(had ? { id: edge.id, was: had.invalidated_at } : { id: edge.id });
+  return moved;
+}
+
 /** The owner's answer to "which fact is this?": one on file, or none of them. */
 export type Target = number | "new";
 
-function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target): { id: number; link: string } {
+function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false): { id: number; link: string } {
   change = normalizedDates(change);
   const kept = KeptChangeSchema.parse(JSON.parse(row.what));
   if (kept.do === "facet" || change.do === "facet") {
@@ -553,17 +584,30 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   if (change.do === 'fact' && change.from && change.to && change.from.slice(0,Math.min(change.from.length,change.to.length)) > change.to.slice(0,Math.min(change.from.length,change.to.length))) throw new Error('Start must not be after end');
   const identities=factIdentities(db);
   const unclear=factChoices(kept,identities).length>0;
-  const fresh=aim==='new';
+  // On an unclear ask the emptied box held the ask's employer, not one a fact on file has.
+  const cleared=noEmployer && !unclear, fresh=aim==='new';
   if(fresh && !unclear) throw new DecisionError('decided','No fact on file could be this one, so there is nothing to choose. Reload Waiting');
   const selected=typeof aim==='number'?factMatches(kept,identities).maybe.find(node=>node.id===aim):undefined;
   if(typeof aim==='number' && !selected) throw new DecisionError('decided','That record is not one of the matching facts. Reload Waiting and choose again');
   // The owner's own wording can say which one it is, or that it is another one.
   if(unclear && !selected && !fresh && (!edited || factChoices(change,identities).length)) throw new DecisionError('decided','This could be more than one fact. Choose the one it is, or say that it is a new one');
-  let certificate = change.do === "fact" && change.kind === "certification" ? change : null;
   const originalKey = selected?.key ?? (edited && !unclear ? changeKey(kept, db) : null);
   const key = fresh ? freeKey(change, db) : originalKey !== null && db.prepare("SELECT 1 FROM career_nodes WHERE kind = ? AND key = ?").get(kept.kind, originalKey) ? originalKey : changeKey(change, db);
   if (key === null) throw new DecisionError("not_found", "This certificate name does not identify one record. Review the individual certificate in Record.");
   const before = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ?", change.kind, key);
+  if (edited && unclear && before && change.do === "fact") {
+    // The wording said which fact on file this is, without showing that fact's own details: none of them is
+    // taken away, and what the owner confirmed stays as they confirmed it.
+    const filed = { summary: before.summary, from: before.valid_from, to: before.valid_to } as Record<"summary" | "from" | "to", string | null>;
+    const firm = before.confirmation_state === "owner_confirmed", merged = { ...change, name: firm ? String(before.name) : change.name };
+    for (const field of ["summary", "from", "to"] as const) {
+      const value = firm ? filed[field] ?? change[field] : change[field] ?? filed[field];
+      if (value) merged[field] = value; else delete merged[field];
+    }
+    if (firm && employerOf(Number(before.id), identities)) delete merged.employer;
+    change = merged;
+  }
+  let certificate = change.do === "fact" && change.kind === "certification" ? change : null;
   if (certificate && before && !edited) {
     const known = activeCertificates(db).find((node) => node.key === key);
     if (known) { certificate = exactCertificate(certificate, known); change = certificate; }
@@ -573,6 +617,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const yesBefore = before ? one(db, "SELECT * FROM owner_yes WHERE node_id = ?", Number(before.id)) : null;
   const denies = change.do === "evidence" && change.stance === "denies";
 
+  const employerEdges = before && edited && change.do === "fact" ? moveEmployer(db, Number(before.id), change, identities, cleared, now) : [];
   const node = upsertCareerNode(
     {
       kind: change.kind,
@@ -598,7 +643,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   }
   if (before && (edited || (change.kind !== 'certification' && before.confirmation_state !== 'owner_confirmed')) && change.do === 'fact') {
     // The employer comes from the fact itself, links included: an edit of something else leaves it alone.
-    const id=Number(before.id), had=employerOf(id,identities) ?? undefined, employer=change.employer ?? had;
+    const id=Number(before.id), had=employerOf(id,identities) ?? undefined, employer=cleared ? undefined : change.employer ?? had;
     const meant={...change,employer}, was={do:'fact',kind:change.kind,name:String(before.name),employer:had,from:identities.byId.get(id)?.[0]?.identity.start ?? undefined} as Change;
     const same=change.kind!=='certification' && suggestionKey(meant,identities)===suggestionKey(was,identities);
     const newKey = change.kind === 'certification' ? certificateKey(change) : same ? key : graphKey(meant);
@@ -655,7 +700,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const later = afterRows.get(Number(item.id));
     return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance);
   });
-  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges };
+  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   return { id: row.id, link: `sosia:fact/${node.id}` };
 }
@@ -666,7 +711,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
  * `refuse`: waiting suggestions on the other side of a dispute, given a no
  * in the same transaction.
  */
-export function accept(home: string, ids: readonly number[], opts: { change?: Change; refuse?: readonly number[]; now?: string; target?: Target } = {}): Array<{ id: number; link: string }> {
+export function accept(home: string, ids: readonly number[], opts: { change?: EditedChange; refuse?: readonly number[]; now?: string; target?: Target } = {}): Array<{ id: number; link: string }> {
   if ((opts.change || opts.target!==undefined) && ids.length !== 1) throw new Error("A change of wording is for one suggestion at a time");
   const refused = opts.refuse ?? [];
   if (refused.some((id) => ids.includes(id))) throw new Error("A suggestion cannot get a yes and a no at once");
@@ -680,7 +725,7 @@ export function accept(home: string, ids: readonly number[], opts: { change?: Ch
     return ids.map((id) => {
       const row = waitingRow(db, id);
       const own = KeptChangeSchema.parse(JSON.parse(row.what));
-      return acceptOne(db, row, opts.change ? editedChange(opts.change, own) : own, now, undefined, !!opts.change, opts.target);
+      return acceptOne(db, row, opts.change ? editedChange(opts.change, own) : own, now, undefined, !!opts.change, opts.target, opts.change?.do === "fact" && opts.change.employer === null);
     });
   });
 }
@@ -833,6 +878,10 @@ export function takeBack(home: string, id: number): void {
       return;
     }
     for (const edge of undo.certificateEdges ?? []) db.prepare("DELETE FROM career_edges WHERE id = ? AND to_id = ?").run(edge, undo.nodeId);
+    for (const edge of undo.employerEdges ?? []) {
+      if (edge.was === undefined) db.prepare("DELETE FROM career_edges WHERE id = ? AND from_id = ?").run(edge.id, undo.nodeId);
+      else db.prepare("UPDATE career_edges SET invalidated_at = ? WHERE id = ? AND from_id = ?").run(edge.was, edge.id, undo.nodeId);
+    }
     db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(undo.nodeId);
     if (undo.yes) putBack(db, "owner_yes", undo.yes);
     if (undo.node) {
