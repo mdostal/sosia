@@ -110,3 +110,10 @@ The architect's review (`career-architect-review.md`) and the designer's (`caree
 - **D61 (H2) The voice.** A trained add-on was turned into GGUF by llama.cpp's own converter and served beside the base model on 31 December; the drafts kept 97 % of their three-word runs. So: a story of this epic has the training script write the GGUF with the pinned converter; it needs nothing of vt-10 to vt-12. vt-13 and vt-14 are written anew as stories here and closed there. It waits for the packed `llama-server` and that story.
 - **D62 (U3)** A technology tied only to a dated project is drawn at that project only. The outline of the job's years stands only when a tie to the job, its role or an undated project says so.
 - **D63 (P1) Who.** PANT-4792's changes: its builder, checked by the planner. Mnemosyne's: PANT-4799. Briefs A to H: the ui-designer, given out by the planner; A has begun.
+
+## Planner's answers to the third draft (31 December)
+
+- **D64** The readings in part 6 of the third draft hold: undo again gives the same set less what no longer qualifies, and names it; step 3b; releases by D60; the voice waits for both; imports show "from GigRadar"; every undisputed line of a job card starts ticked, and one with a single source says so.
+- **D65** Format 10 makes every table slice 1 needs, so no other breaking release comes before slice 2. Waiting for late work as written there.
+- **D66** Brief I: holding a paper (on Add, on an opened paper, in the list before "Read my papers") and the way back after an upgrade in Settings. Drawn before release (b).
+- **D67** The limits marked † and the title rule are starting values; their stories test and tune them on made-up papers.

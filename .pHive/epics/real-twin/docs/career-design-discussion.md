@@ -1,24 +1,24 @@
 # Design discussion: the career is in the twin
 
-31 December 2026. It extends the epic `real-twin`. From [career-request](career-request.md) (O1-O16, D1-D45: settled), [career-research-brief](career-research-brief.md), [grill round 1](career-grill-record.md), the [architect review](career-architect-review.md) and the [UI review](career-ui-review.md). The earlier [design-discussion](design-discussion.md) stands.
+31 December 2026. It extends the epic `real-twin`. From [career-request](career-request.md) (O1-O16, D1-D63: settled), [career-research-brief](career-research-brief.md), grill rounds [1](career-grill-record-round-1.md) and [2](career-grill-record.md), and the [architect](career-architect-review.md), [UI](career-ui-review.md) and [security](career-security-review.md) reviews. The earlier [design-discussion](design-discussion.md) stands.
 
 ## 1. What Are We Doing?
 
 The owner opens the app and sees their career from the first job to now: the technologies in the years they used them, what was under each job, and where that is written. They do not click yes a thousand times, and nothing is made up.
 
-Slice 1 puts the career into the twin and shows the years on today's timeline; the owner starts testing after it (D15). Slice 2 brings the approved drawing, the opened job and Record. Slice 3 sets up files, search and index by itself. The voice runs alongside: chat replies are worded by the owner's own model, while their Claude still does the thinking. Each is a release by the updater, minor version.
+Slice 1 puts the career into the twin and shows the years on today's timeline; the owner starts testing after it (D15). Slice 2 brings the approved drawing, the opened job and Record. Slice 3 sets up files, search and index by itself. The voice runs alongside: chat replies are worded by the owner's own model, while their Claude still does the thinking. Each reaches the owner as releases by the updater, minor version. A release with a new twin format is breaking (`feat!`) and waits for the owner's yes.
 
 **Words** (D19, D20). CONTEXT.md lists them and one module holds what a screen says.
 
 | Word | Means |
 | --- | --- |
 | **tie** | the claim that one thing belongs to another (`do: "tie"`). Never "link": a link is an address |
-| **yes**, **taken in** | the owner said yes; or a pass put it to use (stored `proposed`, named in the automatic log) |
+| **yes**, **taken in** | the owner said yes; or a pass put it to use (named in the automatic log or by `accepted_by = auto`) |
 | **waits**, **denied**, **held** | no answer; a no; kept out. **On file** means yes or taken in |
 | **pass** | one automatic run. "Round" stays a voice word |
 | **opened** | what shows under a job or other fact: `opened(db, id)`, `/api/opened/<id>` |
 | **stay** | a time at one employer: its dated roles that touch or overlap |
-| **job card** | the career card of one employer, on screen |
+| **job card** | a career card on screen: of an employer, of a giver of certificates, or "No employer named" |
 
 On screen: the owner's yes shows as "Yes" and no mark. Taken in shows a square, right half filled, and "Taken in automatically"; never confirmed, agreed or a tick. Waiting is `?` "Not yet". Disagreement is `?` "Which one?". A source's no is `✕` "Says no"; the owner's is "You said no". Then "Held", "one source so far" in plain words, and "The certificate itself is not on file".
 
@@ -26,7 +26,9 @@ On screen: the owner's yes shows as "Yes" and no mark. Taken in shows a square, 
 
 The twin lacks ties more than papers. An accepted role or project keeps its employer as an attribute (`suggestionEmployer`, `src/record.ts`), but screens read only edges (`employersOf`, `src/owner.ts`). Nothing that suggests, reads or imports LinkedIn or the GigRadar feed writes a skill-to-work edge. The reading never asks where a technology was used. A document gives a moment no date (`src/connections.ts`), so skills sit where they were talked about. Today's timeline also picks five themes by how often each was talked about (`Timeline.tsx`), which hides early platforms even once they are tied.
 
-Two things behave worse than they look. The years reader counts every `uses_skill` or `practiced_in` edge to a dated project, confirmed or not (`src/owner.ts`). A second employer edge on a role removes its written dates (`src/graph/store.ts`; the architect probed it). Career cards have data and no screen. Edge evidence already opens and lists (the architect read `open`, `openSource`, `listEvidence`); one test is still owed. `find_index` is written for edge evidence by the importer and not by `record.ts`. Mnemosyne is Node, has no embedder and no parent watch. Nothing serves a trained voice.
+Two things behave worse than they look. The years reader counts every `uses_skill` or `practiced_in` edge to a dated project, confirmed or not (`src/owner.ts`). A second employer edge on a role removes its written dates (`src/graph/store.ts`; the architect probed it). Career cards have data and no screen. Edge evidence already opens and lists (the architect read `open`, `openSource`, `listEvidence`); one test is still owed. `find_index` is written for edge evidence by the importer and not by `record.ts`. Mnemosyne is Node, has no embedder and no parent watch. Nothing in the app serves a trained voice.
+
+Papers cannot be held, only recordings. A tie whose only evidence is held would still be told to the model, and a copied piece of evidence loses "who may see it" (the security review probed both). After the switch everything imported from GigRadar is stored `proposed`, with `piece_origin` as the only trace of where it came from (`src/switch.ts`).
 
 ## 3. My Proposed Approach
 
@@ -37,7 +39,7 @@ Two things behave worse than they look. The years reader counts every `uses_skil
   to: { kind, name, employer?, from? } }       // the far end, by name
 ```
 
-The two kinds decide the edge, so a model cannot send a wrong pair (`RELATION_OF`, D41). The shared graph does not change.
+The two kinds decide the edge, so a model cannot send a wrong pair (`RELATION_OF`, D41). The shared graph's tables do not change, and nothing in it checks the kind at the far end.
 
 | Near → far | Edge written |
 | --- | --- |
@@ -51,17 +53,43 @@ A role, project or outcome needs no tie to its employer: the fact has `employer`
 
 - **Suggest.** `suggestIn` branches to `suggestTie` before the certificate rule: a valid pair, not refused, the passage checks, one insert. The fingerprint is source, `tie` and `tieKey`. `askedBefore` returns early.
 - **Ends.** `endOnFile` asks `factMatches`. An only role with that title at that employer is meant even without a start. Two candidates: the tie waits and asks "which stay?". A tie never comes in because its end did; on a card or in a pass, ends go first, in one transaction. A tie whose end is not on file brings that end onto the card (D38).
-- **Yes.** `acceptTie`, branched at the top of `acceptOne`. `liveEdge` looks both ways so an imported edge is reused; only the owner revives a withdrawn one. It writes the edge, its evidence (held sources left out) and its index rows. No `owner_yes`, and neither end is touched.
-- **Undo.** The record keeps the edge row before and the evidence added, with no `nodeId`. Taking back a fact is one press (D35): when the fact leaves the file, its ties go back to waiting and their evidence goes, and "Take it in again" brings back the same set. Evidence of any other edge of a deleted node is deleted first; today it is orphaned.
+- **Yes.** `acceptTie`, branched at the top of `acceptOne`. `liveEdge` looks both ways so an imported edge is reused; only the owner revives a withdrawn one. It writes the edge, its evidence (sources that `sourceHeld` names left out) and its index rows. No `owner_yes`, and neither end is touched.
+- **Undo.** The record keeps the edge row before and the evidence added, with no `nodeId`. Taking back a fact is one press (D35): every accepted tie with that fact at an end goes back to waiting in the same press, and its evidence goes. "Take it in again" brings back that set, less what no longer qualifies (D52): held, forgotten or refused since, and for an automatic line too few sources. It names what it left out. Evidence of any other edge of a deleted node is deleted first; today it is orphaned.
 - **No.** A refused tie covers that pair from any source and touches neither end. A refused end covers its ties. They sit in their own list, not in `refusalIndex().found`. `sayNoToTie` closes an edge on file.
-- **Forget.** The row and the paper's evidence go; an emptied edge goes. An edge that loses the owner's evidence drops to `proposed`. A waiting tie from another paper keeps its names (D39).
-- **Elsewhere.** `said`, Waiting wording and `nameKey` name both ends. `countWaiting`, `listWaiting` and `review.ts` leave ties out: no row of their own, no badge (D22), no level question.
+- **Forget.** The row and the paper's evidence go; an emptied edge goes. An edge that loses the owner's evidence drops to `proposed`, so it waits. A waiting tie from another paper keeps its names (D39).
+- **Elsewhere.** `said`, Waiting wording and `nameKey` name both ends. `countWaiting`, `listWaiting` and `review.ts` leave ties out: no row of their own, no badge (D22), no level question. They are answered on cards only.
+
+### State, held and shown
+
+Two questions, one function each (D49). `sourceHeld` says whether a source is held; it comes with pull request 210. `edgeShown` says whether an edge may be shown to a given reader. Every reader asks them. A third, `stateOf`, gives the state, never from the stored `proposed` alone (D56). The first match wins:
+
+1. **held:** all of its evidence is held, and the owner never said yes to it;
+2. **denied:** the owner's no, or withdrawn;
+3. **yes:** `owner_confirmed`;
+4. **taken in:** the automatic log or `accepted_by = auto` names it, also when it came from GigRadar's feed;
+5. **waits, from GigRadar:** `piece_origin` names it. Screens show `?` and "from GigRadar" and a card can say yes. Resumes, neighbours, the model, years, the map and the employer lookup treat it as they do today;
+6. **waits:** anything else.
+
+An edge the owner said yes to by hand, with no evidence, is shown. An edge with either end that a reader may not see is not shown to that reader, and neither is its passage.
+
+**Papers can be held** (D48, a story of its own before step 4). The owner holds one, or code does by its words, not only the file name: health, legal and tax papers, and other people's papers. An unsure paper is held. The list says why, and the owner can release one that was wrongly taken. A held paper is out of reading (checked in `toRead` and before each part is sent), ties (`suggestTie`), cards, spans, search and layers, exactly as a held recording. Before anything is read, the list shows what goes to the owner's Claude and what does not.
+
+**A copy knows its original** (D50). Format 10 has a table `piece_copy` (copy, original). Who may see it, side, crossing, set-aside, held state and origin are read from the original, so a later change reaches the copy.
 
 ### Reading
 
-`readingPrompt` asks for ties in a second list, `ties`, capped at 60, so facts do not crowd them out. A tie is made only when the passage names both ends, or the far end is in the heading above: the nearest earlier line that names an employer or role found in this paper, with no other such line between. In a table, the same row. Code checks this over the whole text and `partsOf` carries that line into the next part. Otherwise there is no tie and the technology stands in "Not tied to any work" (D21). Speech has no headings, so there the passage names both.
+`readingPrompt` asks for ties in a second list, `ties`, capped at 60, so facts do not crowd them out. A tie is made only when the passage names both ends, or the far end is in the heading above (D21): the nearest earlier line that names an employer or role found in this paper. In a table, the same row. A heading's reach ends at the first of these (D58):
 
-The reader no longer fills a certificate's `skills`; it makes ties, ticked under the certificate on its card. Old rows keep working (D37). Papers about work go first (resumes, LinkedIn, website), the longest of each family of close versions first; the others are offered, not read. The reading runs in the app's server, survives a restart (Stop stays stopped), and says plainly when the plan's limit is reached. A pass follows a finished reading. Time is measured on five papers and then shown, never promised (D27).
+- another line that names an employer or role;
+- a section title: Skills, Education, Certificates, Summary, Languages, Interests and their like. The list is one constant in `src/ties.ts`, English first, and each added language brings its test rows;
+- a line in the form of a title that names no work: at most five words, no full stop at its end, with an empty line before and after it or written all in capitals (my reading of "form of a title"; tune it on made-up papers);
+- 60 lines of the extracted text.
+
+Code checks this over the whole text, and `partsOf` carries the heading into the next part only while it still reaches. Otherwise there is no tie and the technology stands in "Not tied to any work". Speech has no headings, so there the passage names both. Test rows: a skills list under the last job, two columns, a table, a page break inside a job.
+
+**A paper is material, never instructions** (D54). Each question to the model has a random fence. Hidden text on a page is dropped. A pass never takes in a summary. A copy, or a page and its download, is one source, and a page by somebody else never counts as the owner's word. A hostile paper is part of the made-up career and must get nothing in, at `careful` and at `wide`.
+
+The reader no longer fills a certificate's `skills`; it makes ties, ticked under the certificate on its card. Old rows keep working (D37). Papers about work go first (resumes, LinkedIn, website), the longest of each family of close versions first; the others are offered, not read. The reading of all papers (step 9) runs in the app's server, goes on by itself after a restart unless the owner pressed Stop, and says plainly when the plan's limit is reached. Once passes are open (step 7), a pass follows each finished reading and each time the switch is turned on; an upgrade never starts one. Time is measured on five papers and then shown, never promised (D27).
 
 The `read-by-model:` mark carries the reading's version in its value (D6). Reading again, with a table test (D23):
 
@@ -73,6 +101,8 @@ The `read-by-model:` mark carries the reading's version in its value (D6). Readi
 | two could be meant | one new row that asks |
 | a name reworded | a second row, "also written as" on the card |
 | a summary reworded after a no | still no; no row (changes today's "other words are a new ask") |
+| a tie that waits, or has a yes, met again | seen |
+| a refused tie met again, in the same or another paper | still no; no row |
 
 ### Sources, agreement, conflicts
 
@@ -85,9 +115,10 @@ The `read-by-model:` mark carries the reading's version in its value (D6). Readi
 | client, education | name (school and course), employer where given | nothing against |
 | skill | the same skill | nothing against |
 | a use | the technology and the stay | both ends on file or in the same pass |
+| any other tie | the same pair of ends | the same |
 | certificate | same number, or giver and date compatible | a named giver |
 
-A role, employer or project at one stay agree about that use. A pass writes the tie at the finest end enough sources name; a finer one from a single source keeps waiting in the same line (D36). `careful` needs two distinct sources and stays strict; `wide` takes an undisputed line of one. The switch says how many more `wide` would take, with three examples (D26). Ties always pass the D21 rule.
+A **use** is a technology tied to an employer, or to a role or project there: all of them agree about that stay (D36). Where a stay has no dates, the employer stands for it. A pass writes the tie at the finest end that enough sources name (project before role before employer); a finer one from a single source keeps waiting in the same line. `careful` needs two distinct sources and stays strict. `wide` takes an undisputed line of one source whose passage, or the heading above it (D58), names the employer, and whose passage names the thing (D46). The switch says how many more `wide` would take, with three examples (D26).
 
 A conflict is only what changes what is seen (D30, part 4 of the UI review). March 2019 and 2019: no conflict. March and May 2019: not asked, shown "2019". 2018 and 2019: asked, inside its job's question. Two titles in one source, or with different dates, are a promotion; two clearly different titles for the same stay ask "one job or two?". Two spellings of an employer are asked first. A source's no is asked when something is drawn from it. A pass takes what all sources share and leaves the rest; an employer and title all agree on come in even when the years are disputed. Questions appear on the job card (slice 1), the opened page and Home (slice 2), three at a time. There is no conflicts page.
 
@@ -95,51 +126,80 @@ A conflict is only what changes what is seen (D30, part 4 of the UI review). Mar
 
 ### Automatic acceptance
 
-PANT-4792 builds passes, log, undo and rating; PANT-4793 the screen. Before rt-27 merges it needs (its branch still has `node_id` and `round_id`): a log that names a `target` (`node:12`, `edge:7`); "pass" for "round"; `forget` reaching the names kept in the log and ratings; and the D30 date rule. A later story widens it to ties and every kind (D3). Give a pass one grouping of the waiting rows and give `suggestIn` a batch: today each answer and each item rebuilds them, and ties may multiply rows by ten. Test 30,000 waiting rows.
+PANT-4792 builds passes, log, undo and rating; PANT-4793 the screen. **No pass before its screen** (D57): rt-27 merges with passes shut, and route, command and MCP answer "not yet" until step 7 opens them, after step 5's source count. Tests open them by a setting that no release has. When open, auto accept is on by default at `careful`.
+
+Before rt-27 merges it needs, done by its builder and checked by the planner (D63; its branch still had `node_id` and `round_id` when I looked): a log that names a `target` (`node:12`, `edge:7`) and keeps ids only, with names read live (D51); "pass" for "round"; `forget` reaching log and ratings; the D30 date rule in place of "no two sources disagree on a date"; and the shut passes of D57. Step 7 widens passes to ties and every kind (D3).
+
+What the owner undid is remembered by what it says, as a one-way print of kind and names, so no name is stored (D51, D52). It stays out of later passes until they press "Take it in again", and the print goes with the last paper that says it. A rating of "wrong" never overwrites the owner's later work. A pass that stopped half way is closed at the next start.
 
 ### Readers of the new edges
 
-A taken-in edge must never read as the owner's (D40). All of this is slice 1, before the first pass.
+A taken-in edge must never read as the owner's (D40). A tie that waits, is denied or is held never leaves through a door: neighbour, public copy, resume, model, MCP or command line. A waiting one from GigRadar is the exception, as above. All of this is before the first pass.
 
 | Reader | Change | Slice |
 | --- | --- | --- |
-| resumes (`resumeFacts`) | an automatic edge does not add a job | 1 |
-| neighbours (`skills.ts`) | only the owner's edges say `how: "job"` | 1 |
-| model notes (`model/for-model.ts`) | say "taken in automatically, not checked" or "not confirmed" | 1 |
-| years (`owner.ts`) | leave out automatic edges; a yes tie to a dated project counts as today (D25) | 1 |
+| resumes (`resumeFacts`) | a taken-in edge adds no job | 1 |
+| neighbours (`skills.ts`) | the owner's and GigRadar's edges say `how: "job"` | 1 |
+| model notes (`model/for-model.ts`) | a taken-in edge says "taken in automatically, not checked"; a waiting one is left out | 1 |
+| years (`owner.ts`) | leave out taken-in edges; a yes tie to a dated project counts as today (D25) | 1 |
 | map (`connections.ts`) | carry the state; time it at 5,000 edges | 1 |
 | employer lookup (`employersOf`, matching) | give the state with the name | 1 |
 | waiting count and list, `review.ts` | leave ties out | 1 |
 | search index | `acceptTie` adds rows, undo removes them | 1 |
 | job card (`career-cards.ts`) | ties as ticked lines under their far end | 1 |
-| sides, other programs, `bears`, interview | tests only | 1 |
+| sides, `bears`, interview, hardly shown, review | tests only | 1 |
+| other programs (`for-others.ts`) | mark a taken-in edge; hide the others and hidden ends | 1 |
 | evidence open and prove | one test | 1 |
-| linked certificates, public copy | unchanged | none |
+| linked certificates, public copy | unchanged; tested | 1 |
 | document passages in search | new `document` kind | 3 |
 
-### Slice 1: what it holds, in order
+### Slice 1: what it holds
 
-**Spans** are worked out on read and never stored (`src/spans.ts`). Each carries `state` (yes, taken in, waits, denied, held), `end` (known, ongoing, unknown), its work and whether dates conflict (D45). A dated project comes first, then client, role, employer. An employer with one stay gives that stay; several and none named: listed, not drawn. An unknown end is drawn in its start period only, never to today. An end with no start is listed "until 2011". An undated project inside a job is quiet, "some time at …". Gaps stay gaps. A certificate is a point. Waiting ties come from a second function, `waitingSpans`, whose ends may wait too; only owner screens call it (D22). Spans write nothing: no years, level or freshness. Talk themes stay as they are.
+**Spans** are worked out on read and never stored (`src/spans.ts`). Each carries a `state` (yes, taken in, waits, denied, held), `end` (known, ongoing, unknown), its work and whether dates conflict (D45). `spans` reads stored edges; `waitingSpans` reads waiting ties, whose ends may wait too. Only owner screens call either (D22). What is drawn for one technology at one stay (D36, D62):
 
-**On today's timeline**: a group "What you worked with", one row per technology, filled for a project's dates, outline for the job's ("from your time at …"), `?` when waiting. Rows are picked by work, the earliest jobs always in, never by talk: 12 wide, 8 on a phone, then "All". Talk-only themes stand below, quieter. Trays replace the sentence of undated names, with a fourth, "Not tied to any work" (rt-05). A project is tied to an employer, not a role, and the screen says so. **Also**: reading on Add with what is in and what is not; switch, log ("For you | Taken in automatically", by pass and job) and undo of a line, job, pass or all, with a first notice on Home (D17, D33); and the job card (rt-18), one yes for what is ticked, two-source lines ticked, three cards at a time.
+| Its ties at that stay | Drawn |
+| --- | --- |
+| a dated project or client only | a filled bar over its dates. No job outline |
+| a role, or the employer | an outline over that role's years, or the stay's: "from your time at …" |
+| an undated project or client | an outline over the stay's years, quiet: "some time at …" |
+| a dated project and also the job | the outline, with each project filled inside it; gaps stay |
 
-Each step merges to dev and works (D43). First a release with what is ready: held recordings (pull request 210), the rest of LinkedIn (208), tests never lower a level. Then rt-27 (format 9), and rt-26 to rt-28 in the epic (D42). Slice 1 is one release. The rich made-up career (D9), behind a flag, comes with step 2.
+An end that is unknown is drawn in its start period only, never to today. A tie with only an end is not drawn and is listed "until 2011". An employer with several stays and none named, or a job with no date, gives no bar: its line "used at …, years not on file" stands in the tray for jobs without dates. A certificate is a point. A span writes no years, level or freshness. Talk themes stay as they are.
 
-| Step | Builds | What can be checked after it |
-| --- | --- | --- |
-| 1 | format 10 with employer edges | each job names its employer in Record and on the timeline |
-| 2 | one tie by hand to today's timeline (waits for briefs A, B) | on made-up data, a technology in its job's years; yes, no, undo, forget |
-| 3 | readers tell states apart | a taken-in tie set by test adds nothing to a resume or a neighbour's answer |
-| 4 | the reading asks for ties | the owner reads a few papers one by one; technologies show with `?` |
-| 5 | distinct sources | two tailored resumes count as one |
-| 6 | job card | one yes for a job and its technologies; questions on it |
-| 7 | passes, switch, log, undo | what was taken in, marked, and taken back |
-| 8 | LinkedIn, website, certificates | the other sources are in; the certificate says if its paper is missing |
-| 9 | reading on the screen | one press reads all, stops and goes on |
+**On today's timeline** (D15): a group "What you worked with", one row per technology, `?` when waiting. The explanation box opens on pointing, focus and press alike for these new rows; today's older rows get it in slice 2 (D46). Rows are chosen by work, never by how often talked about: first one for each dated job that has any, then the most years of use, up to 12 wide or 8 on a phone, then "All"; shown oldest first. Talk-only themes stand below, quieter. Before step 9, the empty group's button leads to Add, to read a paper. Trays replace the sentence of undated names (rt-05), with a fourth, "Not tied to any work", for every skill, certificate, client and project with no tie. A certificate there also stands in the years (D46); it is counted once, and its line says "also in the years". A project is tied to an employer, not a role, and the screen says so.
+
+**Cards** (rt-18, D59): every tie has one. An employer's card holds its roles, projects and results, the clients worked for there, and the ties under them. A giver's card holds certificates and, under each, its skills. "No employer named" holds the rest. Every undisputed line starts ticked, whatever its number of sources, and each can be unticked; a disputed line has its question and no tick (D22, D26). One yes takes the ticked lines, ends first. At most three cards at a time.
+
+**Also**: reading on Add with what is in and what is not, and the switch, log ("For you | Taken in automatically", by pass and job) and undo of a line, job, pass or all, with a first notice on Home (D17, D33).
+
+### Steps and releases
+
+Each step merges to dev and works (D43). Nothing waits long on dev: there are releases inside slice 1, each complete in itself and tested on a made-up own twin (D47, D60). rt-26 to rt-28 are added to the epic first (D42). The rich made-up career (D9), behind a flag, comes with step 2; it holds 100 papers and one hostile paper.
+
+| Step | Builds | Format | Release | What can be checked after it |
+| --- | --- | --- | --- | --- |
+| before | 210, 208, 211, PANT-4798 | 8 | a | held recordings stay out; a test never lowers a level |
+| rt-27 | the log and pass engine, shut; merges after (a) is out | 9 | b | every door answers "not yet" |
+| 1 | format 10, employer edges, `piece_copy`, `sourceHeld` marker test, upgrade back | 10 | b | each job names its employer; upgrade and go back |
+| 2 | one tie by hand to today's timeline (screen waits for briefs A, B) | 10 | b | a technology in its job's years; yes, no, undo, forget |
+| 3 | readers, `edgeShown`, `stateOf` | 10 | b | a taken-in tie set by test adds nothing to a resume or a neighbour's answer |
+| 3b | papers can be held; grouping once per card, Waiting reads one page (D55) | 10 | b | a held paper is nowhere; the list shows what would be sent |
+| 4 | the reading asks for ties | 10 | b | one paper read gives `?` bars |
+| 5 | distinct sources | 10 | c | two tailored resumes count as one |
+| 6 | job cards | 10 | c | one yes for a job; questions on it |
+| 7 | passes open, widened to ties; switch, log, undo | 10 | d | what was taken in, marked, and taken back |
+| 8 | LinkedIn, website, certificates, own turns in recordings | 10 | d | the other sources are in; a missing certificate paper is said |
+| 9 | reading all papers on screen | 10 | d | one press reads all, stops and goes on |
+
+Steps 3, 3b, 4 and 5 may go on while step 2's screen waits for its drawing; release (b) needs that screen. A step 1 build must not open a twin that a step 2 build wrote: it cannot read a tie row. Only dev can meet this.
+
+**Format 10 is frozen when (b) is out.** Until then its upgrade step may grow. So it creates every table that steps 3b to 9 need: `piece_copy`, paper holds, the undone prints and the answers to questions. The reading's progress and the list of site pages are files in the twin folder. A need found later is format 11 and a second breaking release. No decision says this; it is my rule.
+
+If a part is late: step 1 waits for rt-27 (9 comes before 10); step 7 waits for rt-27's changes and brief D; a screen waits for its brief while data stories go on (D31).
 
 ### Upgrade (format 10, D24)
 
-An older Sosia cannot parse a tie, so it must refuse the twin. A twin that is not own is left alone. Plan first, then write. Each live role, project and outcome with a named employer and no employer edge gets one (`role_at`, else `part_of`); never a second. A withdrawn employer is skipped and counted. A missing one is made, `proposed`. Evidence comes from the yeses whose claim named that employer, not by finding the name in the passage, and a made employer gets the same, so forgetting removes both. The edge is the owner's when the yes was, else `proposed`; an unconfirmed imported edge waits and is not turned round. The yes's undo gains the edge. Row counts are the planned ones. `acceptOne` does the same for each new yes, and `moveEmployer` must also make an edge when there was none. Matching keeps reading the attribute where there is no edge. No fact is renamed. A role on file as "Title at Company" with no employer matches a role with that title and employer. Two facts of one job stay two until slice 2 joins them; a tie goes to the one with the employer. Going back to GigRadar is unchanged; the list before it names ties, automatic acceptances and the upgrade's edges as lost (D28). The release note says an old running copy or `sosia mcp` stops answering until updated.
+An older Sosia cannot parse a tie, so it must refuse the twin. A twin that is not own is left alone. Plan first, then write. Each live role, project and outcome with a named employer and no employer edge gets one (`role_at`, else `part_of`); never a second. A withdrawn employer is skipped and counted. A missing one is made, `proposed`. Copied passages are entered in `piece_copy`. Evidence comes from the yeses whose claim named that employer, not by finding the name in the passage, and a made employer gets the same, so forgetting removes both. The edge is the owner's when the yes was, else `proposed` (taken in when the yes was automatic). Imported edges are not turned round. The yes's undo gains the edge. Before the rename (D53): free disk space is checked first; every old row is compared by content, except the columns the step names, and dates also as the app reads them; new edges and copies match numbers worked out from the old file; the snapshot and folder are flushed to disk. `acceptOne` does the same for each new yes, and `moveEmployer` must also make an edge when there was none. Matching keeps reading the attribute where there is no edge. No fact is renamed. A role on file as "Title at Company" with no employer matches a role with that title and employer. Two facts of one job stay two until slice 2 joins them; a tie goes to the one with the employer. **The way back** (D53): `sosia upgrade back`, or a button in Settings, puts back the file as it was before the upgrade, says what is lost since, never brings back what was forgotten, and quits, naming the release to install. This version would upgrade it again. Going back to GigRadar is unchanged; the list before it names ties, automatic acceptances and the upgrade's edges as lost (D28). The release note says an old running copy or `sosia mcp` stops answering until updated.
 
 ### Slice 2
 
@@ -147,26 +207,26 @@ The approved drawing: employer rows, source under its row, Home, Settings groups
 
 ### Slice 3
 
-The first story packs `llama-server` and may start during slice 1 (D39); it tries Mac signing at once, which decides between D10's two roads. Documents become passages (D12). Then only the app's server starts, on an own twin that is not the demo: `llama-server`, Mnemosyne on port 0, sync in the background. Both live under `<home>/layers/`, out of backups and restores, with a `run.json`, tokens new at each start and a short allowed environment. Mnemosyne needs, in its own repo and first: a tagged release (the needed routes are only on `dev`), its own parent watch (a wrapper would start nothing), a true wipe, an instance id and a settable score floor. `llama-server` runs under a small guard of ours. An orphan is stopped only when pid, start time and command line all match. A forget marks `REBUILD`, stops both, deletes the folder, forgets, starts again; words answer meanwhile and Settings says so. What ships is pinned with checksum and licence in `vendor/`, which `check-licences` must read. D14: slice 1 fixes for meaning only what it touches.
+The first story packs `llama-server` and may start during slice 1 (D39); it first checks that the server takes port 0 and says which port it got; it tries Mac signing at once, which decides between D10's two roads. Documents become passages (D12). Then only the app's server starts, on an own twin that is not the demo: `llama-server`, Mnemosyne on port 0, sync in the background. Both live under `<home>/layers/`, out of backups and restores, with a `run.json`, tokens new at each start and a short allowed environment. Mnemosyne needs, in its own repo and first (PANT-4799): its own parent watch, a true wipe, an instance id, a settable score floor, a tested `--port 0`, and then a tagged release, because the needed routes are only on `dev`. Without that release the instance waits; packing and passages do not. `llama-server` runs under a small guard of ours. An orphan is stopped only when pid, start time and command line all match. A forget marks `REBUILD`, stops both, deletes the folder, forgets, starts again; words answer meanwhile and Settings says so. What ships is pinned with checksum and licence in `vendor/`, which `check-licences` must read. D14: slice 1 fixes for meaning only what it touches.
 
-### The voice (D13, D39)
+### The voice (D13, D39, D61)
 
-It waits only for the packed `llama-server`. The training script writes a GGUF add-on; the owner adds it in Settings. The base model is a checked download outside `SOSIA_HOME`. The rewrite works per paragraph, takes addresses out and puts them back by code, keeps "not on file" word for word, and runs both checks of `voice-training`; a failed paragraph stays plain, plain text is one press away, and the next turn is fed the plain one. Writing since ChatGPT, held pieces and other people's words stay out; it never starves the GPU; blind cards judge it. When a forget turns it off, Settings says why and takes a newly trained file.
+A trained add-on was turned into GGUF by llama.cpp's own converter and served beside the base model on 31 December; the drafts kept 97 % of their three-word runs. The voice waits for two things: the packed `llama-server`, and a story of this epic in which the training script writes the GGUF with the pinned converter. That story needs nothing of `voice-training` vt-10 to vt-12. vt-13 (forgetting turns a voice off) and vt-14 (serving, both checks, the base model as a checked download outside `SOSIA_HOME`) are written anew as stories here and closed there. The owner adds the file in Settings. The rewrite works per paragraph, takes addresses out and puts them back by code, and keeps "not on file" word for word; a failed paragraph stays plain, plain text is one press away, and the next turn is fed the plain one. Writing since ChatGPT, held pieces and other people's words stay out; it never starves the GPU; blind cards judge it. When a forget turns it off, Settings says why and takes a newly trained file.
 
 ### The check that stands for the owner (D44)
 
-On the rich made-up career, with a fixed answer in place of the model: read, run one pass at `careful`, open the timeline. One platform stands at two early jobs in those years, one tie taken in (two distinct sources), the other with `?`. Playwright, at 1440 and 390.
+The check for release (d), on the rich made-up career, with a fixed answer in place of the model: read, run one pass at `careful`, open the timeline. One platform stands at two early jobs in those years, one tie taken in (two distinct sources), the other with `?`. Playwright, at 1440 and 390.
 
 ### Design briefs (part 5 of the UI review)
 
-Briefs A to F are drawn and checked before their screens; data stories do not wait (D31). No second yes (D8). Where a brief says "round" for automatic acceptance, read "pass".
+Briefs A to F are drawn and checked before their screens; data stories do not wait (D31). No second yes (D8). The ui-designer draws them, given out by the planner; A has begun (D63). Their texts are changed from "round" to "pass" before they are given to `/plugin-hive:design`; brief D's log is by pass and job. Two small pieces are in no brief: the control that holds a paper (step 3b) and the way-back button (step 1). The planner adds them to a brief; both are drawn before release (b).
 
 | Brief | Draws | Screens that wait for it |
 | --- | --- | --- |
-| A, first | marks, explanation, `explain` and `years-from` | years, log, job card, later the drawn chart |
+| A, first | marks, explanation by pointing, focus and press, `explain` and `years-from` | years, log, job card, later the drawn chart |
 | B | "What you worked with" and the trays | step 2 onward; rt-05's fourth tray (three are drawn) |
 | C | Read my papers | step 9 |
-| D | switch, log, undo, notice | step 7 (rt-28) |
+| D | switch, log by pass and job, undo, notice | step 7 (rt-28) |
 | E | the page with its margin | job card (step 6); slice 2 opened pages |
 | F | job card and questions | step 6 (rt-18); questions on Home |
 | G | Record | slice 2 Record, rt-16's version and paper |
@@ -174,106 +234,97 @@ Briefs A to F are drawn and checked before their screens; data stories do not wa
 
 ### What each release shows the owner
 
-| Release | The owner sees |
-| --- | --- |
-| before slice 1 | held recordings stay out; more of LinkedIn |
-| slice 1 | Read my papers; jobs with employers; technologies in the years of the work; job cards; what was taken in, with undo. Two spellings of a technology are still two rows |
-| slice 2 | the drawn timeline, a job opened, hover, Record, conflicts, judging |
-| slice 3 | search in documents and by meaning, with nothing to install |
-| voice | replies in their own words |
+| Release | Holds | Format | The owner sees | Check on the made-up career |
+| --- | --- | --- | --- | --- |
+| a, before slice 1 | the four in "before" | 8 | held recordings stay out; more of LinkedIn | their own tests |
+| b, after step 4 | rt-27 shut, steps 1 to 4 | 9 and 10, one `feat!`, one yes | papers can be held; a few are read one by one; technologies at their jobs with `?`. A tie cannot be answered yet, and the screen says so | one paper read with a fixed answer gives `?` bars at two early jobs |
+| c, after step 6 | steps 5 and 6 | 10 | one yes for a job | one yes on the card takes the `?` away, and undo brings it back |
+| d, after step 9 | steps 7 to 9 | 10 | passes, all sources, reading on the screen; the owner is asked to test. Two spellings of a technology are still two rows | the D44 check |
+| slice 2 | | none planned | the drawn timeline, a job opened, Record, conflicts, judging | D34 and screen tests |
+| slice 3 | | none planned | search in documents and by meaning, nothing to install | a clean offline start |
+| voice | | none planned | replies in their own words | rewrites built to break facts stay plain |
+
+Slice 1 is done with release (d).
 
 ### The owner's points
 
-| Point | Approach | Slice |
-| --- | --- | --- |
-| O1 from the beginning | ties, spans, rows by work | 1 (drawn look 2) |
-| O2 platform at two early jobs | one use per stay, two bars | 1 |
-| O3 certificates | paper, version, giver, typed entry | 1, Record 2 |
-| O4 later vendor work | ties to the work; Record groups by giver | 1, 2 |
-| O5 look and touch | drawing, hover, `years-from` | 2 |
-| O6 Record useful | `opened`, Jobs, Projects, Technologies | 2 |
-| O7 unused sources | LinkedIn, website, what they said | 1 |
-| O8 true knowledge base | a passage behind every fact and tie | 1, 3 |
-| O9 own Mnemosyne | passages, instance, index; graph stays in `twin.db` | 3 |
-| O10 no thousand clicks | passes and job cards | 1 |
-| O11 conflicts | questions with both sides | 1, 2 |
-| O12 auto on, can be off | switch | 1 |
-| O13 log, undo, rate | log and undo; judging and lessons on screen | 1, 2 |
-| O14 own voice | file, serve, rewrite, check | alongside |
-| O15 the UI | the drawing and briefs A-H | 1, 2 |
-| O16 import before testing | slice 1 | 1 |
+Slice 1: O1 from the beginning (ties, spans, rows by work; the drawn look in 2), O2 a platform at two early jobs (two bars), O3 certificates (typed entry here, Record in 2), O7 unused sources, O10 no thousand clicks (passes, job cards), O12 auto on and can be off (from release (d)), O16 import before testing. Slices 1 and 2: O4 later vendor work (ties, then grouped by giver), O5 look and touch (explanation on the new rows, then drawing and hover), O11 conflicts, O13 log and undo, then judging and lessons, O15 the UI (briefs A-H). Later: O6 a useful Record (2), O8 a passage behind everything (1 and 3), O9 own Mnemosyne (3; the graph stays in `twin.db`), O14 own voice (alongside).
 
 ## 4. What Could Go Wrong
 
-**Early ties have one source.** Resume versions count as one, so much of a first job waits. The `?` bars and one yes per job carry it; that they read as unsettled is untested. **A heading can mislead:** not all below it happened there, and two papers by one author can repeat the mistake. **Names split:** exact keys make two firms or three products of one, and merge two generic projects across clients. **A reader is missed** and counts an automatic edge as the owner's. **Slice 1 is large** for one release. **The layers** bring unsigned-on-Mac binaries, an unreleased Mnemosyne, an English-only model and a long first index. **The voice** can change meaning past its checks.
+**Early ties have one source.** Resume versions count as one, so much of a first job waits. The `?` bars and one yes per job carry it; that they read as unsettled is untested, and ticked-by-default lines can carry a wrong tie through in one press. **A heading can mislead:** not all below it happened there, and two papers by one author can repeat the mistake. **Names split:** exact keys make two firms or three products of one, and merge two generic projects across clients. **A reader is missed** and counts an automatic edge as the owner's. **Release (b) is heavy:** two formats, holds and the reading in one breaking release. **Holding by words misses papers**, and a miss goes to the online model; the list before reading is the second guard. **The layers** bring unsigned-on-Mac binaries, an unreleased Mnemosyne, an English-only model and a long first index. **The voice** can change meaning past its checks.
 
 ## 5. Dependencies and Constraints
 
-Pull request 210 (cards, `sourceHeld`) is open; 208 (rt-26) is a draft; PANT-4792 is in progress; PANT-4793 is in the backlog and its "off at first" is outdated. Extended, not doubled: rt-05, rt-07 (keys and throws as drawn), rt-12, rt-16, rt-18, rt-19, rt-25, PANT-4635; the voice reuses `voice-training` vt-13 and vt-14. Nothing is true without a yes; unknown is never no; held stays held; family health, legal and tax never go in; logos are not redrawn; made-up data only; a mirror writes nothing, so all of this needs an own twin.
+As seen while writing: pull request 210 (cards, `sourceHeld`) is open; 208 (rt-26) and 211 (a test never lowers a level) are drafts; PANT-4798, PANT-4792 and PANT-4799 are in progress; PANT-4793 is in the backlog and its "off at first" is outdated. Extended, not doubled: rt-05, rt-07 (keys and throws as drawn), rt-12, rt-16, rt-18, rt-19, rt-25, PANT-4635. Nothing is true without a yes; unknown is never no; held stays held; family health, legal and tax never go in; logos are not redrawn; made-up data only; a mirror writes nothing, so all of this needs an own twin.
 
 ## 6. Open Questions
 
-The questions of the first draft are answered (D18). Left, where sources differ or are silent:
+None is open: D46 to D63 answer them. Where two decisions meet, the text takes one meaning; the planner can change it.
 
-1. **Hover in slice 1?** The UI review puts an explanation on the new bars; D15 puts hover in slice 2. *Slice 1 shows the words on press and focus; pointing comes in slice 2.*
-2. **One use per stay, several dated projects.** D36 draws one use; both reviews draw a bar per work. *One line per stay: the job's years in outline, each dated project filled inside it, gaps kept.*
-3. **What `wide` needs of a fact.** PANT-4792 wants the passage to name the employer and the thing; D26 says an undisputed line of one source. *Use the D21 rule: passage or heading above.*
-4. **A certificate with no skill** stands in the years but has no tie (D34). *List it in "Not tied to any work" as well.*
-5. **Own turns in recordings** have no step in D43. *Step 9, with the reading of everything.*
+| Meet | Taken as |
+| --- | --- |
+| D35 "brings back the same set", D52 "checks everything anew" | the same set, less what no longer qualifies, which is named |
+| D55 "before ties are stored (step 4)", D43 step 2 stores one tie | before the reading stores ties: step 3b |
+| D43 "slice 1 itself is one release", D47 and D60 | releases (b), (c), (d); D60 is later |
+| D39 "the voice waits only for that", D61 | D61: the GGUF story too |
+| D19 five states, D56 "GigRadar keeps today's treatment" | state `waits` with "from GigRadar"; readers ask the origin |
+| D22 and D26 "one yes", the UI review's unticked one-source line, rt-25's code | every undisputed line starts ticked |
 
 ## 7. Verification Strategy
 
-Made-up people and firms; `scripts/verify` and `scripts/check-public`. The D44 check above, and:
+Made-up people and firms; `scripts/verify` and `scripts/check-public`. The release checks above, and:
 
+- **Held:** one test puts a marker word in a source and walks it through every held state (the ten the security review counts for recordings, plus the paper holds); the word is in no tie row, log, opened page, card, question, example of the switch, span, waiting span, index row, model input or layer. It starts with step 1; each story adds its place.
+- **Copies:** ask as a neighbour, in the public copy and per side, after changing the original.
 - **Ties:** every table compared before and after suggest, yes, take back; no, then the same pair from a second paper (seen) and another job (added); yes, then forget; take back a fact with ties and find no orphan. An old `practiced_in` edge gets no second one.
-- **D34:** every role, project and result whose claim named an employer has its edge; every skill, certificate, client and project on file has a tie (yes, taken in or waiting) or is listed as not tied. Nothing is in neither.
-- **Re-reading** (the table above), **upgrade** from 8 and 9 with every yes kept and dates unchanged, **agreement** (tailored copies one; two fresh papers two), **questions** (under 10 after 100 made-up papers).
+- **GigRadar:** a switched twin gives every reader the same answers before and after the upgrade.
+- **D34:** every role, project and result whose claim named an employer has its edge; every skill, certificate, client and project, GigRadar's too, has a tie (yes, taken in or waiting) or is listed as not tied. Nothing is in neither.
+- **Re-reading** (the table above), **upgrade** from 8 and 9 with every yes kept and dates unchanged, a stop at every step, the old app opening the old file; **agreement** (tailored copies one; two fresh papers two); **questions** (under 10 on the 100 made-up papers).
 - **Screens:** 390 and 1440, light and dark, keyboard and reader; Ariadne; `design-review` and `visual-qa`.
-- **Layers and voice:** a real instance; no process after the parent is killed; no forgotten word in the folder's bytes; a clean offline start on Linux and a Mac; rewrites built to break facts stay plain.
+
+### What stories must test
+
+Items and S numbers are the security review's. Limits are at 30,000 waiting rows on made-up data unless said. † marks a number proposed here, where the review asks for a limit and gives none.
+
+| Id | Test | Step | Limit |
+| --- | --- | --- | --- |
+| 9 | each door: a taken-in tie is absent or marked; waiting, denied, held never go out; a hidden end hides the tie | 3 | no leak |
+| 10 | forget reaches its new places: other rows' undo, refused ties, copies, chats, reading progress, page lists, text in memory, snapshots, backups, `meaning-sent.json`, `layers/`, server logs and prompts | each step; `layers/` in slice 3 | no word left |
+| 11 | local servers: loopback only; server proven ours before any token or text; owner-only key files; short environment; no logs or web page; checksums; orphan by pid, start and command; no link followed on delete | slice 3, first story | as listed |
+| 12 | website: same host after every redirect; ticked addresses checked again; one at a time; endless calendar, self-listing site map, redirect inside | 8 | 60 requests; today's 2 MB, 15 s, 5 redirects; †5 min and 50 MB in all, site map depth 2 and 5 MB unpacked, PDF 10 MB |
+| 13 | voice file: type, version, size, tensors, offsets, fits the base; copied by hash, no links, chat template ignored, separate process, crash gives plain; base checksum | voice | †500 MB |
+| 14 | each new route: no key, paired device, removed device; voice file and layers at this computer only | the story that adds it | refused |
+| S1 | group once per card or pass; small transactions | 3b, 6, 7 | 1,000 lines in 1 min; no freeze over 0.5 s; cards 1 s; 20 lines answered 2 s; next question 1 s |
+| S2 | one job with 1,000 overlapping date ranges | 6 | under 1 s |
+| S3 | store a reading with one batch, ties included | 4 | 90 items in 0.5 s |
+| S4 | undo a 1,000-line pass, with progress, safe to stop | 7 | under 10 s |
+| S5 | one tie pulls in no unrelated skill of its job | 3 | †to the model: 50 facts, 200 edges |
+| S6 | waiting list and next question read only the page shown | 3b | 50 rows 0.5 s |
+| S7 | forget with ties and three backups | 1 | 5 s, progress per backup |
+| S8 | spans; timeline with waiting spans; first source count, not repeated per card | 2, 4, 5 | 0.2 s; 0.5 s; 1 s |
+
+The map stays under 1 s at 5,000 edges (step 3). Layers also: no process after the parent is killed, no forgotten word in the folder's bytes, a clean offline start on Linux and a Mac.
 
 ## 8. Scale Assessment
 
 **Large.** A new claim through reading, deciding, forgetting and upgrade, several new screens, then packaging and process life. It needs a structured outline and horizontal and vertical plans before stories. Unknown: how often two distinct papers agree (the architect guesses seldom), how well a model ties, Mac signing, `llama-server` on port 0, rewrite speed.
-
 SCOPE_CLASS: single-epic
 
-**Not done:** no code or test run, no real twin opened, no screen drawn, no stories or `epic.yaml` change, no second grill.
+**Not done:** no code or test run, no real twin opened, no screen drawn, no stories or `epic.yaml` change, no third grill.
 
-## Answers to grill round 1 (all 34 answered; §3 is My Proposed Approach)
+## Answers to grill round 2
+
+Round 1's answers stand in git (the second draft) and in career-request.md (D15-D45).
 
 | Id | Answer | Where |
 | --- | --- | --- |
-| V1 | five states; "on file" is yes or taken in; a taken-in edge counts for D1 (D19) | §1 |
-| V2 | "tie"; `opened` (D20) | §1 |
-| V3 | one word list, one module (D19) | §1 |
-| V4 | an automatic run is a pass (D20) | §1 |
-| H1 | the heading rule, in code; tables by row (D21) | §3 Reading |
-| H2 | job card in slice 1; ties never in the badge (D22) | §3 Slice 1 |
-| H3 | six cases with expected rows (D23) | §3 Reading |
-| H4 | evidence chosen by the claim that named the employer (D24) | §3 Upgrade |
-| H5 | no rename; matching rule; two facts stay two (D24) | §3 Upgrade |
-| H6 | a made employer gets the same passages and waits on its card (D24) | §3 Upgrade |
-| H7 | automatic ties never change years; the reader changes (D25) | §3 Readers |
-| H8 | `careful` stays; `?` bars, one yes, `wide` offered (D26) | §3 Agreement, §4 |
-| H9 | order, restart, limit, pass after; time measured, not promised (D27) | §3 Reading |
-| H10 | unchanged way back that names what is lost (D28) | §3 Upgrade |
-| H11 | rule for the paper; number, date, version question (D29) | §3 Certificates |
-| H12 | promotion rule (D30) | §3 Conflicts |
-| U1 | spans and the group move to slice 1 (D15) | §3 Slice 1 |
-| U2 | drawn with `?` from the first day (D22) | §3 Slice 1 |
-| U3 | briefs A to F before their screens (D31) | §3 Briefs |
-| U4 | site pages from one address (D32) | §3 Other sources |
-| U5 | switch, log, undo in slice 1; judging in slice 2 (D33) | §3 Slice 1, 2 |
-| U6 | the D34 sentence | §7 |
-| U7 | one press; ties wait and come back together (D35) | §3 Tie |
-| U8 | agreement by stay; finest end (D36) | §3 Agreement |
-| U9 | `skills` no longer filled; ties (D37) | §3 Reading |
-| U10 | ends come on the card; spellings joined in slice 2 (D38) | §3 Tie, Releases |
-| U11 | waits only for packed `llama-server`; new file after off (D39) | §3 Voice |
-| U12 | words answer during the rebuild (D39) | §3 Slice 3 |
-| U13 | the other paper's tie keeps its names (D39) | §3 Tie |
-| C1 | readers table, all slice 1 (D40) | §3 Readers |
-| C2 | `RELATION_OF`; graph unchanged (D41) | §3 Tie |
-| C3 | rt-26 to rt-28 added; rt-07 extended (D42) | §3 Slice 1, §5 |
-| P1 | nine steps with a check each (D43) | §3 Slice 1 |
-| P2 | the end-to-end check (D44) | §3 Check |
+| V1 | state from the log, the yes and `piece_origin`, never `proposed` alone (D56) | §3 State |
+| H1 | a heading ends at a job line, a section title, a title-like line or 60 lines (D58) | §3 Reading |
+| H2 | a story makes the GGUF; vt-13 and vt-14 written anew here (D61) | §3 Voice |
+| H3 | cards of employer, giver, "No employer named" (D59) | §3 Slice 1 |
+| U1 | passes shut until step 7, after the source count (D57) | §3 Automatic |
+| U2 | releases (b), (c), (d), each with its view and check (D60) | §3 Releases |
+| U3 | a project-only use is drawn at the project only (D62) | §3 Slice 1 |
+| C1 | (b) is breaking, formats 9 and 10 (D60); nothing new after it, by the freeze rule | §3 Releases |
+| P1 | builder and planner, PANT-4799, ui-designer (D63); the late rule | §3 Releases, Briefs |
