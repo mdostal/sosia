@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
 import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup.ts";
+import { dropSkillMarks } from "./neighbours.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
@@ -474,6 +475,7 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
           choices.close();
         }
       }
+      dropSkillMarks(home);
       for (const file of snapshotsIn(home)) scrubTwinFile(file, work.prints);
       for (const file of backupsIn(home)) scrubBackup(home, file, work, at);
       const copies = shrinkCopy(home, { now: at });

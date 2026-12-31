@@ -6,13 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createTwin, twinDbPath } from "../home.ts";
-import { addCareerEvidence, invalidateCareerNode, removeCareerNode, upsertCareerNode } from "../graph/index.ts";
-import { addNeighbour, changeNeighbour, openNeighbours, removeNeighbour } from "../neighbours.ts";
+import { addCareerEvidence, invalidateCareerNode, linkCareerNodes, removeCareerNode, upsertCareerNode } from "../graph/index.ts";
+import { addNeighbour, changeNeighbour, getNeighbour, neighboursPath, openNeighbours, removeNeighbour } from "../neighbours.ts";
 import { buildServer } from "../mcp.ts";
-import { addSide, openChoices } from "../choices.ts";
+import { addSide, openChoices, removeSide } from "../choices.ts";
 import { chooseSeen } from "../for-others.ts";
 import { sayYes } from "../yes.ts";
-import { suggest } from "../record.ts";
+import { addDocument, suggest } from "../record.ts";
+import { forget } from "../forget.ts";
+import { skillsFor } from "../skills.ts";
 import { DatabaseSync } from "node:sqlite";
 
 let home: string;
@@ -37,6 +39,10 @@ afterEach(async () => {
 const link = (id: number) => `sosia:fact/${id}`;
 function skill(name: string, kind: "skill" | "concept" | "methodology" = "skill") {
   return upsertCareerNode({ kind, name }, { db });
+}
+function many(count: number) {
+  db.exec("BEGIN");
+  try { return Array.from({ length: count }, (_, i) => skill(`Weaving ${i}`)); } finally { db.exec("COMMIT"); }
 }
 function change(value: Parameters<typeof changeNeighbour>[2]) {
   const store = openNeighbours(home);
@@ -174,7 +180,7 @@ describe("twin_skills sosia.skills/1", () => {
   });
 
   it("rejects unknown marks, other-neighbour marks and cursors", async () => {
-    for (let i = 0; i < 125; i++) skill(`Weaving ${i}`);
+    many(125);
     const client = await connect();
     expect(await page(client, "made-up-unknown-mark")).toEqual({ error: "mark_unknown" });
     const first = await page(client);
@@ -189,7 +195,7 @@ describe("twin_skills sosia.skills/1", () => {
   });
 
   it("pages consistently and never loses a change made between pages", async () => {
-    for (let i = 0; i < 125; i++) skill(`Weaving ${i}`);
+    many(125);
     const client = await connect();
     const first = await page(client);
     expect(first.skills.length).toBeLessThanOrEqual(100);
@@ -208,7 +214,7 @@ describe("twin_skills sosia.skills/1", () => {
   });
 
   it("never emits saved private names when visibility is revoked during pagination", async () => {
-    const nodes = Array.from({ length: 125 }, (_, i) => skill(`Weaving ${i}`));
+    const nodes = many(125);
     const client = await connect();
     const first = await page(client);
     expect(first.next).toEqual(expect.any(String));
@@ -220,15 +226,147 @@ describe("twin_skills sosia.skills/1", () => {
     else expect(next.skills.find(row => row.link === link(unseen.id))?.state).not.toBe("present");
   });
 
-  it("executes the documented skills example with a made-up twin", async () => {
+  it("answers as the documented example says, over a made-up twin", async () => {
     const doc = fs.readFileSync(path.join(import.meta.dirname, "../../docs/neighbours.md"), "utf8");
-    const examples = [...doc.matchAll(/```json skills-example\n([\s\S]*?)\n```/g)].map(match => JSON.parse(match[1]!));
-    expect(examples.length).toBeGreaterThan(0);
-    const client = await connect();
-    for (const example of examples) {
-      expect(example.call).toBe("twin_skills");
-      expect(await call(client, example.call, example.arguments)).toMatchObject(example.answer);
+    const steps = JSON.parse(/```json skills-example\n([\s\S]*?)\n```/.exec(doc)![1]!) as Array<{ now?: string; arguments: Record<string, string | null>; answer: Record<string, unknown> }>;
+    const shown = (node: { id: number }, extra: object = {}) => addCareerEvidence({ nodeId: node.id }, { sourceKind: "repo", source: "https://example.invalid/kiln-log", passage: "The kiln log uses Kiln control and Glaze maths.", ...extra }, { db });
+    const kiln = skill("Kiln control"), glaze = skill("Glaze maths", "concept"), wheel = skill("Wheel throwing"), raku = skill("Raku firing"), slip = skill("Slip casting");
+    db.prepare("UPDATE career_nodes SET fluency_tier = 'proficient', attributes = ?, last_practiced_at = '2026-05' WHERE id = ?").run(JSON.stringify({ aliases: ["Kiln running", " kiln control ", ""], how: ["job", "guessing"] }), kiln.id);
+    shown(kiln); shown(glaze); sayYes(db, wheel.id);
+    shown(raku, { source: "https://example.invalid/raku", passage: "Fires raku." });
+    shown(raku, { source: "https://example.invalid/no-raku", passage: "Never fired raku.", stance: "denies" });
+    const does: Record<string, () => void> = {
+      "Glaze maths is renamed, Raku firing is made private, Slip casting is joined into Kiln control": () => {
+        db.prepare("UPDATE career_nodes SET name = 'Glaze chemistry' WHERE id = ?").run(glaze.id);
+        privateSkill(raku.id);
+        invalidateCareerNode(slip.id, { supersededBy: kiln.id }, { db });
+      },
+    };
+    const client = await connect(), marks = new Map<string, string>();
+    expect(steps.length).toBe(3);
+    for (const step of steps) {
+      if (step.now) does[step.now]!();
+      const since = step.arguments.since ?? null;
+      const said = await call(client, "twin_skills", { ...step.arguments, since: since === null ? null : marks.get(since) ?? since });
+      if (typeof said.mark === "string") { marks.set(step.answer.mark as string, said.mark); said.mark = step.answer.mark; }
+      expect(said).toEqual(step.answer);
     }
+  });
+
+  const evidence = (id: number, source: string, extra: object = {}) => addCareerEvidence({ nodeId: id }, { sourceKind: "repo", source, passage: `Both at ${source}`, ...extra }, { db });
+  const used = async () => (await all(await connect())).skills.map(row => row.usedWith);
+  it("co-use comes only from what this neighbour may see, that supports it, and that says used", async () => {
+    const a = skill("Cloud weaving"), b = skill("Cloud knots");
+    db.prepare("INSERT INTO episodes (id, source, external_id, occurred_at, title, participants, body, metadata, content_hash, ingested_at, updated_at) VALUES (1, 'circleback', 'cb-99', '2026-01-01', 'Made-up call', '[]', 'Weaving and knots', '{}', 'x', '2026-01-01', '2026-01-01')").run();
+    const choices = openChoices(home);
+    const tell = (item: { id: number }) => chooseSeen(db, choices, `sosia:evidence/${item.id}`, "described");
+    try {
+      for (const node of [a, b]) {
+        // Told themselves, but from a recording that is private, one that is not here, or a source nobody knows.
+        for (const source of ["sosia:recording/1#turn=1", "episode:circleback:cb-99", "sosia:recording/77#turn=1"]) tell(evidence(node.id, source, { sourceKind: "document" }));
+        tell(evidence(node.id, "sosia:suggestion/5", { sourceKind: "answer" }));
+        evidence(node.id, "https://example.invalid/never", { stance: "denies" });
+        const aside = evidence(node.id, "https://example.invalid/settled");
+        db.prepare("INSERT INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, 1, '2026-01-01')").run(aside.id);
+      }
+    } finally { choices.close(); }
+    const edge = linkCareerNodes({ fromId: a.id, toId: b.id, relation: "transfers_to", rationale: "Alike" }, { db });
+    addCareerEvidence({ edgeId: edge.id }, { sourceKind: "repo", source: "https://example.invalid/alike", passage: "Alike" }, { db });
+    db.prepare("DELETE FROM career_evidence WHERE stance = 'denies'").run();
+    expect(await used()).toEqual([[], []]);
+    // The same twin, once the recording may be told.
+    const open = openChoices(home);
+    try { chooseSeen(db, open, "sosia:recording/1", "described"); } finally { open.close(); }
+    expect(await used()).toEqual([[link(b.id)], [link(a.id)]]);
+  });
+
+  it("evidence against a skill never shows it used", async () => {
+    const a = skill("Cloud weaving"), b = skill("Cloud knots");
+    evidence(a.id, "https://example.invalid/never", { stance: "affirms" });
+    evidence(b.id, "https://example.invalid/never", { stance: "denies" });
+    evidence(b.id, "https://example.invalid/yes");
+    expect(await used()).toEqual([[], []]);
+  });
+
+  it("says a dispute, and never a yes beside it", async () => {
+    const node = skill("Cloud weaving");
+    evidence(node.id, "https://example.invalid/yes"); evidence(node.id, "https://example.invalid/no", { stance: "denies" });
+    sayYes(db, node.id);
+    evidence(node.id, "https://example.invalid/later", { stance: "denies" });
+    const client = await connect(), [row] = (await all(client)).skills, proof = (await call(client, "twin_prove", { skill: node.name })).answer;
+    expect(proof.answer).toBe("disputed");
+    expect(row).toMatchObject({ disputed: true, confirmed: false, level: proof.level, proof: proof.proof });
+  });
+
+  it("does not tell where a private skill went", async () => {
+    const hidden = skill("Private weaving"), target = skill("Weaving");
+    const client = await connect(), first = await all(client);
+    privateSkill(hidden.id);
+    invalidateCareerNode(hidden.id, { supersededBy: target.id }, { db });
+    expect((await all(client, first.mark)).skills).toEqual([{ link: link(hidden.id), state: "withdrawn" }]);
+  });
+
+  it("forgetting leaves nothing in the marks, and the next call starts over", async () => {
+    const { link: doc } = addDocument(home, { name: "notes.txt", text: "Cloud weaving in a made-up loft." });
+    const node = skill("Cloud weaving"), made = link(node.id);
+    sayYes(db, node.id);
+    addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: `${doc}#line=1`, passage: "Cloud weaving in a made-up loft." }, { db });
+    const client = await connect(), first = await all(client);
+    expect(fs.readFileSync(neighboursPath(home)).includes(made)).toBe(true);
+    forget(home, doc);
+    expect(fs.readFileSync(neighboursPath(home)).includes("sosia:fact/")).toBe(false);
+    expect(await page(client, first.mark)).toEqual({ error: "mark_unknown" });
+    expect((await page(client)).format).toBe("sosia.skills/1");
+  });
+
+  it("ignores and keeps marks it cannot read", async () => {
+    skill("Cloud weaving");
+    const store = openNeighbours(home);
+    const odd = { newer: '{"v":2,"at":1}', broken: "{", older: '{"at":1,"rows":{}}', nothing: "null" };
+    try {
+      for (const [key, value] of Object.entries(odd)) store.prepare("INSERT INTO settings (key, value) VALUES (?, ?)").run(`skills:${neighbourId}:${key}`, value);
+      const client = await connect();
+      for (const key of Object.keys(odd)) expect(await page(client, key)).toEqual({ error: "mark_unknown" });
+      expect(await page(client, null, "x")).toEqual({ error: "mark_unknown" });
+      expect(await page(client, null, "")).toEqual({ error: "mark_unknown" });
+      for (let i = 0; i < 70; i++) await page(client);
+      for (const key of Object.keys(odd)) expect(store.prepare("SELECT 1 FROM settings WHERE key = ?").get(`skills:${neighbourId}:${key}`)).toBeTruthy();
+      expect(Number(store.prepare("SELECT count(*) AS n FROM settings WHERE key LIKE 'skills:%'").get()!.n)).toBe(64 + 4);
+    } finally { store.close(); }
+  });
+
+  it("one neighbour's many calls do not push out another's mark", async () => {
+    skill("Cloud weaving");
+    const store = openNeighbours(home);
+    const other = addNeighbour(store, { name: "Other learner", reads: ["skills"] }); store.close();
+    const first = await all(await connect()), busy = await connect("Other learner", other.token);
+    for (let i = 0; i < 70; i++) await page(busy);
+    expect((await all(await connect(), first.mark)).skills).toEqual([]);
+  });
+
+  it("a side that was removed and one made after it do not share marks", async () => {
+    skill("Cloud weaving");
+    const choices = openChoices(home);
+    try {
+      const side = addSide(choices, { name: "First", tone: "" });
+      change({ side: side.id });
+      const client = await connect(), first = await all(client);
+      choices.prepare("UPDATE sides SET made_at = '2020-01-01T00:00:00Z' WHERE id = ?").run(side.id);
+      expect(await page(client, first.mark)).toEqual({ error: "mark_unknown" });
+      removeSide(choices, side.id);
+      expect((await page(client)).error).toBeTruthy();
+    } finally { choices.close(); }
+  });
+
+  it("a neighbour removed after it was let in gets nothing and leaves nothing", () => {
+    skill("Cloud weaving");
+    const store = openNeighbours(home);
+    try {
+      const neighbour = getNeighbour(store, neighbourId)!;
+      removeNeighbour(store, neighbourId);
+      expect(skillsFor(home, neighbour, {})).toEqual({ error: "mark_unknown" });
+      expect(store.prepare("SELECT key FROM settings WHERE key LIKE 'skills:%'").all()).toEqual([]);
+    } finally { store.close(); }
   });
 
   it("reports co-use from visible shared evidence and removes it when that evidence becomes private", async () => {
@@ -268,7 +406,7 @@ describe("twin_skills sosia.skills/1", () => {
   });
 
   it("rejects incomplete marks and old cursors after the neighbour changes side", async () => {
-    for (let i = 0; i < 125; i++) skill(`Weaving ${i}`);
+    many(125);
     const client = await connect();
     const first = await page(client);
     expect(first.next).toEqual(expect.any(String));

@@ -92,7 +92,10 @@ describe("the who-may-see routes", () => {
     const described = await send("PUT", "/api/seen/pieces", { link: own, seen: "described" });
     expect(described.json()).toMatchObject({ seen: "described", from: "piece" });
     expect((await send("PUT", "/api/seen/pieces", { link: own, seen: null })).json()).toMatchObject({ seen: "private", from: "first read" });
-    expect((await send("PUT", "/api/seen/pieces", { link: skill, seen: "private" })).status).toBe(400);
+    // A skill may be kept from everybody, or told as its name and proof; never "public".
+    expect((await send("PUT", "/api/seen/pieces", { link: skill, seen: "public" })).status).toBe(400);
+    expect((await send("PUT", "/api/seen/pieces", { link: skill, seen: "private" })).json()).toMatchObject({ skill: true, seen: "private" });
+    expect((await send("PUT", "/api/seen/pieces", { link: skill, seen: null })).json()).toMatchObject({ skill: true, seen: "described" });
     expect((await send("PUT", "/api/seen/pieces", { link: own, seen: "everyone" })).status).toBe(400);
 
     const closed = await send("PUT", "/api/seen/sources", { source: "repo", seen: "private" });

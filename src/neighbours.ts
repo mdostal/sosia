@@ -186,6 +186,17 @@ export function changeNeighbour(db: DatabaseSync, id: number, change: { name?: s
   return { neighbour: getNeighbour(db, id)!, ...(token && { token }) };
 }
 
+/** Forgetting: the marks of earlier skill lists hold links, so all of them go, freed pages too. The next call starts over. */
+export function dropSkillMarks(home: string): void {
+  if (!fs.existsSync(neighboursPath(home))) return;
+  const db = openNeighbours(home);
+  try {
+    db.exec("PRAGMA secure_delete = ON; DELETE FROM settings WHERE key LIKE 'skills:%'; VACUUM");
+  } finally {
+    db.close();
+  }
+}
+
 export function removeNeighbour(db: DatabaseSync, id: number): boolean {
   db.prepare("DELETE FROM settings WHERE key LIKE ?").run(`skills:${id}:%`);
   // SQLite can reuse this row id. Detach the grant before that can happen.

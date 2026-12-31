@@ -107,6 +107,7 @@ export function seenLimit(db: DatabaseSync, choices: DatabaseSync): SeenLimit {
 /** Says who may see one piece, as its words are now; null lets it follow its source again. Skills start described and may be made private. */
 export function chooseSeen(db: DatabaseSync, choices: DatabaseSync, link: string, seen: Seen | null): void {
   const { piece, info } = pieceFor(db, link);
+  if (info.skill && seen === "public") throw new ChoiceError("A skill may be private or described, not public: each of its pieces has its own choice.");
   setPieceSeen(choices, piece, seen, info.print);
 }
 
@@ -316,7 +317,8 @@ function openFor(db: DatabaseSync, result: ReturnType<typeof open>, limit: SeenL
   return none;
 }
 
-function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: SeenLimit, requestedSkill = ""): OthersAnswer {
+/** What may be said about one skill under these limits, client names still in it: forOthers() takes them out. */
+export function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: SeenLimit, requestedSkill = ""): OthersAnswer {
   // A lookup by an old name can resolve to a newly private name. Only echo
   // the caller's own text here, never the canonical name stored in the twin.
   if (result.answer !== "unknown" && limit(result.link) === "private")
@@ -344,7 +346,7 @@ function proveFor(db: DatabaseSync, result: ReturnType<typeof prove>, limit: See
 }
 
 /** Narrows what may be seen to one side: anything that is not of it is private. Skills are of every side. */
-const withinSide = (limit: SeenLimit, side: SideOf): SeenLimit => (link) => (side(link) === "here" ? limit(link) : "private");
+export const withinSide = (limit: SeenLimit, side: SideOf): SeenLimit => (link) => (side(link) === "here" ? limit(link) : "private");
 
 /** What somebody else may see of one door answer, with every unnamed client's name taken out; with a side, of that side only. */
 export function forOthers(db: DatabaseSync, choices: DatabaseSync, call: OthersCall, side?: SideOf): OthersAnswer {

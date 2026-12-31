@@ -311,8 +311,9 @@ export function prove(db: DatabaseSync, name: string) {
 }
 
 /** The same proof for an already-resolved identity, so a rename never changes an export link. */
-export function proveNode(db: DatabaseSync, name: string, node: CareerNode | null) {
-  const mentions = find(db, name, { kind: "recording", limit: 5 });
+/** `mentions: false` leaves out the search through recordings, for a caller that reads many skills and shows none. */
+export function proveNode(db: DatabaseSync, name: string, node: CareerNode | null, opts: { mentions?: boolean } = {}) {
+  const mentions = opts.mentions === false ? [] : find(db, name, { kind: "recording", limit: 5 });
   if (!node) return { skill: name, answer: "unknown" as const, mentions };
   // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
   if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
