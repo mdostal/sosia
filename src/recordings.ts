@@ -115,3 +115,11 @@ export function writeTranscript(turns: readonly Turn[]): string {
 export function recordingPrint(source: string, externalId: string): string {
   return createHash("sha256").update(`recording\0${source}\0${externalId}`).digest("hex");
 }
+
+/** Circleback gives the start and the full length in seconds. A last
+ * utterance isn't a length. Allow a second for container rounding. */
+export function sameCall(start: string, duration: unknown, media: { date: string; duration: number }): boolean {
+  return typeof duration === "number" && duration > 0 &&
+    Math.abs(Date.parse(start) - Date.parse(media.date)) <= 1000 &&
+    Math.abs(duration - media.duration) <= 1;
+}

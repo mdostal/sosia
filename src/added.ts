@@ -6,7 +6,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { getMeta } from "./home.ts";
-import { choicesOf } from "./index-recordings.ts";
+import { choicesOf, metadataOf } from "./index-recordings.ts";
 import { isOwner } from "./recordings.ts";
 
 export interface AddedDocument {
@@ -87,7 +87,7 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
   const speakers = db.prepare("SELECT speaker FROM passages WHERE recording_id = ? GROUP BY speaker ORDER BY min(seq)");
   for (const row of recordings) {
     const choices = choicesOf(row.metadata);
-    const own = [...names, ...(choices.ownerSpeakers ?? [])];
+    const own = [...(metadataOf(row.metadata).localMedia === true ? [] : names), ...(choices.ownerSpeakers ?? [])];
     const link = `sosia:recording/${row.id}`;
     items.push({
       kind: "recording",

@@ -1,3 +1,4 @@
+import { Session } from "../app/launch.ts";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
@@ -37,7 +38,7 @@ afterEach(() => {
 });
 
 it("opens at the second and only counts a passage explicitly chosen, even with a matching alias", async () => {
-  db.prepare("UPDATE meta SET value = ? WHERE key = 'owner_names'").run('["Voice 1"]');
+  db.prepare("UPDATE twin_meta SET value = ? WHERE key = 'owner_names'").run('["Voice 1"]');
   const [one] = (await syncIntake(home)).added;
   expect(one?.held).toBe("owner's voice not named");
   const turns = () => db.prepare("SELECT own FROM passages WHERE recording_id=? ORDER BY seq").all(one!.id!);
@@ -73,7 +74,7 @@ case " $* " in *" -ss 300 "*) exit 1;; esac
 echo sound > "$out"`);
   expect((await syncIntake(home)).failed).toHaveLength(1);
   tool("ffmpeg", `echo "$@" >> "${root}/runs"; for out do :; done; echo sound > "$out"`);
-  const server = await startServer({ home, demoHome: path.join(root, "demo") });
+  const server = await startServer({ home, session: new Session(), demoHome: path.join(root, "demo") });
   await server.close();
   const runs = fs.readFileSync(path.join(root, "runs"), "utf8").trim().split("\n");
   expect(runs).toHaveLength(3);
