@@ -260,6 +260,22 @@ describe('rt-11 own now', () => {
     expect(state(f.home)).toEqual(before);
   });
 
+  it.each(['no log','an empty log'])('takes an older GigRadar with %s of asking, without starting it', async (log) => {
+    const f = await fixture(); capability(f.gigradar,'process.exit(1)');
+    if (log === 'an empty log') { const db = new DatabaseSync(f.source); db.exec('CREATE TABLE sosia_asks (id INTEGER PRIMARY KEY, asked INTEGER, answered INTEGER, asked_at TEXT)'); db.close(); }
+    await switchNow({...f,gigradar:undefined,neverAsked:true,solid:true,now});
+    expect(state(f.home).mode).toBe('own');
+  });
+
+  it.each(['asks','differences','both ways','neither way'])('refuses never-asked for %s and changes nothing', async (reason) => {
+    const f = await fixture(); const bytes = activeBytes(f.home); const db = new DatabaseSync(f.source);
+    if (reason === 'asks') db.exec("CREATE TABLE sosia_asks (id INTEGER PRIMARY KEY, asked INTEGER, answered INTEGER, asked_at TEXT); INSERT INTO sosia_asks VALUES (1,1,0,'2026-12-01T00:00:00Z')");
+    if (reason === 'differences') db.exec("CREATE TABLE sosia_differences (id INTEGER PRIMARY KEY, matters INTEGER, asked_at TEXT, sosia_link TEXT); INSERT INTO sosia_differences VALUES (1,0,'2026-12-01T00:00:00Z',NULL)");
+    db.close();
+    await expect(switchNow({...f,gigradar:reason === 'both ways' ? f.gigradar : undefined,neverAsked:reason !== 'neither way',solid:true,now})).rejects.toThrow(/nothing was changed/);
+    expect(activeBytes(f.home)).toEqual(bytes);
+  });
+
   it('lowers imported confirmation, retains its provenance, and accepts one owner yes', async () => {
     const f = await fixture(); await switchNow({...f,solid:true,now});
     let db = openTwin(f.home);

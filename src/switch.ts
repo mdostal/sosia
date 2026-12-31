@@ -185,7 +185,14 @@ export type SwitchNowStage = "imported" | "checked" | "snapshot-created" | "snap
 
 /** The explicitly early switch. All checks and publication share one folder lock. */
 export async function switchNow(input: {
-  home: string; source: string; solid: boolean; backup?: string; gigradar: string;
+  home: string; source: string; solid: boolean; backup?: string;
+  /** GigRadar's program folder, asked for its sign that it keeps collecting. */
+  gigradar?: string;
+  /**
+   * For a GigRadar from before that sign: it has never asked Sosia anything, so it does not
+   * learn of the switch and nothing in it stops. Its own log has to agree.
+   */
+  neverAsked?: boolean;
   now?: Date; stop?: (stage: SwitchNowStage) => void;
 }): Promise<{snapshot: string; wayBackUntil: string; skipped: string}> {
   if (!input.solid) throw new Error("The owner must call Sosia solid (sosia switch now --solid)");
@@ -204,7 +211,8 @@ export async function switchNow(input: {
       if (current.prepare("PRAGMA journal_mode").get()?.journal_mode !== "delete") throw new Error("The twin needs DELETE journal mode before switching; nothing was changed");
       oldLinks = openingLinks(current);
     } finally { current.close(); }
-    try {
+    if (!input.gigradar === !input.neverAsked) throw new Error("Name either GigRadar's program or say it never asked Sosia; nothing was changed");
+    if (input.gigradar) try {
       const stdout = execFileSync(process.platform === "win32" ? "cmd.exe" : "npm", process.platform === "win32" ? ["/d", "/c", "npm", "run", "--silent", "sosia:capabilities"] : ["run", "--silent", "sosia:capabilities"], {
         cwd: input.gigradar, encoding: "utf8", timeout: 5000, maxBuffer: 4096, stdio: ["ignore", "pipe", "pipe"],
       });
@@ -222,6 +230,7 @@ export async function switchNow(input: {
         input.stop?.("imported");
         const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
         try {
+          if (input.neverAsked && (read.asks?.length || read.differences?.length)) throw new Error("GigRadar has asked Sosia before, so it must say itself that it keeps collecting (--gigradar); nothing was changed");
           if (read.interviews.openProposals) throw new Error("GigRadar still holds open interview proposals; finish them first");
           const links = brokenLinks(db, [...oldLinks, ...(read.differences ?? []).map(d => d.link)]);
           if (links.broken.length) throw new Error(`Links do not open: ${links.broken.join(", ")}`);
