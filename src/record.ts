@@ -271,10 +271,14 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   if (!passage || !s.source.trim()) return "refused";
   const refusals = opts.batch?.refusals ?? refusalIndex(db);
   if (change.kind === "certification" && change.do !== "fact" && changeKey(change, db, refusals.facts) === null) {
-    const hasWaitingCert = change.do === "evidence" && change.stance === "denies" && (
+    // Only a no may wait for a certificate that itself still waits, and only when the no could be kept (deniedCertificate).
+    const hasWaitingCert = change.do === "evidence" && change.stance === "denies" && factMatches(change, refusals.facts, { withdrawn: true }).sure.length <= 1 && (
       opts.batch?.certificates.get(certificateNameKey(change.name)) ??
       (db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND json_extract(what, '$.kind') = 'certification'").all() as unknown as SuggestionRow[])
-    ).some((row) => row.state === "waiting" && sameSuggestionIdentity(change, KeptChangeSchema.parse(JSON.parse(row.what)), refusals.facts));
+    ).some((row) => {
+      const waits = KeptChangeSchema.parse(JSON.parse(row.what));
+      return row.state === "waiting" && waits.do === "fact" && sameSuggestionIdentity(change, waits, refusals.facts);
+    });
     if (!hasWaitingCert) return "refused";
   }
   if (refusedAcross(db, change, refusals, s.source.trim())) return "seen";
@@ -591,6 +595,14 @@ function moveEmployer(db: DatabaseSync, id: number, change: Extract<Change, { do
 /** The owner's answer to "which fact is this?": one on file, or none of them. */
 export type Target = number | "new";
 
+/** A certificate with no details at all, that nothing but a no is said of. */
+function onlyDenied(db: DatabaseSync, node: Record<string, unknown>): boolean {
+  const details = JSON.parse(String(node.attributes)) as Record<string, unknown>;
+  if (node.valid_from || node.valid_to || node.summary || details.issuer || details.credentialId || details.start || details.end) return false;
+  const said = many(db, "SELECT stance FROM career_evidence WHERE target = ?", `node:${Number(node.id)}`) as unknown as Array<{ stance: string | null }>;
+  return said.length > 0 && said.every((item) => item.stance === "denies");
+}
+
 /**
  * "Not so" about a certificate that is not on file yet: the owner's no is kept under its name, as for any
  * other fact. Null when several on file have that name, since it does not say which one.
@@ -644,6 +656,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const known = activeCertificates(db).find((node) => node.key === key);
     if (known) { certificate = exactCertificate(certificate, known); change = certificate; }
   }
+  // On file only as a no under its name (deniedCertificate): the certificate the owner now says yes to brings its own details.
+  const fills = !!certificate && !!before && onlyDenied(db, before);
   const target = before ? `node:${Number(before.id)}` : null;
   const evidenceBefore = target ? (many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ? ORDER BY id", target) as unknown as Marked[]) : [];
   const yesBefore = before ? one(db, "SELECT * FROM owner_yes WHERE node_id = ?", Number(before.id)) : null;
@@ -656,7 +670,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
       name: before ? String(before.name) : change.name,
       identityKey: key,
       ...(change.do === "fact" && change.employer ? { attributes: { suggestionEmployer: change.employer, ...(identities.employerKeys.get(careerNodeKey("employer",change.employer))?.startsWith("node:") ? {suggestionEmployerId:Number(identities.employerKeys.get(careerNodeKey("employer",change.employer))!.slice(5))}: {}) } } : {}),
-      ...(certificate && (!before || edited) ? { attributes: { issuer: certificate.issuer ?? null, credentialId: certificate.credentialId ?? null } } : {}),
+      ...(certificate && (!before || edited || fills) ? { attributes: { issuer: certificate.issuer ?? null, credentialId: certificate.credentialId ?? null } } : {}),
       ...(change.do === "fact" ? {
         summary: before ? before.summary as string | null : change.summary ?? null,
         validFrom: before ? before.valid_from as string | null : change.from ?? null,
@@ -667,13 +681,13 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     },
     { db, now },
   );
-  if (before && (edited || before.confirmation_state !== "owner_confirmed") && change.do === "fact" && kept.do === "fact") {
-    if(edited || change.kind!=="certification") db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.start', '$.end') WHERE id=?").run(node.id);
+  if (before && (edited || fills || before.confirmation_state !== "owner_confirmed") && change.do === "fact" && kept.do === "fact") {
+    if(edited || fills || change.kind!=="certification") db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.start', '$.end') WHERE id=?").run(node.id);
     for (const [field, column] of [["name", "name"], ["summary", "summary"], ["from", "valid_from"], ["to", "valid_to"]] as const) {
       db.prepare(`UPDATE career_nodes SET ${column} = ? WHERE id = ?`).run(change[field] ?? null, node.id);
     }
   }
-  if (before && (edited || (change.kind !== 'certification' && before.confirmation_state !== 'owner_confirmed')) && change.do === 'fact') {
+  if (before && (edited || fills || (change.kind !== 'certification' && before.confirmation_state !== 'owner_confirmed')) && change.do === 'fact') {
     // The employer comes from the fact itself, links included: an edit of something else leaves it alone.
     const id=Number(before.id), had=employerOf(id,identities) ?? undefined, employer=cleared ? undefined : change.employer ?? had;
     const meant={...change,employer}, was={do:'fact',kind:change.kind,name:String(before.name),employer:had,from:identities.byId.get(id)?.[0]?.identity.start ?? undefined} as Change;

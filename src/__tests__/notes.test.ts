@@ -17,7 +17,7 @@ import { openTwin } from "../home.ts";
 import { refuseFolder } from "../intake.ts";
 import { listNotesFolder, parseNote, readTickedNotes } from "../material/notes.ts";
 import { listWaiting } from "../owner.ts";
-import { accept, listSuggestions, MirrorError, refuse } from "../record.ts";
+import { accept, listSuggestions, MirrorError, refuse, suggest } from "../record.ts";
 import { open } from "../twin.ts";
 
 let root: string;
@@ -495,6 +495,37 @@ describe("notes adapter (rt-20)", () => {
       expect(read(home, (db) => listWaiting(db).items.filter((w) => w.type === "suggestion").map((w) => w.id))).toEqual(no ? [] : [fact.id]);
     });
   }
+
+  it("keeps a certificate's own details when the owner says yes to it after its correction", () => {
+    const home = twin();
+    const cert = (from: string, extra = {}) => ({ do: "fact" as const, kind: "certification" as const, name: "Kiln Safety Certified", from, ...extra });
+    const no = { do: "evidence" as const, kind: "certification" as const, name: "Kiln Safety Certified", stance: "denies" as const };
+    const say = (change: Parameters<typeof suggest>[1]["change"], source: string) => suggest(home, { source, passage: "made up", change });
+    const waiting = (match: (change: { do: string; from?: string }) => boolean) => read(home, (db) => listSuggestions(db, "waiting").filter((s) => match(s.change as never)).map((s) => s.id));
+    const onFile = () => read(home, (db) => db.prepare("SELECT valid_from, valid_to, attributes ->> 'issuer' AS issuer, attributes ->> 'credentialId' AS number FROM career_nodes WHERE kind = 'certification' AND name = 'Kiln Safety Certified' ORDER BY valid_from").all().map((row) => ({ ...row })));
+    say(cert("2022", { to: "2024", issuer: "Clay Guild", credentialId: "CG-42" }), "https://example.org/1");
+    say(cert("2025", { issuer: "Clay Guild", credentialId: "CG-77" }), "https://example.org/2");
+    expect(say(no, "https://example.org/3")).toBe("added");
+    accept(home, waiting((c) => c.do === "evidence"));
+    const first = waiting((c) => c.from === "2022");
+    accept(home, first);
+    accept(home, waiting((c) => c.from === "2025"));
+    const both = [{ valid_from: "2022", valid_to: "2024", issuer: "Clay Guild", number: "CG-42" }, { valid_from: "2025", valid_to: null, issuer: "Clay Guild", number: "CG-77" }];
+    expect(onFile()).toEqual(both);
+    // Two on file have that name: a no that does not say which one is not taken, whatever else waits.
+    say(cert("2026", { issuer: "Clay Guild", credentialId: "CG-90" }), "https://example.org/4");
+    expect(say(no, "https://example.org/5")).toBe("refused");
+  });
+
+  it("takes no second correction of a certificate that is gone", () => {
+    const home = twin();
+    const say = (change: Parameters<typeof suggest>[1]["change"], source: string) => suggest(home, { source, passage: "made up", change });
+    say({ do: "fact", kind: "certification", name: "Kiln Safety Certified", from: "2024" }, "https://example.org/1");
+    const no = { do: "evidence" as const, kind: "certification" as const, name: "Kiln Safety Certified", stance: "denies" as const };
+    expect(say(no, "https://example.org/2")).toBe("added");
+    refuse(home, read(home, (db) => listSuggestions(db, "waiting").filter((s) => s.change.do === "fact").map((s) => s.id)));
+    expect(say(no, "https://example.org/3")).toBe("refused");
+  });
 
   it("surfaces skipped line reasons in readTickedNotes (Round 2 Finding 3)", () => {
     const home = twin();
