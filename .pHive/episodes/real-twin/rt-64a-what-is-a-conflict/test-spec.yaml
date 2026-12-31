@@ -1,0 +1,7 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31"
+persona: tester
+artifacts:
+  - src/__tests__/conflicts.test.ts
+red: The file failed before src/conflicts.ts existed (module not found); no test ran.

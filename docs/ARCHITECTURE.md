@@ -525,6 +525,10 @@ Once the twin owns its records, GigRadar does not write them. It writes a folder
 
 `GET /api/career-cards?after=` and `POST /api/career-cards` are for the owner only and refused on a mirror. A POST is 200 when every line was saved, and otherwise 409 with `lines`: what became of each, since the others were saved.
 
+## What is a conflict
+
+`src/conflicts.ts` (rt-64a) says when sources that differ become a question to the owner: only when it changes what is seen. It holds the rule for dates and titles once, as pure functions without the database, for the automatic passes and the job card's questions; nothing uses it yet. **Dates** for one end of one stay: `2019` and `2019-03` agree and show as `2019-03`; two months of one year are not asked and show as `2019`; two different years are asked and nothing is shared. **Titles** for one stay, first rule that fits: the same words, short forms spelled out ("Sr. Dev"), are one name; two titles in one source, or with a start or an end in different years, are a promotion; a shared word that names the work ("Developer", "Senior software developer"), or one title that is the other with less said ("Manager", "Workshop manager"), is one name; anything else asks "one job or two?". A shared rank, number, kind of contract or small word ("Head of …", "manager", "part-time") is no shared work, so "Workshop manager" and "Account manager" are asked. Titles in two languages are asked too. A source that gives no title contradicts nobody. The order of the sources never changes an answer. Two spellings of an employer, a source that says no and two versions of a certificate need what is on file and are not decided here.
+
 ## Moving out of GigRadar
 
 Slowly, with GigRadar working at every step.
