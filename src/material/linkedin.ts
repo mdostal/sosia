@@ -1,21 +1,31 @@
 import { certificateKey } from "../certificates.ts";
-// A LinkedIn export (story ap-22). LinkedIn gives its members a zip of their
-// data. Code alone, no model, reads five parts of it: roles (Positions.csv),
-// skills (Skills.csv), education (Education.csv), publications
-// (Publications.csv) and certificates (Certifications.csv), and suggests each from its line. Every other part stays
-// packed and is never read: messages, contacts and invitations are other
-// people's. The zip itself is never kept, because it holds them; what is kept
-// is one document made of the five parts, word for word except the certificate-number column, so each suggestion
-// opens at its line. A newer export suggests only what is new.
+// A LinkedIn export (stories ap-22 and rt-26). LinkedIn gives its members a zip
+// of their data. Code alone, no model, reads the parts named in LINKEDIN_PARTS
+// and suggests from their lines; recommendations and endorsements are other
+// people's words and suggest nothing. Every other part stays packed and is never
+// read: messages, contacts and invitations are other people's. The zip itself is
+// never kept, because it holds them; what is kept is one document made of the
+// parts, word for word except the certificate-number column and the private
+// columns of Profile.csv, so each suggestion opens at its line. A newer export
+// suggests only what is new.
 import { readWrittenDate } from "../graph/dates.ts";
 import { comparePartialDates } from "../graph/store.ts";
 import { careerNodeKey } from "../graph/index.ts";
 import { addDocumentIn, fileName, listSuggestions, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
 import { MAX_FILE_BYTES, ReadError, tidy, unzip, zipNames } from "./read.ts";
+import { LINKEDIN_PARTS, LINKEDIN_TEXT, OTHER_PEOPLE_LINKEDIN_PARTS, OTHER_PEOPLE_MARKER } from "./text-identity.ts";
 
-/** The parts Sosia reads, in the order they are kept. Nothing else in the zip is unpacked. */
-export const LINKEDIN_PARTS = ["Positions.csv", "Skills.csv", "Education.csv", "Publications.csv", "Certifications.csv"] as const;
+export { LINKEDIN_PARTS, LINKEDIN_TEXT, OTHER_PEOPLE_MARKER };
 type Part = (typeof LINKEDIN_PARTS)[number];
+
+export const LINKEDIN_UNKNOWN_HEADERS = "unknown headers (not the LinkedIn export format)";
+/** An export none of whose tables has the headers LinkedIn writes. */
+export class UnknownHeadersError extends ReadError {}
+/** Raise it when the reader covers more of an export, so that a zip or a file seen before is read again. */
+export const LINKEDIN_READER = 2;
+
+/** Only these columns of Profile.csv are kept; private fields are never stored anywhere. */
+const PROFILE_ALLOWED = new Set(["headline", "summary", "industry", "websites"]);
 
 type FactChange = Extract<Change, { do: "fact" }>;
 
@@ -117,7 +127,11 @@ function csvRows(text: string): CsvRow[] {
 
 /** A date as the graph keeps it (2019, 2019-03, 2019-03-04), or undefined when it cannot be read. Never guessed. */
 export function linkedInDate(value: string | undefined): string | undefined {
-  const read = readWrittenDate(value);
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  // A day with a time of day, as LinkedIn writes some of them. An impossible time makes the whole value unreadable.
+  const timed = /^(\d{4}-\d{2}-\d{2})[ T](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?: ?(?:UTC|Z|[+-]\d{2}:?\d{2}))?$/.exec(trimmed);
+  const read = readWrittenDate(timed ? timed[1] : trimmed);
   return read && "at" in read ? read.at : undefined;
 }
 
@@ -133,7 +147,7 @@ function fact(kind: FactChange["kind"], name: string, more: { summary?: string; 
 
 const both = (a: string, joiner: string, b: string): string => (a && b ? `${a}${joiner}${b}` : a || b);
 
-/** What one row of a part says, as a fact. Null when it names nothing. */
+/** What one row of a part says, as a fact. Null when it names nothing or is not suggested. */
 function changeOf(part: Part, get: (column: string) => string): FactChange | null {
   switch (part) {
     case "Positions.csv":
@@ -152,11 +166,90 @@ function changeOf(part: Part, get: (column: string) => string): FactChange | nul
       const publisher = get("publisher");
       return fact("outcome", get("name"), { summary: both(publisher ? `Published by ${publisher}` : "", ". ", get("description")), from: linkedInDate(get("published on")) });
     }
+    case "Honors.csv":
+      return fact("milestone", get("title"), { summary: get("description"), from: linkedInDate(get("issued on")) });
+    case "Learning.csv":
+      return fact("coursework", get("content title"), {
+        summary: get("content description"),
+        from: linkedInDate(get("content completed at (if completed)")) ?? linkedInDate(get("content last watched date (if viewed)")),
+      });
+    case "Volunteering.csv":
+      return fact("role", both(get("role"), " at ", get("company name") || get("organization")), {
+        summary: both(get("cause"), ". ", get("description")),
+        from: linkedInDate(get("started on")),
+        to: linkedInDate(get("finished on")),
+      });
+    case "Languages.csv":
+      return fact("skill", get("name"), { summary: get("proficiency") });
+    case "Profile.csv":
+    case "Profile Summary.csv":
+    case "Recommendations_Received.csv":
+    case "Endorsement_Received_Info.csv":
+      return null;
   }
 }
 
-/** The column a part's header must have; LinkedIn may put notes above it. */
-const HEADER: Record<Part, string> = { "Positions.csv": "title", "Skills.csv": "name", "Education.csv": "school name", "Publications.csv": "name", "Certifications.csv": "name" };
+/** Whether a CSV row's headers match the public LinkedIn export format for this part (order free). */
+function matchesHeader(part: Part, columns: readonly string[]): boolean {
+  const has = (name: string) => columns.includes(name);
+  switch (part) {
+    case "Positions.csv":
+      return has("title");
+    case "Skills.csv":
+      return has("name");
+    case "Education.csv":
+      return has("school name");
+    case "Publications.csv":
+      return has("name");
+    case "Certifications.csv":
+      return has("name") || has("license number") || has("credential id");
+    case "Honors.csv":
+      return has("title");
+    case "Learning.csv":
+      return has("content title");
+    case "Volunteering.csv":
+      return has("role") && (has("company name") || has("organization"));
+    case "Languages.csv":
+      return has("name") && has("proficiency");
+    case "Profile.csv":
+      return has("headline") || has("summary") || has("industry") || has("websites");
+    case "Profile Summary.csv":
+      return has("summary");
+    case "Recommendations_Received.csv":
+      return has("text") && (has("first name") || has("last name") || has("creation date") || has("status"));
+    case "Endorsement_Received_Info.csv":
+      return has("skill name");
+  }
+}
+
+/**
+ * The header row, or -1. Only the first row that holds anything can be it, or
+ * the first after the "Notes:" block LinkedIn puts above some tables. A data row
+ * is never taken for a header, whatever it says.
+ */
+function findHeaderRow(part: Part, rows: readonly CsvRow[]): number {
+  const blank = (row: CsvRow): boolean => row.fields.every((field) => !field.trim());
+  const filledFrom = (from: number): number => rows.findIndex((row, i) => i >= from && !blank(row));
+  let at = filledFrom(0);
+  // The note stands alone in its row; a table whose first column is called "Notes:" is a table.
+  const [first, ...others] = rows[at]?.fields.map((field) => field.trim().toLowerCase()) ?? [];
+  if (first === "notes:" && !others.some(Boolean)) {
+    const end = rows.findIndex((row, i) => i > at && blank(row));
+    at = end < 0 ? -1 : filledFrom(end);
+  }
+  return at >= 0 && matchesHeader(part, rows[at]!.fields.map((f) => f.trim().toLowerCase())) ? at : -1;
+}
+
+function csvCell(value: string): string {
+  return /[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+}
+
+/** Whether raw CSV bytes have the public LinkedIn export headers for this part. */
+export function hasLinkedInHeaders(part: Part, bytes: Uint8Array): boolean {
+  const decoded = Buffer.from(bytes).toString("utf8");
+  const text = part === "Certifications.csv" ? decoded.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n") : tidy(decoded);
+  return findHeaderRow(part, csvRows(text)) >= 0;
+}
 
 function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
   if (!found.size) throw new ReadError(`This is not a LinkedIn export: it has none of ${LINKEDIN_PARTS.join(", ")}.`);
@@ -168,16 +261,17 @@ function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
     if (!packed) continue;
     const decoded = packed.toString("utf8");
     const text = part === "Certifications.csv" ? decoded.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n") : tidy(decoded);
+    const rows = csvRows(text);
+    const header = findHeaderRow(part, rows);
+    if (header < 0) continue;
+    const columns = rows[header]!.fields.map((f) => f.trim().toLowerCase());
+
     parts.push(part);
     if (out.length) out.push("");
     out.push(`LinkedIn export: ${part}`);
+    if (OTHER_PEOPLE_LINKEDIN_PARTS.has(part)) out.push(OTHER_PEOPLE_MARKER);
     const offset = out.length;
 
-    const rows = csvRows(text);
-    let header = rows.findIndex((row) => row.fields.some((f) => f.trim().toLowerCase() === HEADER[part]));
-    if (header < 0 && part === "Certifications.csv") header = rows.findIndex((row) => row.fields.some((f) => ["license number", "credential id"].includes(f.trim().toLowerCase())));
-    if (header < 0) { out.push(...text.split("\n")); continue; }
-    const columns = rows[header]!.fields.map((f) => f.trim().toLowerCase());
     // Replace the credential column at ingestion, never by searching arbitrary
     // prose. Keep every other byte and every newline so evidence anchors stay put.
     let kept = text;
@@ -189,6 +283,13 @@ function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
         const replacement = breaks ? `"[kept with the certificate]${"\n".repeat(breaks)}"` : "[kept with the certificate]";
         kept = kept.slice(0, span.from) + replacement + kept.slice(span.to);
       }
+    } else if (part === "Profile.csv" || part === "Profile Summary.csv") {
+      // Keep only headline, summary, industry and websites; never private fields.
+      const keepIndices = columns.flatMap((column, i) => (PROFILE_ALLOWED.has(column) ? [i] : []));
+      kept = rows
+        .slice(header)
+        .map((row) => keepIndices.map((i) => csvCell(row.fields[i] ?? "")).join(","))
+        .join("\n");
     }
     out.push(...kept.split("\n"));
     const lines = kept.split("\n");
@@ -200,11 +301,12 @@ function readLinkedInParts(found: Map<Part, Buffer>): LinkedInRead {
       items.push({ part, line: offset + row.line, to: offset + row.to, passage, change });
     }
   }
+  if (!parts.length) throw new UnknownHeadersError(`This is not a LinkedIn export: ${LINKEDIN_UNKNOWN_HEADERS}.`);
   return { parts, text: out.join("\n"), items };
 }
 
 /**
- * Reads a LinkedIn export. Only the five parts are unpacked; the rest of the
+ * Reads a LinkedIn export. Only the parts in LINKEDIN_PARTS are unpacked; the rest of the
  * zip is not read. Throws a ReadError when the zip has none of them.
  */
 export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
@@ -227,7 +329,7 @@ export function readLinkedIn(bytes: Uint8Array): LinkedInRead {
   return readLinkedInParts(unpacked);
 }
 
-/** Matches a loose CSV filename to one of the five LinkedIn export parts, or null. */
+/** Matches a loose CSV filename to one of the LinkedIn export parts, or null. */
 export function linkedInPartFor(name: string): Part | null {
   const base = baseName(name).toLowerCase();
   return LINKEDIN_PARTS.find((one) => one.toLowerCase() === base) ?? null;
@@ -296,7 +398,7 @@ function storeLinkedInRead(home: string, name: string, read: LinkedInRead, opts:
 }
 
 /**
- * Adds a LinkedIn export: keeps the five parts as one document (never the
+ * Adds a LinkedIn export: keeps its parts as one document (never the
  * zip) and suggests each role, skill, education, publication and certificate from its
  * line. What an earlier export suggested, whatever the owner said, is not
  * suggested again. Nothing here makes a fact.
