@@ -4,6 +4,7 @@ timestamp: "2026-12-31"
 artifacts:
   - src/career-cards.ts
   - src/owner.ts
+  - src/review.ts
   - src/record.ts
   - src/material/suggest.ts
   - src/interview/session.ts
@@ -12,3 +13,5 @@ notes: |-
   groupLines reads once and settle corrects it. writer() in record.ts keeps one connection for the lines of one answer, since only
   a connection can tell what others wrote (PRAGMA data_version); it opens the twin again when another file is in its place.
   Names of documents are read once per page or card (sourceNames): that was a third of the time of the cards.
+  Added on request: the next talk of a review (waitingGroups) reads what waits once, and matches each different thing once. Its digests
+  were written by the old code too. Storing a yes (nextSeq) is left as it is.

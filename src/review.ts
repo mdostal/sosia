@@ -8,13 +8,13 @@
 // The reading is plain words, not a model: a level word next to a name, or
 // "all of them". Whatever it cannot read for sure stays waiting, and the
 // read-back shows the owner exactly what it understood.
-import { factIdentities } from "./suggestion-identity.ts";
+import { factChoices, factIdentities, SCOPED } from "./suggestion-identity.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 import { careerNodeKey } from "./graph/index.ts";
 import { getMeta, openTwin } from "./home.ts";
-import { listWaiting } from "./owner.ts";
+import { waitingSaid } from "./owner.ts";
 import { changeKey, decide, levelAfterTest, levelOnFile, MirrorError, yesWill, type Change, type Decision } from "./record.ts";
 import type { Level } from "./twin.ts";
 
@@ -98,44 +98,43 @@ const LEVEL_ORDER: readonly Level[] = ["entry", "intermediate", "advanced", "exp
  * waiting screen, where the passages are side by side.
  */
 export function waitingGroups(db: DatabaseSync): Group[] {
-  const rows: Array<{ id: number; change: Change; from: string; passage: string }> = [];
+  const facts = factIdentities(db), waiting = waitingSaid(db);
   // A denial cannot name an employer or a start, so every fact with that name is left to the waiting screen.
   const disputed = new Set<string>();
   const nameOf = (c: Change): string => JSON.stringify([c.kind, careerNodeKey(c.kind, c.name)]);
-  for (let after: string | undefined, page; (page = listWaiting(db, { limit: 200, against: false, ...(after ? { after } : {}) })); ) {
-    for (const item of page.items) {
-      if (item.type !== "suggestion" || item.held || !item.change) continue;
-      if (item.change.do === "evidence" && item.change.stance === "denies") disputed.add(nameOf(item.change));
-      if (item.matches?.length) continue;
-      // The owner's own words on a facet have no level to say: they get their yes beside the answer, or on Waiting.
-      // Certificates need their giver, number and dates shown individually in Waiting.
-      if (item.change.do === "facet" || item.change.kind === "certification") continue;
-      rows.push({ id: item.id, change: item.change as Change, from: item.from ?? "", passage: item.passage ?? "" });
-    }
-    if (!page.next || !page.next.startsWith("s")) break;
-    after = page.next;
-  }
-  const facts=factIdentities(db);
+  for (const { change } of waiting) if (change.do === "evidence" && change.stance === "denies") disputed.add(nameOf(change));
+  /** The key of the fact it is about, or undefined when the owner has to choose: asked once for all that name the same thing. */
+  const about = new Map<string, string | null | undefined>();
+  const aboutOf = (c: Change): string | null | undefined => {
+    // Everything a suggestion is matched to a fact by (suggestionIdentity), for all but certificates.
+    const said = c.do === "fact" ? c : null, print = JSON.stringify([!!said, c.kind, c.name, said && SCOPED.has(c.kind) ? said.employer : null, said && c.kind === "role" ? said.from : null]);
+    if (!about.has(print)) about.set(print, factChoices(c, facts).length ? undefined : changeKey(c, db, facts));
+    return about.get(print);
+  };
   const groups = new Map<string, Group>();
-  for (const row of rows) {
-    const c = row.change;
+  for (const { id, change: c, from } of waiting) {
+    // The owner's own words on a facet have no level to say: they get their yes beside the answer, or on Waiting.
+    // Certificates need their giver, number and dates shown individually in Waiting.
+    if (c.do === "facet" || c.kind === "certification") continue;
+    const factKey = aboutOf(c);
+    if (factKey === undefined) continue;
     const asks: Asks = c.kind === "skill" || c.do === "level" || c.do === "test" ? "level" : "yes";
-    const factKey = changeKey(c, db, facts), key = JSON.stringify([c.kind, factKey, asks]);
+    const key = JSON.stringify([c.kind, factKey, asks]);
     let group = groups.get(key);
     if (!group) {
       const display = c.do === "fact" && c.employer && ["project", "outcome", "role"].includes(c.kind) ? `${c.name} (${c.employer}${c.kind === "role" && c.from ? `, ${c.from}` : ""})` : c.kind === "role" && c.do === "fact" && c.from ? `${c.name} (${c.from})` : c.name;
       group = { kind: c.kind, key: factKey, name: display, asks, ids: [], suggested: [], passages: [], names: [], changes: [] };
       groups.set(key, group);
     }
-    group.ids.push(row.id);
-    group.changes.push({ id: row.id, change: c });
+    group.ids.push(id);
+    group.changes.push({ id, change: c });
     if ((c.do === "level" || c.do === "test") && !group.suggested.includes(c.level)) group.suggested.push(c.level);
     for (const name of [group.name, c.name]) if (!group.names.includes(name)) group.names.push(name);
-    if (group.passages.length < 3) group.passages.push({ source: row.from, passage: row.passage });
+    if (group.passages.length < 3) group.passages.push({ source: from.source, passage: from.passage });
   }
   return [...groups]
     .map(([, group]) => group)
-    .filter((group) => !group.changes.some(({ change }) => disputed.has(nameOf(change))))
+    .filter((group) => !disputed.size || ![...new Set(group.changes.map(({ change }) => change.name))].some((name) => disputed.has(nameOf({ kind: group.kind, name } as Change))))
     .sort((a, b) => (a.asks === b.asks ? 0 : a.asks === "level" ? -1 : 1) || b.ids.length - a.ids.length || a.ids[0]! - b.ids[0]!);
 }
 

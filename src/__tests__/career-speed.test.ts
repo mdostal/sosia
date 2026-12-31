@@ -15,6 +15,7 @@ import { readDocument } from "../material/suggest.ts";
 import { fakeModel } from "../model/fake.ts";
 import { listWaiting } from "../owner.ts";
 import { addDocument, holdRecording, KeptChangeSchema, releaseRecording, suggest, write } from "../record.ts";
+import { nextTalk, readBack, waitingGroups } from "../review.ts";
 import { makeLoad } from "./career-load.ts";
 
 const NOW = "2026-07-02T10:00:00.000Z", MANY = 30_000, FEW = 2_500;
@@ -95,6 +96,32 @@ describe("the same answers as before", () => {
       ]
     `);
     expect(digest(read(many, (db) => careerCards(db)))).toMatchInlineSnapshot(`"d690ada4b6dc7422"`);
+  }, 60_000);
+
+  it("asks the same in a review, talk by talk, and reads an answer back the same", () => {
+    const found = [few, many].map((home) => read(home, (db) => {
+      const groups = waitingGroups(db), talks = [0, 1, 40].map((skip) => nextTalk(db, { skip }));
+      const level = readBack(db, "the first expert, the rest basic"), yes = readBack(db, "yes to all", { skip: 40 });
+      return [groups.length, groups.reduce((n, group) => n + group.ids.length, 0), digest(groups), digest(talks), digest([level, yes])];
+    }));
+    expect(found).toMatchInlineSnapshot(`
+      [
+        [
+          772,
+          1102,
+          "4297b68848b17bdd",
+          "3508f819662b125b",
+          "5b0df96077629bbe",
+        ],
+        [
+          4603,
+          10522,
+          "a1be509febef1b10",
+          "5ed6d4b1d9005eaa",
+          "754f666d8ec8f290",
+        ],
+      ]
+    `);
   }, 60_000);
 
   it("answers whole cards in one call: every result, and what the record holds then", () => {
@@ -307,6 +334,13 @@ describe("the work is done once", () => {
     expect(made).toBeLessThan(5000);
   }, 60_000);
 
+  it("makes the next talk of a review from one reading of what waits", () => {
+    const { parsed, made } = work((db) => nextTalk(db));
+    expect(parsed).toBeLessThan(2 * MANY);
+    // Before: 163,176 statements, some for every row. Now one or two for each different thing that is named.
+    expect(made).toBeLessThan(20_000);
+  }, 60_000);
+
   it("makes one batch for a reading of 90 suggestions", async () => {
     expect((await readNinety()).counted).toEqual([1, 1]);
   }, 60_000);
@@ -326,7 +360,7 @@ describe("the work is done once", () => {
 });
 
 /**
- * The limits are 0.5 s for a page of 50 and 1 s for the cards and for the next question, measured at a quiet moment (the
+ * The limits are 0.5 s for a page of 50 and 1 s for the cards, the next talk and the next question, measured at a quiet moment (the
  * numbers are in the pull request of rt-56). Processor time stretches too when every core is shared, so here each has twice that;
  * what tells a slow way of doing it from a fast one on any computer is the count of the work above.
  */
@@ -348,6 +382,10 @@ describe(`the time it takes, at ${MANY.toLocaleString("en")} waiting`, () => {
       expect(cpu(() => listWaiting(db, { limit: 50, after: "s15000" }))).toBeLessThan(1000);
       expect(cpu(() => careerCards(db))).toBeLessThan(2000);
     });
+  }, 60_000);
+
+  it("the next talk of a review", () => {
+    read(many, (db) => expect(cpu(() => nextTalk(db))).toBeLessThan(2000));
   }, 60_000);
 
   it("the next question of an interview", () => {

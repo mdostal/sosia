@@ -515,6 +515,13 @@ function waitsAs(row: SuggestionRow, holds: Holds): Waits {
   return { id: row.id, held, change: KeptChangeSchema.parse(JSON.parse(row.what)), from: { source: row.from_source, passage: row.passage, place: row.place } };
 }
 
+/** What each waiting suggestion says that may speak, oldest first, for who needs only that and not a row of the window. */
+export function waitingSaid(db: DatabaseSync): Waits[] {
+  if (!hasTable(db, "suggestions")) return [];
+  const holds = sourceHolds(db);
+  return (db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]).map((row) => waitsAs(row, holds)).filter((one) => !one.held);
+}
+
 /** The words of a fact, without its employer and start. A certificate's giver and number stay part of it. */
 const nameKey = (change: Change): string => `${change.kind}:${change.kind === "certification" ? certificateNameKey(change.name) : careerNodeKey(change.kind, change.name)}`;
 /**
