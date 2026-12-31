@@ -144,6 +144,26 @@ describe("the way back in Settings", () => {
     expect(alert.textContent).not.toMatch(/nothing was changed/i);
   });
 
+  it("flips straight to GoneBack when another window already went back (409 decided)", async () => {
+    let gone = false;
+    const { onGoneBack } = await asked(
+      () => (gone ? MARK : can()),
+      () => {
+        gone = true;
+        return refused(409, "decided", "There is nothing to go back to.");
+      },
+    );
+    await userEvent.click(button("Go back to before the update"));
+    await waitFor(() => expect(onGoneBack).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("explains unreleased intermediate formats in Report and GoneBack", async () => {
+    await opened({ body: { goneBack: null, report: { to: 7, snapshot: "twin.db.before-format-7-2027-01-04T12-00-00Z", installVersion: "0.8.0", lost: NONE }, version: "0.14.0" } });
+    const part = screen.getByRole("region", { name: "Before the last update" }).textContent!;
+    expect(part).toContain("Close Sosia and install version 0.8.0. No released Sosia kept a twin in that earlier shape, so version 0.8.0 updates this twin again when it opens — with the older Sosia, without what came after the update.");
+  });
+
   it("does not offer it when it could not count, and Try again counts again", async () => {
     let fails = false;
     section(() => (fails ? refused(500, "internal") : can()));
@@ -244,5 +264,42 @@ describe("the window of a twin that went back", () => {
     state.gone = false;
     await act(() => vi.advanceTimersByTimeAsync(4000));
     expect(await screen.findByRole("navigation", { name: "Sosia" })).toBeTruthy();
+  });
+
+  it("explains unreleased intermediate formats on the GoneBack page", async () => {
+    windowOf({ back: { body: { goneBack: { format: 7, at: "2027-01-05T12:00:00Z", installVersion: "0.8.0" }, report: null, version: "0.14.0" } } });
+    expect(await screen.findByText("Install version 0.8.0.")).toBeTruthy();
+    expect(screen.getByRole("main").textContent).toContain("You find it at github.com/mdostal/sosia/releases. No released Sosia kept a twin in that earlier shape, so version 0.8.0 will update it when it opens.");
+  });
+
+  it("keeps Opening… until initial status settles and never flashes Frame or Settings controls on gone_back", async () => {
+    history.replaceState(null, "", "/#/settings");
+    let settleStatus: (r: Response) => void = () => {};
+    const { fetch, calls } = fakeServer({
+      "/api/upgrade/back": MARK,
+      "/api/model": { body: { model: null, here: { ollama: { running: false, address: "", models: [] }, claude: { installed: false, signedIn: false } } } },
+      "/api/voice/round": { body: { round: null, waiting: 0 } },
+    });
+    const baseFetch = fetch.getMockImplementation()!;
+    fetch.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://127.0.0.1:4000/");
+      if (url.pathname === "/api/status") {
+        return new Promise<Response>((resolve) => {
+          settleStatus = resolve;
+        });
+      }
+      return baseFetch(input, init);
+    });
+    render(<App />);
+    expect(await screen.findByText("Opening…")).toBeTruthy();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(calls.map((c) => c.url.pathname)).not.toContain("/api/model");
+    expect(calls.map((c) => c.url.pathname)).not.toContain("/api/voice/round");
+    await act(async () => {
+      settleStatus(new Response(JSON.stringify(GONE.body), { status: 409, headers: { "Content-Type": "application/json" } }));
+    });
+    expect(await screen.findByRole("heading", { level: 1, name: TITLE })).toBeTruthy();
+    expect(screen.queryByRole("navigation")).toBeNull();
   });
 });

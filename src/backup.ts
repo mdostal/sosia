@@ -29,7 +29,8 @@ import { KEYED, MODEL_FILE, readModel } from "./model/config.ts";
 import { voiceFileProblem, voicePath } from "./voice/store.ts";
 import { copyWithoutOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
-import { UPGRADE_HELD_FILE } from "./upgrade-held.ts";
+import { UPGRADE_HELD_FILE, upgradeHeld, UpgradeHeldError } from "./upgrade-held.ts";
+import { twinFormat } from "./upgrade.ts";
 import { cleanupBackupLeftovers, pinned, RESTORE_NOT_FINISHED, unlinked } from "./backup-leftovers.ts";
 import { assertSoundIdle, cleanSoundScratch } from "./material/sound-worker.ts";
 import { stopSpeechSetup } from "./material/speech-setup.ts";
@@ -201,11 +202,18 @@ type BackupInput = {
   alreadyLocked?: boolean;
 };
 
+function assertNotUpgradeHeld(home: string): void {
+  if (fs.existsSync(path.join(home, UPGRADE_HELD_FILE)) && fs.existsSync(twinDbPath(home)) && upgradeHeld(home, twinFormat(home))) {
+    throw new UpgradeHeldError();
+  }
+}
+
 export async function makeBackup(input: BackupInput): Promise<BackupReport> {
   if (input.alreadyLocked) {
     if (lockHolder(path.resolve(input.home))?.pid !== process.pid) throw new Error("The backup needs the folder lock");
     return busyAsBusyErrorAsync(input.home, () => makeBackupLocked(input));
   }
+  assertNotUpgradeHeld(path.resolve(input.home));
   const release = takeLock(path.resolve(input.home), "backup", input.now);
   try {
     // What a killed backup left is readable: never leave it for a later start of the app.
@@ -224,6 +232,7 @@ async function makeBackupLocked(input: BackupInput, verify?: (report: BackupRepo
   const home = path.resolve(input.home);
   const now = input.now ?? new Date();
   if (!fs.existsSync(twinDbPath(home))) throw new Error("There is no twin here to back up");
+  assertNotUpgradeHeld(home);
   const target = path.resolve(input.to ?? path.join(home, BACKUPS_DIR, `sosia-${stamp(now)}${BACKUP_SUFFIX}`));
   fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
   checkParent?.();

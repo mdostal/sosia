@@ -1,5 +1,6 @@
 // The way back, as the window asks for it (rt-44): what would be lost, going
 // back, and after it a twin that every route leaves alone. Made-up twins only.
+import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -11,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
 import type { TailscaleRunner } from "../app/tailscale.ts";
+import { makeBackup } from "../backup.ts";
+import { addSide, listSides, openChoices, publicAbout, setSourceSide } from "../choices.ts";
 import { makeDemo } from "../demo.ts";
 import { TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { takeLock } from "../lock.ts";
@@ -67,15 +70,17 @@ function upgraded(mode: "own" | "mirror" = "own"): void {
 const bytes = () => fs.readFileSync(twinDbPath(home)).toString("base64");
 const folder = () => Object.fromEntries(fs.readdirSync(home, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => [path.relative(home, path.join(e.parentPath, e.name)), fs.readFileSync(path.join(e.parentPath, e.name)).toString("base64")]));
 
+let lastSessionKey = "";
 type Asker = (method: string, route: string, body?: unknown, key?: string) => Promise<{ status: number; json: any }>;
 async function started(): Promise<{ here: Asker; there: Asker }> {
   const session = new Session();
+  lastSessionKey = session.key;
   server = await startServer({ home, demoHome: path.join(dir, "demo"), session, tailscale: fakeTailscale() });
   const port = server.port;
   const asker = (host: string, scheme: string): Asker => (method, route, body, key = session.key) =>
     new Promise((resolve, reject) => {
       const payload = body === undefined ? undefined : JSON.stringify(body);
-      const headers = { host, origin: `${scheme}://${host}`, authorization: `Bearer ${key}`, ...(payload === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) }) };
+      const headers: Record<string, string> = { host, origin: `${scheme}://${host}`, ...(key ? { authorization: `Bearer ${key}` } : {}), ...(payload === undefined ? {} : { "content-type": "application/json", "content-length": String(Buffer.byteLength(payload)) }) };
       const req = http.request({ host: "127.0.0.1", port, method, path: route, headers, agent: false }, (res) => {
         let said = "";
         res.setEncoding("utf8");
@@ -143,6 +148,9 @@ const TWIN_ROUTES: Array<[string, string, unknown?]> = [
   ["POST", "/api/review", { answer: "yes" }],
   ["POST", "/api/drafts/check", { text: "Hello." }],
   ["POST", "/api/intake/sync", {}],
+  ["POST", "/api/backup"],
+  ["POST", "/api/notes/list", { folder: "/nonexistent" }],
+  ["POST", "/api/notes/read", { folder: "/nonexistent", notes: [] }],
 ];
 
 describe("going back", () => {
@@ -156,6 +164,13 @@ describe("going back", () => {
     }
     expect((await here("PUT", "/api/upgrade/back", { yes: true })).status).toBe(404);
     expect((await here("GET", "/api/upgrade/again")).status).toBe(404);
+    // No key (401) and body too long (413).
+    for (const [method, route, body] of [["GET", "/api/upgrade/back"], ["POST", "/api/upgrade/back", { yes: true }], ["POST", "/api/upgrade/again", { yes: true }]] as const) {
+      expect(await here(method, route, body, "")).toMatchObject({ status: 401, json: { error: { code: "session_ended" } } });
+    }
+    const tooLong = { yes: true, pad: "x".repeat(2000) };
+    expect((await here("POST", "/api/upgrade/back", tooLong)).status).toBe(413);
+    expect((await here("POST", "/api/upgrade/again", tooLong)).status).toBe(413);
     expect(bytes()).toBe(before);
   });
 
@@ -175,6 +190,81 @@ describe("going back", () => {
     // What the page needs is still told.
     expect((await here("GET", "/api/upgrade/back")).json).toMatchObject({ goneBack: { format: 7, installVersion: "0.8.0" }, report: null });
     expect((await here("GET", "/api/theme")).status).toBe(200);
+    expect(bytes()).toBe(back);
+  });
+
+  it("refuses backup, restore, status under backup lock, and public/sides mutations without changing twin.db or choices.db", async () => {
+    upgraded();
+    const backupFile = path.join(dir, "before.sosia");
+    await makeBackup({ home, to: backupFile });
+    const choices = openChoices(home);
+    const side = addSide(choices, { name: "Craft", tone: "" });
+    setSourceSide(choices, "documents", side.id);
+    choices.close();
+    upgradeBack(home, { yes: true });
+    const back = bytes();
+    const { here } = await started();
+
+    // GET /api/status must not mask gone_back behind a backup lock.
+    const release = takeLock(home, "backup");
+    try {
+      expect(await here("GET", "/api/status")).toMatchObject({ status: 409, json: { error: { code: "gone_back" } } });
+    } finally {
+      release();
+    }
+
+    // POST /api/backup and POST /api/restore refuse with 409 gone_back.
+    expect(await here("POST", "/api/backup")).toMatchObject({ status: 409, json: { error: { code: "gone_back" } } });
+    const restoreRes = await fetch(`http://127.0.0.1:${server!.port}/api/restore?replace=1`, {
+      method: "POST",
+      headers: {
+        origin: `http://127.0.0.1:${server!.port}`,
+        authorization: `Bearer ${(await here("GET", "/api/theme")) && ""}`,
+      },
+    });
+    expect(restoreRes.status).toBe(401);
+    const restoreWithKey = await new Promise<{ status: number; json: any }>((resolve, reject) => {
+      const data = fs.readFileSync(backupFile);
+      const req = http.request(
+        {
+          host: "127.0.0.1",
+          port: server!.port,
+          method: "POST",
+          path: "/api/restore?replace=1",
+          headers: {
+            host: `127.0.0.1:${server!.port}`,
+            origin: `http://127.0.0.1:${server!.port}`,
+            authorization: `Bearer ${lastSessionKey}`,
+            "content-type": "application/octet-stream",
+            "content-length": String(data.length),
+          },
+          agent: false,
+        },
+        (res) => {
+          let said = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk) => (said += chunk));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, json: JSON.parse(said) }));
+        },
+      );
+      req.on("error", reject);
+      req.end(data);
+    });
+    expect(restoreWithKey).toMatchObject({ status: 409, json: { error: { code: "gone_back" } } });
+
+    // PUT /api/public/about, DELETE /api/sides/:id, PUT /api/sides/sources, POST /api/sides must not mutate choices.db.
+    expect(await here("PUT", "/api/public/about", { name: "Changed While Gone Back" })).toMatchObject({ status: 409, json: { error: { code: "gone_back" } } });
+    expect(await here("DELETE", `/api/sides/${side.id}`)).toMatchObject({ status: 409, json: { error: { code: "gone_back" } } });
+    expect(await here("PUT", "/api/sides/sources", { source: "documents", side: null })).toMatchObject({ status: 409, json: { error: { code: "gone_back" } } });
+    expect(await here("POST", "/api/sides", { name: "Other", tone: "" })).toMatchObject({ status: 409, json: { error: { code: "gone_back" } } });
+
+    const afterChoices = openChoices(home, { readOnly: true });
+    try {
+      expect(publicAbout(afterChoices).name).toBe("");
+      expect(listSides(afterChoices).map((s) => s.id)).toEqual([side.id]);
+    } finally {
+      afterChoices.close();
+    }
     expect(bytes()).toBe(back);
   });
 
@@ -235,6 +325,25 @@ describe("another device", () => {
     expect((await here("POST", "/api/upgrade/back", { yes: true })).status).toBe(200);
     expect(await there("GET", "/api/status", undefined, key)).toMatchObject({ status: 409, json: { error: { code: "gone_back" } } });
     expect(await there("POST", "/api/upgrade/again", { yes: true }, key)).toMatchObject({ status: 403 });
+    // Removed device gets 401 on all upgrade routes.
+    const devices = (await here("GET", "/api/devices")).json.devices as Array<{ id: string }>;
+    expect((await here("DELETE", `/api/devices/${devices[0]!.id}`)).status).toBe(200);
+    for (const [method, route] of [["GET", "back"], ["POST", "back"], ["POST", "again"]]) {
+      expect(await there(method!, `/api/upgrade/${route}`, method === "POST" ? { yes: true } : undefined, key)).toMatchObject({ status: 401, json: { error: { code: "session_ended" } } });
+    }
     expect(twinFormat(home)).toBe(7);
+  });
+
+  it("pauses automatic update polling while the twin is gone back", async () => {
+    upgraded();
+    upgradeBack(home, { yes: true });
+    const get = vi.fn(async () => new Response("{}", { status: 200 }));
+    const { publicKey } = generateKeyPairSync("ed25519");
+    const session = new Session();
+    server = await startServer({ home, demoHome: path.join(dir, "demo"), session, updates: { current: path.join(dir, "Sosia.AppImage"), key: publicKey, get, address: "https://example.test/releases" } });
+    const origin = `http://127.0.0.1:${server.port}`;
+    const res = await fetch(`${origin}/api/update`, { headers: { origin, authorization: `Bearer ${session.key}` } });
+    expect(res.status).toBe(200);
+    expect(get).not.toHaveBeenCalled();
   });
 });

@@ -7,7 +7,7 @@ import { applyMotionChoice } from "./motion.ts";
 import { applyTheme, type Theme } from "./theme.ts";
 import { Busy } from "./parts/Busy.tsx";
 import { CodeForm } from "./parts/CodeForm.tsx";
-import { Frame, type NavId } from "./parts/Frame.tsx";
+import { Brand, Frame, type NavId } from "./parts/Frame.tsx";
 import { State } from "./parts/State.tsx";
 import { Update } from "./parts/Update.tsx";
 import { GoneBack } from "./parts/WayBack.tsx";
@@ -27,14 +27,15 @@ import { WhoMaySee } from "./screens/WhoMaySee.tsx";
 import { Timeline } from "./screens/Timeline.tsx";
 import { Waiting } from "./screens/Waiting.tsx";
 
-/** ended: a key stopped working. code_needed: no key and no code. code_used: the code in the address was refused. */
-type Phase = "starting" | "ready" | "ended" | "code_needed" | "code_used";
+/** checking: key in hand, checking status before mounting the frame (so a gone-back twin never flashes it). ended: a key stopped working. code_needed: no key and no code. code_used: the code in the address was refused. */
+type Phase = "starting" | "checking" | "ready" | "ended" | "code_needed" | "code_used";
 /** As many as the Waiting screen reads of each list. */
 const WAITING_LIMIT = 100;
 
 export function App() {
   const [phase, setPhase] = useState<Phase>("starting");
   const [round, setRound] = useState(0);
+  const [goneBack, setGoneBack] = useState(false);
   const begun = useRef(false);
   const route = useRoute();
 
@@ -43,11 +44,31 @@ export function App() {
     if (begun.current) return;
     begun.current = true;
     const code = takeCodeFromAddress();
-    if (!code) return setPhase(getKey() ? "ready" : "code_needed");
+    if (!code) return setPhase(getKey() ? "checking" : "code_needed");
     start(code)
-      .then(() => setPhase("ready"))
-      .catch((failure) => setPhase(getKey() ? "ready" : failure instanceof ApiError ? "code_used" : "code_needed"));
+      .then(() => setPhase("checking"))
+      .catch((failure) => setPhase(getKey() ? "checking" : failure instanceof ApiError ? "code_used" : "code_needed"));
   }, []);
+
+  // Check whether the twin went back before showing the normal window or running screen requests.
+  useEffect(() => {
+    if (phase !== "checking") return;
+    let live = true;
+    get<{ twin: unknown }>("/api/status")
+      .then(() => live && setPhase("ready"))
+      .catch((error: unknown) => {
+        if (!live) return;
+        if (error instanceof ApiError && error.code === "session_ended") return setPhase("ended");
+        if (error instanceof ApiError && error.code === "gone_back") {
+          setGoneBack(true);
+          return setPhase("ready");
+        }
+        setPhase("ready");
+      });
+    return () => {
+      live = false;
+    };
+  }, [phase, round]);
 
   // Light or dark as chosen in Settings, kept in the twin's folder; until it is read, the computer's.
   useEffect(() => {
@@ -60,7 +81,7 @@ export function App() {
   // The menu offers How you sound only when there are cards: a round dealt, or cards waiting.
   const [voice, setVoice] = useState(false);
   useEffect(() => {
-    if (phase !== "ready") return;
+    if (phase !== "ready" || goneBack) return;
     let live = true;
     get<{ round: unknown; waiting: number }>("/api/voice/round")
       .then((r) => live && setVoice(r.round !== null || r.waiting > 0))
@@ -68,13 +89,13 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [phase, round, route.screen]);
+  }, [phase, goneBack, round, route.screen]);
 
   // More carries the count of what waits for the owner's yes, as the Waiting screen counts it: facts and
   // suggestions, read again on every screen. A full page of either shows as "100+".
   const [waiting, setWaiting] = useState({ n: 0, more: false });
   useEffect(() => {
-    if (phase !== "ready") return;
+    if (phase !== "ready" || goneBack) return;
     let live = true;
     // With no twin yet (first run, a restore under way) there is nothing to count, and nothing is asked.
     get<{ twin: unknown }>("/api/status")
@@ -87,12 +108,12 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [phase, round, route.screen]);
+  }, [phase, goneBack, round, route.screen]);
 
   const ended = useCallback(() => setPhase("ended"), []);
   const started = useCallback(() => {
     setRound((r) => r + 1);
-    setPhase("ready");
+    setPhase("checking");
   }, []);
   // The twin the window shows is another now (the made-up one looked at, or left): start over at Home.
   const changed = useCallback(() => {
@@ -101,24 +122,29 @@ export function App() {
   }, [started]);
 
   // The owner took the update back (rt-44): every route says so, and the window is one page until the update is asked for.
-  const [goneBack, setGoneBack] = useState(false);
   const wentBack = useCallback(() => setGoneBack(true), []);
   useEffect(() => onGoneBack(wentBack), [wentBack]);
   const updated = useCallback(() => {
     setGoneBack(false);
-    started();
+    setRound((r) => r + 1);
+    setPhase("ready");
     focusTitle();
-  }, [started]);
+  }, []);
 
-  if (phase === "ready" && goneBack) return <GoneBack onUpdated={updated} onSessionEnded={ended} />;
-  return (
-    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting.n} waitingMore={waiting.more}>
-      {phase === "starting" && (
-        <>
+  if (goneBack && (phase === "ready" || phase === "checking")) return <GoneBack onUpdated={updated} onSessionEnded={ended} />;
+  if (phase === "starting" || phase === "checking") {
+    return (
+      <div className="gone-back">
+        <main id="main">
+          <Brand />
           <h1>Your twin</h1>
           <p role="status">Opening…</p>
-        </>
-      )}
+        </main>
+      </div>
+    );
+  }
+  return (
+    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting.n} waitingMore={waiting.more}>
       {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} />}
       {phase === "ready" && <Update />}
       {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} onChanged={changed} onGoneBack={wentBack} />}

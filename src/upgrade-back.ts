@@ -77,10 +77,34 @@ const notIn = (now: Set<string>, then: Set<string>): Set<string> => new Set([...
 function factsAnswered(db: DatabaseSync, state: "yes" | "no", decided: Set<string>): Set<string> {
   if (!decided.size) return new Set();
   const rows = db.prepare("SELECT fingerprint, undo FROM suggestions WHERE state = ? AND undo IS NOT NULL").all(state) as Array<{ fingerprint: string; undo: string }>;
-  return new Set(rows.filter((row) => decided.has(row.fingerprint)).flatMap((row) => {
-    const undo = JSON.parse(row.undo) as { nodeId?: number; refusal?: { target?: string | null; line?: { fact: number | null } } };
-    return [`node:${undo.nodeId}`, undo.refusal?.target ?? "", `node:${undo.refusal?.line?.fact}`];
+  const matched = rows.filter((row) => decided.has(row.fingerprint));
+  if (state === "yes") {
+    const direct = new Map<number, string>(
+      hasTable(db, "career_evidence")
+        ? (db.prepare("SELECT id, target FROM career_evidence WHERE source_kind = 'owner' AND source = 'sosia:fact/' || substr(target, 6)").all() as Array<{ id: number; target: string }>).map((row) => [Number(row.id), row.target])
+        : [],
+    );
+    return new Set(matched.flatMap((row) => {
+      const undo = JSON.parse(row.undo) as { nodeId?: number; added?: number[] };
+      if (undo.nodeId === undefined || !Array.isArray(undo.added)) return [];
+      const target = `node:${undo.nodeId}`;
+      return undo.added.some((id) => direct.get(Number(id)) === target) ? [target] : [];
+    }));
+  }
+  return new Set(matched.flatMap((row) => {
+    const undo = JSON.parse(row.undo) as { refusal?: { target?: string | null; line?: { fact: number | null } } };
+    return [undo.refusal?.target ?? "", `node:${undo.refusal?.line?.fact}`];
   }));
+}
+
+/** Held papers in a twin, by document hash when present (or row key). Empty when the twin does not know about paper holds. */
+function heldPapers(db: DatabaseSync): Set<string> {
+  if (!hasTable(db, "paper_holds") || !hasColumn(db, "paper_holds", "state")) return new Set();
+  if (hasColumn(db, "paper_holds", "document_id") && hasTable(db, "documents")) {
+    return column(db, "paper_holds", "SELECT COALESCE(d.hash, 'id:' || p.document_id) AS value FROM paper_holds p LEFT JOIN documents d ON d.id = p.document_id WHERE p.state = 'held'");
+  }
+  if (hasColumn(db, "paper_holds", "hash")) return column(db, "paper_holds", "SELECT hash AS value FROM paper_holds WHERE state = 'held'");
+  return column(db, "paper_holds", "SELECT CAST(rowid AS TEXT) AS value FROM paper_holds WHERE state = 'held'");
 }
 
 /** The recordings the owner holds, by the name their program gave them. */
@@ -109,7 +133,7 @@ function lostSince(today: DatabaseSync, then: DatabaseSync): BackReport["lost"] 
     heldRecordings: notIn(notIn(heldByOwner(today), heldByOwner(then)), recordings).size,
     ties: among("json_extract(what, '$.do') = 'tie'"),
     automatic: hasColumn(today, "suggestions", "accepted_by") ? among("accepted_by = 'auto'") : 0,
-    holds: hasTable(today, "paper_holds") && hasColumn(today, "paper_holds", "state") ? Number((today.prepare("SELECT count(*) AS n FROM paper_holds WHERE state = 'held'").get() as { n: number }).n) : 0,
+    holds: notIn(heldPapers(today), heldPapers(then)).size,
   };
 }
 

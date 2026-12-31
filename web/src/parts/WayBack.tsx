@@ -12,6 +12,8 @@ const BACK = "/api/upgrade/back";
 const TITLE = "Your twin is as it was before the update";
 const RELEASES = "github.com/mdostal/sosia/releases";
 const NO_ANSWER = "Sosia does not answer, so this window cannot say how it ended. Start Sosia again to see.";
+/** Formats no released Sosia wrote (1–3, 6–7): the named release reads them and updates them when it opens. */
+const INTERMEDIATE_FORMATS = new Set([1, 2, 3, 6, 7]);
 
 const isCode = (error: unknown, ...codes: string[]): boolean => error instanceof ApiError && codes.includes(error.code);
 /** The second half of a double click presses nothing. */
@@ -86,7 +88,13 @@ function Report({ report }: { report: BackReport }) {
           ))}
         </ul>
         <h3>What you do then</h3>
-        <p>Close Sosia and install version {report.installVersion}. This version leaves your twin alone until you ask for the update.</p>
+        {INTERMEDIATE_FORMATS.has(report.to) ? (
+          <p>
+            Close Sosia and install version {report.installVersion}. No released Sosia kept a twin in that earlier shape, so version {report.installVersion} updates this twin again when it opens — with the older Sosia, without what came after the update.
+          </p>
+        ) : (
+          <p>Close Sosia and install version {report.installVersion}. This version leaves your twin alone until you ask for the update.</p>
+        )}
       </div>
     </>
   );
@@ -178,12 +186,12 @@ export function WayBack({ onSessionEnded, onGoneBack }: { onSessionEnded: () => 
       onGoneBack();
     } catch (error) {
       if (isCode(error, "session_ended")) return onSessionEnded();
-      if (error instanceof ApiError) setWhy(error.message);
+      if (error instanceof ApiError && error.code !== "decided") setWhy(error.message);
       else {
-        // The answer was lost, not the deed: ask how it stands before saying anything.
+        // The answer was lost, not the deed, or another window went back first: ask how it stands before saying anything.
         const stands = await get<WayBackAnswer>(BACK).catch(() => null);
         if (stands?.goneBack) return onGoneBack();
-        setWhy(stands ? "Something went wrong in Sosia." : null);
+        setWhy(error instanceof ApiError ? error.message : stands ? "Something went wrong in Sosia." : null);
       }
       go("failed");
     }
@@ -366,6 +374,7 @@ export function GoneBack({ onUpdated, onSessionEnded }: { onUpdated: () => void;
   };
 
   const version = found?.goneBack?.installVersion;
+  const intermediate = found?.goneBack?.format !== undefined && INTERMEDIATE_FORMATS.has(found.goneBack.format);
   return (
     <div className="gone-back">
       <main id="main" onKeyDown={noRepeat}>
@@ -383,7 +392,11 @@ export function GoneBack({ onUpdated, onSessionEnded }: { onUpdated: () => void;
               </li>
               <li>
                 <b>{version ? `Install version ${version}.` : "Install the version you had before the update."}</b>
-                <small className="soft">You find it at {RELEASES}</small>
+                <small className="soft">
+                  {intermediate && version
+                    ? `You find it at ${RELEASES}. No released Sosia kept a twin in that earlier shape, so version ${version} will update it when it opens.`
+                    : `You find it at ${RELEASES}`}
+                </small>
               </li>
               <li>
                 <b>Open Sosia again.</b>

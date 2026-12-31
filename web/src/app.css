@@ -3533,6 +3533,7 @@ fieldset.seen-it {
   margin-top: 28px;
   border-top: 1px solid var(--line);
   counter-reset: step;
+  font-variant-numeric: lining-nums;
 }
 
 .steps li {

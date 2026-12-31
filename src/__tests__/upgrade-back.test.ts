@@ -14,11 +14,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
 import { isLeftOut, LEFT_OUT, makeBackup } from "../backup.ts";
+import { runAutomaticBackup } from "../automatic-backup.ts";
 import { makeDemo } from "../demo.ts";
 import { forget } from "../forget.ts";
 import { openTwin, TWIN_FORMAT, twinDbPath } from "../home.ts";
 import { BusyError, takeLock } from "../lock.ts";
-import { accept, addText, addTranscript, holdRecording, listSuggestions, MirrorError, refuse, sayNoToFact, sayYesToFact, suggestFromLines } from "../record.ts";
+import { addNeighbour, neighboursView, openNeighbours, setNames } from "../neighbours.ts";
+import { accept, acceptLineIn, addText, addTranscript, holdRecording, listSuggestions, MirrorError, refuse, sayNoToFact, sayYesToFact, suggestFromLines } from "../record.ts";
 import { upsertCareerNode } from "../graph/index.ts";
 import { LAST_VERSION, NothingToGoBackError, upgradeBack } from "../upgrade-back.ts";
 import { upgradeHeld, UpgradeHeldError, writeUpgradeHeld } from "../upgrade-held.ts";
@@ -159,6 +161,39 @@ describe("what going back would lose", () => {
     // A new one is gone whole, held or not: it counts once.
     holdRecording(home, talk("After", "unload"));
     expect(upgradeBack(home).lost).toEqual({ ...NOTHING, noes: 2, yeses: 1, heldRecordings: 1, recordings: 1 });
+  });
+
+  it("counts a direct yes and a later suggestion yes on the same fact as two yeses, and a combined card yes as one", () => {
+    upgraded();
+    const wood = run(file(), (db) => upsertCareerNode({ kind: "skill", name: "Wood firing" }, { db }));
+    sayYesToFact(home, wood.id);
+    expect(upgradeBack(home).lost.yeses).toBe(1);
+    const note = addText(home, { name: "Kiln log", text: "I lead wood firing at advanced level." });
+    suggestFromLines(home, { document: note.id, from: 1, change: { do: "level", kind: "skill", name: "Wood firing", level: "advanced" } });
+    const db = openTwin(home);
+    const levelSug = listSuggestions(db, "waiting").find((s) => s.change.name === "Wood firing")!;
+    db.close();
+    accept(home, [levelSug.id]);
+    expect(upgradeBack(home).lost.yeses).toBe(2);
+
+    // A career-card line yes that confirms a waiting fact in the same answer still counts once.
+    const ash = run(file(), (db) => upsertCareerNode({ kind: "skill", name: "Ash glaze" }, { db }));
+    const note2 = addText(home, { name: "Glaze log", text: "I mix ash glaze for stoneware." });
+    suggestFromLines(home, { document: note2.id, from: 1, change: { do: "fact", kind: "skill", name: "Ash glaze" } });
+    const db2 = openTwin(home);
+    const ashSug = listSuggestions(db2, "waiting").find((s) => s.change.name === "Ash glaze")!;
+    db2.close();
+    run(file(), (d) => acceptLineIn(d, { ids: [ashSug.id], fact: ash.id, change: { do: "fact", kind: "skill", name: "Ash glaze" }, edit: false }, "2026-07-02T09:00:00Z"));
+    expect(upgradeBack(home).lost.yeses).toBe(3);
+  });
+
+  it("does not count paper holds that already existed in the snapshot", () => {
+    older();
+    run(file(), (d) => d.exec("CREATE TABLE paper_holds (hash TEXT PRIMARY KEY, state TEXT NOT NULL); INSERT INTO paper_holds VALUES ('before', 'held');"));
+    upgradeTwin(home, { now: UPGRADED });
+    expect(upgradeBack(home).lost.holds).toBe(0);
+    run(file(), (d) => d.exec("INSERT INTO paper_holds VALUES ('after', 'held'), ('free', 'released');"));
+    expect(upgradeBack(home).lost.holds).toBe(1);
   });
 
   it("names a version for every format there is", () => {
@@ -321,7 +356,7 @@ describe("stopped on the way back", () => {
 });
 
 describe("a twin that went back", () => {
-  it("is left byte for byte by openTwin, forget and an upgrade nobody asked for", () => {
+  it("is left byte for byte by openTwin, forget and an upgrade nobody asked for", async () => {
     wentBack();
     const before = folder();
     for (const work of [() => openTwin(home), () => forget(home, "sosia:document/1"), () => upgradeTwin(home), () => addText(home, { name: "x", text: "Something new." })]) {
@@ -329,6 +364,13 @@ describe("a twin that went back", () => {
       expect(work).toThrow(HELD);
       expect(folder()).toEqual(before);
     }
+    await expect(makeBackup({ home, to: path.join(root, "nope.sosia") })).rejects.toThrow(UpgradeHeldError);
+    expect(fs.existsSync(path.join(root, "nope.sosia"))).toBe(false);
+    expect(folder()).toEqual(before);
+    const auto = await runAutomaticBackup({ home });
+    expect(auto.lastSuccess).toBeNull();
+    expect(auto.error).toBeNull();
+    expect(folder()).toEqual(before);
   });
 
   it("is left byte for byte when the app starts and is asked", async () => {
@@ -364,6 +406,25 @@ describe("a twin that went back", () => {
     }
     expect(bytes()).toBe(before);
     expect(upgradeHeld(home, 7)).not.toBeNull();
+  });
+
+  it("does not log a neighbour call as answered when the twin is gone back", async () => {
+    upgraded();
+    const db = openNeighbours(home);
+    const made = addNeighbour(db, { name: "Helper", reads: ["status", "find"] });
+    setNames(db, true);
+    db.close();
+    upgradeBack(home, { yes: true, now: BACK });
+    const client = new Client({ name: "Helper", version: "1" });
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, "mcp", "--home", home, "--as", "Helper"], env: { ...env(), SOSIA_TOKEN: made.token }, stderr: "pipe" }));
+    try {
+      const answer = (await client.callTool({ name: "twin_find", arguments: { query: "kiln" } })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(answer.isError).toBe(true);
+      expect(JSON.parse(answer.content[0]!.text)).toMatchObject({ error: HELD });
+    } finally {
+      await client.close();
+    }
+    expect(neighboursView(home).neighbours[0]?.lastAnswer).toBeNull();
   });
 
   it("is upgraded by sosia upgrade, which takes the mark away", () => {

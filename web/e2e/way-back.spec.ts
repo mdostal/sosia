@@ -42,9 +42,17 @@ for (const motion of ["no-preference", "reduce"] as const) {
     await openWindow(page, served);
     await page.getByRole("link", { name: "Settings" }).click();
     await page.getByRole("button", { name: OPEN }).focus();
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { __seen?: string[] }).__seen = seen;
+      document.addEventListener("animationstart", (e) => seen.push(e.animationName));
+    });
     await page.keyboard.press("Enter");
     await expect.poll(() => focused(page), slow).toBe("What you would lose");
-    expect((await moving(page)).every((name) => name === "mo-appear")).toBe(true);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __seen?: string[] }).__seen ?? []), slow).toContain("mo-appear");
+    const started = await page.evaluate(() => (window as unknown as { __seen?: string[] }).__seen ?? []);
+    expect(started.every((name) => name === "mo-appear")).toBe(true);
+    expect(await page.locator(".way .mo-appear").first().evaluate((e) => getComputedStyle(e).animationDuration)).toBe(motion === "reduce" ? "0.12s" : "0.16s");
     const list = page.getByRole("list", { name: "What you would lose" });
     await expect(list).toContainText("1 paper you added");
     await expect(list).toContainText("1 held paper");
