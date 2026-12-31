@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { makeOwnTwin as createOwnTwin } from "../first-run.ts";
 import { openTwin } from "../home.ts";
 import { SEEN_FILE } from "../intake.ts";
-import { formatShareableReport, loadFolders } from "../load.ts";
+import { formatShareableReport, loadFolders, CORRECTIONS_ORIGIN } from "../load.ts";
 import { readGigradarFeed } from "../material/gigradar-profile.ts";
 import { createHash } from "node:crypto";
 
@@ -152,22 +152,71 @@ describe("rt-23 bulk load", () => {
     expect(JSON.stringify(report)).not.toContain("secret.txt");
   });
 
-  it("handles --copies so copies of originals are sameAs and orphan copies are read", async () => {
+  it("handles --copies by relative path and name, so same short names in different subfolders are distinct", async () => {
     const home = makeOwnTwin();
     const originals = tempDir("sosia-load-orig-");
     const copies = tempDir("sosia-load-copies-");
 
-    fs.writeFileSync(path.join(originals, "architecture.html"), "<html><body><p>System design notes by Alex Rivera.</p></body></html>");
-    fs.writeFileSync(path.join(copies, "architecture.txt"), "System design notes by Alex Rivera (plain text copy).");
-    fs.writeFileSync(path.join(copies, "orphan-note.txt"), "Standalone note with no original.");
+    fs.mkdirSync(path.join(originals, "site-a"));
+    fs.mkdirSync(path.join(copies, "site-a"));
+    fs.mkdirSync(path.join(copies, "site-b"));
+
+    fs.writeFileSync(path.join(originals, "site-a", "about.html"), "<html><body><p>Site A about page for Alex Rivera.</p></body></html>");
+    fs.writeFileSync(path.join(copies, "site-a", "about.txt"), "Site A about page plain text copy.");
+    fs.writeFileSync(path.join(copies, "site-b", "about.txt"), "Site B about page — plain text only, no original.");
 
     const report = await loadFolders(home, { folders: [originals], copies: [copies] });
 
     expect(report.counts.filesFound).toBe(3);
-    expect(report.counts.cameIn).toBe(2); // architecture.html + orphan-note.txt
-    expect(report.counts.sameAs).toBe(1); // architecture.txt
-    expect(report.sameAs[0]?.name).toBe("architecture.txt");
+    expect(report.counts.cameIn).toBe(2); // site-a/about.html + site-b/about.txt
+    expect(report.counts.sameAs).toBe(1); // site-a/about.txt
+    expect(report.sameAs[0]?.name).toBe("about.txt");
     expect(docCount(home)).toBe(2);
+  });
+
+  it("loads --corrections with origin 'notes of your corrections', date, denies suggestions, and correctionsToLookAt", async () => {
+    const home = makeOwnTwin();
+    const corrections = tempDir("sosia-load-corr-");
+
+    fs.writeFileSync(
+      path.join(corrections, "fix-k8s.md"),
+      "---\ndate: 2024-05-12\n---\n# Correction note\nCorrects: skill: Kubernetes\nOlder resume overstated Kubernetes depth.\n",
+    );
+    fs.writeFileSync(
+      path.join(corrections, "fix-k8s-dup.md"),
+      "---\ndate: 2024-05-12\n---\n# Correction note\nCorrects: skill: Kubernetes\nOlder resume overstated Kubernetes depth.\n",
+    );
+    fs.writeFileSync(
+      path.join(corrections, "general-note.md"),
+      "# Unstructured note\nRemember to double-check the 2021 dates.\n",
+    );
+
+    const confirmedBefore = confirmedFactCount(home);
+    const report = await loadFolders(home, { folders: [], corrections: [corrections] });
+
+    expect(report.counts.filesFound).toBe(3);
+    expect(report.counts.cameIn).toBe(2); // fix-k8s.md + general-note.md
+    expect(report.counts.sameAs).toBe(1); // fix-k8s-dup.md
+    expect(report.counts.correctionsToLookAt).toBe(1); // general-note.md
+    expect(report.counts.waiting).toBeGreaterThan(0);
+    expect(confirmedFactCount(home)).toBe(confirmedBefore);
+    expect(report.cameIn.find((e) => e.name.startsWith("fix-k8s"))?.date).toBe("2024-05-12");
+
+    // Origin is "notes of your corrections", and never written to writing.db
+    const db = openTwin(home);
+    try {
+      const origins = db.prepare("SELECT program FROM piece_origin").all() as Array<{ program: string }>;
+      expect(origins.length).toBe(2);
+      expect(origins.every((o) => o.program === CORRECTIONS_ORIGIN)).toBe(true);
+    } finally {
+      db.close();
+    }
+    expect(fs.existsSync(path.join(home, "writing.db"))).toBe(false);
+
+    const shareable = formatShareableReport(report);
+    expect(shareable).toContain("Corrections to look at: 1");
+    expect(shareable).not.toContain("fix-k8s");
+    expect(shareable).not.toContain("general-note");
   });
 
   it("resumes after being stopped and stores nothing twice", async () => {

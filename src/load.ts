@@ -10,14 +10,18 @@ import { getMeta, openTwin } from "./home.ts";
 import { readIntake, realOrResolved, SEEN_FILE, within } from "./intake.ts";
 import { BusyError } from "./lock.ts";
 import { addLinkedIn, addLinkedInLoose, isLinkedInExport, linkedInPartFor, readLinkedIn, readLinkedInLoose } from "./material/linkedin.ts";
+import { parseNote } from "./material/notes.ts";
 import { MAX_FILE_BYTES, readFile, ReadError } from "./material/read.ts";
 import { privateJson } from "./material/sound-worker.ts";
 import { documentTextIdentity } from "./material/text-identity.ts";
-import { addFile, MirrorError } from "./record.ts";
+import { addFile, addFileIn, MirrorError, noteProgram, suggestIn, suggestionBatch, write } from "./record.ts";
+
+export const CORRECTIONS_ORIGIN = "notes of your corrections";
 
 export interface LoadOptions {
   folders: string[];
   copies?: string[];
+  corrections?: string[];
   leaveOut?: string[];
   leaveOutFile?: string;
   look?: boolean;
@@ -29,6 +33,7 @@ export interface LoadFileEntry {
   name: string;
   kind: string;
   why?: string;
+  date?: string | null;
 }
 
 export interface LoadReport {
@@ -50,6 +55,7 @@ export interface LoadReport {
     refusedFolders: number;
     missingFolders: number;
     waiting: number;
+    correctionsToLookAt: number;
     byType: Record<string, number>;
     leftOutByReason: Record<string, number>;
     couldNotReadByReason: Record<string, number>;
@@ -69,10 +75,20 @@ const TRANSCRIPT_NAME_PATTERN = /(^|[\s._-])transcripts?([\s._-]|$)/i;
 const keyOf = (file: string): string => createHash("sha256").update(file).digest("hex");
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 const stemOf = (name: string): string => path.basename(name, path.extname(name)).toLowerCase();
+const relativeStemOf = (root: string, full: string): string => {
+  const rel = path.relative(root, full).replaceAll("\\", "/");
+  const ext = path.extname(rel);
+  return (ext ? rel.slice(0, -ext.length) : rel).toLowerCase();
+};
 
 const isTranscriptText = (bytes: Buffer): boolean => {
   const head = bytes.subarray(0, 64 * 1024).toString("utf8").replace(/^\uFEFF/, "");
   return /^WEBVTT\b/.test(head) || /^##\s+Transcript\s*$/m.test(head);
+};
+
+const noteDateOf = (text: string): string | null => {
+  const m = /^(?:date|updated|created)\s*:\s*["']?(\d{4}(?:-\d{2}(?:-\d{2})?)?)["']?\s*$/im.exec(text);
+  return m?.[1] ?? null;
 };
 
 const whyNot = (error: unknown): string => {
@@ -157,8 +173,10 @@ function classifyByName(name: string): { kind: string; defaultLeaveOut?: string 
 interface DiscoveredFile {
   full: string;
   dir: string;
+  root: string;
   name: string;
   isCopy: boolean;
+  isCorrection: boolean;
   kind: string;
   leftOutReason?: string;
 }
@@ -202,15 +220,18 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
   let refusedFolders = 0;
   let missingFolders = 0;
   let waiting = 0;
+  let correctionsToLookAt = 0;
   let stopped = false;
 
   const copyRoots = (opts.copies ?? []).map((f) => realOrResolved(path.resolve(f)));
   const isUnderCopyRoot = (dir: string): boolean => copyRoots.some((c) => within(dir, c));
+  const correctionRoots = (opts.corrections ?? []).map((f) => realOrResolved(path.resolve(f)));
+  const isUnderCorrectionRoot = (dir: string): boolean => correctionRoots.some((c) => within(dir, c));
 
   const walked = new Set<string>();
   const discovered: DiscoveredFile[] = [];
 
-  const walk = (dir: string, isCopy: boolean): void => {
+  const walk = (dir: string, root: string, isCopy: boolean, isCorrection: boolean): void => {
     if (walked.has(dir)) return;
     walked.add(dir);
     let entries: fs.Dirent[];
@@ -233,7 +254,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isSymbolicLink()) {
-        discovered.push({ full, dir, name: entry.name, isCopy, kind: "link", leftOutReason: "link" });
+        discovered.push({ full, dir, root, name: entry.name, isCopy, isCorrection, kind: "link", leftOutReason: "link" });
         continue;
       }
       if (entry.isDirectory()) {
@@ -252,27 +273,29 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       if (!entry.isFile()) continue;
 
       if (isLeftOutPath(full, entry.name, rules)) {
-        discovered.push({ full, dir, name: entry.name, isCopy, kind: "leave-out", leftOutReason: "on the leave-out list" });
+        discovered.push({ full, dir, root, name: entry.name, isCopy, isCorrection, kind: "leave-out", leftOutReason: "on the leave-out list" });
         continue;
       }
       if (entry.name.startsWith(".")) {
-        discovered.push({ full, dir, name: entry.name, isCopy, kind: "hidden", leftOutReason: "hidden file" });
+        discovered.push({ full, dir, root, name: entry.name, isCopy, isCorrection, kind: "hidden", leftOutReason: "hidden file" });
         continue;
       }
       const classified = classifyByName(entry.name);
       discovered.push({
         full,
         dir,
+        root,
         name: entry.name,
         isCopy,
+        isCorrection,
         kind: classified.kind,
         ...(classified.defaultLeaveOut ? { leftOutReason: classified.defaultLeaveOut } : {}),
       });
     }
-    for (const sub of subdirs) walk(sub, isCopy || isUnderCopyRoot(sub));
+    for (const sub of subdirs) walk(sub, root, isCopy || isUnderCopyRoot(sub), isCorrection || isUnderCorrectionRoot(sub));
   };
 
-  const walkRoot = (folder: string, isCopy: boolean): void => {
+  const walkRoot = (folder: string, isCopy: boolean, isCorrection: boolean): void => {
     const resolved = path.resolve(folder);
     const name = path.basename(resolved);
     if (isLeftOutPath(resolved, name, rules)) {
@@ -296,17 +319,18 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       refusedFolders += 1;
       return;
     }
-    walk(real, isCopy || isUnderCopyRoot(real));
+    walk(real, real, isCopy || isUnderCopyRoot(real), isCorrection || isUnderCorrectionRoot(real));
   };
 
-  for (const folder of opts.folders) walkRoot(folder, false);
-  for (const folder of opts.copies ?? []) walkRoot(folder, true);
+  for (const folder of opts.folders) walkRoot(folder, false, false);
+  for (const folder of opts.copies ?? []) walkRoot(folder, true, false);
+  for (const folder of opts.corrections ?? []) walkRoot(folder, false, true);
 
-  // Collect stems of original (non-copy, non-left-out) files for --copies matching.
-  const originalStems = new Set<string>();
+  // Collect relative path + stem of original (non-copy, non-left-out) files for --copies matching.
+  const originalRelativeStems = new Set<string>();
   for (const item of discovered) {
     if (!item.isCopy && !item.leftOutReason) {
-      originalStems.add(stemOf(item.name));
+      originalRelativeStems.add(relativeStemOf(item.root, item.full));
     }
   }
 
@@ -319,7 +343,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       leftOut.push({ name: item.name, kind: item.kind, why: item.leftOutReason });
       continue;
     }
-    if (item.isCopy && originalStems.has(stemOf(item.name))) {
+    if (item.isCopy && originalRelativeStems.has(relativeStemOf(item.root, item.full))) {
       sameAs.push({ name: item.name, kind: item.kind, why: "text copy of an original in this load" });
       continue;
     }
@@ -508,6 +532,47 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
         continue;
       }
 
+      if (item.isCorrection) {
+        const parsed = parseNote(read.text);
+        const noteDate = noteDateOf(read.text);
+        const hasCorrectionLine = parsed.items.some((entry) => entry.change.do === "evidence" && entry.change.stance === "denies");
+        if (!hasCorrectionLine) correctionsToLookAt += 1;
+        if (look) {
+          existingHashes.add(hash);
+          if (textId) existingTextIds.add(textId);
+          cameIn.push({ name: item.name, kind: "correction", ...(noteDate ? { date: noteDate } : {}) });
+        } else {
+          const added = write(home, (db) => {
+            const doc = addFileIn(db, home, { name: item.name, bytes, as: "document" }, read, { now });
+            noteProgram(db, doc.link, CORRECTIONS_ORIGIN);
+            if (parsed.items.length > 0) {
+              const batch = suggestionBatch(db);
+              for (const entry of parsed.items) {
+                const said = suggestIn(
+                  db,
+                  {
+                    source: `${doc.link}#line=${entry.line}`,
+                    change: entry.change,
+                    passage: entry.passage,
+                    place: entry.to > entry.line ? `lines ${entry.line}-${entry.to}` : `line ${entry.line}`,
+                  },
+                  { now, batch },
+                );
+                if (said === "added") waiting += 1;
+              }
+            }
+            return doc;
+          });
+          existingHashes.add(hash);
+          if (textId) existingTextIds.add(textId);
+          seen[key] = { size: stat.size, mtimeMs: stat.mtimeMs };
+          writeSeen(home, seen);
+          if (added.added) cameIn.push({ name: item.name, kind: "correction", ...(noteDate ? { date: noteDate } : {}) });
+          else sameAs.push({ name: item.name, kind: "correction", why: "already in the twin", ...(noteDate ? { date: noteDate } : {}) });
+        }
+        continue;
+      }
+
       if (look) {
         existingHashes.add(hash);
         if (textId) existingTextIds.add(textId);
@@ -555,6 +620,7 @@ export async function loadFolders(home: string, opts: LoadOptions): Promise<Load
       refusedFolders,
       missingFolders,
       waiting,
+      correctionsToLookAt,
       byType,
       leftOutByReason,
       couldNotReadByReason,
@@ -579,6 +645,7 @@ export function formatShareableReport(report: LoadReport): string {
   if (c.refusedFolders > 0) lines.push(`Refused folders: ${c.refusedFolders}`);
   if (c.missingFolders > 0) lines.push(`Missing folders: ${c.missingFolders}`);
   if (report.mode === "load") lines.push(`Waiting for owner's yes: ${c.waiting}`);
+  if (c.correctionsToLookAt > 0) lines.push(`Corrections to look at: ${c.correctionsToLookAt}`);
 
   const types = Object.entries(c.byType).sort(([a], [b]) => a.localeCompare(b));
   if (types.length) {
