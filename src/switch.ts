@@ -179,7 +179,7 @@ export function switchOver(input: { home: string; source: string; solid: boolean
   });
 }
 
-export type SwitchNowStage = "imported" | "checked" | "snapshot" | "committed" | "published";
+export type SwitchNowStage = "imported" | "checked" | "snapshot-created" | "snapshot" | "origins" | "downgraded" | "mode" | "committed" | "renamed" | "published" | `write:${number}`;
 
 /** The explicitly early switch. All checks and publication share one folder lock. */
 export async function switchNow(input: {
@@ -226,28 +226,50 @@ export async function switchNow(input: {
           if (db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" || db.prepare("PRAGMA foreign_key_check").all().length) throw new Error("The final import did not check whole");
           input.stop?.("checked");
           fs.copyFileSync(file, snapshotFile, fs.constants.COPYFILE_EXCL);
+          input.stop?.("snapshot-created");
           fs.chmodSync(snapshotFile, 0o600);
           syncFile(snapshotFile);
           syncFolder(input.home);
           input.stop?.("snapshot");
           db.exec("BEGIN IMMEDIATE");
-          for (const [table, kind] of [["career_nodes", "fact"], ["career_edges", "edge"], ["career_skill_versions", "version"], ["career_evidence", "evidence"], ["episodes", "recording"]]) {
+          let writes = 0;
+          const wrote = () => input.stop?.(`write:${++writes}`);
+          const importedTables = [["career_nodes", "fact"], ["career_edges", "edge"], ["career_skill_versions", "version"], ["career_evidence", "evidence"], ["episodes", "recording"]] as const;
+          for (const [table, kind] of importedTables) {
             const cols = columnsOf(db, table!);
             const mark = cols.includes("confirmation_state") ? "confirmation_state = 'owner_confirmed'" : cols.includes("owner_confirmed") ? "owner_confirmed = 1" : "0";
             db.exec(`INSERT INTO piece_origin (piece, program, said_yes) SELECT 'sosia:${kind}/' || id, 'gigradar', (${mark}) FROM ${quote(table!)}`);
-            if (cols.includes("confirmation_state")) db.exec(`UPDATE ${quote(table!)} SET confirmation_state = 'proposed' WHERE confirmation_state = 'owner_confirmed'`);
-            if (cols.includes("owner_confirmed")) db.exec(`UPDATE ${quote(table!)} SET owner_confirmed = 0 WHERE owner_confirmed = 1`);
+            wrote();
           }
+          input.stop?.("origins");
+          for (const [table] of importedTables) {
+            const cols = columnsOf(db, table);
+            if (cols.includes("confirmation_state")) {
+              db.exec(`UPDATE ${quote(table!)} SET confirmation_state = 'proposed' WHERE confirmation_state = 'owner_confirmed'`);
+              wrote();
+            }
+            if (cols.includes("owner_confirmed")) {
+              db.exec(`UPDATE ${quote(table!)} SET owner_confirmed = 0 WHERE owner_confirmed = 1`);
+              wrote();
+            }
+          }
+          input.stop?.("downgraded");
           setMeta(db, "mode", "own");
+          wrote();
           setMeta(db, "switched_at", now.toISOString());
+          wrote();
           setMeta(db, "way_back_until", wayBackUntil);
+          wrote();
           setMeta(db, "switch_snapshot", snapshot);
+          wrote();
           setMeta(db, "switch_skipped", "two quiet weeks");
+          wrote();
+          input.stop?.("mode");
           db.exec("COMMIT");
           input.stop?.("committed");
         } finally { if (db.isTransaction) db.exec("ROLLBACK"); db.close(); }
         syncFile(file);
-      });
+      }, () => input.stop?.("renamed"));
       published = true;
       syncFolder(input.home);
       input.stop?.("published");

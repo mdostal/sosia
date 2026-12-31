@@ -249,6 +249,30 @@ describe("the address", () => {
 });
 
 describe("the record", () => {
+  it("shows GigRadar's confirmation as attributed words until one owner yes (rt-11)", async () => {
+    let confirmed = false;
+    const { calls } = fakeServer(opens({
+      "/api/facts": (url) => page(url.searchParams.get("waiting") === "1" && confirmed ? [] : [
+        fact(2, "Saddle stitching", { ...SKILLS[1], confirmed, confirmation: confirmed ? "confirmed" : "unconfirmed", saidByGigradar: true, fresh: fresh(null) }),
+      ]),
+      "/api/waiting": page([]),
+      "/api/facts/yes": () => { confirmed = true; return {body:{id:2,state:"yes",fact:"sosia:fact/2"}}; },
+    }));
+    let view = render(<Record open={null} onSessionEnded={() => {}} />);
+    expect(await screen.findByText("GigRadar says you confirmed this")).toBeTruthy();
+    view.unmount();
+    view = render(<Waiting onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button",{name:"Yes, Saddle stitching"}));
+    expect(await screen.findByRole("link",{name:"See it on the record"})).toBeTruthy();
+    expect(calls.filter(call => call.url.pathname === "/api/facts/yes")).toHaveLength(1);
+    view.unmount();
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table",{name:"Skills"});
+    const row = within(table).getByRole("button",{name:"Saddle stitching"}).closest("tr")!;
+    expect(within(row).getByText("Yes")).toBeTruthy();
+    expect(screen.queryByText("GigRadar says you confirmed this")).toBeNull();
+  });
+
   it("shows a skill's level, proof, freshness and the owner's yes side by side", async () => {
     fakeServer(opens());
     render(<Record open={null} onSessionEnded={() => {}} />);

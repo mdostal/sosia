@@ -82,7 +82,7 @@ function assertReplaceable(db: DatabaseSync, file: string): void {
  * mode read again first, so a twin that came to own its records while this
  * import ran is never replaced.
  */
-function replace(building: string, file: string): void {
+function replace(building: string, file: string, afterRename?: () => void): void {
   if (!fs.existsSync(file)) {
     // link fails when a file appeared meanwhile, where rename would replace it.
     fs.linkSync(building, file);
@@ -93,14 +93,20 @@ function replace(building: string, file: string): void {
   try {
     current.exec("BEGIN EXCLUSIVE");
     assertReplaceable(current, file);
-    if (process.platform !== "win32") fs.renameSync(building, file);
+    if (process.platform !== "win32") {
+      fs.renameSync(building, file);
+      afterRename?.();
+    }
   } finally {
     if (current.isTransaction) current.exec("ROLLBACK");
     current.close();
   }
   // Windows cannot replace an open SQLite file. The folder lock still
   // excludes a switch to owner mode after the check above.
-  if (process.platform === "win32") renameLocked(building, file);
+  if (process.platform === "win32") {
+    renameLocked(building, file);
+    afterRename?.();
+  }
 }
 
 export function importGigradar(input: {
@@ -118,10 +124,10 @@ export function importGigradar(input: {
 }
 
 /** Internal composition point: caller holds the folder lock; validation happens before publication. */
-export function buildForSwitch(input: Parameters<typeof importGigradar>[0], finish: (file: string, read: GigradarForSwitch) => void): ImportReport {
+export function buildForSwitch(input: Parameters<typeof importGigradar>[0], finish: (file: string, read: GigradarForSwitch) => void, afterRename?: () => void): ImportReport {
   const holder = lockHolder(input.home);
   if (holder?.pid !== process.pid || holder.what !== "switch") throw new Error("The switch must hold the twin folder lock");
-  return build(input, finish);
+  return build(input, finish, afterRename);
 }
 
 export function importGigradarHourly(input: Parameters<typeof importGigradar>[0]): ImportReport | { skipped: true } {
@@ -138,7 +144,7 @@ export function importGigradarHourly(input: Parameters<typeof importGigradar>[0]
   });
 }
 
-function build(input: Parameters<typeof importGigradar>[0], finish?: (file: string, read: GigradarForSwitch) => void): ImportReport {
+function build(input: Parameters<typeof importGigradar>[0], finish?: (file: string, read: GigradarForSwitch) => void, afterRename?: () => void): ImportReport {
   const file = twinDbPath(input.home);
   let identity: string | null = null;
   if (fs.existsSync(file)) {
@@ -185,7 +191,7 @@ function build(input: Parameters<typeof importGigradar>[0], finish?: (file: stri
     twin = null;
     if (finish && read) finish(building, read);
     input.beforeReplace?.();
-    replace(building, file);
+    replace(building, file, afterRename);
     return { file, tables, ...spoken, heldEvidence };
   } catch (error) {
     twin?.close();

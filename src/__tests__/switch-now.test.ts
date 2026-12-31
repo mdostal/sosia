@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { upsertCareerNode, addCareerEvidence } from '../graph/index.ts';
+import { upsertCareerNode, addCareerEvidence, linkCareerNodes, upsertSkillVersion } from '../graph/index.ts';
 import { importGigradar, importGigradarHourly } from '../import-gigradar.ts';
 import { makeBackup } from '../backup.ts';
 import { openTwin, getMeta } from '../home.ts';
@@ -180,7 +180,7 @@ describe('rt-11 own now', () => {
     expect(state(f.home)).toEqual(before);
   });
 
-  it.each(['imported','checked','snapshot','committed','published'] as const)('survives actual SIGKILL at %s and can finish or roll back', async (stage) => {
+  it.each(['imported','checked','snapshot','snapshot-created','origins','downgraded','mode','committed','renamed','published', ...Array.from({length:13},(_,i) => `write:${i+1}` as const)] as const)('survives actual SIGKILL at %s and can finish or roll back', async (stage) => {
     const f = await fixture();
     const script = `import {switchNow} from ${JSON.stringify(new URL('../switch.ts', import.meta.url).href)};
       await switchNow({...${JSON.stringify(f)},solid:true,now:new Date(${JSON.stringify(now.toISOString())}),stop:(at)=>{if(at===${JSON.stringify(stage)}) process.kill(process.pid,'SIGKILL')}});`;
@@ -190,13 +190,13 @@ describe('rt-11 own now', () => {
     const db = openTwin(f.home);
     try {
       const own = getMeta(db,'mode') === 'own';
-      expect(getMeta(db,'mode')).toBe(stage==='published'?'own':'mirror');
+      expect(getMeta(db,'mode')).toBe(stage==='published'||stage==='renamed'?'own':'mirror');
       expect(db.prepare('SELECT confirmation_state FROM career_nodes WHERE id=?').get(f.skill)).toMatchObject({confirmation_state:own?'proposed':'owner_confirmed'});
       const origins = db.prepare('SELECT count(*) AS n FROM piece_origin').get()!;
       if(own) expect(Number(origins.n)).toBeGreaterThan(0); else expect(Number(origins.n)).toBe(0);
       for(const link of [`sosia:fact/${f.skill}`,'sosia:evidence/1','sosia:recording/1','sosia:recording/1#turn=0','sosia:recording/1#t=5']) expect(open(db,link),link).not.toBeNull();
     } finally {db.close();}
-    if(stage!=='published') await switchNow({...f,solid:true,now});
+    if(stage!=='published'&&stage!=='renamed') await switchNow({...f,solid:true,now});
     expect(state(f.home).mode).toBe('own');
     expect((await switchBack({home:f.home,yes:true,now:new Date('2027-01-01T12:00:00Z')})).done).toBe(true);
     expect(state(f.home).mode).toBe('mirror');
@@ -235,6 +235,27 @@ describe('rt-11 own now', () => {
     const db = openTwin(f.home);
     try {expect(open(db,link)).toBeNull(); expect(open(db,'sosia:recording/1#turn=0')).toBeNull();}
     finally {db.close();}
+  });
+
+  it('downgrades imported edges and evidence while preserving unconfirmed skill version provenance', async () => {
+    const f = await fixture(); const source = new DatabaseSync(f.source);
+    const project = upsertCareerNode({kind:'project',name:'Kiln Controller'},{db:source});
+    const edge = linkCareerNodes({fromId:project.id,toId:f.skill,relation:'uses_skill',confirmationState:'owner_confirmed'},{db:source});
+    const version = upsertSkillVersion({skillId:f.skill,version:'2'},{db:source});
+    addCareerEvidence({versionId:version.id},{sourceKind:'repo',source:'kiln-code',passage:'Used soldering version 2',ownerConfirmed:true},{db:source});
+    addCareerEvidence({edgeId:edge.id},{sourceKind:'repo',source:'kiln-code',passage:'Kiln used soldering',ownerConfirmed:true},{db:source});
+    const evidenceIds = source.prepare('SELECT id FROM career_evidence ORDER BY id').all().map(row => Number(row.id)); source.close();
+    await switchNow({...f,solid:true,now}); const db = openTwin(f.home);
+    try {
+      expect(db.prepare('SELECT confirmation_state FROM career_edges WHERE id=?').get(edge.id)).toMatchObject({confirmation_state:'proposed'});
+      expect(db.prepare('SELECT id FROM career_skill_versions WHERE id=?').get(version.id)).toMatchObject({id:version.id});
+      expect(db.prepare('SELECT said_yes FROM piece_origin WHERE piece=?').get(`sosia:edge/${edge.id}`)).toMatchObject({said_yes:1});
+      expect(db.prepare('SELECT said_yes FROM piece_origin WHERE piece=?').get(`sosia:version/${version.id}`)).toMatchObject({said_yes:0});
+      for(const id of evidenceIds) {
+        expect(db.prepare('SELECT owner_confirmed FROM career_evidence WHERE id=?').get(id)).toMatchObject({owner_confirmed:0});
+        expect(db.prepare('SELECT said_yes FROM piece_origin WHERE piece=?').get(`sosia:evidence/${id}`)).toMatchObject({said_yes:1});
+      }
+    } finally {db.close();}
   });
 
   it('normal import still refuses an own twin', async () => {

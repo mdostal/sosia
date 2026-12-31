@@ -322,7 +322,7 @@ function Loading<T>({ rows, more, children }: { rows: Rows<T>; more: (() => void
 }
 
 const yesOf = (fact: FactRow): string =>
-  fact.withdrawn || fact.answer === "withdrawn" ? "Withdrawn" : fact.confirmed ? "Yes" : fact.answer === "denied by the owner" ? "Denied by you" : "Not yet";
+  fact.withdrawn || fact.answer === "withdrawn" ? "Withdrawn" : fact.confirmed ? "Yes" : fact.answer === "denied by the owner" ? "Denied by you" : fact.saidByGigradar ? "GigRadar says you confirmed this" : "Not yet";
 
 const lastUsed = (fact: FactRow): string => {
   if (fact.fresh.score === null) return "Not on file";
