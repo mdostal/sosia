@@ -165,7 +165,7 @@ export function readAnswer(answer: string): { items: Array<{ change: Change; pas
 /**
  * Splits a text at line breaks into parts of at most `max` characters; a longer line is a part of its own.
  * `carry` gives the heading that still reaches into the part that starts at a line (from 1), or null: the part then
- * starts with it (headingInto in tie-heading.ts, at most 300 characters more than `max`). Where parts are cut stays the same.
+ * starts with it (headingInto in tie-heading.ts, at most 300 characters and a line break more than `max`). Where parts are cut stays the same.
  */
 export function partsOf(text: string, max = PART_CHARS, carry?: (lines: string[], at: number) => string | null): string[] {
   const parts: string[] = [];
