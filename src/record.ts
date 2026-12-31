@@ -372,9 +372,10 @@ export function withdraw(db: DatabaseSync, source: string): { withdrawn: number;
   return { withdrawn, yes: matching.filter((row) => row.state === "yes").map((row) => row.id) };
 }
 
-type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string };
-interface SuggestionSource { program?: string; source: string; passage: string; place: string | null; change?: Change }
-function sourcesOf(row: SuggestionRow): SuggestionSource[] {
+/** A row of the suggestions table, as src/career-cards.ts reads it too. */
+export type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string };
+export interface SuggestionSource { program?: string; source: string; passage: string; place: string | null; change?: Change }
+export function sourcesOf(row: SuggestionRow): SuggestionSource[] {
   const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[];
   return stored.length ? stored : [{ source: row.from_source, passage: row.passage, place: row.place, change: KeptChangeSchema.parse(JSON.parse(row.what)) }];
 }
@@ -620,7 +621,7 @@ function deniedCertificate(change: Change, db: DatabaseSync, facts: ReturnType<t
   return sure[0]?.key ?? freeKey({ do: "fact", kind: change.kind, name: change.name }, db);
 }
 
-function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false): { id: number; link: string } {
+function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string, edited = false, aim?: Target, noEmployer = false, onto?: Target): { id: number; link: string } {
   change = normalizedDates(change);
   const kept = KeptChangeSchema.parse(JSON.parse(row.what));
   if (kept.do === "facet" || change.do === "facet") {
@@ -632,7 +633,12 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   if (edited && change.kind !== kept.kind) throw new DecisionError("decided", "An edit must keep the kind of fact");
   if (backwards(change)) throw new Error('Start must not be after end');
   const identities=factIdentities(db);
-  const unclear=factChoices(kept,identities).length>0;
+  // `onto`: a career card settled which fact this is (acceptLineIn), so nothing is left to choose.
+  const settled=typeof onto==='number' ? identities.byId.get(onto)?.[0]?.row : undefined;
+  if(typeof onto==='number' && !settled) throw new DecisionError('not_found',`No fact ${onto}`);
+  // Which employer it belongs to is said by the fact itself, when it says so.
+  if(settled && !edited && change.do==='fact' && employerOf(settled.id,identities)) { change={...change}; delete change.employer; }
+  const unclear=onto===undefined && factChoices(kept,identities).length>0;
   // On an unclear ask the emptied box held the ask's employer, not one a fact on file has.
   const cleared=noEmployer && !unclear, fresh=aim==='new';
   if(fresh && !unclear) throw new DecisionError('decided','No fact on file could be this one, so there is nothing to choose. Reload Waiting');
@@ -640,8 +646,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   if(typeof aim==='number' && !selected) throw new DecisionError('decided','That record is not one of the matching facts. Reload Waiting and choose again');
   // The owner's own wording can say which one it is, or that it is another one.
   if(unclear && !selected && !fresh && (!edited || factChoices(change,identities).length)) throw new DecisionError('decided','This could be more than one fact. Choose the one it is, or say that it is a new one');
-  const originalKey = selected?.key ?? (edited && !unclear ? changeKey(kept, db) : null);
-  const key = fresh ? freeKey(change, db) : originalKey !== null && db.prepare("SELECT 1 FROM career_nodes WHERE kind = ? AND key = ?").get(kept.kind, originalKey) ? originalKey : changeKey(change, db) ?? deniedCertificate(change, db, identities);
+  const originalKey = settled?.key ?? selected?.key ?? (edited && !unclear ? changeKey(kept, db) : null);
+  const key = fresh || onto === "new" ? freeKey(change, db) : originalKey !== null && db.prepare("SELECT 1 FROM career_nodes WHERE kind = ? AND key = ?").get(kept.kind, originalKey) ? originalKey : changeKey(change, db) ?? deniedCertificate(change, db, identities);
   if (key === null) throw new DecisionError("not_found", "This certificate name does not identify one record. Review the individual certificate in Record.");
   const before = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ?", change.kind, key);
   if (edited && unclear && before && change.do === "fact") {
@@ -723,7 +729,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const nodeTarget = `node:${node.id}`;
   const program = (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ?? programOf(row.from_source);
   if (!before && program) noteProgram(db, `sosia:fact/${node.id}`, program);
-  for (const source of sourcesOf(row)) {
+  for (const source of madeForYes(row) ? [] : sourcesOf(row)) {
     const evidence = addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, source.source), source: source.source, passage: source.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
     const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
     if (sourceProgram && !evidenceBefore.some(e => Number(e.id) === evidence.id)) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);
@@ -756,6 +762,73 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   return { id: row.id, link: `sosia:fact/${node.id}` };
+}
+
+/** The row a yes made for itself says nothing a file says: "the owner said it" is its only evidence. */
+const CARD_SOURCE = "sosia:owner/card/";
+const madeForYes = (row: SuggestionRow): boolean => row.from_source.startsWith(CARD_SOURCE);
+function cardRow(db: DatabaseSync, change: Extract<Change, { do: "fact" }>, now: string): SuggestionRow {
+  const source = `${CARD_SOURCE}${randomUUID()}`;
+  db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, ?, ?, ?)").run(source, JSON.stringify(change), change.name, createHash("sha256").update(source).digest("hex"), now);
+  return db.prepare("SELECT * FROM suggestions WHERE from_source = ?").get(source) as SuggestionRow;
+}
+
+/** One line of a career card: what waits on it, the fact on file it is, and how the owner wants it kept. */
+export interface CardLine {
+  /** The waiting suggestions of the line; the first gives a new fact its details. */
+  ids: readonly number[];
+  /** The fact on file this line is, or null when there is none. */
+  fact: number | null;
+  /** The line is a fact of its own, though a fact on file could be taken for it. */
+  apart?: boolean;
+  /** The line as the owner says it. */
+  change: Extract<Change, { do: "fact" }>;
+  /** Whether `change` rewrites the fact on file. A fact that is made is always made from it. */
+  edit: boolean;
+}
+
+/**
+ * The owner's yes to one line of a career card, inside a write that is running: every suggestion of
+ * it goes onto one fact. Only the first may set its dates; the others add their source. Gives back
+ * the yeses in the order they have to be taken back; after that the twin is as it was.
+ */
+export function acceptLineIn(db: DatabaseSync, line: CardLine, now: string): { fact: number; takeBack: number[] } {
+  const rows = line.ids.map((id) => waitingRow(db, id));
+  const own = (row: SuggestionRow): Change => KeptChangeSchema.parse(JSON.parse(row.what));
+  const waits = line.fact === null ? null : one(db, "SELECT * FROM career_nodes WHERE id = ?", line.fact);
+  const evidenceOf = (id: number): Marked[] => many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ? ORDER BY id", `node:${id}`) as unknown as Marked[];
+  const stood = waits && waits.confirmation_state !== "owner_confirmed" ? { node: waits, yes: one(db, "SELECT * FROM owner_yes WHERE node_id = ?", line.fact), evidence: evidenceOf(line.fact!) } : null;
+  if (stood) sayYesIn(db, line.fact!, now);
+  // An edit rests on a suggestion of the fact itself. A line without one gets a row that holds the owner's yes.
+  const edit = line.edit || line.fact === null;
+  const lead = rows.find((row) => own(row).do === "fact") ?? (line.edit ? undefined : rows[0]) ?? cardRow(db, line.change, now);
+  const plain = own(lead).do !== "fact";
+  const first = acceptOne(db, lead, edit && !plain ? line.change : own(lead), now, undefined, edit && !plain, undefined, false, line.fact ?? (line.apart ? "new" : undefined));
+  const fact = Number(first.link.slice("sosia:fact/".length));
+  if (stood) {
+    // Both the yes to the fact and this one are taken back at once.
+    const undo = JSON.parse((db.prepare("SELECT undo FROM suggestions WHERE id = ?").get(lead.id) as { undo: string }).undo) as Undo;
+    const had = new Set(stood.evidence.map((item) => Number(item.id)));
+    const after = new Map(evidenceOf(fact).map((item) => [Number(item.id), item]));
+    Object.assign(undo, { node: stood.node, yes: stood.yes, added: [...after.keys()].filter((id) => !had.has(id)), marked: stood.evidence.filter((item) => { const later = after.get(Number(item.id)); return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance); }) });
+    db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(JSON.stringify(undo), lead.id);
+  }
+  const rest = rows.filter((row) => row.id !== lead.id);
+  for (const row of rest) acceptOne(db, row, own(row), now, undefined, false, undefined, false, fact);
+  return { fact, takeBack: [lead.id, ...rest.map((row) => row.id)].reverse() };
+}
+
+/**
+ * The owner's no to one line of a career card, inside a write that is running. `fact`: a fact on file
+ * that waits, withdrawn with it. `about`: the fact the line was about. The no covers the line, so
+ * another file that says it is not asked about.
+ */
+export function refuseLineIn(db: DatabaseSync, line: { ids: readonly number[]; fact: number | null; about: number | null; change: Extract<Change, { do: "fact" }> }, now: string): void {
+  const rows = line.ids.map((id) => waitingRow(db, id));
+  if (line.fact !== null) sayNoIn(db, line.fact, now);
+  const said = { from: line.change.from ?? null, to: line.change.to ?? null, fact: line.about };
+  const facts = factIdentities(db);
+  for (const row of rows.length ? rows : [cardRow(db, line.change, now)]) recordRefusal(db, row.id, now, { line: said, facts });
 }
 
 /**
@@ -890,13 +963,16 @@ export const saySince = (home: string, nodeId: number, since: string | null): { 
  */
 export function sayYesToFact(home: string, nodeId: number, opts: { now?: string } = {}): { link: string } {
   const now = opts.now ?? new Date().toISOString();
-  return write(home, (db) => {
-    const node = waitingFact(db, nodeId);
-    sayYes(db, node.id, { now });
-    addCareerEvidence({ nodeId: node.id }, { sourceKind: "owner", source: `sosia:fact/${node.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${node.name}.`, stance: "affirms" }, { db, now });
-    reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
-    return { link: `sosia:fact/${node.id}` };
-  });
+  return write(home, (db) => sayYesIn(db, nodeId, now));
+}
+
+/** sayYesToFact(), inside a write that is running. */
+function sayYesIn(db: DatabaseSync, nodeId: number, now: string): { link: string } {
+  const node = waitingFact(db, nodeId);
+  sayYes(db, node.id, { now });
+  addCareerEvidence({ nodeId: node.id }, { sourceKind: "owner", source: `sosia:fact/${node.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${node.name}.`, stance: "affirms" }, { db, now });
+  reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
+  return { link: `sosia:fact/${node.id}` };
 }
 
 /**
@@ -907,11 +983,14 @@ export function sayYesToFact(home: string, nodeId: number, opts: { now?: string 
  */
 export function sayNoToFact(home: string, nodeId: number, opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
-  write(home, (db) => {
-    const node = waitingFact(db, nodeId);
-    invalidateCareerNode(node.id, {}, { db, now });
-    reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
-  });
+  write(home, (db) => sayNoIn(db, nodeId, now));
+}
+
+/** sayNoToFact(), inside a write that is running. */
+function sayNoIn(db: DatabaseSync, nodeId: number, now: string): void {
+  const node = waitingFact(db, nodeId);
+  invalidateCareerNode(node.id, {}, { db, now });
+  reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
 }
 
 function putBack(db: DatabaseSync, table: string, row: Row): void {
@@ -988,9 +1067,9 @@ export function takeBack(home: string, id: number): void {
   });
 }
 
-/** A yes taken back waits again, unless it came from an answer the owner took back meanwhile: then it goes. */
+/** A yes taken back waits again, unless it came from an answer the owner took back meanwhile, or was made for the yes: then it goes. */
 function waitAgain(db: DatabaseSync, row: SuggestionRow): void {
-  const gone = sourcesOf(row).some((source) => {
+  const gone = madeForYes(row) || sourcesOf(row).some((source) => {
     const turn = interviewTurn(db, source.source);
     return turn && !db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ?").get(turn.recording, turn.turn);
   });

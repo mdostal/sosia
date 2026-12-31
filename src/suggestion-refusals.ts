@@ -1,7 +1,7 @@
 // The only refusal policy: a typed target, its claim and its source.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Change } from './record.ts';
-import { factIdentities, factMatches, matchingFact, normalizedDates, sameSuggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
+import { datesApart, factIdentities, factMatches, matchingFact, normalizedDates, sameSuggestionIdentity, suggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
 import { certificateCovers, type CertificateIdentity } from './certificates.ts';
 type Refusal = {
     change: Change;
@@ -9,17 +9,20 @@ type Refusal = {
     at: string;
     target: string | null;
     whole: boolean;
+    line?: LineRefusal;
 };
+/** A no to a line of a career card: the dates the line covered, and the fact on file it was about. */
+export interface LineRefusal { from: string | null; to: string | null; fact: number | null }
 /** A no to a level, test or source never covers the fact. A no to the fact covers all of it only when nothing the owner confirmed could be meant. */
 function reach(change: Change, facts: FactIdentities): { target: string | null; whole: boolean } {
     const node = matchingFact(change, facts);
     return { target: node ? `node:${node.id}` : null, whole: change.do === 'fact' && !factMatches(change, facts).maybe.some(row => row.confirmation_state === 'owner_confirmed') };
 }
-export function recordRefusal(db: DatabaseSync, id: number, now: string): void {
+export function recordRefusal(db: DatabaseSync, id: number, now: string, opts: { line?: LineRefusal; facts?: FactIdentities } = {}): void {
     const row = db.prepare('SELECT what FROM suggestions WHERE id=?').get(id) as {
         what: string;
     };
-    const refusal = reach(JSON.parse(row.what) as Change, factIdentities(db));
+    const refusal = { ...reach(JSON.parse(row.what) as Change, opts.facts ?? factIdentities(db)), ...(opts.line ? { line: opts.line } : {}) };
     db.prepare("UPDATE suggestions SET state='no',decided_at=?,undo=? WHERE id=?").run(now, JSON.stringify({ refusal }), id);
 }
 export function refusalIndex(db: DatabaseSync) {
@@ -37,7 +40,7 @@ export function refusalIndex(db: DatabaseSync) {
             change?: Change;
         }>;
         for (const source of sources.length ? sources : [{ source: row.from_source, change }])
-            found.push({ change: source.change ?? change, source: source.source, at: row.decided_at, target: saved?.target ?? now.target, whole: change.do === 'fact' && (saved?.whole ?? now.whole) });
+            found.push({ change: source.change ?? change, source: source.source, at: row.decided_at, target: saved?.target ?? now.target, whole: change.do === 'fact' && (saved?.whole ?? now.whole), ...(saved?.line ? { line: saved.line } : {}) });
     }
     for (const { row } of facts.entries)
         if (row.invalidated_at)
@@ -70,7 +73,25 @@ export function refusedAcross(db: DatabaseSync, change: Change, index = refusalI
             return kept.level === change.level && kept.test === change.test;
         return no.source === source && JSON.stringify(kept) === JSON.stringify(change);
     };
+    if (index.found.some(no => no.line && lineCovers(no, no.line, change, index.facts)))
+        return true;
     // Every fact it could be about has to be covered: one that is still open keeps the question open.
     const nodes = factMatches(change, index.facts, { withdrawn: true }).sure;
     return nodes.length ? nodes.every(node => index.found.some(no => covers(no, node))) : index.found.some(no => covers(no));
+}
+/**
+ * The owner said no to a whole line, so any file that says that line again is answered: same kind,
+ * name and employer, unless its dates show another stay. It does not reach a fact the owner said
+ * yes to: another one than the line was about, or that one after the no.
+ */
+function lineCovers(no: Refusal, line: LineRefusal, change: Change, facts: FactIdentities): boolean {
+    if (change.do !== 'fact' && !(change.do === 'evidence' && change.stance === 'affirms'))
+        return false;
+    const refused = suggestionIdentity(no.change, facts), asked = suggestionIdentity(change, facts);
+    if (refused.kind !== asked.kind || refused.key !== asked.key || refused.employer !== asked.employer)
+        return false;
+    const dates = change.do === 'fact' ? normalizedDates(change) as typeof change : {};
+    if (change.kind === 'role' && datesApart(line, dates))
+        return false;
+    return !factMatches(change, facts).sure.some(row => row.confirmation_state === 'owner_confirmed' && (row.id !== line.fact || (!!row.said_at && Date.parse(row.said_at) > Date.parse(no.at))));
 }

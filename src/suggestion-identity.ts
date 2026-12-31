@@ -93,7 +93,15 @@ export function factIdentities(db: DatabaseSync): FactIdentities {
     }
     return facts;
 }
-const startsMeet = (a: string, b: string): boolean => a.slice(0, Math.min(a.length, b.length)) === b.slice(0, Math.min(a.length, b.length));
+/** The first and the last day a date can mean: `2019` is any day of that year. */
+export const firstDay = (date: string): string => `${date}${'-01-01'.slice(date.length - 4)}`;
+export const lastDay = (date: string): string => `${date}${'-12-31'.slice(date.length - 4)}`;
+type Dates = { from?: string | null | undefined; to?: string | null | undefined };
+/** Two stays: both have a start and an end, and no day is in both. A date that is not known never sets them apart. */
+export function datesApart(a: Dates, b: Dates): boolean {
+    return !!a.from && !!a.to && !!b.from && !!b.to && (lastDay(a.to) < firstDay(b.from) || lastDay(b.to) < firstDay(a.from));
+}
+export const startsMeet = (a: string, b: string): boolean => a.slice(0, Math.min(a.length, b.length)) === b.slice(0, Math.min(a.length, b.length));
 /** No date is unknown, not equal: a role with a start and one without are the same only when the owner says so. */
 const sameStart = (a: string | null, b: string | null): boolean => a === null || b === null ? a === b : startsMeet(a, b);
 const maybeSameStart = (a: string | null, b: string | null): boolean => a === null || b === null || startsMeet(a, b);

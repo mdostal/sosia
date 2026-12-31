@@ -416,10 +416,10 @@ export interface WaitingRow {
   against: AgainstRow[];
 }
 
-const RECORDING_SOURCE = /^sosia:recording\/(\d+)/;
+export const RECORDING_SOURCE = /^sosia:recording\/(\d+)/;
 
 /** A document source by its name and line, or slide, as the owner reads it; null for anything else, or a document no longer here. */
-function sourceNameOf(db: DatabaseSync, source: string | null): string | null {
+export function sourceNameOf(db: DatabaseSync, source: string | null): string | null {
   const document = source === null ? null : DOCUMENT.exec(source);
   if (!document || !hasTable(db, "documents")) return null;
   const row = db.prepare("SELECT name FROM documents WHERE id = ?").get(Number(document[1])) as { name: string } | undefined;
@@ -579,7 +579,7 @@ function againstOf(db: DatabaseSync, id: number, source: string, change: Change,
   return rows;
 }
 
-function recordingHoldOf(db: DatabaseSync, id: number): string | null {
+export function recordingHoldOf(db: DatabaseSync, id: number): string | null {
   const recording = hasTable(db, "episodes") ? (db.prepare(`${EPISODE} WHERE id = ?`).get(id) as EpisodeRow | undefined) : undefined;
   return recording ? recordingOf(db, recording, () => ownerNames(db)).held : null;
 }
