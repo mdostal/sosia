@@ -37,6 +37,10 @@ planning_team:
     accessibility: included
     security: included
 design: .pHive/epics/real-twin/docs/design-discussion.md
+held_for_owner:
+- tracker_id: PANT-4918
+  title: Tone levels for the twin (friends, partner, work, very formal)
+  note: Held for the owner. Not to be started by anybody until the owner says so. See docs/career-request.md, "Held for the owner".
 releases:
   0.7.3:
   - rt-02-dates-as-written
@@ -928,6 +932,22 @@ stories:
   release: voice
   increment: V18
   status: pending
+- id: rt-106-held-interview-not-in-training
+  title: A held interview's answers stay out of the voice training
+  complexity: low
+  depends_on:
+  - rt-45-marker-word
+  release: voice
+  increment: V18
+  status: pending
+- id: rt-105-who-it-was-written-to
+  title: Keep who a piece was written to
+  complexity: low
+  depends_on:
+  - rt-96-script-writes-gguf
+  release: voice
+  increment: V18
+  status: pending
 - id: rt-97-voice-file
   title: The voice file, checked and added
   complexity: high
@@ -960,6 +980,7 @@ stories:
   title: The owner's voice, trained and judged
   complexity: medium
   depends_on:
+  - rt-106-held-interview-not-in-training
   - rt-98-replies-in-own-voice
   - rt-99-forget-turns-voice-off
   release: voice

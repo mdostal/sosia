@@ -33,6 +33,8 @@ description: |-
   Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
 
   Side by side: not marked parallel: record.ts, forget-twin.ts and forget.ts; waits for rt-46b.
+
+  Since the plan: forgetting reads the index in one pass, not once per row; no link table (D89).
 acceptance_criteria:
 - Given a no to "Ledgerline at Systems developer", when a second paper says it, then "seen".
 - Given that no, when a paper says Ledgerline at "Senior developer", then "added".
