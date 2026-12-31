@@ -588,6 +588,10 @@ Once the twin owns its records, GigRadar does not write them. It writes a folder
 
 `GET /api/career-cards`, `POST /api/career-cards/next` (`{ seen }`) and `POST /api/career-cards` (the answers) are for the owner only and refused on a mirror. A POST is 200 when every line was saved, and otherwise 409 with `lines`: what became of each, since the others were saved.
 
+### How the waiting lists stay fast *(built, rt-56)*
+
+SQLite holds up the one server process, so no request does the same work twice for 30,000 waiting suggestions. `groupLines` in `src/career-cards.ts` reads and groups once for a card or an answer, and `settle` corrects the groups after each line is stored; a test compares them with a new reading after every answer. `answerCard` writes through `writer` in `src/record.ts`, which says whether anybody else changed the twin since the line before (a recording held, another window's answer, a backup brought back). If so, everything is read again. `listWaiting` looks at the names of all that waits, and reads whole only what has a name on the page and the other stance. `waitingGroups` in `src/review.ts`, which the next talk is picked from, reads what waits once and asks once for each job or skill which fact it is. A loop over `suggestIn` makes one `suggestionBatch` and passes it. Nothing is kept from one request to the next, so nothing outlives a change.
+
 ## What is a conflict
 
 `src/conflicts.ts` (rt-64a) says when sources that differ become a question to the owner: only when it changes what is seen. It holds the rule for dates and titles once, as pure functions without the database, for the automatic passes and the job card's questions; nothing uses it yet. **Dates** for one end of one stay: `2019` and `2019-03` agree and show as `2019-03`; two months of one year are not asked and show as `2019`; two different years are asked and nothing is shared. **Titles** for one stay, first rule that fits:

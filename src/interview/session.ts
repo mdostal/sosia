@@ -16,7 +16,7 @@ import { hasColumn, hasTable } from "../forget-twin.ts";
 import { evidenceHolds, facetsShown, recordingHold, shown } from "../held.ts";
 import { getMeta } from "../home.ts";
 import { choicesOf, metadataOf, reindexRecording } from "../index-recordings.ts";
-import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, suggestIn, withdraw, write, type Change, type SuggestionRow, type SuggestionState } from "../record.ts";
+import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, suggestIn, suggestionBatch, withdraw, write, type Change, type SuggestionRow, type SuggestionState } from "../record.ts";
 import { sourceHolds } from "../recording-hold.ts";
 import { looksPrivate, parseTranscript, writeTranscript } from "../recordings.ts";
 import { addWriting, leaveOut, openWriting, SOSIA_INTERVIEW } from "../writing.ts";
@@ -219,12 +219,14 @@ function inWriting(home: string, work: (writing: DatabaseSync) => void): void {
 function suggestOwnWords(db: DatabaseSync, kept: Kept, now: string): void {
   if (recordingHold(db, kept.recording) !== null) return;
   const text = db.prepare("SELECT text FROM passages WHERE recording_id = ? AND seq = ?");
+  // Making a batch reads all that waits: it is worth it for more than the one answer just given.
+  const batch = kept.progress.unsuggested.length > 1 ? suggestionBatch(db) : undefined;
   for (const turn of kept.progress.unsuggested) {
     const one = live(kept.progress).find((item) => item.a === turn);
     const said = (text.get(kept.recording, turn) as { text: string } | undefined)?.text;
     if (!one || !said) continue;
     const change = ownChange(db, kept, one, turn, said);
-    if (change) suggestIn(db, { source: turnLink(kept.recording, turn), change, passage: said }, { now });
+    if (change) suggestIn(db, { source: turnLink(kept.recording, turn), change, passage: said }, { now, ...(batch ? { batch } : {}) });
   }
   kept.progress.unsuggested = [];
 }

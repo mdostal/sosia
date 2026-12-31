@@ -1,0 +1,13 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/career-cards.ts
+  - src/owner.ts
+  - src/record.ts
+  - src/material/suggest.ts
+  - src/interview/session.ts
+notes: |-
+  answerIn grouped the whole twin for every line. listWaiting parsed every waiting row for one page. suggestIn without a batch
+  reads every refusal and fact again; only suggest.ts and session.ts looped without one (load, notes, linkedin and gigradar-profile pass it).
+  Between two lines of an answer the lock is free, so another program can change the twin: the groups may only be kept when nobody did.
