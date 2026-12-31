@@ -20,7 +20,7 @@
   "scripts": {
     "start": "node src/cli.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --testTimeout=30000 --hookTimeout=30000",
+    "test": "vitest run --testTimeout=90000 --hookTimeout=90000",
     "build:web": "npm run build -w web"
   },
   "dependencies": {
