@@ -387,4 +387,16 @@ describe("speech-setup (PANT-4741)", () => {
     expect(speechSetupStatus(home, { manifest }).running).toBe(false);
     expect(fs.readdirSync(home).some((name) => name.startsWith("tools.making-"))).toBe(false);
   });
+
+  it("says how far a download is", async () => {
+    const home = makeTempHome(), model = Buffer.alloc(1000, 1);
+    let finish = () => {};
+    const { url } = await startStaticServer({ "/speech.bin": (_req, res) => { res.setHeader("content-length", "1000"); res.write(model.subarray(0, 420)); finish = () => res.end(model.subarray(420)); } });
+    const manifest: SpeechManifest = { platforms: { [`${process.platform}-${process.arch}`]: [{ id: "model", name: "A model", url: `${url}/speech.bin`, source: "here", sizeBytes: 1000, licence: "MIT", sha256: sha256(model), format: "file", target: "speech.bin" }] } };
+    startSpeechSetup(home, { manifest });
+    await expect.poll(() => speechSetupStatus(home, { manifest }).stage).toBe("Downloading A model: 42%");
+    finish();
+    expect((await waitForSpeechSetup(home)).error).toBeNull();
+    expect(fs.readFileSync(path.join(home, "tools", "speech.bin")).equals(model)).toBe(true);
+  });
 });

@@ -424,6 +424,7 @@ async function downloadAndVerify(
   dest: string,
   signal: AbortSignal,
   stallTimeoutMs = 60_000,
+  onPart: (part: number) => void = () => {},
 ): Promise<void> {
   const url = allowedUrl(entry.url);
   const dlController = new AbortController();
@@ -472,10 +473,13 @@ async function downloadAndVerify(
           return;
         }
         hash.update(chunk);
+        onPart(received / entry.sizeBytes);
       });
       await pipeline(body, out, { signal: dlController.signal });
-    } catch {
+    } catch (error) {
       if (failReason) throw failReason;
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code === "ENOSPC" || code === "EDQUOT") throw new SpeechSetupError("network", `There is not enough room on this disk for ${entry.name}. Nothing was kept.`);
       throw new SpeechSetupError("network", `The connection broke while downloading ${entry.name}. Nothing was kept.`);
     }
 
@@ -674,7 +678,8 @@ export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): S
         if (controller.signal.aborted) throw new SpeechSetupError("network", "Setup was stopped. Nothing was kept.");
         state.stage = `Downloading ${entry.name}…`;
         const downloaded = path.join(staging, `${entry.id}.download`);
-        await downloadAndVerify(entry, downloaded, controller.signal, opts.stallTimeoutMs);
+        await downloadAndVerify(entry, downloaded, controller.signal, opts.stallTimeoutMs,
+          (part) => { state.stage = `Downloading ${entry.name}: ${Math.floor(part * 100)}%`; });
         state.stage = `Unpacking ${entry.name}…`;
         await unpackEntry(entry, downloaded, unpackDir, outDir);
         state.stage = `Checking ${entry.name}…`;

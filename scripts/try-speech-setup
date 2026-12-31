@@ -14,6 +14,7 @@ import { addSound } from "../src/material/sound.ts";
 import { speechTools } from "../src/material/sound-worker.ts";
 import { speechSetupStatus, startSpeechSetup, waitForSpeechSetup } from "../src/material/speech-setup.ts";
 
+const SPOKEN = "Hello, my name is Morgan Ellis and I build pottery kilns.";
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-try-speech-"));
 const oldPath = process.env.PATH;
 
@@ -41,32 +42,22 @@ try {
     const tools = speechTools(home);
     console.log("Installed tools:", tools);
 
-    // Synthesize a short spoken WAV using espeak-ng / espeak if available, else a 2s tone via installed ffmpeg.
+    // A spoken file from the command line, or one that espeak-ng says. A tone would prove nothing.
     const wav = path.join(home, "made-up-speech.wav");
     process.env.PATH = oldPath;
-    const tts = spawnSync("espeak-ng", ["-w", wav, "Hello, my name is Morgan Ellis and I build pottery kilns."], { stdio: "ignore" });
-    if (tts.status !== 0) {
-      const tts2 = spawnSync("espeak", ["-w", wav, "Hello, my name is Morgan Ellis and I build pottery kilns."], { stdio: "ignore" });
-      if (tts2.status !== 0) {
-        // Fallback: generate a 2s 440Hz WAV with the installed ffmpeg (will test full pipeline; whisper may find no speech).
-        spawnSync(tools.ffmpeg, ["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-ar", "16000", "-ac", "1", wav], { stdio: "ignore" });
-      }
+    if (process.argv[2]) fs.copyFileSync(process.argv[2], wav);
+    else if (spawnSync("espeak-ng", ["-w", wav, SPOKEN], { stdio: "ignore" }).status !== 0) {
+      throw new Error(`No espeak-ng here. Give a WAV file in which somebody says: "${SPOKEN}"`);
     }
     process.env.PATH = "";
 
     const stat = fs.statSync(wav);
-    try {
-      const added = await addSound(home, wav, stat, false, new Date().toISOString());
-      const db = openTwin(home);
-      try {
-        const row = db.prepare("SELECT body FROM episodes WHERE id=?").get(added.id);
-        console.log("Transcribed recording:", added.link, "\n" + (row?.body ?? ""));
-      } finally {
-        db.close();
-      }
-    } catch (error) {
-      console.log("addSound result:", error instanceof Error ? error.message : String(error));
-    }
+    const added = await addSound(home, wav, stat, false, new Date().toISOString());
+    const db = openTwin(home);
+    let words = "";
+    try { words = String(db.prepare("SELECT body FROM episodes WHERE id=?").get(added.id)?.body ?? ""); } finally { db.close(); }
+    console.log("Written out:", added.link, "\n" + words);
+    if (!/Morgan Ellis/i.test(words) || !/pottery/i.test(words)) throw new Error("The words were not written out.");
     console.log("TRY-SPEECH-SETUP OK");
   }
 } finally {

@@ -94,7 +94,7 @@ export function SpeechSetup({ ended }: { ended: (error: unknown) => boolean }) {
       {pending.length > 0 && (
         <>
           <p className="soft">
-            Total download: {formatSize(status.totalBytes)}. Checked against pinned SHA-256 and kept in this twin&apos;s <code>tools/</code> folder (left out of backups).
+            Total download: {formatSize(status.totalBytes)}. Every file is checked before it is used, and kept in this twin&apos;s <code>tools/</code> folder. Backups leave it out.
           </p>
           <ul className="added" aria-label="Parts to download">
             {pending.map((item) => (
