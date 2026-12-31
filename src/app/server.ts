@@ -161,6 +161,7 @@ function openForRequest(home: string): DatabaseSync {
     if (error instanceof BusyError) throw new AppError(409, "busy", error.message);
     const message = error instanceof Error ? error.message : "";
     if (message.includes("failed its check")) throw new AppError(409, "no_twin", "This twin is from an older Sosia and could not be upgraded. It was left as it was; the Sosia that wrote it still reads it.");
+    if (message.includes("of free room")) throw new AppError(409, "no_twin", `This twin is from an older Sosia and was not upgraded. ${message}.`);
     if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
     if (message.includes("older Sosia")) throw new AppError(409, "no_twin", "This twin was written by an older Sosia. Import it again.");
     throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
