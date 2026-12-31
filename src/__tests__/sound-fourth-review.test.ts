@@ -17,6 +17,7 @@ import { Session } from "../app/launch.ts";
 import { BusyError } from "../lock.ts";
 import { trackSound } from "../material/sound-worker.ts";
 
+let release = () => {};
 let root: string, home: string, folder: string, db: DatabaseSync;
 function tool(name: string, code: string) {
   fs.writeFileSync(path.join(root, name), "#!/bin/sh\n" + code, { mode: 0o700 });
@@ -38,6 +39,7 @@ beforeEach(() => {
 echo '{"transcription":[{"offsets":{"from":7200},"text":"Glass kiln"},{"offsets":{"from":12000},"text":"New clay"}]}' > "$2.json"`);
 });
 afterEach(async () => {
+  release();
   fs.writeFileSync(path.join(root, "go"), "");
   await finishIntakeRead(home);
   vi.restoreAllMocks();
@@ -153,7 +155,7 @@ async function copyBeingHashed(from = home) {
   fs.copyFileSync(call, path.join(folder, "again.mov"));
   const real = fs.createReadStream;
   let letGo!: () => void;
-  const wait = new Promise<void>(resolve => { letGo = resolve; });
+  const wait = new Promise<void>(resolve => { letGo = release = resolve; });
   let hashing = false;
   vi.spyOn(fs, "createReadStream").mockImplementation(((file: fs.PathLike, opts?: never) => {
     const stream = real(file, opts);
