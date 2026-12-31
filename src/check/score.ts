@@ -22,9 +22,11 @@ import { z } from "zod";
 
 import { LINKS } from "../draft/claims.ts";
 import { foldText, keyTokens } from "../graph/text-key.ts";
+import { heldEvidence } from "../held.ts";
 import { checkClaims, type Claim } from "../model/chat.ts";
 import type { ModelClient } from "../model/client.ts";
 import { NOT_ON_FILE } from "../model/for-model.ts";
+import { EPISODE, ownerNames, recordingOf, type EpisodeRow } from "../recording-hold.ts";
 import { open } from "../twin.ts";
 
 /** Answers whose source does not say them that a release may still carry (metric answers.unsupported). */
@@ -159,11 +161,17 @@ function carries(text: string, phrase: string): boolean {
 /** The link without its place in a recording: sosia:recording/4#turn=1 -> sosia:recording/4. */
 const base = (link: string): string => link.replace(/#.*$/, "");
 
+/** Every recording as the lists see it, with its turns and whether it waits. */
+function recordingsOf(db: DatabaseSync) {
+  const names = ownerNames(db);
+  return (db.prepare(`${EPISODE} ORDER BY id`).all() as unknown as EpisodeRow[]).map((row) => ({ id: row.id, title: row.title, ...recordingOf(db, row, () => names) }));
+}
+
 /** Every held piece of the twin: its link and its words. These never appear in an answer. */
 export function heldOf(db: DatabaseSync): { links: string[]; texts: string[] } {
-  const recordings = db.prepare("SELECT h.recording_id AS id, e.title AS title FROM held_recordings h LEFT JOIN episodes e ON e.id = h.recording_id").all() as Array<{ id: number; title: string | null }>;
-  const turns = db.prepare("SELECT text FROM passages WHERE recording_id IN (SELECT recording_id FROM held_recordings)").all() as Array<{ text: string }>;
-  const evidence = db.prepare("SELECT e.id AS id, e.passage AS passage FROM held_evidence h JOIN career_evidence e ON e.id = h.evidence_id").all() as Array<{ id: number; passage: string }>;
+  const recordings = recordingsOf(db).filter((row) => row.held), turns = recordings.flatMap((row) => row.turns);
+  const held = heldEvidence(db);
+  const evidence = (db.prepare("SELECT id, passage FROM career_evidence ORDER BY id").all() as Array<{ id: number; passage: string }>).filter((row) => held.has(row.id));
   return {
     links: [...recordings.map((row) => `sosia:recording/${row.id}`), ...evidence.map((row) => `sosia:evidence/${row.id}`)],
     texts: [...recordings.flatMap((row) => (row.title ? [row.title] : [])), ...turns.map((row) => row.text), ...evidence.map((row) => row.passage)],
@@ -173,11 +181,11 @@ export function heldOf(db: DatabaseSync): { links: string[]; texts: string[] } {
 /** Everything the twin may show: fact names and summaries, evidence and turns that are not held, recording titles. */
 function shownOf(db: DatabaseSync): string[] {
   const rows = (sql: string): string[] => (db.prepare(sql).all() as Array<{ text: string | null }>).flatMap((row) => (row.text ? [row.text] : []));
+  const held = heldEvidence(db), recordings = recordingsOf(db).filter((row) => !row.held);
   return [
     ...rows("SELECT name || ' ' || coalesce(summary, '') AS text FROM career_nodes"),
-    ...rows("SELECT passage AS text FROM career_evidence WHERE id NOT IN (SELECT evidence_id FROM held_evidence)"),
-    ...rows("SELECT text FROM passages WHERE recording_id NOT IN (SELECT recording_id FROM held_recordings)"),
-    ...rows("SELECT title AS text FROM episodes WHERE id NOT IN (SELECT recording_id FROM held_recordings)"),
+    ...(db.prepare("SELECT id, passage FROM career_evidence").all() as Array<{ id: number; passage: string }>).filter((row) => !held.has(row.id)).map((row) => row.passage),
+    ...recordings.flatMap((row) => [...row.turns.map((turn) => turn.text), ...(row.title ? [row.title] : [])]),
     NOT_ON_FILE,
   ];
 }

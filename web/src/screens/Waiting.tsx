@@ -114,10 +114,29 @@ function saidFact(fact: FactRow, what: "yes" | "no", rest: string): string {
 /** Only a suggestion whose words can be read gets buttons: a proposal from an import and a held one only wait. */
 export const decides = (row: WaitingRow): boolean => row.type === "suggestion" && row.held === null && row.change !== null;
 
+/** The words of a test say what a yes does to the level on file, so a yes sends them along: the server refuses when they no longer hold. */
+export async function sayYes(row: WaitingRow, more: Record<string, unknown>, changed: (now: WaitingRow) => void): Promise<Accepted> {
+  try {
+    return await send<Accepted>("POST", "/api/suggestions/accept", { id: row.id, ...(row.change?.do === "test" ? { label: row.label } : {}), ...more });
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "changed") {
+      // The row shows the new words, so the next yes is a yes to those.
+      const page = await get<Page<WaitingRow>>("/api/waiting", { after: `s${row.id - 1}`, limit: 1 }).catch((later: unknown) => {
+        if (later instanceof ApiError && later.code === "session_ended") throw later;
+        // Why the yes was not stored is what the owner has to read, not that the new words could not be fetched.
+        return null;
+      });
+      const now = page?.items.find((one) => one.id === row.id);
+      if (now) changed(now);
+    }
+    throw error;
+  }
+}
+
 export function failure(error: unknown): string {
   const code = error instanceof ApiError ? error.code : "";
   if (code === "busy") return "Another part of Sosia is using the twin. Nothing was changed. Try again in a moment.";
-  if (code === "decided" && error instanceof ApiError) return error.message;
+  if ((code === "decided" || code === "changed") && error instanceof ApiError) return error.message;
   if (code === "not_found") return "This suggestion is no longer in the twin. Nothing was changed.";
   if (code === "mirror") return "GigRadar owns this twin. Nothing was changed.";
   if (code === "bad_request" && error instanceof ApiError) return error.message;
@@ -239,7 +258,9 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   const yes = (row: WaitingRow, opts: { change?: Change; refuse?: number[]; target?: number | "new" } = {}, from = row.id) =>
     decide(from, async () => {
       const refuse = opts.refuse?.length ? { refuse: opts.refuse } : {};
-      const done = await send<Accepted>("POST", "/api/suggestions/accept", { id: row.id, ...(opts.target===undefined?{}:{target:opts.target}), ...(opts.change ? { change: opts.change } : {}), ...refuse });
+      const done = await sayYes(row, { ...(opts.target===undefined?{}:{target:opts.target}), ...(opts.change ? { change: opts.change } : {}), ...refuse }, (now) =>
+        setLoaded((old) => (old.state !== "ready" ? old : { ...old, suggestions: { ...old.suggestions, items: old.suggestions.items.map((one) => (one.id === now.id ? now : one)) } })),
+      );
       return (now) => ({ ...now, [row.id]: { state: "yes", fact: done.fact }, ...Object.fromEntries(done.refused.map((other) => [other, { state: "no" } as Decided])) });
     });
   const no = (row: WaitingRow, kept = false) =>

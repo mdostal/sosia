@@ -351,9 +351,9 @@ export function makeDemo(input: { home: string; mode?: TwinMode; faults?: boolea
     if (input.faults) writeFaults(db);
     if (input.career) writeCareer(db);
     indexRecordings(db, [DEMO_OWNER]);
+    setMeta(db, "owner_names", JSON.stringify([DEMO_OWNER]));
     holdEvidence(db);
     indexFacts(db);
-    setMeta(db, "owner_names", JSON.stringify([DEMO_OWNER]));
     setMeta(db, "demo", "made-up");
     db.exec("COMMIT");
     if (input.faults) writeFaultyCards(home);

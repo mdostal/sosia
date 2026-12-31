@@ -27,8 +27,9 @@ import {
 import type { SideOf } from "./model/for-model.ts";
 import { factsHiddenFromWork } from "./sides.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { evidenceHold, facetsShown, originOf, recordingHold, shown } from "./held.ts";
+import { evidenceHold, evidenceHolds, facetsShown, heldEvidence, originOf, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
+import { recordingHold, recordingHoldOf, sourceHolds } from "./recording-hold.ts";
 import { ownerYes, type OwnerYes } from "./yes.ts";
 
 export type FindKind = "fact" | "evidence" | "recording";
@@ -57,7 +58,7 @@ const PASSAGE = "SELECT p.*, e.title, e.occurred_at, e.metadata FROM passages p 
 export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | null {
   const [id, turn] = (link.match(/\d+/g) ?? []).map(Number) as [number, number?];
   if (kind === "recording") {
-    if (recordingHold(db, id) !== null) return null;
+    if (recordingHoldOf(db, id) !== null) return null;
     const row = db.prepare(`${PASSAGE} WHERE p.recording_id = ? AND p.seq = ?`).get(id, turn!) as PassageRow | undefined;
     if (!row) return null;
     const minute = row.at_seconds === null ? "" : ` at ${clock(row.at_seconds)}`;
@@ -146,14 +147,15 @@ export function open(db: DatabaseSync, link: string) {
     // Old certificate keys can contain the number; identity is internal to the graph.
     const { key: _key, ...certificateNode } = detail.node;
     // Held evidence stays out of the fact too, wherever it hangs: on the fact, a version or an edge.
+    const source = sourceHolds(db), holds = evidenceHolds(db, source);
     const fact = {
       ...detail,
       node: detail.node.kind === "certification" ? { ...certificateNode, attributes: { issuer: typeof detail.node.attributes.issuer === "string" ? detail.node.attributes.issuer : null } } : detail.node,
       certificates: linkedCertificates(db, id),
-      evidence: shown(db, detail.evidence),
-      facets: facetsShown(db, id, detail.facets),
-      versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence) })),
-      edges: detail.edges.map((edge) => ({ ...edge, other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence) })),
+      evidence: shown(db, detail.evidence, holds),
+      facets: facetsShown(db, id, detail.facets, source),
+      versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence, holds) })),
+      edges: detail.edges.map((edge) => ({ ...edge, other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence, holds) })),
     };
     // The same answer prove() gives, so the window can say a disputed fact is disputed.
     return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, fact };
@@ -167,6 +169,7 @@ export function open(db: DatabaseSync, link: string) {
   }
   const recording = db.prepare(`SELECT id, title, occurred_at, metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as { id: number; title: string; occurred_at: string; metadata: string } | undefined;
   if (!recording) return null;
+  // Without a turn it opens to nothing, below.
   const held = recordingHold(db, id);
   // A held recording says that it exists, when, and why it waits. Its title alone can be the private part.
   if (held) return { link, visibility: "private" as const, date: recording.occurred_at, held };
@@ -263,6 +266,17 @@ type Answer = "proven" | "not proven yet" | "disputed" | "denied by the owner";
 const answerOf = (s: { conflict: boolean; denied: boolean; proof: Proof; confirmed: boolean }): Answer =>
   s.conflict ? "disputed" : s.denied ? "denied by the owner" : s.proof >= 2 && s.confirmed ? "proven" : "not proven yet";
 
+/** The level the owner said yes to; a later proposal does not move it. Without a yes on record it is the fact's own. */
+const tierSaid = (node: CareerNode, yes: OwnerYes | null): FluencyTier | null => (yes ? (yes.fluencyTier as FluencyTier | null) : node.fluencyTier) ?? null;
+
+/** The level on file for one fact, as prove() gives it, in the graph's words. A withdrawn fact, or none, has no level. */
+export function tierOnFile(db: DatabaseSync, id: number | null): FluencyTier | null {
+  const node = id === null ? null : getCareerNode(id, { db });
+  if (!node || node.invalidatedAt) return null;
+  return tierSaid(node, node.confirmationState === "owner_confirmed" ? ownerYes(db, node.id) : null);
+}
+export const levelOf = (tier: FluencyTier | null): Level | null => (tier ? LEVELS[tier] : null);
+
 /** How far one current fact stands: its proof, the owner's yes and the level said yes to. Shared by prove() and src/connections.ts. */
 function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { certificates: LinkedCertificate[]; attached: CareerEvidence[]; all: CareerEvidence[]; yes: OwnerYes | null; aside: ReadonlySet<number> }) {
   const attached = loaded?.attached ?? listCareerEvidence({ nodeId: node.id }, { db });
@@ -282,9 +296,7 @@ function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { certificates:
   const certificates = loaded?.certificates ?? linkedCertificates(db, node.id);
   const proof = Math.max(proving.length ? PROOF_OF[proving[0]!.sourceKind] : 0, certificates.length ? 1 : 0);
   const conflict = denied.length > 0 && backing.length > 0;
-  // The level the owner said yes to; a later proposal does not move it.
-  const tier = (yes ? (yes.fluencyTier as FluencyTier | null) : node.fluencyTier) ?? null;
-  return { certificates, attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, tier };
+  return { certificates, attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, level: levelOf(tierSaid(node, yes)) };
 }
 
 /** The ids of evidence set aside by the owner's yes. */
@@ -295,7 +307,7 @@ export type Standing = { answer: Answer | "withdrawn"; level: Level | null; proo
 const WITHDRAWN: Standing = { answer: "withdrawn", level: null, proof: 0, confirmed: false };
 const standingFrom = (s: ReturnType<typeof standingOf>): Standing => ({
   answer: answerOf({ conflict: s.conflict, denied: s.denied.length > 0, proof: s.proof, confirmed: s.confirmed }),
-  level: s.tier ? LEVELS[s.tier] : null,
+  level: s.level,
   proof: s.proof,
   confirmed: s.confirmed,
 });
@@ -311,7 +323,7 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
     if (list) list.push(item);
     else attached.set(item.target, [item]);
   }
-  const held = new Set((db.prepare("SELECT evidence_id FROM held_evidence").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));
+  const holds = evidenceHolds(db);
   const yeses = new Map((db.prepare("SELECT node_id, said_at, fluency_tier FROM owner_yes").all() as Array<{ node_id: number; said_at: string; fluency_tier: string | null }>).map((row) => [row.node_id, { saidAt: row.said_at, fluencyTier: row.fluency_tier }]));
   const aside = setAside(db);
   const result = new Map<number, Standing>();
@@ -323,7 +335,7 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
       continue;
     }
     const own = attached.get(`node:${node.id}`) ?? [];
-    result.set(node.id, standingFrom(standingOf(db, node, { certificates: certificates.get(node.id) ?? [], attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null, aside })));
+    result.set(node.id, standingFrom(standingOf(db, node, { certificates: certificates.get(node.id) ?? [], attached: own, all: own.filter((item) => holds(item) === null), yes: yeses.get(node.id) ?? null, aside })));
   }
   return result;
 }
@@ -355,14 +367,14 @@ export function proveNode(db: DatabaseSync, name: string, node: CareerNode | nul
   if (!node) return { skill: name, answer: "unknown" as const, mentions };
   // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
   if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
-  const { certificates, attached, all, confirmed, counts, denied, backing, setAside: chosenAgainst, proof, conflict, tier } = standingOf(db, node);
+  const { certificates, attached, all, confirmed, counts, denied, backing, setAside: chosenAgainst, proof, conflict, level } = standingOf(db, node);
   const detail = getCareerNodeDetail(node.id, { db })!;
   return {
     skill: node.name,
     link: `sosia:fact/${node.id}`,
     // Two sources that disagree back nothing until the owner settles it.
     answer: answerOf({ conflict, denied: denied.length > 0, proof, confirmed }),
-    level: tier ? LEVELS[tier] : null,
+    level,
     proof,
     proofMeans: PROOF_MEANS[proof],
     fresh: detail.freshness,
@@ -442,7 +454,8 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   const byId = new Map(usable.map((node) => [node.id, node]));
   const edges = listCareerEdges({}, { db }).filter((edge) => !edge.invalidatedAt && !RATIONALE_RELATIONS.includes(edge.relation) && byId.has(edge.fromId) && byId.has(edge.toId));
   const aside = setAside(db);
-  const evidence = new Map(usable.map((node) => [node.id, shown(db, listCareerEvidence({ nodeId: node.id }, { db })).filter((item) => backsDirectly(item) && !aside.has(item.id))]));
+  const holds = evidenceHolds(db);
+  const evidence = new Map(usable.map((node) => [node.id, shown(db, listCareerEvidence({ nodeId: node.id }, { db }), holds).filter((item) => backsDirectly(item) && !aside.has(item.id))]));
 
   const asked = usable.filter((node) => ASKED_KINDS.includes(node.kind) && node.name.trim().length >= 3 && asWords(node.name).trim() && haystack.includes(asWords(node.name)));
   const askedIds = new Set(asked.map(({ id }) => id));
@@ -503,19 +516,26 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   };
 }
 
+/** The current skills with a level that stands, as prove() gives it: a level only proposed since the owner's yes is not one. */
+export function skillsWithLevel(db: DatabaseSync): Set<number> {
+  const rows = db.prepare(`SELECT n.id, CASE WHEN n.confirmation_state = 'owner_confirmed' AND y.node_id IS NOT NULL THEN y.fluency_tier ELSE n.fluency_tier END AS tier
+    FROM career_nodes n LEFT JOIN owner_yes y ON y.node_id = n.id WHERE n.kind = 'skill' AND n.invalidated_at IS NULL`).all() as Array<{ id: number; tier: FluencyTier | null }>;
+  return new Set(rows.filter((row) => levelOf(row.tier) !== null).map((row) => Number(row.id)));
+}
+
 /** What is in the twin and what is missing from it. */
 export function status(db: DatabaseSync) {
   const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
   return {
     skills: count("SELECT count(*) AS n FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL"),
-    skillsWithLevel: count("SELECT count(*) AS n FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL AND fluency_tier IS NOT NULL AND fluency_tier <> 'rusty'"),
+    skillsWithLevel: skillsWithLevel(db).size,
     facts: count("SELECT count(*) AS n FROM career_nodes WHERE invalidated_at IS NULL"),
     factsConfirmed: count("SELECT count(*) AS n FROM career_nodes WHERE invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'"),
     /** Current facts the owner denied: answered, so they wait for no yes. */
     factsDenied: deniedFacts(db).size,
     evidence: count("SELECT count(*) AS n FROM career_evidence"),
     ownPassages: count("SELECT count(*) AS n FROM find_index WHERE kind = 'recording'"),
-    heldEvidence: count("SELECT count(*) AS n FROM held_evidence"),
+    heldEvidence: heldEvidence(db).size,
     held: Object.fromEntries((db.prepare("SELECT reason, count(*) AS n FROM held_recordings GROUP BY reason").all() as Array<{ reason: string; n: number }>).map((row) => [row.reason, row.n])),
     mode: (db.prepare("SELECT value FROM twin_meta WHERE key = 'mode'").get() as { value: string }).value,
     importedAt: (db.prepare("SELECT value FROM twin_meta WHERE key = 'imported_at'").get() as { value: string } | undefined)?.value ?? null,
@@ -526,16 +546,16 @@ export function status(db: DatabaseSync) {
 export function statusWithin(db: DatabaseSync, side: SideOf): ReturnType<typeof status> {
   const here = (kind: string, rows: Iterable<unknown>): number[] => [...(rows as Iterable<{ id: number }>)].map((row) => Number(row.id)).filter((id) => side(`sosia:${kind}/${id}`) === "here");
   const facts = new Set(here("fact", db.prepare("SELECT id FROM career_nodes WHERE invalidated_at IS NULL").iterate()));
-  const nodes = (db.prepare("SELECT id, kind, fluency_tier AS level, confirmation_state AS state FROM career_nodes WHERE invalidated_at IS NULL").all() as Array<{ id: number; kind: string; level: string | null; state: string }>).filter((row) => facts.has(Number(row.id)));
-  const skills = nodes.filter((row) => row.kind === "skill");
+  const nodes = (db.prepare("SELECT id, kind, confirmation_state AS state FROM career_nodes WHERE invalidated_at IS NULL").all() as Array<{ id: number; kind: string; state: string }>).filter((row) => facts.has(Number(row.id)));
+  const skills = nodes.filter((row) => row.kind === "skill"), levels = skillsWithLevel(db), held = heldEvidence(db);
   return {
     ...status(db),
     skills: skills.length,
-    skillsWithLevel: skills.filter((row) => row.level !== null && row.level !== "rusty").length,
+    skillsWithLevel: skills.filter((row) => levels.has(Number(row.id))).length,
     facts: nodes.length,
     factsConfirmed: nodes.filter((row) => row.state === "owner_confirmed").length,
     factsDenied: [...deniedFacts(db)].filter((id) => facts.has(id)).length,
-    evidence: here("evidence", db.prepare("SELECT id FROM career_evidence WHERE id NOT IN (SELECT evidence_id FROM held_evidence)").iterate()).length,
+    evidence: here("evidence", db.prepare("SELECT id FROM career_evidence").iterate()).filter((id) => !held.has(id)).length,
     ownPassages: (db.prepare("SELECT link FROM find_index WHERE kind = 'recording'").all() as Array<{ link: string }>).filter((row) => side(row.link) === "here").length,
     heldEvidence: 0,
     held: {},
