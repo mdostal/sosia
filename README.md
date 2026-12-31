@@ -150,9 +150,11 @@ sosia intake list
 
 **Sound and video.** **Read now** starts a local job and shows the recording and minute being written out. Missing software is listed together, with this computer's setup steps and the exact twin folder. Sosia checks the twin's `tools/` folder, the app's command search path, `/opt/homebrew/bin` and `/usr/local/bin`.
 
-- On **Add**, click **Set up writing out recordings** to download the pinned CPU-only `whisper.cpp`, the `ggml-small.bin` multilingual speech model (MIT, ~465 MB), and LGPL-2.1+ FFmpeg into the twin's `tools/` folder (checked against pinned SHA-256 and left out of backups). Nothing is downloaded until you click.
-- **macOS**: the button downloads the speech model; FFmpeg and `whisper.cpp` currently require plain steps with Homebrew (`brew install ffmpeg whisper-cpp`).
-- **Linux / Windows**: the button downloads `whisper.cpp` (with its shared libraries in `tools/whisper/`), the speech model, and LGPL FFmpeg automatically. Models and tools stay out of backups.
+- On **Add**, click **Set up writing out recordings**. Nothing is downloaded until you click. Every download is pinned by address, size and SHA-256, and its licence is named on that screen. The files stay in the twin's `tools/` folder and backups leave them out.
+- **Apple silicon**: the button downloads static `whisper.cpp` (MIT), the `ggml-small.bin` speech model (MIT, ~465 MB), and static FFmpeg and ffprobe (GPL-2.0-or-later, from evermeet.cx). No Homebrew and no terminal.
+- **Intel Mac**: the button downloads the speech model only. There is no pinned FFmpeg or whisper.cpp for Intel.
+- **Linux**: the button downloads `whisper.cpp` (with its shared libraries in `tools/whisper/`), the speech model, and LGPL-2.1+ FFmpeg.
+- **Windows**: the same kinds of pinned downloads are listed. That path has not been tried on a real Windows computer, and Add says so.
 
 Only one recording is decoded at a time, including when the app and command line run together. Closing the app stops its local tools; reopening continues completed five-minute chunks. A changed file starts fresh. A permanently unreadable file is reported without retrying on every start.
 

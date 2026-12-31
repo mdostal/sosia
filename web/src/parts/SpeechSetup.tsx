@@ -80,6 +80,7 @@ export function SpeechSetup({ ended }: { ended: (error: unknown) => boolean }) {
       <section className="folders" aria-label="Sound and video setup">
         <h2>Sound and video</h2>
         <p className="soft">Writing out recordings is set up on this computer.</p>
+        {status.notTried && <p>{status.notTried}</p>}
       </section>
     );
   }
@@ -131,6 +132,7 @@ export function SpeechSetup({ ended }: { ended: (error: unknown) => boolean }) {
         </div>
       )}
 
+      {status.notTried && <p>{status.notTried}</p>}
       {problem && <p role="alert">{problem}</p>}
     </section>
   );

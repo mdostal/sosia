@@ -23,7 +23,7 @@ try {
   // Keep only a minimal PATH with tar/xz so system ffmpeg/whisper-cli are not used.
   const minimalBin = path.join(home, ".minimal-bin");
   fs.mkdirSync(minimalBin, { recursive: true });
-  for (const tool of ["tar", "xz", "gzip", "python3"]) {
+  for (const tool of ["tar", "xz", "gzip", "python3", "unzip"]) {
     const found = spawnSync("which", [tool], { encoding: "utf8" }).stdout.trim();
     if (found) fs.symlinkSync(found, path.join(minimalBin, tool));
   }
