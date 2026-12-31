@@ -136,10 +136,12 @@ export function open(db: DatabaseSync, link: string) {
   if (kind === "fact") {
     const detail = getCareerNodeDetail(id, { db });
     if (!detail) return null;
+    // Old certificate keys can contain the number; identity is internal to the graph.
+    const { key: _key, ...certificateNode } = detail.node;
     // Held evidence stays out of the fact too, wherever it hangs: on the fact, a version or an edge.
     const fact = {
       ...detail,
-      node: { ...detail.node, attributes: detail.node.kind === "certification" ? { issuer: typeof detail.node.attributes.issuer === "string" ? detail.node.attributes.issuer : null } : detail.node.attributes },
+      node: detail.node.kind === "certification" ? { ...certificateNode, attributes: { issuer: typeof detail.node.attributes.issuer === "string" ? detail.node.attributes.issuer : null } } : detail.node,
       certificates: linkedCertificates(db, id),
       evidence: shown(db, detail.evidence),
       facets: facetsShown(db, id, detail.facets),
