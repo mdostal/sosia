@@ -336,7 +336,7 @@ export async function readDocument(home: string, document: number, reader: Model
   // All in one step with the look whether the document is still there: nothing of a forgotten one is written, and a stop leaves all or nothing.
   write(home, (twin) => {
     if (!isThere(twin)) throw gone();
-    const before = suggestedBeforeIn(twin, base), batch = suggestionBatch(twin);
+    const before = suggestedBeforeIn(twin, base), batch = order.length ? suggestionBatch(twin) : undefined;
     for (const { item, i } of order) {
       const print = fingerprint({ source: base, change: item.change });
       if (before.has(print)) {

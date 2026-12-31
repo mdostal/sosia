@@ -13,6 +13,7 @@ import { getMeta } from "./home.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
+import { counted, edgesShown, statesFor } from "./state.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
 /** A page of a list. Pass `next` back as `after` for the page after it; null means this was the last. */
@@ -86,16 +87,16 @@ export interface FactRow {
 }
 
 /** The employers of each fact, in one read. A withdrawn link or employer names nobody. */
-function employersOf(db: DatabaseSync, ids: number[]): Map<number, string[]> {
+function employersOf(db: DatabaseSync, ids: number[], shows: (edgeId: number) => boolean): Map<number, string[]> {
   const rows = db
     .prepare(
-      `SELECT DISTINCT e.from_id AS id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
+      `SELECT e.id AS edge, e.from_id AS id, n.name FROM career_edges e JOIN career_nodes n ON n.id = e.to_id
        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('role_at', 'part_of') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND n.invalidated_at IS NULL
        ORDER BY e.id`,
     )
-    .all(JSON.stringify(ids)) as Array<{ id: number; name: string }>;
+    .all(JSON.stringify(ids)) as Array<{ edge: number; id: number; name: string }>;
   const found = new Map<number, string[]>();
-  for (const { id, name } of rows) found.set(id, [...(found.get(id) ?? []), name]);
+  for (const { edge, id, name } of rows) if (shows(edge) && !found.get(id)?.includes(name)) found.set(id, [...(found.get(id) ?? []), name]);
   return found;
 }
 
@@ -139,18 +140,19 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
   const nodeOf = new Map(nodes.map((node) => [node.id, node]));
   const standing = standings(db, nodes);
   const now = new Date();
-  const employers = employersOf(db, nodes.map((node) => node.id));
+  const states = statesFor(db), employers = employersOf(db, nodes.map((node) => node.id), edgesShown(db, "owner", undefined, states));
   const certificates = linkedCertificatesFor(db, nodes.map(node => node.id));
   const pieceDates = new Map<number, Array<{ from: string | null; to: string | null }>>();
   if (nodes.length) {
     const ids = JSON.stringify(nodes.map(n => n.id));
     const dated = [
-      ...db.prepare(`SELECT e.from_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
-        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ id: number; from_at: string | null; to_at: string | null }>,
-      ...db.prepare(`SELECT e.to_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
-        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ id: number; from_at: string | null; to_at: string | null }>,
+      ...db.prepare(`SELECT e.id AS edge, e.from_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.to_id
+        WHERE e.from_id IN (SELECT value FROM json_each(?)) AND e.relation IN ('practiced_in', 'learned_in') AND o.kind IN ('project', 'coursework', 'education', 'milestone') AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; from_at: string | null; to_at: string | null }>,
+      ...db.prepare(`SELECT e.id AS edge, e.to_id AS id, o.valid_from AS from_at, o.valid_to AS to_at FROM career_edges e JOIN career_nodes o ON o.id = e.from_id
+        WHERE e.to_id IN (SELECT value FROM json_each(?)) AND e.relation = 'uses_skill' AND o.kind = 'project' AND e.invalidated_at IS NULL AND o.invalidated_at IS NULL`).all(ids) as Array<{ edge: number; id: number; from_at: string | null; to_at: string | null }>,
     ];
-    for (const row of dated) pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
+    // A held edge gives no years, and neither does one that only waits.
+    for (const row of dated) if (counted(states({ edgeId: row.edge }))) pieceDates.set(row.id, [...(pieceDates.get(row.id) ?? []), { from: row.from_at, to: row.to_at }]);
   }
   const facts = rows.map((row) => {
     const stands = standing.get(row.id);
@@ -218,6 +220,11 @@ export function listEvidence(db: DatabaseSync, opts: Paging & { fact?: number | 
       OR e.target IN (SELECT 'version:' || v.id FROM career_skill_versions v WHERE v.skill_id = ?)
       OR e.target IN (SELECT 'edge:' || g.id FROM career_edges g WHERE g.from_id = ? OR g.to_id = ?))`);
     args.push(String(id), id, id, id);
+    // An edge that is held says nothing here either, not even that a piece of it waits.
+    const shows = edgesShown(db, "owner");
+    const away = (db.prepare("SELECT id FROM career_edges WHERE from_id = ? OR to_id = ?").all(id, id) as Array<{ id: number }>).filter((edge) => !shows(edge.id)).map((edge) => `edge:${edge.id}`);
+    where.push("e.target NOT IN (SELECT value FROM json_each(?))");
+    args.push(JSON.stringify(away));
   }
   const rows = db.prepare(`SELECT e.* FROM career_evidence e WHERE ${where.join(" AND ")} ORDER BY e.id LIMIT ?`).all(...args, limit + 1) as Array<{
     id: number;
@@ -238,6 +245,7 @@ export function listEvidence(db: DatabaseSync, opts: Paging & { fact?: number | 
       if (row) return `sosia:fact/${row.skill_id}`;
     }
     if (kind === "edge") {
+      // Only which fact a piece belongs to: a held one is listed without its words, and nothing says that it is of an edge.
       const row = db.prepare("SELECT from_id FROM career_edges WHERE id = ?").get(id) as { from_id: number } | undefined;
       if (row) return `sosia:fact/${row.from_id}`;
     }

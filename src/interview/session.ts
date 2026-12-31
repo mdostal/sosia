@@ -19,6 +19,7 @@ import { choicesOf, metadataOf, reindexRecording } from "../index-recordings.ts"
 import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, suggestIn, suggestionBatch, withdraw, write, type Change, type SuggestionRow, type SuggestionState } from "../record.ts";
 import { sourceHolds } from "../recording-hold.ts";
 import { looksPrivate, parseTranscript, writeTranscript } from "../recordings.ts";
+import { edgesShown } from "../state.ts";
 import { addWriting, leaveOut, openWriting, SOSIA_INTERVIEW } from "../writing.ts";
 import { chooseFollowUp, probesAsked } from "./follow-up.ts";
 import { ASKER, INTERVIEW, keptInterview, keptInterviews, type Asked, type Kept, type Progress } from "./kept.ts";
@@ -48,11 +49,11 @@ export function snapshotOf(db: DatabaseSync): GraphSnapshot {
   // A yes to words about one side of a thing does not say the whole of it is right (record.ts), so it may still be asked.
   const oneSide = (target: string, source: string): boolean => !confirmed.has(target) && interviews.has(Number(TURN.exec(source)?.[1]));
   const aside = new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map((row) => Number(row.id)));
-  const holds = sourceHolds(db);
+  const holds = sourceHolds(db), shows = edgesShown(db, "owner");
   return {
     nodes: nodes.map((node) => ({ id: node.id, kind: node.kind, name: node.name, summary: node.summary, attributes: node.attributes as Record<string, unknown>, validFrom: node.validFrom, validTo: node.validTo, lengthUnknown: node.datesRead && node.end === "unknown", confirmationState: node.confirmationState, fluencyTier: node.fluencyTier, lastPracticedAt: node.lastPracticedAt })),
     edges: listCareerEdges({ current: true }, { db })
-      .filter((edge) => ids.has(edge.fromId) && ids.has(edge.toId))
+      .filter((edge) => ids.has(edge.fromId) && ids.has(edge.toId) && shows(edge.id))
       .map((edge) => ({ id: edge.id, fromId: edge.fromId, toId: edge.toId, relation: edge.relation, confirmationState: edge.confirmationState })),
     evidence: shown(db, listAllCareerEvidence({ db }), evidenceHolds(db, holds)).filter((item) => !aside.has(item.id)).map((item) => ({ target: item.target, sourceKind: item.sourceKind, passage: item.passage, ownerConfirmed: item.ownerConfirmed && !oneSide(item.target, item.source), stance: item.stance, proposal: isProposalSource(item.source) })),
     facets: nodes.flatMap((node) => {

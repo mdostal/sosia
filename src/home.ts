@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { ensureCareerGraphSchema } from "./graph/index.ts";
+import { ensureCareerGraphSchema } from "./graph/schema.ts";
 import { BusyError, lockHolder } from "./lock.ts";
 import { upgradeTwin } from "./upgrade.ts";
 
@@ -119,6 +119,7 @@ export const SUGGESTION_TABLES = `
   CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, file TEXT, text TEXT NOT NULL, added_at TEXT NOT NULL, read_note TEXT CHECK (read_note IS NULL OR read_note = 'pictures only'));
   -- Evidence the owner chose against when two sources disagreed. It still opens; it no longer counts.
   CREATE TABLE IF NOT EXISTS evidence_set_aside (evidence_id INTEGER PRIMARY KEY, suggestion_id INTEGER NOT NULL, at TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS suggestions_yes ON suggestions(id) WHERE state = 'yes' AND undo IS NOT NULL;
 `;
 
 /**

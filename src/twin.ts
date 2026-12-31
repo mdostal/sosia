@@ -22,10 +22,12 @@ import {
   type CareerEvidence,
   type CareerNode,
   type CareerNodeKind,
+  type ConfirmationState,
   type FluencyTier,
 } from "./graph/index.ts";
 import type { SideOf } from "./model/for-model.ts";
 import { factsHiddenFromWork } from "./sides.ts";
+import { edgesShown, statesFor } from "./state.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, evidenceHolds, facetsShown, heldEvidence, originOf, reasonShown, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
@@ -43,6 +45,8 @@ export interface Hit {
   standing: string;
   /** A fact the owner denied. */
   denied?: true;
+  /** Evidence of a waiting edge (or one to a withdrawn fact): shown to the owner, never to a model or neighbour. */
+  ownerOnly?: true;
 }
 
 const clip = (text: string, max = 400): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
@@ -54,8 +58,32 @@ export const clock = (at: number): string => {
 interface PassageRow { recording_id: number; seq: number; at_seconds: number | null; speaker: string; text: string; own: number; title: string; occurred_at: string; metadata: string }
 const PASSAGE = "SELECT p.*, e.title, e.occurred_at, e.metadata FROM passages p JOIN episodes e ON e.id = p.recording_id";
 
+interface EdgeEvidenceGate {
+  check: (evidenceId: number, target: string) => { allowed: boolean; ownerOnly: boolean };
+}
+function edgeEvidenceGate(db: DatabaseSync): EdgeEvidenceGate {
+  let loaded: { owner: (id: number) => boolean; model: (id: number) => boolean; aside: Set<number> } | undefined;
+  return {
+    check(evidenceId, target) {
+      if (!target.startsWith("edge:")) return { allowed: true, ownerOnly: false };
+      const edgeId = Number(target.slice(5));
+      if (!Number.isInteger(edgeId)) return { allowed: false, ownerOnly: false };
+      if (!loaded) {
+        const states = statesFor(db);
+        loaded = {
+          owner: edgesShown(db, "owner", undefined, states),
+          model: edgesShown(db, "model", undefined, states),
+          aside: setAside(db),
+        };
+      }
+      if (loaded.aside.has(evidenceId) || !loaded.owner(edgeId)) return { allowed: false, ownerOnly: false };
+      return { allowed: true, ownerOnly: !loaded.model(edgeId) };
+    },
+  };
+}
+
 /** A link read again from the record; null when it is gone, held or withdrawn. */
-export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | null {
+export function readHit(db: DatabaseSync, link: string, kind: FindKind, gate?: EdgeEvidenceGate): Hit | null {
   const [id, turn] = (link.match(/\d+/g) ?? []).map(Number) as [number, number?];
   if (kind === "recording") {
     if (recordingHoldOf(db, id) !== null) return null;
@@ -70,8 +98,11 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | n
     return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState, ...(node.confirmationState !== "owner_confirmed" && standing(db, node).answer === "denied by the owner" ? { denied: true as const } : {}) };
   }
   if (evidenceHold(db, id) !== null) return null;
-  const row = db.prepare("SELECT source_kind, source, passage, created_at FROM career_evidence WHERE id = ?").get(id) as { source_kind: string; source: string; passage: string; created_at: string } | undefined;
-  return row ? { link, kind, title: row.source, text: clip(row.passage), date: row.created_at, standing: row.source_kind } : null;
+  const row = db.prepare("SELECT target, source_kind, source, passage, created_at FROM career_evidence WHERE id = ?").get(id) as { target: string; source_kind: string; source: string; passage: string; created_at: string } | undefined;
+  if (!row) return null;
+  const checked = (gate ?? edgeEvidenceGate(db)).check(id, row.target);
+  if (!checked.allowed) return null;
+  return { link, kind, title: row.source, text: clip(row.passage), date: row.created_at, standing: row.source_kind, ...(checked.ownerOnly ? { ownerOnly: true as const } : {}) };
 }
 
 /**
@@ -105,7 +136,8 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   };
   let rows = run(words.join(" AND "));
   if (!rows.length && words.length > 1) rows = run(words.join(" OR "));
-  const hits = rows.map((row) => readHit(db, row.link, row.kind)).filter((hit) => hit !== null);
+  const gate = edgeEvidenceGate(db);
+  const hits = rows.map((row) => readHit(db, row.link, row.kind, gate)).filter((hit) => hit !== null);
   if (!kinds.length) return hits;
   // What still goes on first, then the newest.
   const listed = kinds
@@ -148,6 +180,8 @@ export function open(db: DatabaseSync, link: string) {
     const { key: _key, ...certificateNode } = detail.node;
     // Held evidence stays out of the fact too, wherever it hangs: on the fact, a version or an edge.
     const source = sourceHolds(db), holds = evidenceHolds(db, source);
+    // As the owner sees them. A door that passes this on leaves out what only waits, by its state.
+    const states = statesFor(db), shows = edgesShown(db, "owner", undefined, states);
     const fact = {
       ...detail,
       node: detail.node.kind === "certification" ? { ...certificateNode, attributes: { issuer: typeof detail.node.attributes.issuer === "string" ? detail.node.attributes.issuer : null } } : detail.node,
@@ -155,17 +189,23 @@ export function open(db: DatabaseSync, link: string) {
       evidence: shown(db, detail.evidence, holds),
       facets: facetsShown(db, id, detail.facets, source),
       versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence, holds) })),
-      edges: detail.edges.map((edge) => ({ ...edge, rationale: reasonShown(edge.rationale, edge.evidence, holds), other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence, holds) })),
+      edges: detail.edges.filter((edge) => shows(edge.id)).map((edge) => {
+        const state = states({ edgeId: edge.id }).state;
+        const confirmationState: ConfirmationState = state === "yes" ? "owner_confirmed" : edge.confirmationState === "owner_confirmed" ? "proposed" : edge.confirmationState;
+        return { ...edge, confirmationState, state, rationale: reasonShown(edge.rationale, edge.evidence, holds), other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence, holds) };
+      }),
     };
     // The same answer prove() gives, so the window can say a disputed fact is disputed.
     return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, fact };
   }
   if (kind === "evidence") {
-    const row = db.prepare("SELECT * FROM career_evidence WHERE id = ?").get(id) as { source: string; source_kind: CareerEvidence["sourceKind"] } | undefined;
+    const row = db.prepare("SELECT * FROM career_evidence WHERE id = ?").get(id) as { target: string; source: string; source_kind: CareerEvidence["sourceKind"] } | undefined;
     if (!row) return null;
     const held = evidenceHold(db, id);
     if (held) return { link, visibility: "private" as const, held, evidence: null };
-    return { link, visibility: "private" as const, held: null, origin: originOf(db, { source: row.source, sourceKind: row.source_kind }), evidence: { ...row } };
+    const gate = edgeEvidenceGate(db).check(id, row.target);
+    if (!gate.allowed) return null;
+    return { link, visibility: "private" as const, held: null, origin: originOf(db, { source: row.source, sourceKind: row.source_kind }), evidence: { ...row }, ...(gate.ownerOnly ? { ownerOnly: true as const } : {}) };
   }
   const recording = db.prepare(`SELECT id, title, occurred_at, metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as { id: number; title: string; occurred_at: string; metadata: string } | undefined;
   if (!recording) return null;
@@ -452,7 +492,8 @@ export function resumeFacts(db: DatabaseSync, text: string) {
     return answer !== "denied by the owner" && answer !== "disputed";
   });
   const byId = new Map(usable.map((node) => [node.id, node]));
-  const edges = listCareerEdges({}, { db }).filter((edge) => !edge.invalidatedAt && !RATIONALE_RELATIONS.includes(edge.relation) && byId.has(edge.fromId) && byId.has(edge.toId));
+  const shows = edgesShown(db, "resume");
+  const edges = listCareerEdges({}, { db }).filter((edge) => !edge.invalidatedAt && !RATIONALE_RELATIONS.includes(edge.relation) && byId.has(edge.fromId) && byId.has(edge.toId) && shows(edge.id));
   const aside = setAside(db);
   const holds = evidenceHolds(db);
   const evidence = new Map(usable.map((node) => [node.id, shown(db, listCareerEvidence({ nodeId: node.id }, { db }), holds).filter((item) => backsDirectly(item) && !aside.has(item.id))]));
@@ -574,28 +615,27 @@ const BEARS_ON_KINDS = [...SKILL_KINDS, "domain", "deployment"] as const;
  * link to the fact it comes from. It answers about the one name it is given,
  * by its whole key as prove() does, and gives at most BEARS_AT_MOST, those
  * with the owner's yes first. A transfer is never direct experience: the
- * caller frames it as related work. An edge whose every piece of evidence is
- * held is left out and only counted; one with an end the owner marked outside
- * work is left out and not counted. Nothing bears is "unknown", never "no".
+ * caller frames it as related work. An edge that is held, that only waits, or
+ * that has an end the owner marked outside work is left out and not counted:
+ * `held` is 0, and stays for the programs that read it. Nothing bears is
+ * "unknown", never "no".
  * GigRadar asks it for a draft's requirements (PANT-4259).
  */
 export function bears(db: DatabaseSync, name: string) {
   const outside = factsHiddenFromWork(db);
   const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => node.key === careerNodeKey(kind, name) && !outside.has(node.id)));
-  let held = 0;
+  const held = 0, states = statesFor(db), shows = edgesShown(db, "program", undefined, states), holds = evidenceHolds(db);
   const transfers: Array<{ from: string; fromKind: CareerNode["kind"]; link: string; fromAnswer: Standing["answer"]; to: string; edge: number; relation: string; rationale: string; confirmed: boolean }> = [];
   for (const target of targets) {
     for (const edge of listCareerEdges({ nodeId: target.id, current: true }, { db })) {
-      if (edge.toId !== target.id || !RATIONALE_RELATIONS.includes(edge.relation) || !edge.rationale) continue;
+      if (edge.toId !== target.id || !RATIONALE_RELATIONS.includes(edge.relation) || !edge.rationale || !shows(edge.id)) continue;
       const from = getCareerNode(edge.fromId, { db });
       if (!from || from.invalidatedAt || outside.has(from.id)) continue;
       const attached = listCareerEvidence({ edgeId: edge.id }, { db });
-      const evidence = shown(db, attached);
-      if (attached.length && !evidence.length) {
-        held += 1;
-        continue;
-      }
-      const confirmed = edge.confirmationState === "owner_confirmed" || evidence.some((item) => item.ownerConfirmed);
+      const evidence = shown(db, attached, holds);
+      // The owner's yes stands, but its reason came from what is held.
+      if (attached.length && !evidence.length) continue;
+      const confirmed = states({ edgeId: edge.id }).state === "yes";
       const { answer } = standing(db, from);
       transfers.push({ from: from.name, fromKind: from.kind, link: `sosia:fact/${from.id}`, fromAnswer: answer, to: target.name, edge: edge.id, relation: edge.relation, rationale: clip(edge.rationale, 400), confirmed });
     }

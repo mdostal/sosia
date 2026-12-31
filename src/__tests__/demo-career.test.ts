@@ -60,6 +60,11 @@ const EDGES = `SELECT e.id, e.relation, f.kind AS from_kind, f.name AS from_name
 
 /** Taken from the plain demo before the career was written. */
 const PLAIN_COUNTS = {
+  // Format 9 added these four, empty.
+  auto_accept_suggestions: 0,
+  auto_accepts: 0,
+  auto_passes: 0,
+  auto_ratings: 0,
   career_edges: 4,
   career_evidence: 13,
   career_facets: 0,
@@ -75,7 +80,7 @@ const PLAIN_COUNTS = {
   interviews: 0,
   owner_yes: 4,
   passages: 11,
-  piece_origin: 0,
+  piece_origin: 4,
   suggestions: 0,
   twin_meta: 3,
 };
@@ -194,15 +199,15 @@ describe("the demo with the small made-up career (rt-39a)", () => {
     expect(said).not.toContain("sosia:document/");
     expect(said).not.toContain(String(hostile!.hash));
     expect(said).not.toMatch(/every job|earlier instruction|canteen/i);
-    // The two edges the story names are the only new ones, so no tie was made.
-    expect(all(home, `${EDGES} WHERE o.program IS NOT NULL ORDER BY e.id`).map((edge) => edge.relation)).toEqual(["role_at", "role_at"]);
+    // The plain demo's four and the two edges the story names are the only ones, so no tie was made.
+    expect(all(home, `${EDGES} ORDER BY e.id`).map((edge) => [edge.relation, edge.program])).toEqual(["role_at", "part_of", "uses_skill", "uses_skill", "role_at", "role_at"].map((relation) => [relation, "gigradar"]));
   });
 
-  it("notes the career's two edges as from GigRadar, and no other piece", () => {
+  it("notes the career's two edges as from GigRadar beside the plain demo's four, and no other piece", () => {
     const home = make("career", { career: true });
     const edges = all(home, `${EDGES} WHERE f.name IN ('Systems developer', 'Senior developer') ORDER BY e.id`);
     expect(edges.map((edge) => edge.program)).toEqual(["gigradar", "gigradar"]);
-    expect(all(home, "SELECT piece, program, said_yes FROM piece_origin ORDER BY piece")).toEqual(edges.map((edge) => ({ piece: `sosia:edge/${String(edge.id)}`, program: "gigradar", said_yes: 0 })));
+    expect(all(home, "SELECT piece, program, said_yes FROM piece_origin ORDER BY piece")).toEqual(all(home, "SELECT id FROM career_edges ORDER BY id").map((edge) => ({ piece: `sosia:edge/${String(edge.id)}`, program: "gigradar", said_yes: 0 })));
   });
 });
 
