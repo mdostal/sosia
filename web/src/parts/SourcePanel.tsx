@@ -6,10 +6,12 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side, type WhatGoes } from "../api.ts";
+import type { Hold, PaperHoldAnswer, ShownPaper } from "../api/papers.ts";
 import { openHref, recordingHref } from "../route.ts";
 import type { Piece } from "./explain-words.ts";
 import { ExplainHead } from "./Explain.tsx";
 import { Mark } from "./Marks.tsx";
+import { docIdOf, PaperHoldPanel, PaperLiveRegions, PaperWordsBox, usePaperHoldForPanel, type HoldNow } from "./PaperHold.tsx";
 import { PieceSideChoice, pieceWhere, sideName } from "./PieceSides.tsx";
 import { SEEN_LEVELS, seenFrom } from "./seen.ts";
 import { State } from "./State.tsx";
@@ -20,13 +22,14 @@ type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state:
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
 /** about: the piece that was pressed. Then the title and the lines under it are the words of its explanation box, and not only "Source". */
-export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, onSessionEnded, onForgotten, onChanged }: { link: string; about?: Piece; canAnswer?: boolean; onForgotten?: () => void; onChanged?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
+export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, onSessionEnded, onForgotten, onChanged, onHoldChanged }: { link: string; about?: Piece; canAnswer?: boolean; onForgotten?: () => void; onChanged?: () => void; onHoldChanged?: (link: string, name: string, nextHold: Hold, nextNow: HoldNow) => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const [reloadCount, setReloadCount] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     let live = true;
-    setLoaded({ state: "loading" });
+    if (reloadCount === 0) setLoaded({ state: "loading" });
     get<Opened>("/api/open", { link })
       .then((found) => live && setLoaded({ state: "open", found }))
       .catch((error: unknown) => {
@@ -41,13 +44,38 @@ export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, o
     return () => {
       live = false;
     };
-  }, [link, onSessionEnded]);
+  }, [link, onSessionEnded, reloadCount]);
+
+  useEffect(() => {
+    setReloadCount(0);
+  }, [link]);
 
   /** Marking a fact changes which sides may see it, so that part reads again. */
   const [marks, setMarks] = useState(0);
   const confirmation = useRef<HTMLParagraphElement>(null);
   useEffect(() => heading.current?.focus(), []);
   useEffect(() => confirmation.current?.focus(), [loaded.state]);
+
+  const paperSource = loaded.state === "open" ? sourceOf(link, loaded.found) : null;
+  const docId = docIdOf(paperSource);
+  const fromQuote = loaded.state === "open" && Boolean(loaded.found.evidence);
+  const paperHold = usePaperHoldForPanel({
+    docId,
+    link,
+    mirror,
+    onChanged: (paperLink, name, nextHold, nextNow) => {
+      onHoldChanged?.(paperLink, name, nextHold, nextNow);
+      onChanged?.();
+    },
+    onSessionEnded,
+  });
+
+  const showWordsAfterRelease = () => {
+    paperHold.setWordsOpened(true);
+    if (loaded.state === "open" && !loaded.found.lines && !loaded.found.evidence) {
+      setReloadCount((n) => n + 1);
+    }
+  };
 
   const forgotten = (goes: WhatGoes) => {
     // A late response must refresh the record without replacing a different source.
@@ -69,6 +97,7 @@ export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, o
         ) : (
           <h2 ref={heading} tabIndex={-1}>
             Source
+            {paperHold.info?.name && <span className="visually-hidden">: {paperHold.info.name}</span>}
           </h2>
         )}
         <button type="button" className="btn mo-press" onClick={onClose}>
@@ -83,7 +112,26 @@ export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, o
         </p>
       )}
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
-      {loaded.state === "open" && <Body link={link} found={loaded.found} onSessionEnded={onSessionEnded} />}
+      {loaded.state === "open" && (
+        <Body
+          link={link}
+          found={loaded.found}
+          paperHold={docId !== null ? { info: paperHold.info, now: paperHold.now, shown: paperHold.shown, showError: paperHold.showError, wordsOpened: paperHold.wordsOpened, onShowWords: showWordsAfterRelease } : null}
+          onSessionEnded={onSessionEnded}
+        />
+      )}
+      {loaded.state === "open" && docId !== null && (
+        <PaperHoldPanel
+          info={paperHold.info}
+          now={paperHold.now}
+          fromQuote={fromQuote}
+          mirror={mirror}
+          showing={paperHold.shown !== null}
+          showBusy={paperHold.showBusy}
+          onToggle={() => void paperHold.toggle()}
+          onShowHeld={() => void paperHold.showHeld()}
+        />
+      )}
       {loaded.state === "open" && !mirror && loaded.found.fact && !loaded.found.withdrawn && MARKED.has(loaded.found.fact.node.kind) && (
         <LifeMark
           key={`life ${link}`}
@@ -100,6 +148,7 @@ export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, o
       {loaded.state === "open" && <WhoMaySeeIt key={link} link={link} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && <ItsSide key={`side ${link} ${marks}`} link={link} onSessionEnded={onSessionEnded} />}
       {loaded.state === "open" && sourceOf(link, loaded.found) && <ForgetIt onForgotten={forgotten} key={`forget ${link}`} source={sourceOf(link, loaded.found)!} onSessionEnded={onSessionEnded} />}
+      {!onHoldChanged && docId !== null && <PaperLiveRegions status={paperHold.panelStatus} alert={paperHold.panelAlert} />}
     </aside>
   );
 }
@@ -172,8 +221,18 @@ function LifeMark({ id, life, sinceWords, onChanged, onSessionEnded }: { id: num
   );
 }
 
-function Body({ link, found, onSessionEnded }: { link: string; found: Opened; onSessionEnded: () => void }) {
+interface PanelPaperHold {
+  info: PaperHoldAnswer | null;
+  now: HoldNow;
+  shown: ShownPaper | null;
+  showError: string | null;
+  wordsOpened: boolean;
+  onShowWords: () => void;
+}
+
+function Body({ link, found, paperHold, onSessionEnded }: { link: string; found: Opened; paperHold: PanelPaperHold | null; onSessionEnded: () => void }) {
   const [, kind, id, unit, place] = LINK.exec(link) ?? [];
+  const isDocLink = /^sosia:document\/\d+/.test(link);
   if (found.fact) {
     const { node, evidence, certificates = [] } = found.fact;
     return (
@@ -210,9 +269,32 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
     );
   }
   if (found.held) {
-    return kind === "recording" ? (
-      <HeldRecording key={link} id={id!} turn={unit === "turn" ? Number(place) : null} date={found.date ?? null} reason={found.held} onSessionEnded={onSessionEnded} />
-    ) : (
+    if (kind === "recording") {
+      return <HeldRecording key={link} id={id!} turn={unit === "turn" ? Number(place) : null} date={found.date ?? null} reason={found.held} onSessionEnded={onSessionEnded} />;
+    }
+    if (isDocLink && paperHold) {
+      const heldNow = paperHold.info ? paperHold.info.state === "held" : true;
+      return (
+        <div className="source-body">
+          <p className="soft">Document</p>
+          {paperHold.info?.name && <h3>{paperHold.info.name}</h3>}
+          {found.date && <p className="soft">Added {day(found.date)}</p>}
+          <PaperWordsBox
+            held={heldNow}
+            justLetGo={paperHold.now === "free" && !paperHold.wordsOpened}
+            wordsOpened={paperHold.wordsOpened}
+            fromQuote={false}
+            paperName={paperHold.info?.name ?? null}
+            shown={paperHold.shown}
+            showError={paperHold.showError}
+            onShowWords={paperHold.onShowWords}
+          >
+            <p role="status">Opening…</p>
+          </PaperWordsBox>
+        </div>
+      );
+    }
+    return (
       <div className="source-body">
         <Mark tone="held" />
         <p>{heldSays(found.held)} It stays out of every answer, and its words are not shown here.</p>
@@ -221,9 +303,10 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
   }
   if (found.evidence) {
     const origin = found.origin;
-    return (
-      <div className="source-body">
-        <p className="soft">Evidence</p>
+    const quoteHeld = paperHold?.info?.state === "held";
+    const quoteJustLetGo = paperHold?.now === "free" && !paperHold.wordsOpened;
+    const quoteBody = (
+      <>
         {found.context?.map((context, i) => <p key={i} className="soft">{context}</p>)}
         <blockquote className="mo-exact">{found.evidence.passage}</blockquote>
         <p className="soft">
@@ -243,15 +326,35 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
             </a>
           </p>
         )}
+      </>
+    );
+    return (
+      <div className="source-body">
+        <p className="soft">Evidence</p>
+        {paperHold ? (
+          <PaperWordsBox
+            held={Boolean(quoteHeld)}
+            justLetGo={Boolean(quoteJustLetGo)}
+            wordsOpened={paperHold.wordsOpened}
+            fromQuote
+            paperName={paperHold.info?.name ?? null}
+            shown={paperHold.shown}
+            showError={paperHold.showError}
+            onShowWords={paperHold.onShowWords}
+          >
+            {quoteBody}
+          </PaperWordsBox>
+        ) : (
+          quoteBody
+        )}
       </div>
     );
   }
   if (found.lines) {
-    return (
-      <div className="source-body">
-        <p className="soft">Document</p>
-        {found.name && <h3>{found.name}</h3>}
-        {found.date && <p className="soft">Added {day(found.date)}</p>}
+    const docHeld = paperHold?.info?.state === "held";
+    const docJustLetGo = paperHold?.now === "free" && !paperHold.wordsOpened;
+    const docLines = (
+      <>
         {found.note ? (
           <p>{found.note === "pictures only" ? "The file is kept. It holds pictures only; Sosia cannot read their words yet." : "The file is kept, but Sosia found no text in it."}</p>
         ) : (
@@ -264,6 +367,29 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
           </ol>
         )}
         {found.lineCount !== undefined && found.lineCount > 0 && <p className="soft">{found.lineCount.toLocaleString("en")} lines in all.</p>}
+      </>
+    );
+    return (
+      <div className="source-body">
+        <p className="soft">Document</p>
+        {(found.name || paperHold?.info?.name) && <h3>{found.name ?? paperHold?.info?.name}</h3>}
+        {found.date && <p className="soft">Added {day(found.date)}</p>}
+        {paperHold ? (
+          <PaperWordsBox
+            held={Boolean(docHeld)}
+            justLetGo={Boolean(docJustLetGo)}
+            wordsOpened={paperHold.wordsOpened}
+            fromQuote={false}
+            paperName={paperHold.info?.name ?? found.name ?? null}
+            shown={paperHold.shown}
+            showError={paperHold.showError}
+            onShowWords={paperHold.onShowWords}
+          >
+            {docLines}
+          </PaperWordsBox>
+        ) : (
+          docLines
+        )}
       </div>
     );
   }

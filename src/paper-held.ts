@@ -4,6 +4,7 @@
 // `paper_holds` means that nobody looked, which hides nothing.
 import type { DatabaseSync } from "node:sqlite";
 
+import type { Hold, HoldBy, HoldReason } from "../web/src/api/papers.ts";
 import { documentCopyOf, documentTextIdentity } from "./material/text-identity.ts";
 
 /** A document, or a line or a slide of it. */
@@ -17,6 +18,16 @@ const hasTable = (db: DatabaseSync, table: string): boolean => !!db.prepare("SEL
 const formatOf = (db: DatabaseSync): number => (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 /** Never what it is about: the reason itself (health, tax) would say too much. */
 const why = (by: string): string => (by === "owner" ? "held by the owner" : "may be private");
+const HOLD_REASONS: ReadonlySet<string> = new Set<HoldReason>(["owner", "health", "legal", "tax", "someone_else", "unsure"]);
+const byOf = (by: string): HoldBy => (by === "owner" ? "owner" : "words");
+const reasonOf = (by: HoldBy, reason: string | null): HoldReason =>
+  reason && HOLD_REASONS.has(reason) ? (reason as HoldReason) : by === "owner" ? "owner" : "unsure";
+
+interface HoldDetail {
+  label: string;
+  by: HoldBy;
+  reason: HoldReason;
+}
 
 /** How a text starts, whatever the spaces: two texts that start differently are not the same, and only few start alike. */
 function startOf(text: string): string {
@@ -27,10 +38,11 @@ function startOf(text: string): string {
 
 interface Asked {
   held: (id: number) => string | null;
+  detail: (id: number) => HoldDetail | null;
   /** The papers that are held, with every marked copy and same-words duplicate of them. */
   papers: ReadonlyArray<{ id: number; text: string }>;
 }
-const NONE: Asked = { held: () => null, papers: [] };
+const NONE: Asked = { held: () => null, detail: () => null, papers: [] };
 
 function ask(db: DatabaseSync): Asked {
   if (!hasTable(db, "paper_holds")) {
@@ -39,9 +51,16 @@ function ask(db: DatabaseSync): Asked {
   }
   const hasMeta = hasTable(db, "twin_meta");
   if (!hasMeta && formatOf(db) >= 10) throw new Error("twin_meta table is missing");
-  const papers = db.prepare(`SELECT d.id, d.hash, d.text, h."by" FROM paper_holds h JOIN documents d ON d.id = h.document_id WHERE h.state <> 'free' ORDER BY d.id`).all() as Array<{ id: number; hash: string; text: string; by: string }>;
+  const papers = db
+    .prepare(`SELECT d.id, d.hash, d.text, h."by", h.reason FROM paper_holds h JOIN documents d ON d.id = h.document_id WHERE h.state <> 'free' ORDER BY d.id`)
+    .all() as Array<{ id: number; hash: string; text: string; by: string; reason: string | null }>;
   if (!papers.length) return NONE;
-  const known = new Map<number, string | null>(papers.map((paper) => [paper.id, why(paper.by)]));
+  const known = new Map<number, HoldDetail | null>(
+    papers.map((paper) => {
+      const by = byOf(paper.by);
+      return [paper.id, { label: why(paper.by), by, reason: reasonOf(by, paper.reason) }];
+    }),
+  );
   const starts = new Map<string, typeof papers>();
   const index = (paper: (typeof papers)[number]) => {
     const key = startOf(paper.text), list = starts.get(key);
@@ -60,7 +79,7 @@ function ask(db: DatabaseSync): Asked {
     const paper = papers[i]!;
     for (const copy of (copies?.all(paper.hash) ?? []) as Array<{ id: number; hash: string; text: string }>) if (!known.has(copy.id)) {
       known.set(copy.id, known.get(paper.id)!);
-      const next = { ...copy, by: paper.by };
+      const next = { ...copy, by: paper.by, reason: paper.reason };
       papers.push(next);
       index(next);
     }
@@ -68,13 +87,13 @@ function ask(db: DatabaseSync): Asked {
     const identity = candidates?.length ? documentTextIdentity(paper.text) : null;
     if (identity) for (const doc of candidates!) if (!known.has(doc.id) && documentTextIdentity(doc.text) === identity) {
       known.set(doc.id, known.get(paper.id)!);
-      const next = { ...doc, by: paper.by };
+      const next = { ...doc, by: paper.by, reason: paper.reason };
       papers.push(next);
       index(next);
     }
   }
   const read = db.prepare("SELECT hash, text FROM documents WHERE id = ?"), byHash = db.prepare("SELECT id FROM documents WHERE hash = ?");
-  const held = (id: number): string | null => {
+  const detail = (id: number): HoldDetail | null => {
     const answer = known.get(id);
     if (answer !== undefined) return answer;
     known.set(id, null); // a copy that names itself in a ring ends here
@@ -83,11 +102,11 @@ function ask(db: DatabaseSync): Asked {
     const original = documentCopyOf(db, row.hash), first = original === null ? undefined : (byHash.get(original) as { id: number } | undefined);
     const alike = starts.get(startOf(row.text)), identity = alike && documentTextIdentity(row.text);
     const same = identity ? alike.find((paper) => documentTextIdentity(paper.text) === identity) : undefined;
-    const reason = same ? known.get(same.id)! : first ? held(first.id) : null;
-    known.set(id, reason);
-    return reason;
+    const found = same ? known.get(same.id)! : first ? detail(first.id) : null;
+    known.set(id, found);
+    return found;
   };
-  return { held, papers };
+  return { held: (id) => detail(id)?.label ?? null, detail, papers };
 }
 
 /**
@@ -200,4 +219,48 @@ export function documentLookedAt(db: DatabaseSync, id: number): boolean {
 /** Ids of every paper that is safely looked at (it and all its copy ancestry / same-words peers have `paper_holds` rows). */
 export function lookedAtDocuments(db: DatabaseSync): Set<number> {
   return new Set(lookedOf(db));
+}
+
+/**
+ * Full hold code (`{ state, by, reason }`) for the owner's window (rt-55), following copy propagation and
+ * fail-closed look checks without changing what holding does.
+ */
+export function paperHolds(db: DatabaseSync): (id: number) => Hold {
+  let asked: Asked | undefined;
+  let looked: Set<number> | undefined;
+  let directBy: Map<number, HoldBy> | undefined;
+  const loadDirectBy = (): Map<number, HoldBy> => {
+    if (!hasTable(db, "paper_holds")) {
+      if (formatOf(db) < 10) return new Map();
+      throw new Error("paper_holds table is missing");
+    }
+    const rows = db.prepare(`SELECT document_id, "by" FROM paper_holds`).all() as Array<{ document_id: number; by: string }>;
+    return new Map(rows.map((row) => [Number(row.document_id), byOf(row.by)]));
+  };
+  return (id: number): Hold => {
+    const docId = Number(id);
+    const found = (asked ??= askedOf(db)).detail(docId);
+    if (found) return { state: "held", by: found.by, reason: found.reason };
+    if (!(looked ??= lookedOf(db)).has(docId)) return { state: "not_looked_at", by: null, reason: null };
+    const by = (directBy ??= loadDirectBy()).get(docId) ?? "words";
+    return { state: "free", by, reason: null };
+  };
+}
+
+/** Full hold code for one paper (rt-55). For more than one, ask `paperHolds` once. */
+export const paperHold = (db: DatabaseSync, id: number): Hold => paperHolds(db)(id);
+
+/** Every held non-commit paper with its name and hold code (for the owner's window, rt-55). */
+export function heldPaperDetails(db: DatabaseSync): Array<{ id: number; name: string } & Hold> {
+  const asked = askedOf(db);
+  const rows = db
+    .prepare("SELECT id, name FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY id")
+    .all() as Array<{ id: number; name: string }>;
+  const out: Array<{ id: number; name: string } & Hold> = [];
+  for (const row of rows) {
+    const id = Number(row.id);
+    const found = asked.detail(id);
+    if (found) out.push({ id, name: row.name, state: "held", by: found.by, reason: found.reason });
+  }
+  return out;
 }

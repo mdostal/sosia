@@ -3848,3 +3848,292 @@ fieldset.seen-it {
     margin-bottom: 28px;
   }
 }
+
+/* ---------- holding a paper on Add and on the opened paper (rt-55, brief I) ---------- */
+.heldlist {
+  margin: var(--space-6) 0;
+  container-type: inline-size;
+}
+
+.held-rows,
+.add .added {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.holding {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.holding + .source-body {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.heldlist .soft.sm,
+.add .soft.sm {
+  max-width: 68ch;
+}
+
+.held-does-after {
+  margin-top: 4px;
+}
+
+.nosave {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  align-items: center;
+}
+
+.nosave p {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  color: var(--stopped);
+}
+
+.nosave .mark-shape {
+  flex: none;
+  margin-top: 3px;
+}
+
+.hold,
+.acts .lk {
+  white-space: nowrap;
+}
+
+/* As wide as the longest of its words, so what stands beside it never moves. */
+.lk.hold {
+  min-width: 6.75rem;
+  text-align: left;
+}
+
+.btn.hold {
+  min-width: 9.25rem;
+}
+
+.hold[aria-disabled="true"] {
+  color: var(--soft);
+  cursor: default;
+}
+
+.hold[aria-disabled="true"]:active {
+  transform: none;
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  margin-top: var(--space-2);
+}
+
+.add .f {
+  grid-template-columns: 0.9fr 1.25fr 1.35fr;
+  gap: 4px 24px;
+  min-height: 56px;
+  padding: 5px 0;
+}
+
+.add .f > b {
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.add .f > b a {
+  display: inline-block;
+  padding: 9px 0;
+  margin: -9px 0;
+}
+
+.add .f small {
+  display: block;
+  line-height: 1.4;
+}
+
+.add .f .do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  align-items: center;
+}
+
+.add .f .do .lk {
+  padding-inline: 0;
+}
+
+.add .spare {
+  grid-column: 1 / -1;
+}
+
+.st,
+.holding .is {
+  min-height: 1.5rem;
+  line-height: 1.5rem;
+}
+
+/* A line with the pill is as high as one without, so nothing under it moves when the pill comes. */
+.st .mk,
+.holding .is .mk {
+  margin: -3px 2px -3px 0;
+  vertical-align: -4px;
+}
+
+.look {
+  max-width: 44rem;
+  margin: 14px 0 18px;
+}
+
+.look progress {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin: 8px 0;
+  appearance: none;
+  border: 1px solid var(--edge);
+  border-radius: 99px;
+  overflow: hidden;
+  background: none;
+}
+
+.look progress::-webkit-progress-bar {
+  background: none;
+}
+
+.look progress::-webkit-progress-value {
+  background: var(--twin-text);
+}
+
+.look progress::-moz-progress-bar {
+  background: var(--twin-text);
+}
+
+.more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.paper-words {
+  display: flow-root;
+}
+
+.paper-words .hid {
+  display: flex;
+  align-items: center;
+  min-height: var(--min-target);
+}
+
+.paper-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  background: transparent;
+}
+
+@media (min-width: 1100px) {
+  .frame:has(> .source) main {
+    max-width: calc(980px + var(--source-w));
+    padding-right: calc(var(--source-w) + var(--space-6));
+  }
+
+  .frame:has(> .source) .add .f {
+    grid-template-columns: 1fr 1.2fr;
+  }
+
+  .frame:has(> .source) .add .f > .do {
+    grid-column: 1 / -1;
+  }
+
+  .frame:has(> .source) .held-rows .f {
+    grid-template-columns: 1fr 1.1fr 6.75rem;
+  }
+
+  .frame:has(> .source) .held-rows .f > .do {
+    grid-column: 3;
+  }
+
+  .frame:has(> .source) .add .ways {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1099px) {
+  main[inert] {
+    opacity: 0.35;
+  }
+}
+
+@media (max-width: 760px) {
+  .add .f {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: 10px 0 4px;
+  }
+
+  .held-rows .f {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 16px;
+    padding: 8px 0;
+  }
+
+  .held-rows .f > b {
+    grid-column: 1;
+  }
+
+  .held-rows .f > .st {
+    grid-column: 1;
+  }
+
+  .held-rows .f > .do {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: start;
+  }
+
+  .held-rows .lk.hold {
+    text-align: right;
+  }
+
+  .source {
+    padding-bottom: calc(var(--bar-h) + var(--space-4));
+    scroll-padding-bottom: calc(var(--bar-h) + var(--space-3));
+  }
+}
+
+@container (max-width: 17rem) {
+  .held-rows .f {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .held-rows .f > .do {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .held-rows .lk.hold {
+    text-align: left;
+  }
+}
+
+@media (forced-colors: active) {
+  .look progress {
+    border-color: CanvasText;
+  }
+
+  .look progress::-webkit-progress-value {
+    background: Highlight;
+  }
+}

@@ -5,10 +5,11 @@
 // be held. "On the map" names the facts the owner said yes to from it.
 import type { DatabaseSync } from "node:sqlite";
 
+import type { Hold } from "../web/src/api/papers.ts";
 import { getMeta } from "./home.ts";
 import { choicesOf, metadataOf } from "./index-recordings.ts";
 import { documentPageUrl } from "./material/text-identity.ts";
-import { documentHolds } from "./paper-held.ts";
+import { documentHolds, paperHolds } from "./paper-held.ts";
 import { recordingHoldOf } from "./recording-hold.ts";
 import { isOwner } from "./recordings.ts";
 
@@ -26,6 +27,8 @@ export interface AddedDocument {
   lineCount: number;
   /** Why it waits, or null. */
   held: string | null;
+  /** Structured hold state and reason code for the window (rt-55); never quotes the paper. */
+  hold: Hold;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
 }
@@ -76,8 +79,9 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
   const documents = db.prepare("SELECT id, hash, name, text, added_at, read_note FROM documents WHERE hash NOT LIKE 'commit:%' ORDER BY added_at DESC, id DESC LIMIT ?").all(limit) as Array<{ id: number; hash: string; name: string; text: string; read_note: "pictures only" | null; added_at: string }>;
   const counts = db.prepare("SELECT state, count(*) AS n FROM suggestions WHERE from_source LIKE ? GROUP BY state");
   const paper = documentHolds(db);
+  const holdOf = paperHolds(db);
   for (const row of documents) {
-    const link = `sosia:document/${row.id}`, held = paper(row.id);
+    const link = `sosia:document/${row.id}`, held = paper(row.id), hold = holdOf(row.id);
     const url = held === null ? documentPageUrl(db, row.hash) : null;
     const by = Object.fromEntries((counts.all(`${link}#%`) as Array<{ state: string; n: number }>).map((count) => [count.state, count.n]));
     items.push({
@@ -90,6 +94,7 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
       note: row.text.trim() ? null : row.read_note ?? "no text",
       lineCount: row.text.trim() ? row.text.split("\n").length : 0,
       held,
+      hold,
       suggestions: { waiting: Number(by.waiting ?? 0), kept: Number(by.yes ?? 0) },
       onTheMap: held === null ? onTheMap(db, link) : [],
     });

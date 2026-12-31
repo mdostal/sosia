@@ -1,3 +1,5 @@
+import type { Hold } from "./api/papers.ts";
+
 // Talking to the local server. The key lives for this tab only (sessionStorage).
 
 const KEY = "sosia-key";
@@ -703,6 +705,7 @@ export interface AddedDocument {
   note: "no text" | "pictures only" | null;
   lineCount: number;
   held?: string | null;
+  hold?: Hold;
   suggestions: { waiting: number; kept: number };
   onTheMap: string[];
 }
@@ -757,7 +760,7 @@ export async function addFile(file: Blob, name: string, as?: AddAs): Promise<Add
 
 /** What the owner's model made of a document (POST /api/documents/<id>/read, ap-21). Every suggestion waits for the owner's yes. */
 export type ReadByModel =
-  | { ok: true; document: number; suggestions: Array<{ source: string; passage: string; place: string }>; dropped: number; repeats: number; unreadable: number; asked: number }
+  | { ok: true; document: number; suggestions: Array<{ source: string; passage: string; place: string }>; ties?: number; dropped: number; repeats: number; unreadable: number; asked: number }
   | { ok: false; error: { code: string; message: string } };
 
 /** An opened document (GET /api/documents/<id> or GET /api/open with a sosia:document link). */
