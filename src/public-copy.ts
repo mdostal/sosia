@@ -31,7 +31,7 @@ import { originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
 import { fromGigradar, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
-import { PROOF_MEANS, PROOF_OF, type Proof, prove } from "./twin.ts";
+import { PROOF_MEANS, PROOF_OF, type Proof, deniedFacts, prove } from "./twin.ts";
 
 export const PUBLIC_APPLICATION_ID = 0x534f5350; // "SOSP"
 export const PUBLIC_FORMAT = 1;
@@ -167,10 +167,10 @@ function ownerNames(db: DatabaseSync): string[] {
 
 const fold = (name: string): string => name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
 
-/** Words that open a title or a sentence and are no part of a name: "From Workshop walkthrough". */
-const OPENS = new Set(["a", "about", "after", "all", "an", "and", "at", "before", "by", "for", "from", "how", "i", "in", "my", "new", "of", "on", "our", "the", "this", "to", "what", "when", "why", "with"]);
+/** Words that open a title or a sentence and are no part of a name: "From Workshop walkthrough". Not "An", "My" or "To": those are names too, and one flag too many is better than one missing. */
+const OPENS = new Set(["a", "about", "after", "all", "and", "at", "before", "by", "for", "from", "how", "i", "in", "new", "of", "on", "our", "the", "this", "what", "when", "why", "with"]);
 
-/** `things`: names the twin has for companies, projects and skills. A guess that is one of them is no person. */
+/** `things`: names the owner said yes to for companies, projects and skills. A guess that is one of them is no person. */
 function peopleIn(texts: string[], known: string[], owner: string[], things: ReadonlySet<string>): string[] {
   const own = new Set(owner.map(fold));
   const ownParts = new Set(owner.flatMap((name) => fold(name).split(" ")));
@@ -186,7 +186,8 @@ function peopleIn(texts: string[], known: string[], owner: string[], things: Rea
     for (const match of text.matchAll(NAME_LIKE)) {
       // "Marlo Quill" is the owner; a guess made only of the owner's names is not someone else.
       const parts = match[0].split(/\s+/);
-      while (parts.length && OPENS.has(fold(parts[0]!))) parts.shift();
+      const opens = /(?:^|[.!?:;\n"“(])\s*$/.test(text.slice(0, match.index));
+      while (opens && parts.length && OPENS.has(fold(parts[0]!))) parts.shift();
       const guess = parts.join(" ");
       if (parts.length < 2 || things.has(fold(guess))) continue;
       if (parts.every((part) => ownParts.has(fold(part)))) continue;
@@ -235,8 +236,9 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
     Number((db.prepare("SELECT count(*) AS n FROM held_recordings").get() as { n: number }).n);
   const clientNames = (db.prepare("SELECT name FROM career_nodes WHERE kind = 'client'").all() as Array<{ name: string }>).map((row) => row.name);
 
-  // Everything on file that is not a client: a client may be one person, so those are always pointed out.
-  const things = new Set((db.prepare("SELECT name FROM career_nodes WHERE kind <> 'client'").all() as Array<{ name: string }>).map((row) => fold(row.name)));
+  // What the owner said is a company, a project or a skill. Not a client: that may be one person, so those are always
+  // pointed out. Nor a guess of an import, or one taken back: "Ada Fenwick" read as an employer is still a person.
+  const things = new Set((db.prepare("SELECT name FROM career_nodes WHERE kind <> 'client' AND invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'").all() as Array<{ name: string }>).map((row) => fold(row.name)));
 
   // First, which pieces are marked public.
   const marked = new Map<string, PieceInfo>();
@@ -249,7 +251,10 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   }
 
   const found: PublicPiece[] = [];
+  // The owner's no is an answer: such a fact waits for nothing.
+  const denied = deniedFacts(db);
   const wait = (item: PlanItem): void => {
+    if (denied.has(Number(item.link.split("/")[1]))) return;
     // A skill can be here twice: marked public as a fact, and backed by a public piece.
     if (waiting.some((one) => one.link === item.link)) return;
     waiting.push(item);
@@ -340,8 +345,8 @@ function itemNow(db: DatabaseSync, link: string): PlanItem {
   if (!info) return { link, title: null, words: null, from: null };
   const [, kind, id] = /^sosia:(\w+)\/(\d+)$/.exec(link) ?? [];
   if (kind === "evidence") {
-    const row = db.prepare("SELECT passage, source_kind FROM career_evidence WHERE id = ?").get(Number(id)) as { passage: string; source_kind: string } | undefined;
-    return { link, title: info.title, words: start(row?.passage ?? ""), from: FROM[row?.source_kind ?? ""] ?? FROM.document! };
+    const row = db.prepare("SELECT passage FROM career_evidence WHERE id = ?").get(Number(id)) as { passage: string } | undefined;
+    return { link, title: info.title, words: start(row?.passage ?? ""), from: FROM[info.sources.at(-1) ?? ""] ?? FROM.document! };
   }
   return { link, title: info.title, words: null, from: kind === "recording" ? FROM.recordings! : FROM.facts! };
 }

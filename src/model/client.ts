@@ -120,6 +120,13 @@ function networkCode(error: unknown): string | null {
   return null;
 }
 
+/** The network said no before anything was sent: nobody can have worked on it, or billed it. A timeout, or a line cut later, is not that. */
+const BEFORE_SENDING = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+export function neverSent(error: unknown): boolean {
+  const code = networkCode(error);
+  return code !== null && BEFORE_SENDING.has(code);
+}
+
 /** Whether a fetch stopped at a redirect (see noRedirect). */
 function redirected(error: unknown): boolean {
   let at: unknown = error;

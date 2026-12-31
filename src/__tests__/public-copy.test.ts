@@ -171,7 +171,12 @@ describe("what goes into the copy (AC 1)", () => {
     chooseSeen(db, choices, links.client, "public");
     choices.close();
     db.close();
+    sayYesToAll(home);
     expect(holds(copy(home), "Zqcorbel")).toBe(true);
+    const fact = planCopy(home).pieces.find((piece) => piece.link === links.client)!;
+    expect(fact.title).toBe(`client: ${CLIENT}`);
+    // A client may be one person: the yes screen always points one out.
+    expect(fact.people).toContain(CLIENT);
   });
 });
 
@@ -295,6 +300,27 @@ describe("taking back and forgetting (AC 4)", () => {
     expect(planCopy(home).pieces.some((item) => item.link === piece.evidence)).toBe(false);
   });
 
+  it("names a copy elsewhere also when the source carried only the yes to a fact in it", async () => {
+    const { home } = demo();
+    const choices = openChoices(home);
+    chooseSourceSeen(choices, "linkedin", "public");
+    choices.close();
+    const added = await addFile(home, { name: "torch-notes.md", bytes: Buffer.from("Torch notes\nTIG welding, two winters of it.\n") }, { now: NOW });
+    expect(suggestFromLines(home, { document: added.id, from: 2, change: { do: "fact", kind: "skill", name: "TIG welding" } }, { now: NOW })).toBe("added");
+    const db = openTwin(home);
+    const waiting = listSuggestions(db, "waiting").find((s) => s.change.name === "TIG welding")!;
+    db.close();
+    accept(home, [waiting.id], { now: NOW });
+    expect(planCopy(home).skills.map((skill) => skill.name)).toContain("TIG welding");
+    const elsewhere = path.join(dir, "site", "public.db");
+    copy(home, { to: elsewhere });
+    const link = `sosia:document/${added.id}`;
+    // The document is private and in no copy; the skill's yes goes with it.
+    expect(whatGoes(home, link).publicCopies).toEqual([expect.objectContaining({ file: elsewhere, state: "replace" })]);
+    expect(forget(home, link, { now: NOW }).publicCopies).toEqual([expect.objectContaining({ file: elsewhere, state: "replace" })]);
+    expect(planCopy(home).skills.map((skill) => skill.name)).not.toContain("TIG welding");
+  });
+
   it("taking a piece back marks every copy that holds it as to be replaced", () => {
     const { home, links } = demo();
     copy(home);
@@ -360,7 +386,64 @@ describe("only what the owner said yes to (PANT-4349)", () => {
   });
 });
 
+describe("an earlier copy, once a yes is gone", () => {
+  it("must be replaced, and the plan says in words what comes out", () => {
+    const { home, links } = demo();
+    const choices = openChoices(home);
+    chooseSourceSeen(choices, "recordings", "public");
+    choices.close();
+    copy(home);
+    const db = new DatabaseSync(path.join(home, "twin.db"));
+    db.exec("UPDATE career_nodes SET confirmation_state = 'inferred' WHERE name = 'Brazing'");
+    db.close();
+    const back = openTwin(home);
+    const again = openChoices(home);
+    chooseSeen(back, again, links.brazingRecording, "private");
+    again.close();
+    back.close();
+    const plan = planCopy(home);
+    expect(plan.copies[0]!.state).toBe("replace");
+    expect(plan.changes!.skillsRemoved).toEqual(["Brazing"]);
+    const gone = plan.changes!.removed.find((item) => item.link === links.brazingRecording)!;
+    expect(gone.from).toBe("A recording");
+    expect(gone.words).toBeTruthy();
+  });
+
+  it("does not say a fact waits when the owner said no to it", () => {
+    const { home, links } = demo();
+    const choices = openChoices(home);
+    chooseSourceSeen(choices, "facts", "public");
+    choices.close();
+    expect(planCopy(home).waiting.map((item) => item.link)).toContain(links.employer);
+    const db = new DatabaseSync(path.join(home, "twin.db"));
+    addCareerEvidence({ nodeId: Number(links.employer.split("/")[1]) }, { sourceKind: "owner", source: "interview:2026-06-09", passage: "I never worked there.", stance: "denies", ownerConfirmed: true }, { db, now: NOW });
+    db.close();
+    const plan = planCopy(home);
+    expect(plan.waiting.map((item) => item.link)).not.toContain(links.employer);
+    expect(plan.pieces.map((piece) => piece.link)).not.toContain(links.employer);
+  });
+});
+
 describe("other people in a piece (AC 5)", () => {
+  it.each(["inferred", "taken back"])("still names a person that an import took for a company: %s", (how) => {
+    const { home, links } = demo();
+    const db = new DatabaseSync(path.join(home, "twin.db"));
+    const node = upsertCareerNode({ kind: "employer", name: "Ada Fenwick" }, { db, now: NOW });
+    if (how === "taken back") db.prepare("UPDATE career_nodes SET confirmation_state = 'owner_confirmed', invalidated_at = ? WHERE id = ?").run(NOW, node.id);
+    db.close();
+    expect(planCopy(home).pieces.find((item) => item.link === links.brazingRepo)!.people).toContain("Ada Fenwick");
+  });
+
+  it("takes a small word for an opening only where a sentence opens", () => {
+    const { home, links } = demo();
+    const db = new DatabaseSync(path.join(home, "twin.db"));
+    upsertCareerNode({ kind: "project", name: "Cargo Bench" }, { db, now: NOW });
+    db.prepare("UPDATE career_evidence SET passage = ? WHERE id = ?").run("Drawn with An Nguyen and My Tran. My Tran cut it. Paired with In Park. The Cargo Bench holds it.", Number(links.brazingRepo.split("/")[1]));
+    db.close();
+    sayYesToAll(home);
+    expect(planCopy(home).pieces.find((item) => item.link === links.brazingRepo)!.people).toEqual(["An Nguyen", "My Tran", "In Park"]);
+  });
+
   it("names another person in a piece shown for the yes", () => {
     const { home, links } = demo();
     const piece = planCopy(home).pieces.find((item) => item.link === links.brazingRepo)!;

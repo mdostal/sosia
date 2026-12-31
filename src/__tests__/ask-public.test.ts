@@ -10,7 +10,10 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { SiteStore } from "../../site/store.ts";
+import { languageModel } from "../model/client.ts";
 import {
+  aiPublicEngine,
   askPublic,
   capReached,
   DEFAULT_LIMITS,
@@ -223,7 +226,7 @@ describe("AC6: the day's cap", () => {
   });
 
   it("a model that fails gives a plain answer and the message form", async () => {
-    const t = deps([{ fail: "offline" }]);
+    const t = deps([{ fail: "offline", billed: false }]);
     const answer = await askPublic({ question: "kilns?", visitor: "v" }, t.deps);
     expect(answer.kind).toBe("error");
     expect(answer.offer).toBe("message");
@@ -234,11 +237,51 @@ describe("AC6: the day's cap", () => {
   });
 
   it("counts a failure that may have been billed: one after the model began, and one nobody can explain", async () => {
-    for (const steps of [[{ call: "find", query: "kilns" }, { fail: "offline" }], [{ fail: "failed" }]] as const) {
+    for (const steps of [[{ call: "find", query: "kilns" }, { fail: "offline", billed: false }], ["I fire", { fail: "too_many", billed: false }], [{ fail: "offline" }], [{ fail: "failed" }]] as const) {
       const t = deps([...steps]);
       await askPublic({ question: "kilns?", visitor: "v" }, t.deps);
       expect(t.ledger.spentToday("2026-07-02")).toBe(DEFAULT_LIMITS.centsPerAnswer);
       expect(t.kept).toEqual(["kilns?"]);
+    }
+  });
+});
+
+describe("what a failure costs the day (PANT-4345)", () => {
+  const setting = { provider: "openai" as const, model: "made-up", key: "made-up-key" };
+  const network = (code: string) => (async () => { throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(code), { code }) }); }) as typeof fetch;
+  const status = (code: number) => (async () => new Response(JSON.stringify({ error: { message: "no" } }), { status: code, headers: { "content-type": "application/json" } })) as typeof fetch;
+  const silent = ((_url, init) => new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)))) as typeof fetch;
+  it.each([
+    ["never reached", network("ECONNREFUSED"), 0],
+    ["no such name", network("ENOTFOUND"), 0],
+    ["key refused", status(401), 0],
+    ["plan used up", status(429), 0],
+    ["cut off on the way", network("ECONNRESET"), 1],
+    ["broken there", status(500), 1],
+    ["thought for too long", silent, 1],
+  ] as const)("%s", async (_what, fetch, answers) => {
+    const t = deps([]);
+    const engine = aiPublicEngine(languageModel(setting, { fetch }), setting, { timeoutMs: 60 });
+    const answer = await askPublic({ question: "kilns?", visitor: "v" }, { ...t.deps, engine });
+    expect(answer.kind).toBe("error");
+    expect(t.kept).toEqual(["kilns?"]);
+    expect(t.ledger.spentToday("2026-07-02")).toBe(answers * DEFAULT_LIMITS.centsPerAnswer);
+  });
+
+  it("the site's own ledger takes back one answer, and never goes below nothing", () => {
+    const store = new SiteStore(dir);
+    try {
+      store.charge("2026-07-02", 3);
+      store.charge("2026-07-02", 3);
+      store.refund("2026-07-02", 3);
+      expect(store.spentToday("2026-07-02")).toBe(3);
+      store.refund("2026-07-02", 3);
+      store.refund("2026-07-02", 3);
+      expect(store.spentToday("2026-07-02")).toBe(0);
+      store.refund("2026-07-03", 3);
+      expect(store.spentToday("2026-07-03")).toBe(0);
+    } finally {
+      store.close();
     }
   });
 });
