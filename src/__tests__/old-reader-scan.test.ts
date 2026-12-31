@@ -24,3 +24,6 @@ it("transcript voice recognition handles long incomplete speaker markup promptly
 it.each(["Dana: Kept\n", "<v Dana>"])("transcript strips tags promptly after %j", async (prefix) => {
   expect(await bounded(`const t=readTranscript(${JSON.stringify(prefix)}+"<".repeat(150000)); console.log(JSON.stringify(t.map(x=>[x.speaker,x.text.length])));`)).toEqual([["Dana", 150000 + (prefix.startsWith("Dana:") ? 5 : 0)]]);
 });
+it("transcript refuses a voice tag with no speaker name", async () => {
+  expect(await bounded('console.log(JSON.stringify(readTranscript("<v >Unknown words")));')).toEqual([]);
+});

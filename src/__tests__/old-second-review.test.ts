@@ -86,3 +86,9 @@ it.each([
 it("extensionless RTF without a version number is recognized", async () => {
   expect(await readFile("synthetic", Buffer.from('{\\rtf\\ansi Hello world}'))).toMatchObject({ kind: "rtf", text: "Hello world" });
 });
+it.each(["v", "deleted"])("RTF consumes Unicode replacement characters while %s hides their text", async (control) => {
+  expect(await rtf(`{\\rtf1\\ansi Caf\\u233\\${control} ?\\${control}0 Kept}`)).toBe("CaféKept");
+});
+it.each(["~", "{", "\\"])("RTF consumes escaped Unicode fallback %s inside hidden text", async (symbol) => {
+  expect(await rtf(`{\\rtf1\\ansi Caf\\u233\\v \\${symbol}\\v0 Kept}`)).toBe("CaféKept");
+});
