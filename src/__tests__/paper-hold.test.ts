@@ -349,4 +349,44 @@ describe("copies of a held paper", () => {
       expect(documentHeld(own, id)).toBeNull();
     });
   });
+
+  it("fails closed on a format-10 twin if paper_holds or twin_meta is missing", async () => {
+    const id = paper();
+    holdPaper(home, id);
+    const spy = model();
+
+    // Dropping paper_holds on a format-10 DB must throw rather than send the paper to the model.
+    write(home, (db) => { db.exec("DROP TABLE paper_holds"); });
+    expect(() => read((db) => documentHeld(db, id))).toThrow(/paper_holds/);
+    await expect(modelReads(home, id, spy)).rejects.toThrow(/paper_holds/);
+    expect(spy.asked).toHaveLength(0);
+
+    // Pre-format-10 DB without paper_holds still falls back to null.
+    write(home, (older) => {
+      older.exec("PRAGMA user_version = 9");
+      expect(documentHeld(older, id)).toBeNull();
+      older.exec("PRAGMA user_version = 10");
+    });
+
+    // Recreate paper_holds and drop twin_meta: format-10 DB must also fail closed.
+    write(home, (db) => {
+      db.exec(`CREATE TABLE paper_holds (document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, state TEXT NOT NULL CHECK (state IN ('held', 'free')), "by" TEXT NOT NULL CHECK ("by" IN ('owner', 'words')), reason TEXT, rule TEXT, at TEXT NOT NULL)`);
+      db.prepare(`INSERT INTO paper_holds (document_id, state, "by", reason, rule, at) VALUES (?, 'held', 'owner', 'owner', NULL, ?)`).run(id, at.now);
+      db.exec("DROP TABLE twin_meta");
+    });
+    expect(() => read((db) => documentHeld(db, id))).toThrow(/twin_meta/);
+    await expect(modelReads(home, id, spy)).rejects.toThrow(/twin_meta/);
+    expect(spy.asked).toHaveLength(0);
+  });
+
+  it("holds quotes of a same-words duplicate even when line breaks differ", () => {
+    const single = paper("single.txt", "Alex drew the bus timetable for the harbour line by hand and checked every pier clock before dawn.");
+    const wrapped = paper("wrapped.txt", "Alex drew the bus timetable for the harbour line by hand\nand checked every pier clock before dawn.");
+    evidence({ source: "letter", passage: "and checked every pier clock before dawn" });
+    holdPaper(home, single);
+    expect(held(wrapped)).toBe("held by the owner");
+    expect(says("pier clock")).toBe(0);
+    releasePaper(home, single);
+    expect(says("pier clock")).toBeGreaterThan(0);
+  });
 });

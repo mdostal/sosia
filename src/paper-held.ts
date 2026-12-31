@@ -10,6 +10,7 @@ import { documentCopyOf, documentTextIdentity } from "./material/text-identity.t
 export const DOCUMENT_SOURCE = /^sosia:document\/(\d+)(?:#|$)/;
 
 const hasTable = (db: DatabaseSync, table: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+const formatOf = (db: DatabaseSync): number => (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 /** Never what it is about: the reason itself (health, tax) would say too much. */
 const why = (by: string): string => (by === "owner" ? "held by the owner" : "may be private");
 
@@ -22,14 +23,19 @@ function startOf(text: string): string {
 
 interface Asked {
   held: (id: number) => string | null;
-  /** The papers that are held, with every marked copy of them. One with the same words is not named again. */
+  /** The papers that are held, with every marked copy and same-words duplicate of them. */
   papers: ReadonlyArray<{ id: number; text: string }>;
 }
 const NONE: Asked = { held: () => null, papers: [] };
 
 function ask(db: DatabaseSync): Asked {
-  if (!hasTable(db, "paper_holds")) return NONE;
-  const papers = db.prepare(`SELECT d.id, d.hash, d.text, h."by" FROM paper_holds h JOIN documents d ON d.id = h.document_id WHERE h.state = 'held' ORDER BY d.id`).all() as Array<{ id: number; hash: string; text: string; by: string }>;
+  if (!hasTable(db, "paper_holds")) {
+    if (formatOf(db) < 10) return NONE;
+    throw new Error("paper_holds table is missing");
+  }
+  const hasMeta = hasTable(db, "twin_meta");
+  if (!hasMeta && formatOf(db) >= 10) throw new Error("twin_meta table is missing");
+  const papers = db.prepare(`SELECT d.id, d.hash, d.text, h."by" FROM paper_holds h JOIN documents d ON d.id = h.document_id WHERE h.state <> 'free' ORDER BY d.id`).all() as Array<{ id: number; hash: string; text: string; by: string }>;
   if (!papers.length) return NONE;
   const known = new Map<number, string | null>(papers.map((paper) => [paper.id, why(paper.by)]));
   const starts = new Map<string, typeof papers>();
@@ -39,8 +45,13 @@ function ask(db: DatabaseSync): Asked {
   };
   for (const paper of papers) index(paper);
   // A copy of a copy is a copy, and a copy of another file with the same words is too: the list grows while it is walked.
-  const copies = hasTable(db, "twin_meta") ? db.prepare("SELECT d.id, d.hash, d.text FROM twin_meta m JOIN documents d ON d.hash = substr(m.key, length('gigradar-copy:') + 1) WHERE m.value = ? AND m.key LIKE 'gigradar-copy:%'") : null;
-  const originals = hasTable(db, "twin_meta") ? (db.prepare("SELECT DISTINCT d.id, d.hash, d.text FROM twin_meta m JOIN documents d ON d.hash = m.value WHERE m.key LIKE 'gigradar-copy:%'").all() as Array<{ id: number; hash: string; text: string }>) : [];
+  const copies = hasMeta ? db.prepare("SELECT d.id, d.hash, d.text FROM twin_meta m JOIN documents d ON d.hash = substr(m.key, length('gigradar-copy:') + 1) WHERE m.value = ? AND m.key LIKE 'gigradar-copy:%'") : null;
+  const byStart = new Map<string, Array<{ id: number; hash: string; text: string }>>();
+  for (const doc of db.prepare("SELECT id, hash, text FROM documents ORDER BY id").iterate() as Iterable<{ id: number; hash: string; text: string }>) {
+    if (known.has(doc.id)) continue;
+    const key = startOf(doc.text), list = byStart.get(key);
+    if (list) list.push(doc); else byStart.set(key, [doc]);
+  }
   for (let i = 0; i < papers.length; i += 1) {
     const paper = papers[i]!;
     for (const copy of (copies?.all(paper.hash) ?? []) as Array<{ id: number; hash: string; text: string }>) if (!known.has(copy.id)) {
@@ -49,8 +60,9 @@ function ask(db: DatabaseSync): Asked {
       papers.push(next);
       index(next);
     }
-    const start = startOf(paper.text), identity = originals.length ? documentTextIdentity(paper.text) : null;
-    if (identity) for (const doc of originals) if (!known.has(doc.id) && startOf(doc.text) === start && documentTextIdentity(doc.text) === identity) {
+    const candidates = byStart.get(startOf(paper.text));
+    const identity = candidates?.length ? documentTextIdentity(paper.text) : null;
+    if (identity) for (const doc of candidates!) if (!known.has(doc.id) && documentTextIdentity(doc.text) === identity) {
       known.set(doc.id, known.get(paper.id)!);
       const next = { ...doc, by: paper.by };
       papers.push(next);
