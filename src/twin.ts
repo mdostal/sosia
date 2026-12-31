@@ -27,7 +27,7 @@ import {
 import type { SideOf } from "./model/for-model.ts";
 import { factsHiddenFromWork } from "./sides.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { evidenceHold, evidenceHolds, facetsShown, heldEvidence, originOf, reasonShown, shown } from "./held.ts";
+import { evidenceHold, evidenceHolds, evidenceSetAside, facetsShown, heldEvidence, originOf, reasonShown, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
 import { recordingHold, recordingHoldOf, sourceHolds } from "./recording-hold.ts";
 import { ownerYes, type OwnerYes } from "./yes.ts";
@@ -299,8 +299,8 @@ function standingOf(db: DatabaseSync, node: CareerNode, loaded?: { certificates:
   return { certificates, attached, all, confirmed, counts, denied, backing, setAside: setAsideHere, proof: proof as Proof, conflict, level: levelOf(tierSaid(node, yes)) };
 }
 
-/** The ids of evidence set aside by the owner's yes. */
-const setAside = (db: DatabaseSync): Set<number> => new Set((db.prepare("SELECT evidence_id FROM evidence_set_aside").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id));
+/** The ids of evidence set aside by the owner's yes, together with their copies. */
+const setAside = (db: DatabaseSync): Set<number> => evidenceSetAside(db);
 
 /** The four separate values of a current fact, never mixed into one number. Withdrawn facts stand for nothing. */
 export type Standing = { answer: Answer | "withdrawn"; level: Level | null; proof: Proof; confirmed: boolean };

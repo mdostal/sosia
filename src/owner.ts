@@ -8,7 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { linkedCertificatesFor, type LinkedCertificate } from "./linked-certificates.ts";
 import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf, lifeWords, practiceSpan, type CareerEvidence, type CareerNode, type CareerNodeKind, type ConfirmationState, type FluencyTier, type FactDates, type Freshness, type LifeMark } from "./graph/index.ts";
-import { evidenceHolds, originOf, type EvidenceHolds, type Origin } from "./held.ts";
+import { evidenceHolds, evidenceSetAside, originOf, type EvidenceHolds, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
@@ -559,12 +559,12 @@ function againstOf(db: DatabaseSync, id: number, source: string, change: Change,
   const no = denies(change);
   const opposite = (stance: string | null): boolean => (no ? stance !== "denies" : stance === "denies");
   const rows: AgainstRow[] = [];
+  const aside = evidenceSetAside(db);
   for (const node of nodes) {
-    const aside = hasTable(db, "evidence_set_aside") ? "AND id NOT IN (SELECT evidence_id FROM evidence_set_aside)" : "";
-    const evidence = db.prepare(`SELECT id, source, passage, stance FROM career_evidence WHERE target = 'node:' || ? ${aside} ORDER BY id`).all(String(node)) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
+    const evidence = db.prepare("SELECT id, source, passage, stance FROM career_evidence WHERE target = 'node:' || ? ORDER BY id").all(String(node)) as Array<{ id: number; source: string; passage: string; stance: string | null }>;
     for (const piece of evidence) {
       // The same pieces a yes would set aside (record.ts): for a "no", every piece that does not deny.
-      if (!opposite(piece.stance) || piece.source === source) continue;
+      if (aside.has(Number(piece.id)) || !opposite(piece.stance) || piece.source === source) continue;
       const held = evidenceHeld(piece);
       rows.push({ link: `sosia:evidence/${piece.id}`, suggestion: null, source: held ? null : piece.source, sourceName: held ? null : nameOf(piece.source), says: held ? null : piece.passage, held, stance: no ? "affirms" : "denies" });
     }

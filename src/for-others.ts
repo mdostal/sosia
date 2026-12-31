@@ -23,6 +23,7 @@ import { certificateWords, certificateDetails } from "./linked-certificates.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 import { clientNames, pieceSeen, piecesSeen, setClientName, setPieceSeen, setSourceSeen, sourceSeen, ChoiceError, type Seen } from "./choices.ts";
+import { evidenceSetAside, originalOf } from "./held.ts";
 import type { Passage, SideOf } from "./model/for-model.ts";
 import { fromGigradar, heldBack, infoOf, pieceOf, pieces, SOURCES, type PieceInfo, type Source } from "./sides.ts";
 import { find, open, PROOF_MEANS, PROOF_OF, prove, skillsWithLevel, status, type Hit, type Proof } from "./twin.ts";
@@ -67,9 +68,13 @@ function resolve(info: PieceInfo, own: { seen: Seen; print: string } | null, byS
 
 function pieceFor(db: DatabaseSync, link: string): { piece: string; info: PieceInfo } {
   const piece = pieceOf(link);
-  const info = piece ? infoOf(db, piece, fromGigradar(db)) : null;
-  if (!piece || !info) throw new ChoiceError("Nothing is stored under that link.");
-  return { piece, info };
+  const mirror = fromGigradar(db);
+  const own = piece ? infoOf(db, piece, mirror) : null;
+  if (!piece || !own) throw new ChoiceError("Nothing is stored under that link.");
+  const original = originalOf(db, piece);
+  const info = original === piece ? own : infoOf(db, original, mirror);
+  if (!info) throw new ChoiceError("Nothing is stored under that link.");
+  return { piece: original, info };
 }
 
 const clientFact = (db: DatabaseSync, piece: string): boolean => {
@@ -91,14 +96,21 @@ export type SeenLimit = (link: string) => Seen;
 export function seenLimit(db: DatabaseSync, choices: DatabaseSync): SeenLimit {
   const mirror = fromGigradar(db);
   const bySource = sourceSeen(choices);
+  const aside = evidenceSetAside(db);
   const known = new Map<string, Seen>();
   return (link) => {
     const piece = pieceOf(link);
     if (!piece) return "private";
     let seen = known.get(piece);
     if (!seen) {
-      const info = infoOf(db, piece, mirror);
-      seen = info ? resolve(info, pieceSeen(choices, piece), bySource).seen : "private";
+      const ev = /^sosia:evidence\/(\d+)$/.exec(piece);
+      if (ev && aside.has(Number(ev[1]))) {
+        seen = "private";
+      } else {
+        const orig = originalOf(db, piece);
+        const info = infoOf(db, orig, mirror);
+        seen = info ? resolve(info, pieceSeen(choices, orig), bySource).seen : "private";
+      }
       known.set(piece, seen);
     }
     return seen;

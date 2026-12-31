@@ -5,7 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { backsDirectly, getCareerNode, getCareerNodeDetail, listCareerNodes } from "./graph/index.ts";
 import { proveFor, withinSide, seenLimit, scrubText, unnamedClients } from "./for-others.ts";
 import { proveNode } from "./twin.ts";
-import { evidenceHolds, originOf } from "./held.ts";
+import { evidenceHolds, evidenceSetAside, originOf } from "./held.ts";
 import { openChoices, pieceSeen } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
 import { openTwinOrSay } from "./twin-problem.ts";
@@ -60,7 +60,7 @@ function visibleSkills(db: DatabaseSync, choices: DatabaseSync, neighbour: Neigh
     const skills = shared.get(piece) ?? new Set<string>();
     skills.add(skill); shared.set(piece, skills);
   };
-  const aside = new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map(row => row.id));
+  const aside = evidenceSetAside(db);
   const nodes = listCareerNodes({ current: true }, { db }).filter(n => ["skill", "concept", "methodology"].includes(n.kind));
   const holds = evidenceHolds(db);
   for (const node of nodes) {
