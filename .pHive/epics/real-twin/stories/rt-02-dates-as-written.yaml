@@ -1,7 +1,7 @@
 id: rt-02-dates-as-written
 epic: real-twin
 title: Dates the way a source writes them
-status: in_review
+status: done
 complexity: medium
 methodology: tdd
 repo: sosia

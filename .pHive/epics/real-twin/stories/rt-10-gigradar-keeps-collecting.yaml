@@ -1,0 +1,69 @@
+id: rt-10-gigradar-keeps-collecting
+epic: real-twin
+title: GigRadar keeps collecting when Sosia owns the records
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on: []
+description: |-
+  Code in GigRadar (base dev), which today does the opposite: as soon as `sosia switch state` says own, src/lib/sosia/switch.ts makes 11 tables read-only, episodes and corpus_sources among them, src/scheduler/episodes.ts skips the daily recordings, and after the way back emptyCareerTables empties them.
+
+  Change: freeze only career_nodes, career_edges, career_skill_versions, career_evidence, career_facets, consolidation_proposals, interview_sessions, interview_turns and interview_proposals. episodes and corpus_sources stay writable, the daily intake goes on collecting without consolidating into the career tables, and neither is ever emptied. An application answer is saved even when the graph refuses it. GigRadar prints a sign Sosia can read before the switch: a command that answers `{ "keepsCollecting": true, "version": 1 }`.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given Sosia owns, when a recording or a corpus source comes in, then GigRadar keeps it; when something writes to a career table, then it is refused by name.
+- Given the way back is over, when the tables are emptied, then episodes and corpus_sources still hold every row.
+- Given Sosia owns, when the owner answers an application question, then the answer is saved.
+- Given a GigRadar with this change, when asked for the sign, then it answers; given an older one, then the command fails and Sosia reads that as no.
+- Given a database frozen by the old rule, when the new version starts, then the triggers on episodes and corpus_sources are gone.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/switch.ts
+    purpose: 'Sosia''s half: what `switch state` prints.'
+files_to_modify:
+- file: src/lib/sosia/switch.ts (GigRadar)
+  change: 'two lists: frozen, and collecting'
+- file: src/scheduler/episodes.ts (GigRadar)
+  change: collect without consolidating
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: GigRadar keeps collecting and stops deciding. This must be live before the button works.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.
