@@ -29,7 +29,7 @@ import { KEYED, MODEL_FILE, readModel } from "./model/config.ts";
 import { voiceFileProblem, voicePath } from "./voice/store.ts";
 import { copyWithoutOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
-import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
+import { cleanupBackupLeftovers, pinned, unlinked } from "./backup-leftovers.ts";
 
 export const BACKUP_APPLICATION_ID = 0x534f5342; // "SOSB"
 export const BACKUP_FORMAT = 1;
@@ -198,31 +198,37 @@ type BackupInput = {
 export async function makeBackup(input: BackupInput): Promise<BackupReport> {
   if (input.alreadyLocked) {
     if (lockHolder(path.resolve(input.home))?.pid !== process.pid) throw new Error("The backup needs the folder lock");
-    return makeBackupLocked(input);
+    return busyAsBusyErrorAsync(input.home, () => makeBackupLocked(input));
   }
   const release = takeLock(path.resolve(input.home), "backup", input.now);
-  try { return await busyAsBusyErrorAsync(input.home, () => makeBackupLocked(input)); } finally { release(); }
+  try {
+    // What a killed backup left is readable: never leave it for a later start of the app.
+    cleanupBackupLeftovers(input.home);
+    const chosen = input.to ? path.dirname(path.resolve(input.to)) : null;
+    if (chosen && fs.existsSync(chosen)) {
+      const destination = fs.realpathSync(chosen);
+      cleanupBackupLeftovers(input.home, { destination, checkDestination: pinned(destination, "The backup folder changed during cleanup") });
+    }
+    return await busyAsBusyErrorAsync(input.home, () => makeBackupLocked(input));
+  } finally { release(); }
 }
 
 /** Internal writer; its caller owns the folder lock until all checks finish. */
-async function makeBackupLocked(input: BackupInput, verify?: (report: BackupReport) => Promise<void>): Promise<BackupReport> {
+async function makeBackupLocked(input: BackupInput, verify?: (report: BackupReport) => Promise<void>, checkParent?: () => void): Promise<BackupReport> {
   const home = path.resolve(input.home);
   const now = input.now ?? new Date();
   if (!fs.existsSync(twinDbPath(home))) throw new Error("There is no twin here to back up");
   const target = path.resolve(input.to ?? path.join(home, BACKUPS_DIR, `sosia-${stamp(now)}${BACKUP_SUFFIX}`));
-  const part = verify
-    ? path.join(path.dirname(target), `sosia-${now.toISOString().replaceAll(":", "-")}-${randomUUID()}.sosia.part-${process.pid}-${randomUUID()}`)
-    : `${target}.part-${rand()}`;
-  const work = verify ? path.join(home, `.backup-check.part-${process.pid}-${randomUUID()}`) : `${part}.d`;
-  let checkFolder = (): void => {};
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  checkParent?.();
+  // From here on the real folder: a link the owner chose cannot be turned elsewhere halfway.
+  const folder = fs.realpathSync(path.dirname(target));
+  const checkFolder = pinned(folder, "The backup folder changed while the backup was made; nothing was kept");
+  // Names that cleanupBackupLeftovers knows. The working copies stay in the twin's own folder, never on another disk.
+  const part = path.join(folder, `sosia-${now.toISOString().replaceAll(":", "-")}-${randomUUID()}.sosia.part-${process.pid}-${randomUUID()}`);
+  const work = path.join(home, `.backup-check.part-${process.pid}-${randomUUID()}`);
   let db: DatabaseSync | null = null;
   try {
-    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-    const folder = fs.statSync(path.dirname(target));
-    checkFolder = () => {
-      const now = fs.statSync(path.dirname(target));
-      if (now.dev !== folder.dev || now.ino !== folder.ino) throw new Error("The backup folder changed while the backup was made; nothing was kept");
-    };
     privateFolder(work, true);
     fs.closeSync(fs.openSync(part, "wx", 0o600));
     db = new DatabaseSync(part, {timeout: BUSY_WAIT_MS});
@@ -342,15 +348,17 @@ async function makeBackupLocked(input: BackupInput, verify?: (report: BackupRepo
     }
     fsyncFile(part);
     checkFolder();
-    renameLocked(part, target);
-    fsyncDir(path.dirname(target));
+    renameLocked(part, path.join(folder, path.basename(target)));
+    fsyncDir(folder);
     return { file: target, files, skipped, kept: KEPT };
   } finally {
     if (db?.isTransaction) db.exec("ROLLBACK");
     db?.close();
-    fs.rmSync(part, { force: true });
-    for (const suffix of ["-journal", "-wal", "-shm"]) fs.rmSync(`${part}${suffix}`, { force: true });
     fs.rmSync(work, { recursive: true, force: true });
+    let same = true;
+    try { checkFolder(); } catch { same = false; }
+    // In a folder that took its place, nothing is ours to remove.
+    if (same) for (const suffix of ["", "-journal", "-wal", "-shm"]) fs.rmSync(`${part}${suffix}`, { force: true });
   }
 }
 
@@ -629,23 +637,26 @@ export async function makeVerifiedBackupLocked(input: BackupInput): Promise<Back
     finally { live.close(); }
     if (!twinId) throw new Error("This twin has no backup identity; upgrade first");
     const target = path.resolve(input.to ?? path.join(home, BACKUPS_DIR, `sosia-${(input.now ?? new Date()).toISOString().replaceAll(":", "-")}-${randomUUID()}${BACKUP_SUFFIX}`));
-    const relative = path.relative(home, target);
-    if (relative === "" || (!relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== BACKUPS_DIR)) {
+    // The twin itself may lie below a link; its own folder is judged from where it really is.
+    const realHome = fs.realpathSync(home);
+    const within = (from: string) => {
+      const relative = path.relative(from, target);
+      return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) ? relative : null;
+    };
+    const relative = within(home) ?? within(realHome);
+    if (relative !== null && relative.split(path.sep)[0] !== BACKUPS_DIR) {
       throw new Error("The switch backup destination must be in backups or outside the twin folder");
     }
+    const parent = path.dirname(relative === null ? target : path.join(realHome, relative));
+    const checkParent = (allowMissing = false) => {
+      try { unlinked(parent, allowMissing, relative === null ? undefined : realHome); }
+      catch (error) { throw new Error("The backup folder is a link or lies below one; choose the real folder. Nothing was changed", { cause: error }); }
+    };
+    checkParent(true);
     if (destinationExists(target)) throw new Error("The backup destination already exists; choose a new destination");
     cleanupBackupLeftovers(home);
-    // The target's existing parent is pinned while cleaning only recognized dead-process parts.
-    const parent = path.dirname(target);
-    if (fs.existsSync(parent)) {
-      const original = fs.lstatSync(parent);
-      if (!original.isDirectory()) throw new Error("The backup folder is a link; choose the real folder. Nothing was changed");
-      cleanupBackupLeftovers(home, {destination: parent, checkDestination: () => {
-        const current = fs.lstatSync(parent);
-        if (!current.isDirectory() || current.dev !== original.dev || current.ino !== original.ino) throw new Error("The backup folder changed during cleanup");
-      }});
-    }
-    return makeBackupLocked({...input, to: target}, report => verifySwitchArchive(input, report, twinId!));
+    if (fs.existsSync(parent)) cleanupBackupLeftovers(home, { destination: parent, checkDestination: pinned(parent, "The backup folder changed during cleanup") });
+    return makeBackupLocked({...input, to: target}, report => verifySwitchArchive(input, report, twinId!), checkParent);
   });
 }
 

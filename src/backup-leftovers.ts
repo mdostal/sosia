@@ -11,6 +11,32 @@ const PART = new RegExp(`^${TARGET}\\.part-${OWNER}(?:-journal|-wal|-shm)?$`);
 const MANUAL_PART = /^sosia-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z\.sosia\.part-([1-9][0-9]*)-[0-9a-f]{8}(-journal|-wal|-shm|\.d)?$/;
 const DAY = 24 * 60 * 60 * 1000;
 
+/** Refuse redirects, including an ancestor changed after the owner chose a folder. `from` is a real folder that needs no check. */
+export function unlinked(folder: string, allowMissing = false, from = path.parse(folder).root): void {
+  let current = from;
+  for (const part of path.relative(from, folder).split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(current); }
+    catch (error) {
+      if (allowMissing && (error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    // macOS exposes its system temporary directories through these fixed aliases.
+    const systemAlias = process.platform === "darwin" && current !== folder && ["/var", "/tmp", "/etc"].includes(current) && fs.realpathSync(current) === `/private${current}`;
+    if ((stat.isSymbolicLink() && !systemAlias) || (!stat.isDirectory() && !systemAlias)) throw new Error("Choose a backup folder without symbolic links.");
+  }
+}
+/** Pins a real folder: the check throws when another folder, or a link, stands in its place. */
+export function pinned(folder: string, message: string): () => void {
+  const original = fs.lstatSync(folder);
+  const check = () => {
+    const current = fs.lstatSync(folder, { throwIfNoEntry: false });
+    if (!current?.isDirectory() || current.dev !== original.dev || current.ino !== original.ino) throw new Error(message);
+  };
+  check();
+  return check;
+}
 function running(pid: number): boolean {
   try { process.kill(pid, 0); return true; }
   catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }

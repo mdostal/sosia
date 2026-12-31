@@ -10,7 +10,7 @@ import { privateFolder, renameLocked } from "./private-folder.ts";
 
 import { BACKUP_PRIVACY_WARNING, backupDiskHasNoPermissions, checkBackupParent, privateBackupFolder, privateBackupFile } from "./backup-privacy.ts";
 
-import { cleanupBackupLeftovers } from "./backup-leftovers.ts";
+import { cleanupBackupLeftovers, unlinked } from "./backup-leftovers.ts";
 
 const FILE = "automatic-backup.json";
 const DAY = 24 * 60 * 60 * 1000;
@@ -69,22 +69,6 @@ export function readAutomaticBackup(home: string): AutomaticBackupState {
   return { destination, lastSuccess, lastFile, error, warning };
 }
 
-/** Refuse redirects, including an ancestor changed after the owner chose a folder. */
-function unlinked(folder: string, allowMissing = false): void {
-  let current = path.parse(folder).root;
-  for (const part of folder.slice(current.length).split(path.sep).filter(Boolean)) {
-    current = path.join(current, part);
-    let stat: fs.Stats;
-    try { stat = fs.lstatSync(current); }
-    catch (error) {
-      if (allowMissing && (error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
-    }
-    // macOS exposes its system temporary directories through these fixed aliases.
-    const systemAlias = process.platform === "darwin" && current !== folder && ["/var", "/tmp", "/etc"].includes(current) && fs.realpathSync(current) === `/private${current}`;
-    if ((stat.isSymbolicLink() && !systemAlias) || (!stat.isDirectory() && !systemAlias)) throw new Error("Choose a backup folder without symbolic links.");
-  }
-}
 /** The chosen disk must exist. Never recreate an unplugged destination. */
 function destination(home: string, chosen: string): { chosen: string; folder: string; noPermissions: boolean } {
   const wanted = path.resolve(chosen);
