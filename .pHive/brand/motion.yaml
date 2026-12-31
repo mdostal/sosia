@@ -251,6 +251,11 @@ moments:
     less_motion: "The same, 120 ms"
     why: "Opened many times in a row, so it must not be something to watch. Closing has no movement."
     build: "Focus stays on the button that opened it. Only the thing just opened gets the class: not the chart, and not what was open already. It never plays again on a redraw, a new window size or on loading (rt-04)."
+    on_holding: >-
+      Also ten more held papers (as one, no stagger), a held paper's words, the way back's report, and its question asked in
+      the page. Here the focus moves: to the first new name, the note above the words, the report's heading, Cancel. What
+      gets the focus is there at once, outside the fade. What was pressed and all above it stay; only Show 10 more goes down,
+      below the new rows (career-hold).
   - id: timeline-pick
     name: "Picking a moment"
     trigger: "Click, Enter or arrow keys on a moment"
@@ -263,6 +268,38 @@ moments:
     easing: travel
     less_motion: "Line and words fade in"
     why: "It joins the moment to what was said. The line never slides over the years between."
+  - id: explain
+    name: "What a bar rests on"
+    trigger: "Resting 120 ms on a skill, role, project, client, technology, certificate, school or talk moment; keyboard focus on it, at once"
+    moves: "A box with four lines fades in beside the bar, never over it nor over the job it speaks of. It moves nothing. The job the years come from has its 2 px outline at once"
+    class: mo-appear
+    properties: [opacity]
+    duration: quick
+    easing: fade
+    less_motion: "The same, 120 ms. The 120 ms rest stays"
+    why: "Seen all day, and swept past. It must be quiet and never in the way."
+    build: >-
+      One box at a time. Only a box that appears from nothing gets mo-appear; one that replaces another is there at once.
+      With a box up, another bar takes over after 120 ms of rest, and the outline changes with it. With the keys, from bar
+      to bar, the boxes swap at once with no fade and no gap. While a page is open the outline stays with that page's job,
+      whatever is pointed at. Gone with no fade: 120 ms after the pointer has left bar and box; at once on Escape, a press,
+      or focus moving to something that has no box. Touch never raises it.
+  - id: years-from
+    name: "Where the years come from"
+    trigger: "A press or Enter on a technology's bar whose years are a job's, with that job above and wholly in view"
+    moves: "A thin ink line is let down from the job's bar to the technology's bar, along the years they share, while the page opens"
+    class: mo-pin
+    properties: [clip-path, opacity]
+    duration: open
+    easing: travel
+    less_motion: "The line is there whole and fades in, 120 ms"
+    why: "It answers why these years without a word."
+    build: >-
+      The page, the focus and clicks do not wait for the line. Decoration: aria-hidden, pointer-events none. No settle.
+      No line if the job is below, since the page opens between them, or out of view. It stays while the page is open, as the outline does, runs behind the bars it crosses, and
+      goes at once. Never replayed by Back, an address, a redraw or a new window size: then it is whole or left out.
+      Two jobs: both lines at once; three or more, or one that cannot be drawn: none. The line has its own clip-path: inset(0),
+      which mo-pin needs to draw towards (career-marks).
   - id: map-focus
     name: "Map focus"
     trigger: "Picking a word"
@@ -325,6 +362,10 @@ moments:
     less_motion: "The same, 120 ms"
     why: "It says what happened and what is safe. No shaking, no jokes."
     build: "role=alert, a cross and a word. A half that was on its way is taken away: a failure never looks joined."
+    on_holding: >-
+      Also a paper that could not be held or let go: under the button, in its row, and the button's old words are back at once.
+      Also a way back or an Update again that failed: where the running line stood. It says what is unchanged. The first look,
+      running and the closing page have no movement (career-hold).
   - id: controls
     name: "Buttons, links, menu"
     trigger: "Pointing, pressing, focus"
@@ -401,6 +442,11 @@ moments:
     less_motion: "The same, 120 ms"
     why: "Small, and always in one place."
     build: "The place for messages is always on the page. Saved is said politely (status). Not saved is an alert like error: it names the mark, the version and the card, the tick goes back, and Try again stands beside it (rt-04)."
+    on_holding: >-
+      Also after Hold this paper and Let it go: the words beside the paper ("You held it", "Let go. Your twin may use it
+      again.") fade in where the old ones stood, whose room is kept. In the line that was pressed only: the same paper in
+      another list, the count and the button's words change at once. The button keeps its place, its size and the focus. The
+      line stays in its list. Not saved is error (career-hold).
   - id: show-all
     name: "Show all of a long message"
     trigger: "Show all, on a voice card"
@@ -478,4 +524,5 @@ ariadne:  # thresholds: Ariadne D22 and motion-grading design discussion, sectio
     theme-switch: "600 ms"
     first-run: "960 ms, once in a lifetime"
     card-throw: "card width + 80 px, 420 ms at most; it is the owner's own throw"
+    years-from: "420 ms"
     in_every_case: "Buttons, keys and focus work from the first moment; nothing waits for the end."
