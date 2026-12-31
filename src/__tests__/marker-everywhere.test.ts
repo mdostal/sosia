@@ -36,9 +36,11 @@ import { sourceHeld } from "../recording-hold.ts";
 import { nextTalk, readBack } from "../review.ts";
 import { pieceSideView, SOURCES, sourcePieces, sidesView, type Source } from "../sides.ts";
 import { skillsFor } from "../skills.ts";
+import { spans, waitingSpans } from "../spans.ts";
 import { bears, find, named, open, prove, resumeFacts } from "../twin.ts";
 import { addEdges, EDGE_DOORS, letAllSee } from "./edge-doors.ts";
 import { read, view, waiting, weaver } from "./interview-fixture.ts";
+import { putTie } from "./tie-rows.ts";
 
 export const MARKER = "quillfeather";
 const NOW = "2026-07-01T10:00:00.000Z", at = { now: NOW };
@@ -99,6 +101,8 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   place("listAdded", (db) => listAdded(db)),
   place("themes", (db) => themes(db)),
   place("connections", (db) => connections(db)),
+  place("spans", (db) => spans(db)),
+  place("waitingSpans", (db) => waitingSpans(db)),
   place("hardlyShown", (db) => hardlyShown(db, readHardlyShown(homeOf(db)))),
   place("what forgetting says", (db) => all(db, "recording").map((link) => whatGoes(homeOf(db), link))),
   place("sidesView", (db) => withChoices(db, (choices) => sidesView(db, choices, { list: 5000 }))),
@@ -124,7 +128,7 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
 ];
 
 /** Places that give names, links and numbers and no words of a source, today. They are walked, so a field added later is seen. */
-const NO_WORDS = ["listFacts", "themes", "othersView", "othersHardlyShown", "the skill list for others"];
+const NO_WORDS = ["listFacts", "themes", "spans", "waitingSpans", "othersView", "othersHardlyShown", "the skill list for others"];
 
 /** The places that give the word out now. */
 const showing = (home: string, places = PLACES): string[] => read(home, (db) => places.filter(([, says]) => says(db).toLowerCase().includes(MARKER)).map(([name]) => name));
@@ -291,6 +295,23 @@ describe("the walk itself", () => {
       expect(read(dir, (db) => getCareerNode(roleId, { db })?.validFrom), label).toBe("2020-01");
       free();
       expect(read(dir, (db) => getCareerNode(roleId, { db })?.validFrom), label).toBeNull();
+    }
+  });
+
+  it("hides a waiting tie in waitingSpans across every held state and link form, and gives it back when let go", () => {
+    for (const [label, make] of STATES) {
+      for (const by of ["its link", "the name its program gives it"] as const) {
+        const dir = path.join(root, `ties-${Math.random()}`);
+        makeDemo({ home: dir });
+        const { id, episode: name, free } = make(dir);
+        const source = by === "its link" ? `sosia:recording/${id}#turn=0` : name;
+        write(dir, (db) => {
+          putTie(db, source, { kind: "skill", name: "Glazing", to: { kind: "role", name: `${MARKER} smith`, employer: "Quill Kilns", from: "2020" } });
+        });
+        expect(JSON.stringify(read(dir, (db) => waitingSpans(db))).toLowerCase(), `${label} (${by}) held`).not.toContain(MARKER);
+        free();
+        expect(JSON.stringify(read(dir, (db) => waitingSpans(db))).toLowerCase(), `${label} (${by}) free`).toContain(MARKER);
+      }
     }
   });
 });

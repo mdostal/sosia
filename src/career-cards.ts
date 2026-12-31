@@ -83,57 +83,72 @@ const ordered = ({ from, to }: Dates): boolean => !from || !to || firstDay(from)
  * never change. Whether a recording is held can, so that is never kept here: groupLines asks it.
  */
 export function reader() {
-  const identities = new Map<string, string>();
   type Doc = { hash: string; text: string };
-  let metaDb: DatabaseSync | undefined;
-  let byId: ReturnType<DatabaseSync["prepare"]> | undefined;
-  let byHash: ReturnType<DatabaseSync["prepare"]> | undefined;
-  let copies = new Map<string, string>();
-  let pageUrls = new Map<string, string>();
+  interface DbCache {
+    identities: Map<string, string>;
+    metaLoaded: boolean;
+    byId?: ReturnType<DatabaseSync["prepare"]>;
+    byHash?: ReturnType<DatabaseSync["prepare"]>;
+    copies?: Map<string, string>;
+    pageUrls?: Map<string, string>;
+  }
+  const caches = new WeakMap<DatabaseSync, DbCache>();
 
-  function loadMeta(db: DatabaseSync): void {
-    if (metaDb === db) return;
-    metaDb = db;
-    byId = db.prepare("SELECT hash, text FROM documents WHERE id = ?");
-    byHash = db.prepare("SELECT hash, text FROM documents WHERE hash = ?");
-    copies = new Map();
-    pageUrls = new Map();
+  function cacheOf(db: DatabaseSync): DbCache {
+    let cache = caches.get(db);
+    if (!cache) {
+      cache = { identities: new Map(), metaLoaded: false };
+      caches.set(db, cache);
+    }
+    return cache;
+  }
+
+  function loadMeta(db: DatabaseSync, cache: DbCache): void {
+    if (cache.metaLoaded) return;
+    cache.metaLoaded = true;
+    cache.byId = db.prepare("SELECT hash, text FROM documents WHERE id = ?");
+    cache.byHash = db.prepare("SELECT hash, text FROM documents WHERE hash = ?");
+    const copies = new Map<string, string>();
+    const pageUrls = new Map<string, string>();
     if (hasTable(db, "twin_meta")) {
       for (const row of db.prepare("SELECT key, value FROM twin_meta WHERE (key >= 'gigradar-copy:' AND key < 'gigradar-copy;') OR (key >= 'page-url:' AND key < 'page-url;')").all() as Array<{ key: string; value: string }>) {
         if (row.key.startsWith("gigradar-copy:")) copies.set(row.key.slice(14), row.value);
         else if (row.key.startsWith("page-url:")) pageUrls.set(row.key.slice(9), row.value);
       }
     }
+    cache.copies = copies;
+    cache.pageUrls = pageUrls;
   }
 
   /** What tells one source from another: contents, not files (rt-25, rule 3). */
   function identityOf(db: DatabaseSync, source: string): string {
+    const cache = cacheOf(db);
     const cut = source.indexOf("#");
     const plain = cut < 0 ? source : source.slice(0, cut);
-    let identity = identities.get(plain);
-    if (identity === undefined) identities.set(plain, identity = contentOf(db, plain));
+    let identity = cache.identities.get(plain);
+    if (identity === undefined) cache.identities.set(plain, identity = contentOf(db, cache, plain));
     return identity;
   }
-  function contentOf(db: DatabaseSync, source: string): string {
+  function contentOf(db: DatabaseSync, cache: DbCache, source: string): string {
     if (source === "linkedin" || source.startsWith("linkedin:")) return "linkedin";
     const document = DOCUMENT.exec(source);
     if (!document) {
       const origin = originOf(db, { source, sourceKind: "document" });
       return origin.from === "recording" ? (origin as { link: string }).link : source;
     }
-    loadMeta(db);
-    let row = byId!.get(Number(document[1])) as Doc | undefined;
+    loadMeta(db, cache);
+    let row = cache.byId!.get(Number(document[1])) as Doc | undefined;
     if (!row) return source;
     for (const seen = new Set<string>(); !seen.has(row.hash);) {
       seen.add(row.hash);
-      const original = copies.get(row.hash);
+      const original = cache.copies!.get(row.hash);
       if (!original) break;
-      const file = byHash!.get(original) as Doc | undefined;
+      const file = cache.byHash!.get(original) as Doc | undefined;
       if (!file) return `document:${original}`;
       row = file;
     }
     if (LINKEDIN_TEXT.test(row.text)) return "linkedin";
-    const pageUrl = pageUrls.get(row.hash);
+    const pageUrl = cache.pageUrls!.get(row.hash);
     return (pageUrl ? `page:${pageUrl}` : null) ?? documentTextIdentity(row.text) ?? `document:${row.hash}`;
   }
 

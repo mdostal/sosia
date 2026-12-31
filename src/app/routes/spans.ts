@@ -9,7 +9,7 @@ const PAGE = 10;
 /** Where a page ends: skill, work and suggestion name one undrawn span, and none of them changes when others come or go. */
 const placeOf = (span: Span): number[] => [span.skill, span.work, span.suggestion ?? 0];
 const order = (a: readonly number[], b: readonly number[]): number => a[0]! - b[0]! || a[1]! - b[1]! || a[2]! - b[2]!;
-const start = (row: SpanRow): string => row.spans.map((span) => span.from!).sort()[0]!;
+const start = (row: SpanRow): string => row.spans[0]!.from!;
 
 /** One row per skill, by its first year and then by name. */
 function rowsOf({ spans, waiting, names }: AllSpans): SpanRow[] {

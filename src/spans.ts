@@ -162,6 +162,15 @@ const trimmedString = (value: unknown): string | undefined => {
   return trimmed.length ? trimmed : undefined;
 };
 
+const parseObject = (json: string): Record<string, unknown> | null => {
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+};
+
 /** Fast structural equivalent of `TieSchema` restricted to skill -> work ties. */
 function parseTie(raw: unknown): FlatTie | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -230,36 +239,7 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
   // Load nodes without reading raw `confirmation_state`: all state decisions come from src/state.ts.
   const allNodes = db.prepare("SELECT id, kind, name, attributes, valid_from, valid_to, invalidated_at FROM career_nodes").all() as unknown as NodeRow[];
   const byId = new Map<number, NodeRow>();
-  const employerKeys = new Map<string, string>();
-  const byKey = new Map<string, NodeRow[]>();
-  const keyCaches = new Map<CareerNodeKind, Map<string, string>>();
-  const keyOf = (kind: CareerNodeKind, name: string): string => {
-    let cache = keyCaches.get(kind);
-    if (!cache) keyCaches.set(kind, (cache = new Map()));
-    let found = cache.get(name);
-    if (found === undefined) {
-      const key = careerNodeKey(kind, name);
-      found = kind === "employer" ? employerKeys.get(key) ?? key : key;
-      cache.set(name, found);
-    }
-    return found;
-  };
-  for (const node of allNodes) {
-    byId.set(node.id, node);
-    if (node.kind === "employer") {
-      employerKeys.set(careerNodeKey("employer", node.name), `node:${node.id}`);
-      if (node.attributes.includes("aliases")) {
-        const attr = JSON.parse(node.attributes) as { aliases?: unknown };
-        if (Array.isArray(attr.aliases)) {
-          for (const alias of attr.aliases) if (typeof alias === "string") employerKeys.set(careerNodeKey("employer", alias), `node:${node.id}`);
-        }
-      }
-    }
-  }
-  for (const node of allNodes) {
-    if (!SKILLS.has(node.kind) && !WORKS.has(node.kind)) continue;
-    push(byKey, `${node.kind}:${keyOf(node.kind, node.name)}`, node);
-  }
+  for (const node of allNodes) byId.set(node.id, node);
 
   // Batched edge states and owner visibility via src/state.ts (never raw confirmation_state).
   // For reader "owner" with no `sees` filter, `edgesShown(db, "owner")` is exactly `counted(stated) || stated.state === "waits"`
@@ -271,7 +251,17 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
   };
   const nodeStates = statesFor(db);
   const holds = sourceHolds(db);
-  const isHeld = (source: string): boolean => (source.startsWith("sosia:recording/") || source.startsWith("episode:")) && holds(source) !== null;
+  const heldCache = new Map<string, boolean>();
+  const isHeld = (source: string): boolean => {
+    const cut = source.startsWith("sosia:") ? source.indexOf("#") : -1;
+    const key = cut < 0 ? source : source.slice(0, cut);
+    let found = heldCache.get(key);
+    if (found === undefined) {
+      found = holds(key) !== null;
+      heldCache.set(key, found);
+    }
+    return found;
+  };
   const identityOf = reader().identityOf;
   const several = severalEmployers(db);
   const names = new Map<number, string>();
@@ -291,6 +281,48 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
   const gone = (fact: NodeRow): boolean => nodeState(fact) === "denied";
   /** A fact whose own sources are all held: invisible in spans and waiting ties alike. */
   const nodeHeld = (fact: NodeRow): boolean => nodeState(fact) === "held";
+
+  // Only live employers enter `employerKeys`: held and withdrawn employers never leak aliases or shadow live ones.
+  const employerKeys = new Map<string, string>();
+  const liveEmployers: Array<{ node: NodeRow; canonical: string }> = [];
+  for (const node of allNodes) {
+    if (node.kind !== "employer" || gone(node) || nodeHeld(node)) continue;
+    const key = careerNodeKey("employer", node.name);
+    let canonical = employerKeys.get(key);
+    if (canonical === undefined) {
+      canonical = `node:${node.id}`;
+      employerKeys.set(key, canonical);
+    }
+    liveEmployers.push({ node, canonical });
+  }
+  for (const { node, canonical } of liveEmployers) {
+    if (!node.attributes.includes("aliases")) continue;
+    const attr = parseObject(node.attributes);
+    if (attr && Array.isArray(attr.aliases)) {
+      for (const alias of attr.aliases) {
+        if (typeof alias !== "string") continue;
+        const aliasKey = careerNodeKey("employer", alias);
+        if (!employerKeys.has(aliasKey)) employerKeys.set(aliasKey, canonical);
+      }
+    }
+  }
+  const byKey = new Map<string, NodeRow[]>();
+  const keyCaches = new Map<CareerNodeKind, Map<string, string>>();
+  const keyOf = (kind: CareerNodeKind, name: string): string => {
+    let cache = keyCaches.get(kind);
+    if (!cache) keyCaches.set(kind, (cache = new Map()));
+    let found = cache.get(name);
+    if (found === undefined) {
+      const key = careerNodeKey(kind, name);
+      found = kind === "employer" ? employerKeys.get(key) ?? key : key;
+      cache.set(name, found);
+    }
+    return found;
+  };
+  for (const node of allNodes) {
+    if (!SKILLS.has(node.kind) && !WORKS.has(node.kind)) continue;
+    push(byKey, `${node.kind}:${keyOf(node.kind, node.name)}`, node);
+  }
 
   // ---- the years of a work ----
   const at = once(() => employers(db, byId, employerKeys, shows, (edgeId) => byEdge.get(edgeId)?.state === "denied", (fact) => gone(fact) || nodeHeld(fact)));
@@ -382,21 +414,25 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
     const cacheKey = `${kind}\0${key}`;
     let res = onFileCache.get(cacheKey);
     if (!res) {
-      const raw = kind === "employer" && key.startsWith("node:") ? [row(Number(key.slice(5)))!] : (byKey.get(`${kind}:${key}`) ?? []);
+      const raw = byKey.get(`${kind}:${key}`) ?? [];
       const visible = raw.filter((fact) => !nodeHeld(fact));
       res = { live: visible.filter((fact) => !gone(fact)), known: visible.length > 0 };
       onFileCache.set(cacheKey, res);
     }
     return res;
   };
+  const canonicalEmployer = (empId: number): string => {
+    const emp = row(empId);
+    return emp ? keyOf("employer", emp.name) : `node:${empId}`;
+  };
   const employersOfFact = (id: number): ReadonlySet<string> | string | null => {
     const set = at().get(id);
     if (!set || !set.size) return null;
     if (set.size === 1) {
-      for (const empId of set) return `node:${empId}`;
+      for (const empId of set) return canonicalEmployer(empId);
     }
     const keys = new Set<string>();
-    for (const empId of set) keys.add(`node:${empId}`);
+    for (const empId of set) keys.add(canonicalEmployer(empId));
     return keys;
   };
   const filedCache = new Map<string, Filed[]>();
@@ -618,7 +654,24 @@ function computeSpans(db: DatabaseSync, mode: Mode): AllSpans {
         continue;
       }
       if (!mightMatter(r.what) && !mightMatter(r.sources)) continue;
-      const kept = JSON.parse(r.sources) as Held[];
+      let parsedSources: unknown;
+      try {
+        parsedSources = JSON.parse(r.sources);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(parsedSources)) continue;
+      const kept: Held[] = [];
+      let valid = true;
+      for (let i = 0; i < parsedSources.length; i += 1) {
+        const one = parsedSources[i];
+        if (!one || typeof one !== "object" || Array.isArray(one) || typeof (one as { source?: unknown }).source !== "string") {
+          valid = false;
+          break;
+        }
+        kept.push(one as Held);
+      }
+      if (!valid) continue;
       if (!kept.length) {
         if (isHeld(r.from_source)) continue;
         const parsed = parseWhatStr(r.what);
@@ -867,7 +920,8 @@ function employers(
   }
   for (const [id, row] of byId) {
     if (found.has(id) || row.invalidated_at || (row.kind !== "role" && row.kind !== "project") || !row.attributes.includes("suggestionEmployer")) continue;
-    const said = JSON.parse(row.attributes) as { suggestionEmployer?: unknown; suggestionEmployerId?: unknown };
+    const said = parseObject(row.attributes);
+    if (!said) continue;
     const named = typeof said.suggestionEmployerId === "number"
       ? `node:${said.suggestionEmployerId}`
       : typeof said.suggestionEmployer === "string"
@@ -1025,6 +1079,76 @@ function placed(claims: readonly Claim[], templates: readonly StayTemplate[]): S
   const stays: Stay[] = new Array(templates.length);
   for (let i = 0; i < templates.length; i += 1) stays[i] = stayFromTemplate(templates[i]!, []);
   const loose: Stay[] = [];
+  const refuses = new Set<Stay>();
+  const hasOpenStay = (): boolean => {
+    for (let i = 0; i < stays.length; i += 1) {
+      const s = stays[i]!;
+      if (!refuses.has(s) && (s.employers === null || s.from === null)) return true;
+    }
+    return false;
+  };
+  const fitAllowed = (claim: Claim): Stay[] => {
+    const rawFit = fittingStays(stays, claim);
+    return refuses.size ? rawFit.filter((stay) => !refuses.has(stay)) : rawFit;
+  };
+  // Claims that ask for one stay (across any rounds) and differ in what it does not say cannot all be right.
+  const checkRefusals = (candidates: readonly Claim[]): boolean => {
+    if (!candidates.length || !hasOpenStay()) return false;
+    const asked = new Map<Stay, Claim[]>();
+    for (let i = 0; i < candidates.length; i += 1) {
+      const claim = candidates[i]!;
+      const fit = fitAllowed(claim);
+      if (fit.length === 1) {
+        const only = fit[0]!;
+        if (only.employers === null || only.from === null) push(asked, only, claim);
+      }
+    }
+    let added = false;
+    for (const [stay, those] of asked) {
+      if (stay.lines.length + those.length < 2) continue;
+      if (stay.employers === null) {
+        let firstEmp: string | null = null;
+        let diffEmp = false;
+        for (let i = 0; i < stay.lines.length && !diffEmp; i += 1) {
+          const emp = stay.lines[i]!.employer;
+          if (emp === null) continue;
+          if (firstEmp === null) firstEmp = emp;
+          else if (emp !== firstEmp) diffEmp = true;
+        }
+        for (let i = 0; i < those.length && !diffEmp; i += 1) {
+          const emp = those[i]!.employer;
+          if (emp === null) continue;
+          if (firstEmp === null) firstEmp = emp;
+          else if (emp !== firstEmp) diffEmp = true;
+        }
+        if (diffEmp) {
+          refuses.add(stay);
+          added = true;
+          continue;
+        }
+      }
+      if (stay.from === null) {
+        const combined = stay.lines.length ? [...stay.lines, ...those] : those;
+        let diffFrom = false;
+        for (let i = 0; i < combined.length && !diffFrom; i += 1) {
+          const a = combined[i]!.from;
+          if (a === null) continue;
+          for (let j = i + 1; j < combined.length; j += 1) {
+            const b = combined[j]!.from;
+            if (b !== null && !startsMeet(a, b)) { diffFrom = true; break; }
+          }
+        }
+        if (diffFrom) {
+          refuses.add(stay);
+          added = true;
+        }
+      }
+    }
+    return added;
+  };
+  // Pre-check across all rounds before attaching to any open template stay.
+  while (checkRefusals(claims)) { /* fixed point: at most stays.length iterations */ }
+
   const r0: Claim[] = [], r1: Claim[] = [], r2: Claim[] = [], r3: Claim[] = [];
   for (let i = 0; i < claims.length; i += 1) {
     const claim = claims[i]!;
@@ -1036,33 +1160,10 @@ function placed(claims: readonly Claim[], templates: readonly StayTemplate[]): S
     const round = rounds[ri]!;
     if (!round.length) continue;
     if (round.length > 1) round.sort((a, b) => (b.from?.length ?? 0) - (a.from?.length ?? 0) || (`${a.from}|${a.employer}` < `${b.from}|${b.employer}` ? -1 : 1));
-    // Claims that ask for one stay and differ in what it does not say cannot all be right.
-    let refuses: Set<Stay> | null = null;
-    if (round.length > 1) {
-      const asked = new Map<Stay, Claim[]>();
-      for (let i = 0; i < round.length; i += 1) {
-        const claim = round[i]!;
-        const fit = fittingStays(stays, claim);
-        if (fit.length === 1) push(asked, fit[0]!, claim);
-      }
-      for (const [stay, those] of asked) {
-        if (those.length < 2) continue;
-        if (stay.employers === null) {
-          const firstEmp = those[0]!.employer;
-          if (those.some((one) => one.employer !== firstEmp)) {
-            (refuses ??= new Set()).add(stay);
-            continue;
-          }
-        }
-        if (stay.from === null && those.some((a) => those.some((b) => a.from !== null && b.from !== null && !startsMeet(a.from, b.from)))) {
-          (refuses ??= new Set()).add(stay);
-        }
-      }
-    }
+    while (checkRefusals(round)) { /* check stays created in earlier rounds too */ }
     for (let i = 0; i < round.length; i += 1) {
       const claim = round[i]!;
-      const rawFit = fittingStays(stays, claim);
-      const fit = refuses ? rawFit.filter((stay) => !refuses.has(stay)) : rawFit;
+      const fit = fitAllowed(claim);
       if (fit.length === 1) fit[0]!.lines.push(claim);
       else if (fit.length) loose.push(makeLine(claim, true));
       else stays.push(makeLine(claim, false));

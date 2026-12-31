@@ -238,6 +238,69 @@ describe("what an edge rests on", () => {
     releaseRecording(home, id);
     expect(all().held).toBe(0);
   });
+
+  it("does not let a held employer's alias merge free waiting ties", () => {
+    twin();
+    const { id, source } = talk();
+    write(home, (db) => {
+      fact(db, "skill", "Ledgerline");
+      const heldEmp = upsertCareerNode({ kind: "employer", name: "Secret Corp", attributes: { aliases: ["Ember Works"] } }, { db, ...at }).id;
+      addCareerEvidence({ nodeId: heldEmp }, { sourceKind: "document", source, passage: "Secret Corp" }, { db, ...at });
+      putTie(db, "a.txt", { ...LEDGERLINE, to: { kind: "role", name: "Stoker", employer: "Secret Corp", from: "2009" } });
+      putTie(db, "b.txt", { ...LEDGERLINE, to: { kind: "role", name: "Stoker", employer: "Ember Works", from: "2009" } });
+      putTie(db, "c.txt", { ...LEDGERLINE, to: { kind: "employer", name: "Secret Corp", from: "2009" } });
+      putTie(db, "d.txt", { ...LEDGERLINE, to: { kind: "employer", name: "Ember Works", from: "2009" } });
+    });
+    holdRecording(home, id);
+    const { waiting } = all();
+    const roles = waiting.filter((span) => span.viaName === "Stoker");
+    const employers = waiting.filter((span) => span.viaName !== "Stoker");
+    expect(roles).toHaveLength(2);
+    expect(roles.every((span) => span.sources === 1 && span.work < 0)).toBe(true);
+    expect(employers).toHaveLength(2);
+    expect(employers.every((span) => span.sources === 1 && span.work < 0)).toBe(true);
+  });
+
+  it("does not let a later withdrawn or held duplicate employer shadow a live employer", () => {
+    // Subcase 1: later withdrawn duplicate
+    twin();
+    const liveWithdrawn = write(home, (db) => {
+      const skill = fact(db, "skill", "Ledgerline");
+      const live = fact(db, "employer", "Ember Works", { from: "2009", to: "2012" }, "employer:ember-live");
+      const dup = fact(db, "employer", "Ember Works", {}, "employer:ember-withdrawn");
+      invalidateCareerNode(dup, {}, { db, ...at });
+      // Also a lone withdrawn employer whose alias must not pollute live/free names.
+      const old = upsertCareerNode({ kind: "employer", name: "Old Foundry", attributes: { aliases: ["Tidewell Yard"] } }, { db, ...at }).id;
+      invalidateCareerNode(old, {}, { db, ...at });
+      upsertCareerNode({ kind: "role", name: "Stoker", validFrom: "2009", validTo: "2012", attributes: { suggestionEmployer: "Ember Works" } }, { db, ...at });
+      putTie(db, "a.txt", { ...LEDGERLINE, to: { kind: "employer", name: "Ember Works" } });
+      putTie(db, "b.txt", { ...LEDGERLINE, to: { kind: "employer", name: "Old Foundry" } });
+      putTie(db, "c.txt", { ...LEDGERLINE, to: { kind: "employer", name: "Tidewell Yard", from: "2015" } });
+      uses(db, live, skill);
+      return live;
+    });
+    const afterWithdrawn = all();
+    expect(afterWithdrawn.spans).toMatchObject([{ work: liveWithdrawn, viaName: "Ember Works", from: "2009", to: "2012" }]);
+    expect(afterWithdrawn.waiting).toMatchObject([{ viaName: "Tidewell Yard", from: "2015", sources: 1 }]);
+    expect(afterWithdrawn.spans[0]!.suggestion).not.toBeNull();
+
+    // Subcase 2: later held duplicate
+    fs.rmSync(home, { recursive: true, force: true });
+    twin();
+    const { id: recId, source } = talk();
+    const liveHeld = write(home, (db) => {
+      fact(db, "skill", "Ledgerline");
+      const live = fact(db, "employer", "Ember Works", {}, "employer:ember-live");
+      upsertCareerNode({ kind: "role", name: "Stoker", validFrom: "2009", validTo: "2012", attributes: { suggestionEmployer: "Ember Works" } }, { db, ...at });
+      const dup = fact(db, "employer", "Ember Works", {}, "employer:ember-held");
+      addCareerEvidence({ nodeId: dup }, { sourceKind: "document", source, passage: "Ember Works" }, { db, ...at });
+      putTie(db, "a.txt", { ...LEDGERLINE, to: { kind: "employer", name: "Ember Works" } });
+      return live;
+    });
+    holdRecording(home, recId);
+    const afterHeld = all();
+    expect(afterHeld.waiting).toMatchObject([{ work: liveHeld, viaName: "Ember Works", from: "2009", to: "2012", draw: "outline", sources: 1 }]);
+  });
 });
 
 describe("what waits, by the stay it names (D82)", () => {
@@ -270,6 +333,30 @@ describe("what waits, by the stay it names (D82)", () => {
       for (const employer of ["Ember Works Ltd", "Tidewell Yard", undefined]) putTie(db, `${employer}.txt`, { ...LEDGERLINE, to: { kind: "role", name: "Stoker", ...(employer ? { employer } : {}) } });
     });
     expect(all().waiting.map((span) => [span.from, span.sources])).toEqual([["2009", 1], ["2009", 1], [null, 1]]);
+  });
+  it("does not merge cross-round ties with different starts on an undated role (D82)", () => {
+    twin();
+    write(home, (db) => {
+      fact(db, "skill", "Ledgerline");
+      firm(db, "Ember Works", [["Stoker", {}]]);
+      // r0 (employer + from) vs r1 (no employer + different from)
+      putTie(db, "a.txt", { ...LEDGERLINE, to: { kind: "role", name: "Stoker", employer: "Ember Works", from: "2009" } });
+      putTie(db, "b.txt", { ...LEDGERLINE, to: { kind: "role", name: "Stoker", from: "2014" } });
+    });
+    const got = all().waiting.map((span) => [span.from, span.sources, span.work < 0, span.conflict]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    expect(got).toEqual([["2009", 1, true, false], ["2014", 1, true, false]]);
+  });
+  it("does not merge cross-round ties with different employers on an employer-less role (D82)", () => {
+    twin();
+    write(home, (db) => {
+      fact(db, "skill", "Ledgerline");
+      fact(db, "role", "Stoker", { from: "2009", to: "2011" });
+      // r0 (employer + from) vs r2 (different employer + no from)
+      putTie(db, "a.txt", { ...LEDGERLINE, to: { kind: "role", name: "Stoker", employer: "Ember Works", from: "2009" } });
+      putTie(db, "b.txt", { ...LEDGERLINE, to: { kind: "role", name: "Stoker", employer: "Tidewell Yard" } });
+    });
+    const got = all().waiting.map((span) => [span.from, span.draw, span.sources, span.work < 0]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    expect(got).toEqual([["2009", "outline", 1, true], [null, "none", 1, true]]);
   });
   it("picks the stay at an employer by the start a tie names, and none without one", () => {
     twin();
@@ -316,6 +403,25 @@ describe("what waits, by the stay it names (D82)", () => {
     releaseRecording(home, held.id);
     expect(all().waiting).toHaveLength(2);
     expect(JSON.stringify(all().waiting)).toContain("Quillfeather");
+  });
+  it("ignores corrupt JSON in node attributes and suggestion sources without throwing", () => {
+    twin();
+    write(home, (db) => {
+      const skill = fact(db, "skill", "Ledgerline");
+      const emp = fact(db, "employer", "Ember Works", { from: "2009", to: "2012" });
+      const role = fact(db, "role", "Stoker", { from: "2009", to: "2012" });
+      db.prepare("UPDATE career_nodes SET attributes = ? WHERE id = ?").run("{aliases:bad-json", emp);
+      db.prepare("UPDATE career_nodes SET attributes = ? WHERE id = ?").run("{suggestionEmployer:bad-json", role);
+      uses(db, role, skill);
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, '', ?, ?, ?)")
+        .run("a.txt", JSON.stringify({ do: "tie", ...LEDGERLINE, to: { kind: "role", name: "Foreman", from: "2014" } }), "{bad-sources", "corrupt-1", NOW);
+      db.prepare("INSERT INTO suggestions (from_source, what, passage, sources, fingerprint, made_at) VALUES (?, ?, '', ?, ?, ?)")
+        .run("b.txt", JSON.stringify({ do: "tie", ...LEDGERLINE, to: { kind: "role", name: "Foreman", from: "2015" } }), JSON.stringify({ not: "an array" }), "corrupt-2", NOW);
+      putTie(db, "c.txt", { ...LEDGERLINE, to: { kind: "role", name: "Buyer", from: "2016" } });
+    });
+    const found = all();
+    expect(found.spans).toMatchObject([{ viaName: "Stoker", from: "2009", to: "2012" }]);
+    expect(found.waiting).toMatchObject([{ viaName: "Buyer", from: "2016" }]);
   });
 });
 
