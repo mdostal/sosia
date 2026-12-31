@@ -28,7 +28,7 @@ import {
   sourceSeen,
 } from "./choices.ts";
 import { scrubText, seenLimit, unnamedClients } from "./for-others.ts";
-import { heldEvidence, originOf } from "./held.ts";
+import { evidenceSetAside, heldEvidence, originalOf, originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
 import { fromGigradar, heldBack, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
@@ -244,16 +244,22 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const things = new Set((db.prepare("SELECT name FROM career_nodes WHERE kind <> 'client' AND invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'").all() as Array<{ name: string }>).map((row) => fold(row.name)));
 
   // First, which pieces are marked public.
+  const aside = evidenceSetAside(db);
   const marked = new Map<string, PieceInfo>();
   for (const link of allPieces(db)) {
     const info = infoOf(db, link, mirror);
     if (!info) continue;
+    const ev = /^sosia:evidence\/(\d+)$/.exec(link);
+    if (ev && aside.has(Number(ev[1]))) continue;
+    const orig = originalOf(db, link);
+    const origInfo = orig === link ? info : infoOf(db, orig, mirror);
+    if (!origInfo) continue;
     // Whoever reads the copy may ask for work: what is marked outside work goes only when the owner let it into a side about work.
     if (hiddenFromWork(db, choices, link)) {
       out.outsideWork += 1;
       continue;
     }
-    const mark = markOf(info, pieceSeen(choices, link), bySource);
+    const mark = markOf(origInfo, pieceSeen(choices, orig), bySource);
     if (mark === "public") marked.set(link, info);
     else out[mark] += 1;
   }

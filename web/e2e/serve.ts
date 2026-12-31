@@ -115,7 +115,7 @@ if (scenario === "updated") {
   change("DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;");
   upgradeTwin(home, { now: new Date("2027-01-04T12:00:00Z") });
   const added = addDocument(home, { name: "raku-notes.txt", text: "I fire raku in the pit." });
-  change(`INSERT INTO paper_holds (document_id, state, "by", looked_at) VALUES (${added.id}, 'held', 'owner', '2027-01-04T12:00:00Z');`);
+  change(`INSERT OR REPLACE INTO paper_holds (document_id, state, "by", looked_at) VALUES (${added.id}, 'held', 'owner', '2027-01-04T12:00:00Z');`);
 }
 
 // "voice": the demo twin with twelve made-up cards about how its owner sounds. "voice-none": no cards.

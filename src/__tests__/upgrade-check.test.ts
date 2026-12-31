@@ -43,7 +43,7 @@ function formatSeven(): string {
   makeDemo({ home, mode: "own" });
   addText(home, { name: "Glaze notes", text: "I mixed the glaze.\nI fired the kiln." });
   const file = twinDbPath(home);
-  run(file, "DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;");
+  run(file, "DROP TABLE paper_holds; DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;");
   return file;
 }
 /** Every file in the folder with its bytes. */
@@ -363,7 +363,7 @@ describe("the contents of an upgraded copy", () => {
   it("only a column its step names may differ", () => {
     formatSeven();
     const changes = UPGRADE_CHANGES as Record<number, Record<string, string[]>>;
-    expect(changes).toEqual({});
+    expect(changes).toEqual({ 9: { suggestions: ["undo"] } });
     const change = "UPDATE career_nodes SET summary = 'said anew'";
     expect(spoiled(change)).toMatch(/career_nodes/);
     try {

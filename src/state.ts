@@ -7,8 +7,9 @@
 // says beside its query why it does not.
 import type { DatabaseSync } from "node:sqlite";
 
+import { evidenceHolds, evidenceSetAside } from "./evidence-held.ts";
 import { backsDirectly, type CareerEvidenceStance } from "./graph/schema.ts";
-import { GONE, sourceHolds } from "./recording-hold.ts";
+import { sourceHolds } from "./recording-hold.ts";
 
 export type PieceState = "held" | "denied" | "yes" | "gigradar" | "taken_in" | "waits";
 export interface Stated {
@@ -34,8 +35,18 @@ export const fromGigradar = (db: DatabaseSync): boolean =>
 interface NodeRow { id: number; node: number; confirmation: string; gone: string | null }
 interface EdgeRow { id: number; a: number; b: number; confirmation: string; gone: string | null; live: number }
 interface Rest { id: number; source: string; stance: CareerEvidenceStance | null }
-interface HeldWritten { recording_id: number | null; reason: string }
+interface EdgeRest extends Rest { kind: string }
 interface Yes { auto: boolean; nodeId: number; sources: string[] }
+
+export interface CareerEdgeSummary { id: number; a: number; b: number; relation: string }
+export interface StandingEdgeEvidence { id: number; source: string; kind: string }
+export interface CareerStateSnapshot {
+  edges: CareerEdgeSummary[];
+  edgeStates: Map<number, Stated>;
+  edgeEvidence: Map<number, StandingEdgeEvidence[]>;
+  nodeStates: (piece: Piece) => Stated;
+  holds: (source: string) => string | null;
+}
 
 const once = <T>(make: () => T): (() => T) => {
   let made: { value: T } | undefined;
@@ -89,26 +100,9 @@ interface SharedContext {
 
 function sharedContext(db: DatabaseSync): SharedContext {
   const source = sourceHolds(db), mirror = fromGigradar(db);
-  const aside = once(() =>
-    hasTable(db, "evidence_set_aside")
-      ? new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map((row) => Number(row.id)))
-      : new Set<number>(),
-  );
-  // Preloaded map removes all per-item `held_evidence` queries.
-  const heldWritten = once(() => {
-    const map = new Map<number, HeldWritten>();
-    if (!hasTable(db, "held_evidence")) return map;
-    for (const row of db.prepare("SELECT evidence_id, recording_id, reason FROM held_evidence").all() as Array<{ evidence_id: number; recording_id: number | null; reason: string }>) {
-      map.set(Number(row.evidence_id), { recording_id: row.recording_id === null ? null : Number(row.recording_id), reason: row.reason });
-    }
-    return map;
-  });
-  const isHeld = (item: Rest): boolean => {
-    if (source(item.source) !== null) return true;
-    const row = heldWritten().get(Number(item.id));
-    if (!row) return false;
-    return row.recording_id === null ? row.reason !== GONE : source(`sosia:recording/${row.recording_id}`) !== null;
-  };
+  const aside = once(() => evidenceSetAside(db));
+  const evHolds = once(() => evidenceHolds(db, source));
+  const isHeld = (item: Rest): boolean => evHolds()(item) !== null;
   const yeses = once(() => readYeses(db));
   const autoTargets = once(() =>
     hasTable(db, "auto_accepts") && hasColumn(db, "auto_accepts", "target")
@@ -118,7 +112,7 @@ function sharedContext(db: DatabaseSync): SharedContext {
   return { source, mirror, aside, isHeld, yeses, autoTargets };
 }
 
-/** Single source of truth for piece state rules, shared by `statesFor` and `edgeStates`. */
+/** Single source of truth for piece state rules, shared by `statesFor`, `edgeStates`, and `careerStateSnapshot`. */
 function computeState(
   ctx: SharedContext,
   kind: "edge" | "fact",
@@ -128,21 +122,45 @@ function computeState(
   gone: string | null,
   rests: readonly Rest[],
   fromOrigin: boolean,
+  collectStanding?: StandingEdgeEvidence[],
 ): Stated {
-  const target = kind === "edge" ? `edge:${id}` : `node:${id}`;
-  const made = kind === "edge" ? (ctx.yeses().edges.get(id) ?? []).filter((yes) => yes.nodeId === nodeId) : [];
-  // An employer edge has the state of the yeses that made it (D81), whatever is stored on it.
-  const onlyAuto = made.length > 0 && made.every((yes) => yes.auto);
-  const confirmed = made.some((yes) => !yes.auto) || (!onlyAuto && confirmation === "owner_confirmed");
+  const yeses = ctx.yeses();
+  const rawMade = kind === "edge" && yeses.edges.size > 0 ? yeses.edges.get(id) : undefined;
+  let onlyAuto = false;
+  let confirmed = false;
+  let made: Yes[] | undefined;
+  if (rawMade) {
+    made = rawMade.filter((yes) => yes.nodeId === nodeId);
+    // An employer edge has the state of the yeses that made it (D81), whatever is stored on it.
+    onlyAuto = made.length > 0 && made.every((yes) => yes.auto);
+    confirmed = made.some((yes) => !yes.auto) || (!onlyAuto && confirmation === "owner_confirmed");
+  } else {
+    confirmed = confirmation === "owner_confirmed";
+  }
   const aside = ctx.aside();
-  const stands = rests.filter((item) => !ctx.isHeld(item) && !aside.has(Number(item.id)));
+  const hasAside = aside.size > 0;
+  let standingCount = 0;
+  let hasDenial = false;
+  let hasDirect = false;
+  for (let i = 0; i < rests.length; i += 1) {
+    const item = rests[i]!;
+    if (ctx.isHeld(item) || (hasAside && aside.has(Number(item.id)))) continue;
+    standingCount += 1;
+    if (item.stance === "denies") hasDenial = true;
+    else if (collectStanding) collectStanding.push({ id: Number(item.id), source: item.source, kind: (item as EdgeRest).kind });
+    if (backsDirectly(item)) hasDirect = true;
+  }
   // An automatic edge without evidence of its own rests on the sources of the yeses that made it.
-  const allHeld = rests.length ? !stands.length : onlyAuto && made.every((yes) => yes.sources.every((one) => ctx.source(one) !== null));
+  const allHeld = rests.length ? standingCount === 0 : onlyAuto && made!.every((yes) => yes.sources.every((one) => ctx.source(one) !== null));
   if (allHeld && !confirmed) return { state: "held", takenIn: false };
   // The same no as standing() in twin.ts: a denial, and nothing that says otherwise.
-  if (gone !== null || (stands.some((item) => item.stance === "denies") && !stands.some(backsDirectly))) return { state: "denied", takenIn: false };
+  if (gone !== null || (hasDenial && !hasDirect)) return { state: "denied", takenIn: false };
   if (confirmed) return { state: "yes", takenIn: false };
-  const takenIn = onlyAuto || (kind === "fact" && ctx.yeses().autoFacts.has(id)) || ctx.autoTargets().has(target);
+  const autoTargets = ctx.autoTargets();
+  const takenIn =
+    onlyAuto ||
+    (kind === "fact" && yeses.autoFacts.has(id)) ||
+    (autoTargets.size > 0 && autoTargets.has(kind === "edge" ? `edge:${id}` : `node:${id}`));
   if (ctx.mirror || fromOrigin) return { state: "gigradar", takenIn };
   return { state: takenIn ? "taken_in" : "waits", takenIn };
 }
@@ -156,7 +174,10 @@ const edgeRowsOf = new WeakMap<(piece: Piece) => Stated, (id: number) => EdgeRow
  * (withdrawn, or the owner's no), yes, gigradar, taken in, waits.
  */
 export function statesFor(db: DatabaseSync): (piece: Piece) => Stated {
-  const ctx = sharedContext(db);
+  return statesForWithContext(db, sharedContext(db));
+}
+
+function statesForWithContext(db: DatabaseSync, ctx: SharedContext): (piece: Piece) => Stated {
   const hasOrigin = hasTable(db, "piece_origin");
   const originReader = (low: string, high: string) => {
     if (!hasOrigin) return () => false;
@@ -264,30 +285,103 @@ export function edgeStates(db: DatabaseSync, edgeIds?: Iterable<number>): Map<nu
   const filtered = wanted === null ? rows : rows.filter((row) => wanted.has(Number(row.id)));
   if (!filtered.length) return result;
 
-  const evidenceByTarget = new Map<string, Rest[]>();
+  const evidenceByEdge = new Map<number, Rest[]>();
   const evidenceRows = narrow
     ? (db.prepare("SELECT id, target, source, stance FROM career_evidence WHERE target IN (SELECT value FROM json_each(?))").all(JSON.stringify(filtered.map((row) => `edge:${row.id}`))) as unknown as Array<Rest & { target: string }>)
-    : (db.prepare("SELECT id, target, source, stance FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;'").iterate() as Iterable<Rest & { target: string }>);
-  for (const row of evidenceRows) {
-    const list = evidenceByTarget.get(row.target);
+    : (db.prepare("SELECT id, target, source, stance FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;'").all() as unknown as Array<Rest & { target: string }>);
+  for (let i = 0; i < evidenceRows.length; i += 1) {
+    const row = evidenceRows[i]!;
+    const edgeId = Number(row.target.slice(5));
+    if (!Number.isSafeInteger(edgeId) || row.target !== `edge:${edgeId}`) continue;
+    const list = evidenceByEdge.get(edgeId);
     if (list) list.push(row);
-    else evidenceByTarget.set(row.target, [row]);
+    else evidenceByEdge.set(edgeId, [row]);
   }
 
-  const origins = new Set<string>();
+  const origins = new Set<number>();
   if (!ctx.mirror && hasTable(db, "piece_origin")) {
     const originRows = narrow
       ? (db.prepare("SELECT piece FROM piece_origin WHERE piece IN (SELECT value FROM json_each(?)) AND program = 'gigradar'").all(JSON.stringify(filtered.map((row) => `sosia:edge/${row.id}`))) as Array<{ piece: string }>)
       : (db.prepare("SELECT piece FROM piece_origin WHERE piece >= 'sosia:edge/' AND piece < 'sosia:edge0' AND program = 'gigradar'").all() as Array<{ piece: string }>);
-    for (const row of originRows) origins.add(row.piece);
+    for (let i = 0; i < originRows.length; i += 1) {
+      const piece = originRows[i]!.piece;
+      const edgeId = Number(piece.slice(11));
+      if (Number.isSafeInteger(edgeId) && piece === `sosia:edge/${edgeId}`) origins.add(edgeId);
+    }
   }
 
-  for (const row of filtered) {
+  const emptyRests: readonly Rest[] = [];
+  const hasOrigins = origins.size > 0;
+  for (let i = 0; i < filtered.length; i += 1) {
+    const row = filtered[i]!;
     const id = Number(row.id);
-    const rests = evidenceByTarget.get(`edge:${id}`) ?? [];
-    result.set(id, computeState(ctx, "edge", id, Number(row.a), row.confirmation, row.gone, rests, origins.has(`sosia:edge/${id}`)));
+    const rests = evidenceByEdge.get(id) ?? emptyRests;
+    result.set(id, computeState(ctx, "edge", id, Number(row.a), row.confirmation, row.gone, rests, hasOrigins && origins.has(id)));
   }
   return result;
+}
+
+/**
+ * One-pass snapshot of all career edges, their states, their standing non-denying evidence, and a
+ * node-state reader sharing the exact same hold/aside/yeses context. Avoids rescanning `career_edges`
+ * and `career_evidence` or rebuilding `sourceHolds`/`evidenceHolds` for callers that need all of them.
+ */
+export function careerStateSnapshot(db: DatabaseSync): CareerStateSnapshot {
+  const ctx = sharedContext(db);
+  const edgeRows = db
+    .prepare("SELECT id, from_id AS a, to_id AS b, relation, confirmation_state AS confirmation, invalidated_at AS gone FROM career_edges ORDER BY id")
+    .all() as Array<{ id: number; a: number; b: number; relation: string; confirmation: string; gone: string | null }>;
+  const edgeMap = new Map<number, Stated>();
+  const edgeEvidence = new Map<number, StandingEdgeEvidence[]>();
+  const edges: CareerEdgeSummary[] = new Array(edgeRows.length);
+
+  if (edgeRows.length > 0) {
+    const evidenceByEdge = new Map<number, EdgeRest[]>();
+    const evidenceRows = db
+      .prepare("SELECT id, target, source, stance, source_kind AS kind FROM career_evidence WHERE target >= 'edge:' AND target < 'edge;'")
+      .all() as unknown as Array<EdgeRest & { target: string }>;
+    for (let i = 0; i < evidenceRows.length; i += 1) {
+      const row = evidenceRows[i]!;
+      const edgeId = Number(row.target.slice(5));
+      if (!Number.isSafeInteger(edgeId) || row.target !== `edge:${edgeId}`) continue;
+      const list = evidenceByEdge.get(edgeId);
+      if (list) list.push(row);
+      else evidenceByEdge.set(edgeId, [row]);
+    }
+
+    const origins = new Set<number>();
+    if (!ctx.mirror && hasTable(db, "piece_origin")) {
+      const originRows = db
+        .prepare("SELECT piece FROM piece_origin WHERE piece >= 'sosia:edge/' AND piece < 'sosia:edge0' AND program = 'gigradar'")
+        .all() as Array<{ piece: string }>;
+      for (let i = 0; i < originRows.length; i += 1) {
+        const piece = originRows[i]!.piece;
+        const edgeId = Number(piece.slice(11));
+        if (Number.isSafeInteger(edgeId) && piece === `sosia:edge/${edgeId}`) origins.add(edgeId);
+      }
+    }
+
+    const emptyRests: readonly EdgeRest[] = [];
+    const hasOrigins = origins.size > 0;
+    for (let i = 0; i < edgeRows.length; i += 1) {
+      const row = edgeRows[i]!;
+      const id = Number(row.id);
+      const a = Number(row.a);
+      edges[i] = { id, a, b: Number(row.b), relation: row.relation };
+      const rests = evidenceByEdge.get(id) ?? emptyRests;
+      const standing = rests.length > 0 ? ([] as StandingEdgeEvidence[]) : undefined;
+      edgeMap.set(id, computeState(ctx, "edge", id, a, row.confirmation, row.gone, rests, hasOrigins && origins.has(id), standing));
+      if (standing && standing.length > 0) edgeEvidence.set(id, standing);
+    }
+  }
+
+  return {
+    edges,
+    edgeStates: edgeMap,
+    edgeEvidence,
+    nodeStates: statesForWithContext(db, ctx),
+    holds: ctx.source,
+  };
 }
 
 /** The state of one piece. For more than one, ask `statesFor` or `edgeStates` once. */

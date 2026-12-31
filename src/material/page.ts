@@ -17,6 +17,7 @@ import zlib from "node:zlib";
 import { getMeta, openTwin } from "../home.ts";
 import { htmlText, MAX_TEXT } from "./legacy.ts";
 import { ReadError, tidy } from "./read.ts";
+import { checkPaperIn } from "../paper-hold.ts";
 import { keptOut, MirrorError, write } from "../record.ts";
 
 /** Largest response body Sosia will read from a web page (2 MB). */
@@ -301,6 +302,7 @@ export async function addPage(home: string, rawUrl: string, opts: FetchPageOptio
     const back = !inserted.changes && kept !== undefined && kept.hash !== hash;
     if (back) db.prepare("UPDATE documents SET added_at = ? WHERE hash = ?").run(page.fetchedAt, hash);
     const row = db.prepare("SELECT id, name, text, added_at FROM documents WHERE hash = ?").get(hash) as { id: number; name: string; text: string; added_at: string };
+    checkPaperIn(db, Number(row.id), row.name, row.text, { now: page.fetchedAt });
     return {
       as: "document" as const,
       link: `sosia:document/${row.id}`,

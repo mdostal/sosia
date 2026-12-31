@@ -22,6 +22,7 @@ import { letGoOfMarks } from "./hardly-shown.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock, withLock } from "./lock.ts";
+import { documentHeld } from "./paper-held.ts";
 import { recordingHoldOf } from "./recording-hold.ts";
 import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
@@ -86,15 +87,15 @@ interface Source {
   interview?: string;
 }
 
-/** What a held recording is called, here and in the sentence the window makes of it. */
-const HELD_NAME = "a held recording";
+/** What a held recording or paper is called, here and in the sentence the window makes of it. */
+const HELD_NAME = "a held recording", HELD_PAPER = "a held paper";
 
 /** The source as the live twin has it, and the prints it is known by. */
 function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number): Source {
   if (kind === "document") {
     const row = hasTable(db, "documents") ? (db.prepare("SELECT name, hash, file, text FROM documents WHERE id = ?").get(id) as { name: string; hash: string; file: string | null; text: string } | undefined) : undefined;
     if (!row) throw new ForgetError("not_found", `No document ${id}`);
-    return { name: row.name, prints: [row.hash, sha256(row.text), fileHash(row.file)].filter((p): p is string => Boolean(p)) };
+    return { name: documentHeld(db, id) === null ? row.name : HELD_PAPER, prints: [row.hash, sha256(row.text), fileHash(row.file)].filter((p): p is string => Boolean(p)) };
   }
   const row = db.prepare("SELECT * FROM episodes WHERE id = ?").get(id) as { title: string; source: string; external_id: string; content_hash?: string | null; file_path?: string | null; metadata: string } | undefined;
   if (!row) throw new ForgetError("not_found", `No recording ${id}`);

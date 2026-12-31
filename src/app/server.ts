@@ -45,6 +45,7 @@ import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording, waitingLabel } from "../owner.ts";
 import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
+import { isPaperLookReady, startPaperLook } from "../paper-hold.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayOfFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
@@ -98,6 +99,7 @@ import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
 import { hardlyShownRoute } from "./routes/hardly-shown.ts";
+import { spansRoute } from "./routes/spans.ts";
 import { upgradeRoute } from "./routes/upgrade.ts";
 import { TailnetNode, TAILNET_NODE_DIR } from "./tailnet-node.ts";
 import { formatTailscaleCommand, inspectTailscale, parseServeStatus, runTailscaleServe, type TailscaleRunner, type TailscaleStatus } from "./tailscale.ts";
@@ -1561,7 +1563,7 @@ function bodyToFile(req: IncomingMessage, file: string, max: number): Promise<bo
 }
 
 /** POST /api/restore[?replace=1]: the backup's bytes in, the folder put back from them. The twin there is kept aside, whole. */
-async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
+async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams, paperLook: { stop: () => Promise<void>; restart: (home: string) => Promise<void> }): Promise<void> {
   if (twinUpgradeHeld(opts.home)) throw new AppError(409, "gone_back", new UpgradeHeldError().message);
   if (!/^application\/octet-stream\s*(;|$)/i.test(req.headers["content-type"] ?? "")) return fail(res, 415, "bad_request", "Send the backup file as it is.");
   const holder = lockHolder(opts.home);
@@ -1572,14 +1574,23 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
     if (!(await bodyToFile(req, incoming, MAX_RESTORE_BYTES))) return fail(res, 413, "bad_request", "That file is too big to be a Sosia backup.");
     if (twinUpgradeHeld(opts.home)) throw new AppError(409, "gone_back", new UpgradeHeldError().message);
     let report: Awaited<ReturnType<typeof restoreBackup>>;
+    const replace = flag.parse(searchParams.get("replace") ?? undefined) ?? false;
+    let stoppedPaperLook = false;
+    let restartedPaperLook = false;
     try {
       letKeyGo();
-      const replace = flag.parse(searchParams.get("replace") ?? undefined) ?? false;
       // This app's own reading ends first; what it was reading belongs to the twin that goes aside.
-      if (replace) await stopIntakeRead(opts.home);
+      if (replace) {
+        await stopIntakeRead(opts.home);
+        await paperLook.stop();
+        stoppedPaperLook = true;
+      }
       report = await restoreBackup({ file: incoming, home: opts.home, replace });
       followHolds(opts.home);
+      await paperLook.restart(opts.home);
+      restartedPaperLook = true;
     } catch (error) {
+      if (stoppedPaperLook && !restartedPaperLook) await paperLook.restart(opts.home);
       throw backupError(error);
     }
     json(res, 200, report);
@@ -1861,6 +1872,7 @@ async function handle(
   localName: string | null,
   updateRoute: ReturnType<typeof desktopUpdates>,
   pairing: PairingManager,
+  paperLook: { stop: () => Promise<void>; restart: (home: string) => Promise<void> },
 ): Promise<void> {
   // While the owner looks at the made-up twin, every read and write goes to its folder.
   // Requests already in progress keep their original folder across a change.
@@ -2023,11 +2035,13 @@ async function handle(
       try {
         const home = await desktop.pick(looking.demo);
         if (!home) return json(res, 200, {});
+        await paperLook.stop();
         await current.tailnetNode?.stop();
         setTailnetConfig(current.home, { enabled: false });
         current.tailnetNode = new TailnetNode({ directory: path.join(home, TAILNET_NODE_DIR), name: "sosia" });
         current.home = home;
         try { followHolds(home); } catch { /* the picked twin opens all the same */ }
+        await paperLook.restart(home);
         letKeyGo();
         if (current.links && localName) current.links = appConnections(current.localNamesDir ?? registryDir(), { id: current.links.self.id, name: localName, version: packageVersion() });
         current.session = new Session();
@@ -2090,7 +2104,7 @@ async function handle(
     }
   }
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
-  if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
+  if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams, paperLook);
   if (pathname === "/api/model" || pathname === "/api/model/keys" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, url, Boolean(remote));
   if (pathname === "/api/chat" && req.method === "POST") return chatRoute(req, res, opts);
   if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);
@@ -2141,6 +2155,7 @@ async function handle(
   if (pathname === "/api/notes/list" || pathname === "/api/notes/read") return notesRoute(req, res, opts, pathname);
   if (pathname === "/api/speech/setup") return speechSetupRoute(req, res, opts);
   if (pathname === "/api/hardly-shown" || pathname.startsWith("/api/hardly-shown/")) return hardlyShownRoute(req, res, opts, pathname);
+  if (pathname === "/api/spans" || pathname.startsWith("/api/spans/")) return spansRoute(req, res, opts, pathname, searchParams);
   if (req.method === "POST" && (pathname === "/api/documents" || pathname.startsWith("/api/documents/") || RECORDING_CHOICE.test(pathname))) return addRoute(req, res, opts, pathname, searchParams);
   if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
 
@@ -2306,6 +2321,42 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   const stopReconnecting = new AbortController();
   const stopReading = new AbortController();
   opts.soundSignal = stopReading.signal;
+  let paperLookHandle: { stop: () => Promise<void> } | null = null;
+  let paperLookQueue: Promise<void> = Promise.resolve();
+  let paperLookDeferredHome: string | null = null;
+  const runPaperLook = (work: () => Promise<void>): Promise<void> => {
+    const next = paperLookQueue.then(work, work);
+    paperLookQueue = next.catch(() => {});
+    return next;
+  };
+  const stopCurrentPaperLook = async (): Promise<void> => {
+    const active = paperLookHandle;
+    paperLookHandle = null;
+    paperLookDeferredHome = null;
+    await active?.stop();
+  };
+  const startCurrentPaperLook = (home: string): void => {
+    if (closing || process.env.SOSIA_UPDATE_PROBE === "1") return;
+    paperLookHandle = startPaperLook(home, {
+      onOlder: () => {
+        if (!closing && opts.home === home) paperLookDeferredHome = home;
+      },
+    });
+  };
+  const paperLook = {
+    stop: () => runPaperLook(stopCurrentPaperLook),
+    restart: (home: string) =>
+      runPaperLook(async () => {
+        await stopCurrentPaperLook();
+        startCurrentPaperLook(home);
+      }),
+    afterRequest: (home: string) => {
+      if (paperLookDeferredHome !== home || closing || process.env.SOSIA_UPDATE_PROBE === "1") return;
+      if (!isPaperLookReady(home)) return;
+      paperLookDeferredHome = null;
+      void paperLook.restart(home);
+    },
+  };
   let mutations: Promise<void> = Promise.resolve();
   let lastChange = Date.now();
   let quietSince = lastChange;
@@ -2318,7 +2369,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     // The owner's tap waits for the moment a backup holds the folder; it is never answered with "busy" by our own backup.
     const run = async () => {
       if (changes) await backupLetsGo(opts.home);
-      return handle(req, res, opts, port, looking, activeName, updateRoute, pairing);
+      await handle(req, res, opts, port, looking, activeName, updateRoute, pairing, paperLook);
+      paperLook.afterRequest(opts.home);
     };
     const serial = req.method !== "GET" && /^\/api\/(devices|desktop)(?:\/|$)/.test(req.url ?? "");
     const result = serial ? mutations.then(run) : run();
@@ -2357,6 +2409,9 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   if (process.env.SOSIA_UPDATE_PROBE !== "1" && fs.existsSync(opts.home)
     && fs.readdirSync(opts.home).some(name => /^\.pending-sound-[a-f0-9]{64}$/.test(name))) {
     startIntakeRead(opts.home, { resume: true, signal: stopReading.signal });
+  }
+  if (process.env.SOSIA_UPDATE_PROBE !== "1") {
+    startCurrentPaperLook(opts.home);
   }
   const address = server.address() as AddressInfo;
   port = address.port;
@@ -2436,6 +2491,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       await stopSound(opts.home, stopReading.signal);
       await stopSpeechSetup(opts.home);
       await finishIntakeRead(opts.home);
+      await paperLook.stop();
       await mutations;
       await opts.tailnetNode?.stop();
       await reconnecting;

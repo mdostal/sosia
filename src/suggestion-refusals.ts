@@ -1,4 +1,5 @@
 // The only refusal policy: a typed target, its claim and its source.
+import { evidenceSetAside } from './held.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Change } from './record.ts';
 import { factIdentities, factMatches, firstDay, lastDay, matchingFact, normalizedDates, sameSuggestionIdentity, suggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
@@ -45,10 +46,14 @@ export function refusalIndex(db: DatabaseSync) {
     for (const { row } of facts.entries)
         if (row.invalidated_at)
             found.push({ change: { do: 'fact', kind: row.kind, name: row.name }, source: 'owner', at: row.invalidated_at, target: `node:${row.id}`, whole: true });
-    for (const row of db.prepare("SELECT e.target,e.created_at FROM career_evidence e WHERE e.target LIKE 'node:%' AND e.owner_confirmed=1 AND e.stance='denies' AND NOT EXISTS(SELECT 1 FROM evidence_set_aside a WHERE a.evidence_id=e.id)").all() as Array<{
+    const aside = evidenceSetAside(db);
+    for (const row of db.prepare("SELECT e.id,e.target,e.created_at FROM career_evidence e WHERE e.target LIKE 'node:%' AND e.owner_confirmed=1 AND e.stance='denies'").all() as Array<{
+        id: number;
         target: string;
         created_at: string;
     }>) {
+        if (aside.has(Number(row.id)))
+            continue;
         const node = facts.byId.get(Number(row.target.slice(5)))?.[0]?.row;
         if (node)
             found.push({ change: { do: 'fact', kind: node.kind, name: node.name }, source: 'owner', at: row.created_at, target: row.target, whole: true });

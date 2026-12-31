@@ -13,7 +13,7 @@ import { getCareerNode, listAllCareerEvidence, listCareerEdges, listCareerFacets
 import { DEPTH_PACING, detectCareerDepth, planChapters, probeKey, type CareerDepth, type CareerDepthProfile, type GapProbe, type GraphSnapshot, rankGapProbes } from "../graph/interviewer.ts";
 import { careerNodeKey } from "../graph/store.ts";
 import { hasColumn, hasTable } from "../forget-twin.ts";
-import { evidenceHolds, facetsShown, recordingHold, shown } from "../held.ts";
+import { evidenceHolds, evidenceSetAside, facetsShown, recordingHold, shown } from "../held.ts";
 import { getMeta } from "../home.ts";
 import { choicesOf, metadataOf, reindexRecording } from "../index-recordings.ts";
 import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, suggestIn, suggestionBatch, withdraw, write, type Change, type SuggestionRow, type SuggestionState } from "../record.ts";
@@ -49,7 +49,7 @@ export function snapshotOf(db: DatabaseSync): GraphSnapshot {
   const interviews = new Set(keptInterviews(db).map((kept) => kept.recording));
   // A yes to words about one side of a thing does not say the whole of it is right (record.ts), so it may still be asked.
   const oneSide = (target: string, source: string): boolean => !confirmed.has(target) && interviews.has(Number(TURN.exec(source)?.[1]));
-  const aside = new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map((row) => Number(row.id)));
+  const aside = evidenceSetAside(db);
   const holds = sourceHolds(db), shows = edgesShown(db, "owner");
   return {
     nodes: nodes.map((node) => ({ id: node.id, kind: node.kind, name: node.name, summary: node.summary, attributes: node.attributes as Record<string, unknown>, validFrom: node.validFrom, validTo: node.validTo, lengthUnknown: node.datesRead && node.end === "unknown", confirmationState: node.confirmationState, fluencyTier: node.fluencyTier, lastPracticedAt: node.lastPracticedAt })),

@@ -79,7 +79,7 @@ function lived(): void {
   const waiting = listSuggestions(db, "waiting").find((s) => s.change.name === "Raku firing")!;
   db.close();
   accept(home, [waiting.id]);
-  run(file(), (d) => d.exec(`INSERT INTO paper_holds (document_id, state, "by", looked_at) SELECT id, CASE id WHEN ${added.id} THEN 'held' ELSE 'free' END, 'owner', '2026-07-01' FROM documents`));
+  run(file(), (d) => d.exec(`INSERT OR REPLACE INTO paper_holds (document_id, state, "by", looked_at) SELECT id, CASE id WHEN ${added.id} THEN 'held' ELSE 'free' END, 'owner', '2026-07-01' FROM documents`));
 }
 function wentBack(): void {
   upgraded();
@@ -190,10 +190,10 @@ describe("what going back would lose", () => {
   it("does not count paper holds that already existed in the snapshot", () => {
     makeDemo({ home, mode: "own" });
     const [before, after, free] = [1, 2, 3].map((n) => addText(home, { name: `Note ${n}`, text: `Kiln entry ${n}.` }).id);
-    run(file(), (d) => d.exec(`INSERT INTO paper_holds (document_id, state, "by", looked_at) VALUES (${before}, 'held', 'owner', '2026-06-01'); DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;`));
+    run(file(), (d) => d.exec(`INSERT OR REPLACE INTO paper_holds (document_id, state, "by", looked_at) VALUES (${before}, 'held', 'owner', '2026-06-01'); DROP TABLE piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 7;`));
     upgradeTwin(home, { now: UPGRADED });
     expect(upgradeBack(home).lost.holds).toBe(0);
-    run(file(), (d) => d.exec(`INSERT INTO paper_holds (document_id, state, "by", looked_at) VALUES (${after}, 'held', 'owner', '2026-07-02'), (${free}, 'free', 'owner', '2026-07-02');`));
+    run(file(), (d) => d.exec(`INSERT OR REPLACE INTO paper_holds (document_id, state, "by", looked_at) VALUES (${after}, 'held', 'owner', '2026-07-02'), (${free}, 'free', 'owner', '2026-07-02');`));
     expect(upgradeBack(home).lost.holds).toBe(1);
   });
 

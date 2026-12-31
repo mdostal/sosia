@@ -157,7 +157,7 @@ describe("the same answers as before", () => {
           6,
           "1ac5005ced1b5e36",
         ],
-        "fee0ac470f59f9aa",
+        "ff928cd6eb0445b5",
       ]
     `);
     expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"3dadcc0b69c70950"`);
@@ -263,7 +263,7 @@ describe("the same answers as before", () => {
           "conflict: A fact on file already says this, with these dates. Change the dates, or look at that fact first",
           "conflict: A fact on file already says this, with these dates. Change the dates, or look at that fact first",
           "changed: This line changed since it was shown. Look at it again",
-          "saved",
+          "changed: This line changed since it was shown. Look at it again",
         ],
         [
           "saved",
