@@ -1,0 +1,73 @@
+id: rt-06-marks
+epic: real-twin
+title: Marks for work and friends, kept and counted right
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+description: |-
+  A new table in voice.db: fits(id, card, half, audience work|friends, marked, at). The latest row counts; no row means "not said". POST /api/voice/fits writes one. A marked version is never the losing one: neither marked gives a pair as today; only the picked one marked gives a pair for those audiences; the other marked, or both, gives none. A marked version is a good example for its audiences whatever was picked, and lessonOf leaves it out of what the owner turned down.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given each row of the table in the design discussion, when pairs are made, then the result is the one written there.
+- Given a marked version that was not picked, when a round ends, then it is not counted as turned down.
+- Given a test card, when marked, then it never teaches.
+- Given a voice.db from the last release, when opened, then it steps forward and keeps every answer; an older backup still restores.
+- Given a mark taken back, when read, then it says "not said", never "no".
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/voice/store.ts
+    purpose: VOICE_STEPS.
+  - path: src/voice/cards.ts
+    purpose: pairsOf and lessonOf.
+files_to_modify:
+- file: src/voice/store.ts
+  change: the table and its step
+- file: src/voice/cards.ts
+  change: pairsOf and lessonOf
+- file: src/app/server.ts
+  change: POST /api/voice/fits
+- file: src/backup.ts
+  change: only if the step needs it
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: A6 and A7, marks for work and friends. No mark means "not said", never "no".
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.

@@ -1,0 +1,70 @@
+id: rt-17-sound-and-video
+epic: real-twin
+title: Recordings and video, written out on this computer
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-11-own-now
+description: |-
+  A folder of sound or video can be added (.opus, .m4a, .mp3, .wav, .mp4, .mov, .mkv, .webm). The words are written out on this computer with a local speech model the owner has or downloads; nothing leaves it. The original stays where it is or goes to the archive, as the owner picks. A recording that is on file already, from Circleback for example, is found by its time and length and is not added twice. Who speaks is unknown until the owner says it; an unknown speaker is never taken as the owner. Holding rules apply as to any recording.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given a made-up recording, when added, then its words open at their second.
+- Given the same call from Circleback and as a sound file, when both are there, then there is one recording.
+- Given two speakers and no names, when added, then no word counts as the owner's until the owner picks their voice.
+- Given no speech model, when added, then the file waits, and the screen says what is missing.
+- Given the app is closed half way, when opened again, then it goes on where it was.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/recordings.ts
+    purpose: How a recording and its turns are kept.
+files_to_modify:
+- file: src/material/
+  change: the reader for sound
+- file: src/intake.ts
+  change: the kinds of folder
+- file: src/recordings.ts
+  change: one recording from two places
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: Sound and video are kept in the archive and written out on this computer.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.

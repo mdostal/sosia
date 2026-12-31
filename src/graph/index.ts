@@ -4,6 +4,7 @@
 // Carried over from GigRadar's src/lib/experience-graph; until the switch
 // (docs/ARCHITECTURE.md, "Moving out of GigRadar") fix bugs in both.
 export * from "./store.ts";
+export type { FactDates } from "./dates.ts";
 export * from "./freshness.ts";
 export * from "./interviewer.ts";
 export { configureExperienceGraphStorage, type ExperienceGraphStorage } from "./storage.ts";
