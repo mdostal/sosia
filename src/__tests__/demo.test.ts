@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { addCareerEvidence, upsertCareerNode } from "../graph/index.ts";
 import { makeDemo } from "../demo.ts";
+import { roundNow, startRound } from "../voice/cards.ts";
+import { openVoice, voicePath } from "../voice/store.ts";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
 import { importGigradar } from "../import-gigradar.ts";
 import { countWaiting, listWaiting } from "../owner.ts";
@@ -205,5 +207,76 @@ describe("sosia demo", () => {
     const own = JSON.parse(cli("demo")) as { home: string };
     expect(own.home).toBe(path.join(dir, "data", "sosia-demo"));
     expect(() => cli("demo", "--home", home)).toThrow();
+  });
+});
+
+describe("the demo with a real life's faults (rt-01)", () => {
+  type Row = { id: number; name: string; valid_from: string | null; valid_to: string | null; attributes: string };
+  const rows = (kind: string, home: string): Row[] => {
+    const db = openTwin(home);
+    try {
+      return db.prepare("SELECT id, name, valid_from, valid_to, attributes FROM career_nodes WHERE kind = ? ORDER BY id").all(kind) as unknown as Row[];
+    } finally {
+      db.close();
+    }
+  };
+
+  it("has each fault the owner met, in either mode", () => {
+    for (const mode of ["own", "mirror"] as const) {
+      const home = path.join(dir, mode);
+      makeDemo({ home, mode, faults: true });
+      const roles = rows("role", home);
+      const text = roles.map((role) => ({ ...role, says: JSON.parse(role.attributes) as { start?: string; end?: string } }));
+      // Dates as text, which no date field took.
+      const asText = text.filter((role) => role.says.start);
+      expect(asText.length).toBeGreaterThanOrEqual(3);
+      for (const role of asText) {
+        expect(role.says.start).toMatch(/^[A-Z][a-z]{2} \d{4}$/);
+        expect(role.valid_from).toBeNull();
+      }
+      expect(asText.some((role) => role.says.end === "Present")).toBe(true);
+      expect(text.some((role) => role.valid_from && !role.valid_to && !role.says.end)).toBe(true);
+      expect(text.filter((role) => !role.valid_from && !role.says.start).length).toBeGreaterThanOrEqual(2);
+
+      const db = openTwin(home);
+      const shared = db
+        .prepare("SELECT n.name FROM career_edges e JOIN career_nodes n ON n.id = e.from_id WHERE e.relation = 'role_at' GROUP BY e.from_id HAVING count(DISTINCT e.to_id) = 2")
+        .all() as Array<{ name: string }>;
+      const onlyRepository = db
+        .prepare(
+          `SELECT n.name FROM career_nodes n WHERE n.kind = 'project' AND EXISTS (SELECT 1 FROM career_evidence e WHERE e.target = 'node:' || n.id)
+             AND NOT EXISTS (SELECT 1 FROM career_evidence e WHERE e.target = 'node:' || n.id AND e.source_kind != 'repo')`,
+        )
+        .all() as Array<{ name: string }>;
+      db.close();
+      expect(shared).toHaveLength(1);
+      expect(onlyRepository).toHaveLength(12);
+      for (const { name } of onlyRepository) expect(name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    }
+  });
+
+  it("has voice cards ready to deal, some versions with smileys and some without", () => {
+    const home = path.join(dir, "demo");
+    makeDemo({ home, faults: true });
+    const voice = openVoice(home);
+    try {
+      const texts = (voice.prepare("SELECT text FROM versions").all() as Array<{ text: string }>).map((row) => row.text);
+      const smiling = texts.filter((words) => /\p{Extended_Pictographic}/u.test(words));
+      expect(smiling.length).toBeGreaterThan(0);
+      expect(smiling.length).toBeLessThan(texts.length);
+      startRound(voice);
+      expect(roundNow(voice)!.hand).toHaveLength(5);
+    } finally {
+      voice.close();
+    }
+  });
+
+  it("is the same every time, and the plain demo has none of it", () => {
+    for (const name of ["a", "b"]) makeDemo({ home: path.join(dir, name), faults: true });
+    expect(records(twinDbPath(path.join(dir, "a")))).toEqual(records(twinDbPath(path.join(dir, "b"))));
+    expect(records(voicePath(path.join(dir, "a")))).toEqual(records(voicePath(path.join(dir, "b"))));
+    makeDemo({ home: path.join(dir, "plain") });
+    expect(fs.readdirSync(path.join(dir, "plain"))).toEqual(["twin.db"]);
+    expect(rows("role", path.join(dir, "plain"))).toHaveLength(1);
   });
 });
