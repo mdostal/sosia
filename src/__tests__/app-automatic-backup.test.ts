@@ -6,7 +6,8 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
-import { takeLock } from "../lock.ts";
+import { runAutomaticBackup } from "../automatic-backup.ts";
+import { lockHolder, takeLock } from "../lock.ts";
 import { makeDemo } from "../demo.ts";
 
 let root: string;
@@ -35,7 +36,7 @@ async function begin(mode?: "own" | "mirror") {
   const home = path.join(root, "home");
   if (mode) makeDemo({ home, mode });
   const session = new Session();
-  server = await startServer({ home, session, demoHome: path.join(root, "demo") });
+  server = await startServer({ home, session, demoHome: path.join(root, "demo"), backupQuietMs: 0 });
   const port = server.port;
   const traded = await call(port, "POST", "/api/start", undefined, { code: session.pageCode });
   const key = traded.json().key as string;
@@ -52,6 +53,25 @@ it("checks an own twin backup at startup and exposes its successful state", asyn
   const state = response.json();
   expect(state).toMatchObject({ destination: expect.any(String), lastSuccess: expect.any(String), lastFile: expect.any(String), error: null });
   expect(fs.existsSync(state.lastFile)).toBe(true);
+});
+
+it("does not start while the owner is busy, and a tap waits for a running backup instead of failing", async () => {
+  const home = path.join(root, "home");
+  makeDemo({ home, mode: "own" });
+  const session = new Session();
+  server = await startServer({ home, session, demoHome: path.join(root, "demo") });
+  const { port } = server;
+  const key = (await call(port, "POST", "/api/start", undefined, { code: session.pageCode })).json().key as string;
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect((await call(port, "GET", "/api/backup/automatic", key)).json().lastSuccess).toBeNull();
+  expect(fs.existsSync(path.join(home, "backups"))).toBe(false);
+  // The first part of a backup runs under the folder's lock from its first moment.
+  const backup = runAutomaticBackup({ home });
+  expect(lockHolder(home)?.what).toBe("backup");
+  const answers = await Promise.all([1, 2, 3].map((id) => call(port, "POST", "/api/facts/yes", key, { id })));
+  expect(answers.map((a) => a.json().error?.code ?? "done")).not.toContain("busy");
+  expect(answers.map((a) => a.status)).toContain(200);
+  await backup;
 });
 
 it("leaves mirror backups unneeded at startup", async () => {

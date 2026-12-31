@@ -1,4 +1,4 @@
-import { readAutomaticBackup, runAutomaticBackup, setAutomaticBackupDestination } from "../automatic-backup.ts";
+import { backupLetsGo, readAutomaticBackup, runAutomaticBackup, setAutomaticBackupDestination } from "../automatic-backup.ts";
 import { updateSchedule } from "./update-schedule.ts";
 // The local server behind the window. Node's own http, on 127.0.0.1 with a
 // port the system picks. Every request passes the guard (guard.ts) first. The
@@ -2146,6 +2146,8 @@ async function handle(
 
 export interface ServerOptions {
   port?: number;
+  /** How long the owner has changed nothing before an automatic backup starts. */
+  backupQuietMs?: number;
   onUpdateRestart?: (automatic: boolean) => Promise<boolean>;
   updateWindowVisible?: () => boolean;
   /** Signed release source for desktop integration tests. */
@@ -2269,11 +2271,19 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let closing = false;
   const stopReconnecting = new AbortController();
   let mutations: Promise<void> = Promise.resolve();
+  let lastChange = Date.now();
+  let quietSince = lastChange;
   const server = http.createServer((req, res) => {
     if (closing) { res.writeHead(503); res.end(); return; }
     if (restarting) return fail(res, 503, "busy", "Sosia is restarting.");
     activeRequests += 1;
-    const run = () => handle(req, res, opts, port, looking, activeName, updateRoute, pairing);
+    const changes = req.method !== "GET" && req.method !== "HEAD";
+    if (changes) lastChange = Date.now();
+    // The owner's tap waits for the moment a backup holds the folder; it is never answered with "busy" by our own backup.
+    const run = async () => {
+      if (changes) await backupLetsGo(opts.home);
+      return handle(req, res, opts, port, looking, activeName, updateRoute, pairing);
+    };
     const serial = req.method !== "GET" && /^\/api\/(devices|desktop)(?:\/|$)/.test(req.url ?? "");
     const result = serial ? mutations.then(run) : run();
     if (serial) mutations = result.catch(() => {});
@@ -2349,10 +2359,16 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     backupFlight = runAutomaticBackup({ home: opts.home, signal: stopBackingUp.signal }).finally(() => { backingUp = false; });
     return backupFlight;
   };
-  // Let the caller announce readiness before a backup starts doing any work.
-  const firstBackup = setImmediate(() => { void backUpAutomatically().catch(() => {}); });
-  firstBackup.unref();
-  const backupTimer = setInterval(() => { void backUpAutomatically().catch(() => {}); }, 60_000);
+  // A backup starts when the owner has changed nothing for three minutes, so opening the app
+  // never competes with it. On a day without such a pause it starts after two hours anyway.
+  const quiet = opts.backupQuietMs ?? 3 * 60_000;
+  const backUpWhenQuiet = () => {
+    const now = Date.now();
+    if (now - lastChange < quiet && now - quietSince < 2 * 60 * 60_000) return;
+    quietSince = now;
+    void backUpAutomatically().catch(() => {});
+  };
+  const backupTimer = setInterval(backUpWhenQuiet, Math.min(60_000, Math.max(50, quiet)));
   backupTimer.unref();
   return {
     address: address.address,
@@ -2369,7 +2385,6 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     },
     close: async () => {
       closing = true;
-      clearImmediate(firstBackup);
       clearInterval(backupTimer);
       stopBackingUp.abort();
       stopReconnecting.abort();

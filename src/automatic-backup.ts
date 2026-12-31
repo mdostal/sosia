@@ -227,6 +227,21 @@ function recently(at: string | null, now: Date, interval: number): boolean {
   const elapsed = at ? now.getTime() - Date.parse(at) : NaN;
   return elapsed >= 0 && elapsed < interval;
 }
+const holding = new Map<string, Promise<unknown>>();
+/** Resolves when this process's automatic backup lets go of the folder, or at once when it holds nothing. */
+export async function backupLetsGo(home: string, most = 20_000): Promise<void> {
+  const held = holding.get(canonicalHome(home));
+  if (!held) return;
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([held.catch(() => {}), new Promise((resolve) => { timer = setTimeout(resolve, most); })]);
+  clearTimeout(timer);
+}
+/** Holds the folder for a backup, and lets the app's own requests wait for it instead of failing. */
+async function hold<T>(home: string, work: () => Promise<T>): Promise<T> {
+  const held = withLockAsync(home, "backup", work);
+  holding.set(home, held);
+  try { return await held; } finally { holding.delete(home); }
+}
 export function runAutomaticBackup(input: { home: string; now?: Date; signal?: AbortSignal }): Promise<AutomaticBackupState> {
   const home = canonicalHome(input.home);
   const existing = flights.get(home);
@@ -298,8 +313,8 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
       return didPublish ? captured : null;
       };
       const published = (changedAttempts.get(home) ?? 0) >= 3
-        ? await withLockAsync(home, "backup", async () => { const captured = await capture(); return captured ? complete(captured, true) : null; })
-        : await (async () => { const captured = await withLockAsync(home, "backup", capture); return captured ? complete(captured, false) : null; })();
+        ? await hold(home, async () => { const captured = await capture(); return captured ? complete(captured, true) : null; })
+        : await (async () => { const captured = await hold(home, capture); return captured ? complete(captured, false) : null; })();
       if (!published) return readAutomaticBackup(home);
       input.signal?.throwIfAborted();
       const removed = prune(read(home).copies, published.folder, checkDestination!, now, published.target);
