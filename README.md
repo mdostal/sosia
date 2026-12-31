@@ -339,3 +339,7 @@ MIT, see [LICENSE](LICENSE). Help is welcome: [CONTRIBUTING.md](CONTRIBUTING.md)
 | Teal | `#0d5257` | `#20696c` | the twin |
 
 The rest is in [the brand guide](.pHive/brand/brand-guide.html) and [brand-system.yaml](.pHive/brand/brand-system.yaml). They are right; a copy anywhere else may be old.
+
+Named neighbours can load shared skills with `twin_skills` after the owner enables
+**Skills** in Settings → Neighbours. The `sosia.skills/1` contract supports complete
+loads, paginated changes and private withdrawals; see [the tested example](docs/neighbours.md#a-learner-loading-skills).

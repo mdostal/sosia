@@ -12,6 +12,7 @@
 // only, unless it gives the owner's own token (SOSIA_OWNER_TOKEN), as the owner's chat does. None of this is a wall:
 // a program the owner runs as the owner can read twin.db itself.
 import fs from "node:fs";
+import { skillsFor } from "./skills.ts";
 import { DraftInput, ResultInput, neighbourDraft, neighbourDraftResult } from "./neighbour-drafts.ts";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -71,6 +72,17 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
   if (opts.as !== undefined && (opts.forOthers || sideId !== undefined)) throw new Error("--as answers one neighbour; it does not go with --for-others or a side.");
   if (opts.as !== undefined) {
     const server = othersServer(home, neighbourGate(home, opts.as, opts.token));
+    server.registerTool("twin_skills", {
+      description: "Load shared skills or changes since a completed mark. Requires skills permission. On mark_unknown restart with null and replace only after every page succeeds.",
+      inputSchema: { since: z.string().max(200).nullable().optional(), page: z.string().max(200).nullable().optional() },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    }, input => {
+      const neighbour = letIn(home, opts.as!, opts.token, "skills");
+      if ("error" in neighbour) return asText(neighbour);
+      const result = skillsFor(home, neighbour, input);
+      noteAsked(home, neighbour.id, "skills: " + ("error" in result ? result.error : "answered"));
+      return asText(result);
+    });
     suggestTest(server, home, opts.as, opts.token);
     const safe = async (work: () => unknown) => {
       try { return asText(await work()); }

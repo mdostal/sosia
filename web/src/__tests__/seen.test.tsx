@@ -74,7 +74,7 @@ describe("the source panel", () => {
     expect(within(part).getByText(/You chose this for this piece/)).toBeTruthy();
   });
 
-  it("gives a skill no choice of its own, and asks about a client by name", async () => {
+  it("asks about a client by name", async () => {
     fakeServer({
       "/api/open": { body: { link: "sosia:fact/4", withdrawn: false, fact: { node: { id: 4, kind: "client", name: "Made-up Bakery", summary: null }, evidence: [] } } },
       "/api/seen": { body: { link: "sosia:fact/4", seen: "private", from: "first read", again: false, skill: false, client: { named: false } } },
@@ -85,14 +85,28 @@ describe("the source panel", () => {
     expect(within(part).getByText(/answers call them "a client"/)).toBeTruthy();
   });
 
-  it("for a skill, says its name and proof may be told", async () => {
-    fakeServer({
+  it("a skill defaults to described and lets the owner choose private, described or reset", async () => {
+    const { calls } = fakeServer({
       "/api/open": { body: { link: "sosia:fact/2", withdrawn: false, fact: { node: { id: 2, kind: "skill", name: "Glazing", summary: null }, evidence: [] } } },
       "/api/seen": { body: { link: "sosia:fact/2", seen: "described", from: "skill", again: false, skill: true } },
+      "/api/seen/pieces": (_url, init): Reply => {
+        const seen = body(init).seen;
+        return { body: { link: "sosia:fact/2", seen: seen ?? "described", from: seen === null ? "skill" : "piece", again: false, skill: true } };
+      },
     });
     render(<SourcePanel link="sosia:fact/2" onClose={() => {}} onSessionEnded={() => {}} />);
     const part = await screen.findByRole("region", { name: "Who may see it" });
-    expect(within(part).queryByRole("radio")).toBeNull();
-    expect(within(part).getByText(/name and proof may be told/)).toBeTruthy();
+    expect(within(part).getAllByRole("radio")).toHaveLength(2);
+    expect((within(part).getByRole("radio", { name: /May be described/ }) as HTMLInputElement).checked).toBe(true);
+    await userEvent.click(within(part).getByRole("radio", { name: /Private/ }));
+    expect((await within(part).findByRole("radio", { name: /Private/ }) as HTMLInputElement).checked).toBe(true);
+    await userEvent.click(within(part).getByRole("radio", { name: /May be described/ }));
+    expect((await within(part).findByRole("radio", { name: /May be described/ }) as HTMLInputElement).checked).toBe(true);
+    await userEvent.click(within(part).getByRole("button", { name: "Use the skill default" }));
+    expect((await within(part).findByRole("radio", { name: /May be described/ }) as HTMLInputElement).checked).toBe(true);
+    expect(within(part).queryByRole("button", { name: "Use the skill default" })).toBeNull();
+    expect(calls.filter(c => c.url.pathname === "/api/seen/pieces").map(c => body(c.init))).toEqual([
+      { link: "sosia:fact/2", seen: "private" }, { link: "sosia:fact/2", seen: "described" }, { link: "sosia:fact/2", seen: null },
+    ]);
   });
 });

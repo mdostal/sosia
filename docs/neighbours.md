@@ -16,6 +16,7 @@ In Sosia's window, under **Settings → Neighbours**, the owner adds the program
 | `open` | open one piece it was given a link to (`twin_open`) |
 | `prove` | ask what can be proven about one skill (`twin_prove`) |
 | `status` | ask how many skills there are (`twin_status`) |
+| `skills` | load shared skills and changes (`twin_skills`); off until explicitly chosen |
 | `words` | quote the words of pieces others may see; without it, a piece comes back as what it is about |
 | `suggest` | suggest a passed test as proof of a skill (`twin_suggest_test`) |
 
@@ -194,6 +195,107 @@ The incoming message is untrusted material and is never written to disk. A draft
 `twin_draft_result` takes `{id, approved}` with only the owner's approved reply, without quoted history, or `{id, notUsed: true}`. A result consumes the id once. The neighbour's claim that the owner approved is a report, not learning consent. Connections shows both versions and the model/side. **Yes, learn from this edit** enables only that approved version for learning; **No, hold it out** removes it from eligible writing. Bulk writing approval cannot approve these waiting pairs. Nothing trains itself.
 
 **Forget this pair** removes both halves and associated writing from the live store and backups inside the Sosia folder and remembers their fingerprints to reject reintroduction. The pair's link is `sosia:draft/<id>` and also works with the existing forget API. Backups elsewhere, exported training datasets and already-trained models are outside this erasure; remove exports and retrain models separately.
+
+## A learner: loading skills
+
+In Settings → Neighbours, turn on **Skills** for the named program. This is a
+separate permission: `prove` and `status` do not grant it. It starts off for
+new manual neighbours and paired apps; existing neighbours do not gain it.
+`twin_skills` is on the named-neighbour MCP server (`sosia mcp --as NAME`,
+also used by authenticated `/mcp`), never the owner or anonymous server.
+The app-pairing `/connect/read` adapter does not offer this tool.
+
+The wire format is `sosia.skills/1`. Start with `since: null, page: null`.
+Keep calling with the **same since** and the returned `next` as `page` until
+`next` is null. Only then save `mark` and commit the complete list locally.
+On the next load, supply that completed mark as `since`; only changes return.
+An unchanged load has an empty `skills` array and a new completed mark.
+Links stay the same through renames. Do not use names as identities.
+
+This example is tested over a made-up twin. The marks stand for the opaque ones
+Sosia gives; the text beside `now` says what the owner did before that call.
+
+```json skills-example
+[
+  {
+    "arguments": {"since": null, "page": null},
+    "answer": {"format": "sosia.skills/1", "mark": "MARK-1", "next": null, "skills": [
+      {"link": "sosia:fact/1", "state": "present", "name": "Kiln control", "otherNames": ["Kiln running"], "kind": "skill", "life": null, "how": ["job"], "lastUsed": "2026-05", "level": "advanced", "proof": 3, "proofMeans": "there is something to show", "confirmed": false, "disputed": false, "usedWith": ["sosia:fact/2"]},
+      {"link": "sosia:fact/2", "state": "present", "name": "Glaze maths", "otherNames": [], "kind": "concept", "life": null, "how": [], "lastUsed": null, "level": null, "proof": 3, "proofMeans": "there is something to show", "confirmed": false, "disputed": false, "usedWith": ["sosia:fact/1"]},
+      {"link": "sosia:fact/3", "state": "present", "name": "Wheel throwing", "otherNames": [], "kind": "skill", "life": null, "how": [], "lastUsed": null, "level": null, "proof": 0, "proofMeans": "only mentioned", "confirmed": true, "disputed": false, "usedWith": []},
+      {"link": "sosia:fact/4", "state": "present", "name": "Raku firing", "otherNames": [], "kind": "skill", "life": null, "how": [], "lastUsed": null, "level": null, "proof": 3, "proofMeans": "there is something to show", "confirmed": false, "disputed": true, "usedWith": []},
+      {"link": "sosia:fact/5", "state": "present", "name": "Slip casting", "otherNames": [], "kind": "skill", "life": null, "how": [], "lastUsed": null, "level": null, "proof": 0, "proofMeans": "only mentioned", "confirmed": false, "disputed": false, "usedWith": []}
+    ] }
+  },
+  {
+    "now": "Glaze maths is renamed, Raku firing is made private, Slip casting is joined into Kiln control",
+    "arguments": {"since": "MARK-1", "page": null},
+    "answer": {"format": "sosia.skills/1", "mark": "MARK-2", "next": null, "skills": [
+      {"link": "sosia:fact/2", "state": "present", "name": "Glaze chemistry", "otherNames": [], "kind": "concept", "life": null, "how": [], "lastUsed": null, "level": null, "proof": 3, "proofMeans": "there is something to show", "confirmed": false, "disputed": false, "usedWith": ["sosia:fact/1"]},
+      {"link": "sosia:fact/4", "state": "withdrawn"},
+      {"link": "sosia:fact/5", "state": "withdrawn", "joinedInto": "sosia:fact/1"}
+    ] }
+  },
+  {
+    "arguments": {"since": "a mark Sosia does not know", "page": null},
+    "answer": {"error": "mark_unknown"}
+  }
+]
+```
+
+Every present entry has all of these fields. Null is unknown, never "no", and
+an unknown list is empty:
+
+| Field | What it holds |
+|---|---|
+| `link` | `sosia:fact/<number>`; the identity, the same through a rename |
+| `state` | `present` or `withdrawn` |
+| `name`, `otherNames` | the name, and other names the owner's record gives it |
+| `kind` | `skill`, `concept` or `method` |
+| `life` | always null in this version |
+| `how` | any of `job`, `project`, `course`, `certificate`, `self-taught`, `hobby`, `talk` |
+| `lastUsed` | a date as `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, or null |
+| `level` | `entry`, `intermediate`, `advanced`, `expert`, or null |
+| `proof`, `proofMeans` | 0 "only mentioned", 1 "on a profile or in a document", 2 "the owner said it", 3 "there is something to show" |
+| `confirmed` | true when the owner said yes to it; never true beside a dispute |
+| `disputed` | true when sources disagree and the owner has not settled it: do not build on it |
+| `usedWith` | links of other skills in this list that a piece you may see shows used together |
+
+Level, proof and confirmation are what `twin_prove` says, from the evidence this
+neighbour may see. `lastUsed` is the stored last-practiced date, or the end date
+freshness uses, never one estimated from a score. `how` reads recorded values and
+visible practice and learning links; nothing is guessed from a skill's name. A
+suggestion awaiting the owner's yes is not a skill, and neither is one the owner
+denied.
+
+Skills cross sides, but evidence and co-use do not. `usedWith` contains only
+links of visible skills sharing a visible piece that supports both; a relationship,
+a denial, evidence the owner set aside or a common private source does not qualify. Explicitly private skills stay out of
+all neighbour reads, including find, open, prove and counts.
+
+A removed, refused, joined or newly private skill returns only
+`{ "link": "sosia:fact/1", "state": "withdrawn" }`. No name or reason leaves.
+A join may additionally carry `joinedInto`, only when its survivor is visible and
+the owner had not made the joined skill private.
+Forgetting is stronger: when the owner forgets a source, every kept mark goes, so
+the next call answers `mark_unknown` and the list is loaded again in full. What is
+missing from it is gone; no entry says so.
+For a full load, treat absent links as withdrawn only after every page succeeds.
+
+Pages contain at most 100 entries. Marks and cursors belong to one neighbour,
+token generation and side. They survive a server restart, expire after seven
+days, and the oldest go when one neighbour has more than 64. An incomplete
+mark, an unknown/expired mark or a changed snapshot returns
+`{ "error": "mark_unknown" }`: discard the partial load and restart with null.
+Never delete locally saved skills because of an error. Every page checks current
+permissions and visibility; edits during a load require restarting, so neither
+revoked names nor a silently missed edit can escape. Changing permissions,
+switch, side or token invalidates saved marks. Backups omit this disposable cache.
+
+The other errors: `side_gone` when the side this neighbour was given no longer
+exists (the owner chooses another in Settings), and `skills_limit` above 100,000
+skills. A neighbour that is switched off, has the wrong token or lacks the
+permission is refused as in every other call. None of them is a reason to delete.
 
 ## GigRadar export hand-over (format 1)
 

@@ -14,6 +14,7 @@ type Loaded = { state: "loading" } | { state: "error"; message: string } | { sta
 
 /** What each read lets a neighbour do, in the owner's words. */
 export const READS: Array<{ read: NeighbourRead; label: string; says: string }> = [
+  { read: "skills", label: "Skills", says: "Load your shared skills and changes to them. Starts off; private skills stay private." },
   { read: "find", label: "Search", says: "Look for skills and pieces by a word." },
   { read: "open", label: "Open a link", says: "Open one piece it was given a link to." },
   { read: "prove", label: "What can be proven", says: "Ask whether the twin can prove something." },

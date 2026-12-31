@@ -426,6 +426,7 @@ export function othersHardlyShown(
   const clientWords = new Set(look.clients.flatMap((c) => keyTokens(foldText(c))));
   const kinds = (refs: SourceRef[]) => [...new Set(refs.map((r) => r.kind))];
   const skills = mine.skills
+    .filter(s => look.seen(s.link) !== "private")
     .filter((s) => !keyTokens(foldText(s.name)).some((t) => clientWords.has(t)))
     .map((s) => ({
       link: s.link,
