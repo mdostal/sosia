@@ -142,7 +142,7 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
   server.registerTool(
     "twin_prove",
     { description: `What can be proven about one skill: level, proof 0 to 3, freshness, whether the owner confirmed it, and the evidence. "unknown" never means no. ${PRIVATE}`, inputSchema: { skill: z.string().min(1) }, annotations },
-    ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel({ tool: "prove", result: prove(db, skill), requestedSkill: skill }, side))),
+    ({ skill }) => ownerOr({ tool: "prove", skill }, () => answer((db, side) => forModel({ tool: "prove", result: prove(db, skill, side), requestedSkill: skill }, side))),
   );
   server.registerTool("twin_status", { description: "How much is in the twin and what is missing.", inputSchema: {}, annotations }, () => ownerOr({ tool: "status" }, () => answer((db, side) => {
     return forModel({ tool: "status", result: side ? statusWithin(db, side) : status(db) });

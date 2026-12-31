@@ -32,7 +32,8 @@ import { originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
 import { fromGigradar, hiddenFromWork, infoOf, pieces as allPieces, type PieceInfo } from "./sides.ts";
-import { PROOF_MEANS, PROOF_OF, type Proof, deniedFacts, prove } from "./twin.ts";
+import { getCareerNode } from "./graph/index.ts";
+import { PROOF_MEANS, PROOF_OF, type Proof, deniedFacts, proveNode } from "./twin.ts";
 
 export const PUBLIC_APPLICATION_ID = 0x534f5350; // "SOSP"
 export const PUBLIC_FORMAT = 1;
@@ -324,7 +325,7 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   for (const node of nodes) {
     const link = `sosia:fact/${node.id}`;
     if (visible(link) === "private" || hiddenFromWork(db, choices, link)) continue;
-    const r = prove(db, node.name);
+    const r = proveNode(db, node.name, getCareerNode(node.id, { db }));
     if (r.answer !== "proven" && r.answer !== "not proven yet") continue;
     if (r.link !== link) continue;
     const backing = r.evidence.filter((item) => byLink.has(item.link) && item.counts && !item.setAside && item.stance !== "denies");

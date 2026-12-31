@@ -195,7 +195,7 @@ export function sideLimit(db: DatabaseSync, choices: DatabaseSync, sideId: numbe
       return yes !== null && yesHolds(of, asks, yes.print);
     };
     if (markedSubjects(db, piece).some((subject) => keptOut(subject.info, asks) && !letIn(subject.piece, subject.info))) where = "hidden";
-    else if (answer.crosses || answer.side === sideId) where = "here";
+    else if (answer.crosses || answer.side === sideId || (info && keptOut(info, asks) && letIn(piece, info))) where = "here";
     else if (answer.side === null) where = "unsided";
     else where = letIn(piece, info!) ? "here" : "elsewhere";
     known.set(piece, where);
@@ -292,7 +292,8 @@ export function sidesView(db: DatabaseSync, choices: DatabaseSync, opts: { list?
     if (!found || !sameWords(found, choice.print)) continue;
     const answer = resolve(found, pieceSide(choices, choice.link), bySource);
     if (answer.side === null || answer.from !== "source") continue;
-    own.push({ link: choice.link, title: found.title, side: answer.side, from: "source", crosses: crossesOf(sides, choice.link, found, answer.side, crossed) });
+    const crosses = crossesOf(sides, choice.link, found, answer.side, crossed);
+    if (crosses.length) own.push({ link: choice.link, title: found.title, side: answer.side, from: "source", crosses });
   }
   // A marked skill, or a marked project with no side of its own yet: its yes can be taken back here too.
   const letIn: SidesView["letIn"] = [];

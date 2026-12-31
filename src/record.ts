@@ -828,7 +828,7 @@ export function sayOfFact(home: string, nodeId: number, says: { life?: LifeMark 
   const today = (opts.now ?? new Date().toISOString()).slice(0, 10);
   let since: Record<string, unknown> = {};
   if (says.since !== undefined && says.since !== null) {
-    const date = checkedDate(/(?<![\d-])\d{4}(?:-\d{2}(?:-\d{2})?)?(?![\d-])/.exec(said!)?.[0] ?? "");
+    const date = checkedDate(/(?<!\d)\d{4}(?:-\d{2}(?:-\d{2})?(?!\d))?(?!\d)/.exec(said!)?.[0] ?? "");
     if (!date || date < "1900" || date > today) throw new DecisionError("decided", "Say a year that has begun, such as 2009");
     since = { since: date, sinceOwn: true, sinceWords: said };
   }

@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { pieceWhere } from "../parts/PieceSides.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { readRoute } from "../route.ts";
 import { Chat } from "../screens/Chat.tsx";
@@ -116,6 +117,7 @@ describe("sides", () => {
     expect(await within(part).findByText("Saved: Outside work.")).toBeTruthy();
     expect(body(calls.find((c) => c.url.pathname === "/api/facts/life")!.init)).toEqual({ id: 4, life: "outside" });
     expect(await screen.findByText(/keeps it out of Work, unless you let it in/)).toBeTruthy();
+    expect(pieceWhere([WORK, HOBBY], { ...REPO_PIECE, keptOutOf: [1] })).toBe("In Work, as its source. Its mark keeps it out of Work, unless you let it in.");
     await userEvent.click(screen.getByRole("button", { name: "Work may see this piece" }));
     expect(body(calls.find((c) => c.url.pathname === "/api/sides/cross")!.init)).toEqual({ link: "sosia:fact/4", side: 1, yes: true });
   });

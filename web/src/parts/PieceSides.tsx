@@ -7,14 +7,15 @@ export const sideName = (sides: Side[], id: number | null): string => (id === nu
 
 /** Where the piece is now, and why, in a few words. */
 export function pieceWhere(sides: Side[], piece: PieceSide): string {
-  if (piece.skill) {
-    const out = sides.filter((s) => piece.keptOutOf?.includes(s.id));
-    if (!out.length) return "A skill belongs to every side.";
-    return `Its mark keeps it out of ${out.map((s) => s.name).join(", ")}, unless you let it in.`;
-  }
-  if (piece.again) return "It changed since you chose. Until you choose again, no side sees it.";
-  if (piece.side === null) return "It waits for a side. Until then no side sees it.";
-  return piece.from === "piece" ? `In ${sideName(sides, piece.side)}, its own side.` : `In ${sideName(sides, piece.side)}, as its source.`;
+  const out = sides.filter((s) => piece.keptOutOf?.includes(s.id));
+  const mark = out.length ? `Its mark keeps it out of ${out.map((s) => s.name).join(", ")}, unless you let it in.` : "";
+  const where = (): string => {
+    if (piece.skill) return mark ? "" : "A skill belongs to every side.";
+    if (piece.again) return "It changed since you chose. Until you choose again, no side sees it.";
+    if (piece.side === null) return "It waits for a side. Until then no side sees it.";
+    return piece.from === "piece" ? `In ${sideName(sides, piece.side)}, its own side.` : `In ${sideName(sides, piece.side)}, as its source.`;
+  };
+  return [where(), mark].filter(Boolean).join(" ");
 }
 
 export function PieceSideChoice({ piece, label, sides, onSide, onCross }: { piece: PieceSide; label?: string; sides: Side[]; onSide: (side: number | null) => void; onCross: (side: Side, yes: boolean) => void }) {

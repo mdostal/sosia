@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { createTwin, openTwin, twinDbPath } from "../home.ts";
-import { addCareerEvidence, linkCareerNodes, upsertCareerNode, upsertSkillVersion } from "../graph/index.ts";
+import { addCareerEvidence, getCareerNode, linkCareerNodes, upsertCareerNode, upsertSkillVersion } from "../graph/index.ts";
 import { NOT_SAID, ownWord } from "../graph/life.ts";
 import { listFacts } from "../owner.ts";
 import { addText, sayOfFact, saySince, setLifeMark } from "../record.ts";
@@ -24,7 +24,7 @@ import { Session } from "../app/launch.ts";
 import { startServer } from "../app/server.ts";
 import { makeDemo } from "../demo.ts";
 import { lookInTwin } from "../draft/claims.ts";
-import { hardlyShown, markPublic, readHardlyShown } from "../hardly-shown.ts";
+import { hardlyShown, markPublic, othersHardlyShown, readHardlyShown } from "../hardly-shown.ts";
 import { buildServer } from "../mcp.ts";
 import { ask, type DoorTools } from "../model/chat.ts";
 import { forModel } from "../model/for-model.ts";
@@ -247,6 +247,87 @@ describe("what is marked outside work, for every reader", () => {
     one.choices.close();
   });
 
+  it("changes nothing about hardly shown in a side about work: no source, no count, no missing word", () => {
+    const made = (outside: boolean) => {
+      const home = path.join(twin().home, "pair");
+      const db = createTwin(twinDbPath(home), "own");
+      const yes = { confirmationState: "owner_confirmed" as const };
+      const say = (target: Parameters<typeof addCareerEvidence>[0], sourceKind: "repo" | "site", source: string) => addCareerEvidence(target, { sourceKind, source, passage: "made up", stance: "affirms", ownerConfirmed: true }, { db, now: NOW });
+      const work = upsertCareerNode({ kind: "skill", name: "Carpentry", fluencyTier: "proficient", ...yes }, { db, now: NOW });
+      for (const at of ["a", "b", "c"]) say({ nodeId: work.id }, "repo", `https://example.org/${at}`);
+      const both = upsertCareerNode({ kind: "skill", name: "Soldering", fluencyTier: "proficient", ...yes }, { db, now: NOW });
+      say({ nodeId: both.id }, "repo", "https://example.org/d");
+      const marked: number[] = [];
+      if (outside) {
+        const skill = upsertCareerNode({ kind: "skill", name: "Dronecraft", ...yes }, { db, now: NOW });
+        const project = upsertCareerNode({ kind: "project", name: "Zirconwing", ...yes }, { db, now: NOW });
+        const edge = linkCareerNodes({ fromId: project.id, toId: both.id, relation: "uses_skill" }, { db, now: NOW });
+        say({ nodeId: skill.id }, "site", "https://zephyr.example/");
+        for (const at of ["e", "f"]) addCareerEvidence({ edgeId: edge.id }, { sourceKind: "repo", source: `https://example.org/${at}`, passage: "zephyr Soldering", stance: "affirms", ownerConfirmed: true }, { db, now: NOW });
+        marked.push(skill.id, project.id);
+      }
+      db.close();
+      for (const id of marked) setLifeMark(home, id, "outside");
+      for (let i = 0; i < 5; i += 1) addText(home, { name: `n${i}.txt`, text: `Dronecraft ${"x".repeat(i + 4)}` });
+      const choices = openChoices(home);
+      const shop = addSide(choices, { name: "Shop", tone: "" });
+      setSideAsks(choices, shop.id, "work");
+      for (const source of ["facts", "repo", "owner", "site", "document"]) (setSourceSide(choices, source, shop.id), setSourceSeen(choices, source, "public"));
+      const read = openTwin(home);
+      const side = sideLimit(read, choices, shop.id);
+      const look = () => ({
+        mine: hardlyShown(read, readHardlyShown(home), { side }),
+        others: othersHardlyShown(read, readHardlyShown(home), { side, seen: () => "public", words: true, clients: [], scrub: (text) => text }),
+      });
+      const before = look();
+      const { link } = addText(home, { name: "resume.txt", text: "A made-up resume." });
+      markPublic(home, read, link, "resume");
+      const after = look();
+      read.close();
+      choices.close();
+      return { before, after };
+    };
+    const without = made(false);
+    expect(made(true)).toEqual(without);
+    expect([without.before.mine.known, without.after.mine.known]).toEqual([false, true]);
+    expect(without.after.mine.words.map((w) => w.word)).toEqual(["Dronecraft"]);
+    expect(without.after.mine.skills.map((s) => s.name)).toEqual(["Carpentry"]);
+  });
+
+  it("never answers for something at work of the same name, nor hides it", () => {
+    const one = life();
+    const write = new DatabaseSync(twinDbPath(one.home));
+    const concept = upsertCareerNode({ kind: "concept", name: "Dronecraft", confirmationState: "owner_confirmed" }, { db: write, now: NOW });
+    addCareerEvidence({ nodeId: concept.id }, { sourceKind: "repo", source: "https://example.org/z", passage: "Drew it at work", stance: "affirms", ownerConfirmed: true }, { db: write, now: NOW });
+    write.close();
+    const db = openTwin(one.home);
+    const limit = sideLimit(db, one.choices, one.shop);
+    const link = `sosia:fact/${concept.id}`;
+    for (const answers of [named(db, "Wanted: Dronecraft"), resumeFacts(db, "Wanted: Dronecraft").requirements]) {
+      expect(answers.map((row) => row.link)).toEqual([link]);
+      expect(JSON.stringify(answers)).not.toMatch(/zephyr/);
+    }
+    expect(prove(db, "Dronecraft", limit).link).toBe(link);
+    expect(forModel({ tool: "prove", result: prove(db, "Dronecraft", limit), requestedSkill: "Dronecraft" }, limit).answer).toMatchObject({ link });
+    expect(askForOthers(db, one.choices, { tool: "prove", skill: "Dronecraft" }, limit).answer).toMatchObject({ link });
+    // The owner, asking from all of their life, still gets the skill.
+    expect(prove(db, "Dronecraft").link).toBe(one.facts.skill);
+    db.close();
+    one.choices.close();
+  });
+
+  it("comes in once let in, also a project that has no side of its own", () => {
+    const one = life();
+    const db = openTwin(one.home);
+    setSourceSide(one.choices, "facts", null);
+    expect(sideLimit(db, one.choices, one.shop)(one.facts.project)).toBe("hidden");
+    letCross(db, one.choices, one.facts.project, one.shop, true);
+    expect(sideLimit(db, one.choices, one.shop)(one.facts.project)).toBe("here");
+    expect(sidesView(db, one.choices).letIn.map((piece) => piece.link)).toEqual([one.facts.project]);
+    db.close();
+    one.choices.close();
+  });
+
   it("is in no resume, job answer or public copy", () => {
     const one = life();
     const db = openTwin(one.home);
@@ -397,6 +478,13 @@ describe("saying it", () => {
     };
     sayOfFact(home, id, { life: "outside", since: "since 2009, on and off" });
     expect(row()).toEqual({ how: ["hobby"], life: "outside", since: "2009", sinceOwn: true, sinceWords: "since 2009, on and off" });
+    for (const [since, read] of [["2009-present", "2009"], ["2009-2015", "2009"], ["since 2009-ish", "2009"], ["since 2009-04", "2009-04"]] as const) {
+      sayOfFact(home, id, { since });
+      const now = openTwin(home);
+      expect(getCareerNode(id, { db: now })!.attributes).toMatchObject({ since: read, sinceWords: since });
+      now.close();
+    }
+    sayOfFact(home, id, { since: null });
     for (const since of ["0000", "1492", "2999", "2009-02-30", "2009-13", "a while", "12009"]) expect(() => sayOfFact(home, id, { life: "work", since }), since).toThrow(/Say a year/);
     expect(row().life).toBe("outside");
     sayOfFact(home, id, { since: null });

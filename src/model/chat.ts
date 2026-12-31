@@ -203,7 +203,7 @@ export async function* ask(db: DatabaseSync, engine: Engine, conversation: Conve
       if (!result || limit?.(link) === "hidden") return { error: "Nothing is stored under that link." };
       return record("open", forModel({ tool: "open", result }, limit));
     },
-    prove: ({ skill }) => record("prove", forModel({ tool: "prove", result: prove(db, skill), requestedSkill: skill }, limit)),
+    prove: ({ skill }) => record("prove", forModel({ tool: "prove", result: prove(db, skill, limit), requestedSkill: skill }, limit)),
     status: () => {
       return record("status", forModel({ tool: "status", result: limit ? statusWithin(db, limit) : status(db) }));
     },

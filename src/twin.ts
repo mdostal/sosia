@@ -248,9 +248,11 @@ export const PROOF_MEANS: Record<Proof, string> = { 0: "only mentioned", 1: "on 
 export const PROOF_OF: Record<CareerEvidence["sourceKind"], Proof> = { linkedin: 1, document: 1, answer: 2, owner: 2, site: 3, repo: 3, test: 3 };
 
 const SKILL_KINDS = ["skill", "methodology", "concept"] as const;
-/** The skill under this name, a current one before a withdrawn one. */
-function findSkill(db: DatabaseSync, name: string): CareerNode | null {
-  const hits = SKILL_KINDS.flatMap((kind) => listCareerNodes({ kind }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
+/** The skill under this name, a current one before a withdrawn one. One hidden from the side never stands before one it may see. */
+function findSkill(db: DatabaseSync, name: string, side?: SideOf): CareerNode | null {
+  const all = SKILL_KINDS.flatMap((kind) => listCareerNodes({ kind }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
+  const seen = side ? all.filter((node) => side(`sosia:fact/${node.id}`) !== "hidden") : all;
+  const hits = seen.length ? seen : all;
   return hits.find((node) => !node.invalidatedAt) ?? hits[0] ?? null;
 }
 
@@ -339,8 +341,8 @@ export function deniedFacts(db: DatabaseSync): Set<number> {
  * A skill that is not on file is "unknown", which never means "no". The
  * wording is left to the caller (the chat's is NOT_ON_FILE in model/for-model.ts).
  */
-export function prove(db: DatabaseSync, name: string) {
-  return proveNode(db, name, findSkill(db, name));
+export function prove(db: DatabaseSync, name: string, side?: SideOf) {
+  return proveNode(db, name, findSkill(db, name, side));
 }
 
 /** The same proof for an already-resolved identity, so a rename never changes an export link. */
@@ -389,16 +391,16 @@ const asWords = (text: string): string => ` ${keyTokens(foldText(text.replace(/-
  */
 export function named(db: DatabaseSync, text: string) {
   const haystack = asWords(text);
-  const names = new Map<string, string>();
+  const names = new Map<string, CareerNode>();
   const outside = factsHiddenFromWork(db);
   for (const kind of SKILL_KINDS) {
     for (const node of listCareerNodes({ kind }, { db })) {
       const key = asWords(node.name);
-      if (!node.invalidatedAt && !outside.has(node.id) && node.name.trim().length >= 3 && key.trim() && haystack.includes(key) && !names.has(key)) names.set(key, node.name);
+      if (!node.invalidatedAt && !outside.has(node.id) && node.name.trim().length >= 3 && key.trim() && haystack.includes(key) && !names.has(key)) names.set(key, node);
     }
   }
-  return [...names.values()].map((name) => {
-    const { mentions: _mentions, ...answer } = prove(db, name);
+  return [...names.values()].map((node) => {
+    const { mentions: _mentions, ...answer } = proveNode(db, node.name, node);
     return answer;
   });
 }
@@ -467,7 +469,7 @@ export function resumeFacts(db: DatabaseSync, text: string) {
   return {
     requirements: asked.map((node) => {
       if (SKILL_KINDS.includes(node.kind as (typeof SKILL_KINDS)[number])) {
-        const { mentions: _mentions, evidence: _evidence, ...answer } = prove(db, node.name);
+        const { mentions: _mentions, evidence: _evidence, ...answer } = proveNode(db, node.name, node);
         return { ...answer, kind: node.kind };
       }
       return { skill: node.name, link: `sosia:fact/${node.id}`, kind: node.kind, ...stand.get(node.id)! };
