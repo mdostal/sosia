@@ -37,7 +37,7 @@ import { sayYes } from "./yes.ts";
 
 import { SCOPED, suggestionBucket, sameSuggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
 
-import { refusalIndex, refusedAcross, recordRefusal } from "./suggestion-refusals.ts";
+import { type LineRefusal, refusalIndex, refusedAcross, recordRefusal } from "./suggestion-refusals.ts";
 export { changeKey } from "./suggestion-identity.ts";
 export { refusalIndex, refusedAcross } from "./suggestion-refusals.ts";
 
@@ -381,46 +381,86 @@ export function withdraw(db: DatabaseSync, source: string): { withdrawn: number;
 export type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null; sources?: string };
 export interface SuggestionSource { program?: string; source: string; passage: string; place: string | null; change?: Change }
 export function sourcesOf(row: SuggestionRow): SuggestionSource[] {
-  const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[];
-  return stored.length ? stored : [{ source: row.from_source, passage: row.passage, place: row.place, change: KeptChangeSchema.parse(JSON.parse(row.what)) }];
+  const stored = JSON.parse(row.sources ?? "[]") as SuggestionSource[], own = (): Change => KeptChangeSchema.parse(JSON.parse(row.what));
+  if (stored.length === 1) return [{ ...stored[0]!, change: stored[0]!.change ?? own() }];
+  return stored.length ? stored : [{ source: row.from_source, passage: row.passage, place: row.place, change: own() }];
+}
+
+type CertificateFact = Extract<Change, { do: "fact" }>;
+/** The source that says most of a certificate goes first, whichever came first. */
+const byDetail = (a: { change: CertificateFact; source: string }, b: { change: CertificateFact; source: string }): number => {
+  const precision = ({ change }: { change: CertificateFact }) => [change.issuer, change.credentialId, change.from, change.to].reduce<number>((n, field) => n + (field ? 100 + field.length : 0), 0);
+  return precision(b) - precision(a) || certificateKey(a.change).localeCompare(certificateKey(b.change)) || a.source.localeCompare(b.source);
+};
+/** Two sources of one certificate as one: the most detail either gives, and the skills of both. */
+function together(a: CertificateFact, b: CertificateFact): CertificateFact {
+  const both = exactCertificate(normalizedDates(a) as CertificateFact, normalizedDates(b) as CertificateFact);
+  if (both.skills || b.skills) both.skills = [...new Set([...(both.skills ?? []), ...(b.skills ?? [])])];
+  return both;
+}
+
+/** What a suggestion says as far as it may be shown. */
+export interface Said {
+  change: Change;
+  /** The source it is shown from: the first one, or the first that does not wait. */
+  from: SuggestionSource;
+  /** Every source that does not wait. */
+  sources: SuggestionSource[];
 }
 
 /**
- * What a suggestion says and who says it, without the sources that wait. Null when nothing else says it.
- * When one of several waits, its words may be in what they say together, so one that is free speaks for itself.
+ * What a suggestion says and who says it, without the sources that wait. Whoever shows, matches or stores what a
+ * suggestion says asks here, never the row. When one of several waits, its words may be in what they say together
+ * (`row.what`), so only the free ones speak, whichever came first: those of a certificate are put together again.
+ * Null when all wait, and when no free one kept its own words (rows from before that): nothing tells them apart.
  */
-export function saidFreely(row: SuggestionRow, holds: Holds): { change: Change; sources: SuggestionSource[] } | null {
+export function saidFreely(row: SuggestionRow, holds: Holds): Said | null {
   const own = KeptChangeSchema.parse(JSON.parse(row.what)), all = sourcesOf(row), sources = all.filter((source) => holds(source.source) === null);
   if (!sources.length) return null;
-  if (sources.length === all.length) return { change: own, sources };
-  return { change: (sources.find((source) => source.source === row.from_source) ?? sources[0]!).change ?? own, sources };
+  if (sources.length === all.length) return { change: own, from: { source: row.from_source, passage: row.passage, place: row.place }, sources };
+  const speak = sources.filter((source): source is SuggestionSource & { change: Change } => source.change !== undefined);
+  const from = speak.find((source) => source.source === row.from_source) ?? speak[0];
+  if (!from) return null;
+  if (own.do !== "fact" || own.kind !== "certification") return { change: from.change, from, sources };
+  return { change: (speak as Array<SuggestionSource & { change: CertificateFact }>).sort(byDetail).map((source) => source.change).reduce(together), from, sources };
+}
+/** saidFreely() for a yes, which needs something to say. */
+function freely(row: SuggestionRow, holds: Holds): Said {
+  const said = saidFreely(row, holds);
+  if (!said) throw new DecisionError("decided", `Suggestion ${row.id} comes from a recording that is held. Let the recording in first`);
+  return said;
 }
 
 /** Reconsider only undecided sources: a sparse source must not choose a giver
  * just because that giver arrived first. Original source changes let it split
  * back out when a second incompatible credential arrives later. */
 function regroupCertificates(db: DatabaseSync, waiting: SuggestionRow[], incoming: SuggestionSource & { change: Extract<Change, { do: "fact" }> }, now: string, touched = new Set<number>()): "added" | "seen" {
-  type Part = SuggestionSource & { change: Extract<Change, { do: "fact" }>; row?: SuggestionRow };
+  type Part = SuggestionSource & { row?: SuggestionRow };
+  /** What is grouped: one source with its own words, or an older row whose sources kept none, which stays whole. */
+  type Unit = { change: CertificateFact; source: string; parts: Part[] };
   const rows = waiting.filter((row) => {
     const c = KeptChangeSchema.parse(JSON.parse(row.what));
     return c.do === "fact" && c.kind === "certification" && sameCertificate({ name: c.name }, { name: incoming.change.name });
   });
-  const parts: Part[] = rows.flatMap((row) => sourcesOf(row).map((source) => ({ ...source, change: (source.change ?? KeptChangeSchema.parse(JSON.parse(row.what))) as Part["change"], row })));
-  if (parts.some((part) => part.source === incoming.source && part.passage === incoming.passage && certificateCovers(normalizedDates(part.change) as CertificateIdentity, incoming.change))) return "seen";
-  parts.push(incoming);
-  const precision = (part: Part) => [part.change.issuer, part.change.credentialId, part.change.from, part.change.to].reduce<number>((n, field) => n + (field ? 100 + field.length : 0), 0);
-  parts.sort((a, b) => precision(b) - precision(a) || certificateKey(a.change).localeCompare(certificateKey(b.change)) || a.source.localeCompare(b.source));
-  const groups: Array<{ change: Part["change"]; parts: Part[] }> = [];
-  for (const part of parts) {
-    const change = normalizedDates(part.change) as Part["change"];
+  const units = rows.flatMap((row): Unit[] => {
+    const parts: Part[] = sourcesOf(row).map((source) => ({ ...source, row }));
+    // What they say together is never written down as what one of them said: another of them may be held later.
+    if (parts.some((part) => !part.change)) return [{ change: KeptChangeSchema.parse(JSON.parse(row.what)) as CertificateFact, source: row.from_source, parts }];
+    return parts.map((part) => ({ change: part.change as CertificateFact, source: part.source, parts: [part] }));
+  });
+  if (units.some((unit) => unit.parts.some((part) => part.source === incoming.source && part.passage === incoming.passage && certificateCovers(normalizedDates(part.change ?? unit.change) as CertificateIdentity, incoming.change)))) return "seen";
+  units.push({ change: incoming.change, source: incoming.source, parts: [incoming] });
+  units.sort(byDetail);
+  const groups: Array<{ change: CertificateFact; parts: Part[] }> = [];
+  for (const unit of units) {
+    const change = normalizedDates(unit.change) as CertificateFact;
     const matches = groups.filter((group) => sameCertificate(normalizedDates(group.change) as CertificateIdentity, change));
     const known = activeCertificates(db).filter((node) => sameCertificate(node, change));
     if (matches.length === 1 && known.length <= 1 && (!known[0] || sameCertificate(normalizedDates(matches[0]!.change) as CertificateIdentity, known[0]))) {
       const group = matches[0]!;
-      group.change = exactCertificate(normalizedDates(group.change) as Part["change"], change);
-      if (group.change.skills || change.skills) group.change.skills = [...new Set([...(group.change.skills ?? []), ...(change.skills ?? [])])];
-      group.parts.push(part);
-    } else groups.push({ change: part.change, parts: [part] });
+      group.change = together(group.change, change);
+      group.parts.push(...unit.parts);
+    } else groups.push({ change: unit.change, parts: [...unit.parts] });
   }
   const used = new Set<number>();
   let added = false;
@@ -520,10 +560,15 @@ function waitingRow(db: DatabaseSync, id: number): SuggestionRow {
 
 /** What waits as the owner may answer it. A page opened before a recording was held can still send its yes: nothing is stored, and it waits as before. */
 function waitingFreely(db: DatabaseSync, id: number, holds: Holds): { row: SuggestionRow; own: Change } {
+  const row = waitingRow(db, id);
+  return { row, own: freely(row, holds).change };
+}
+
+/** One no. It covers what the owner could read: what a source that waits says stays open. */
+function refuseOne(db: DatabaseSync, id: number, now: string, holds: Holds, opts: { line?: LineRefusal; facts?: ReturnType<typeof factIdentities> } = {}): void {
   const row = waitingRow(db, id), said = saidFreely(row, holds);
-  // Waiting hides a suggestion with the source it is shown from, whatever else says it.
-  if (!said || holds(row.from_source) !== null) throw new DecisionError("decided", `Suggestion ${id} comes from a recording that is held. Let the recording in first`);
-  return { row, own: said.change };
+  const part = said && said.sources.length < sourcesOf(row).length ? { change: said.change, sources: said.sources.map(({ source, change }) => ({ source, ...(change ? { change } : {}) })) } : undefined;
+  recordRefusal(db, id, now, { ...opts, ...(part ? { said: part } : {}) });
 }
 
 /** The kind of source a passage comes from: a document, or what the fact already says of that source. */
@@ -654,7 +699,8 @@ function deniedCertificate(change: Change, db: DatabaseSync, facts: ReturnType<t
 /** One yes. The caller ends with indexYeses(). */
 function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, holds: Holds, answer?: string, edited = false, aim?: Target, noEmployer = false, onto?: Target): { id: number; link: string } {
   change = normalizedDates(change);
-  const kept = KeptChangeSchema.parse(JSON.parse(row.what));
+  // Only what the free sources say: a word of a held one must not choose the fact this goes onto.
+  const { change: kept, from, sources } = freely(row, holds);
   if (kept.do === "facet" || change.do === "facet") {
     // The owner's own words have no other wording than the one they typed.
     if (kept.do !== "facet" || JSON.stringify(kept) !== JSON.stringify(change)) throw new DecisionError("decided", `Suggestion ${row.id} is the owner's own words, so they are kept as said`);
@@ -758,11 +804,10 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   }
   const on = { nodeId: node.id };
   const nodeTarget = `node:${node.id}`;
-  const program = (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ?? programOf(row.from_source);
+  const program = (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ?? programOf(from.source);
   if (!before && program) noteProgram(db, `sosia:fact/${node.id}`, program);
-  for (const source of madeForYes(row) ? [] : sourcesOf(row)) {
-    // The same question the lists ask: what they hide, a yes does not take in.
-    if (holds(source.source) !== null) continue;
+  // The sources the lists show: what they hide, a yes does not take in.
+  for (const source of madeForYes(row) ? [] : sources) {
     const evidence = addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, source.source), source: source.source, passage: source.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
     const sourceProgram = source.program ?? programOf(source.source) ?? (JSON.parse(row.sources ?? "[]").length ? null : program);
     if (sourceProgram && !evidenceBefore.some(e => Number(e.id) === evidence.id)) noteProgram(db, `sosia:evidence/${evidence.id}`, sourceProgram);
@@ -773,7 +818,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     .run(node.id, now, (db.prepare("SELECT fluency_tier FROM career_nodes WHERE id = ?").get(node.id) as { fluency_tier: string | null }).fluency_tier);
 
   // Two sources that disagree: the owner's yes picks this one. The others still open; they no longer count.
-  const against = (db.prepare("SELECT id, stance FROM career_evidence WHERE target = ? AND source <> ? AND source <> ? AND id NOT IN (SELECT evidence_id FROM evidence_set_aside)").all(nodeTarget, row.from_source, `sosia:suggestion/${row.id}`) as Array<{ id: number; stance: string | null }>)
+  const against = (db.prepare("SELECT id, stance FROM career_evidence WHERE target = ? AND source <> ? AND source <> ? AND id NOT IN (SELECT evidence_id FROM evidence_set_aside)").all(nodeTarget, from.source, `sosia:suggestion/${row.id}`) as Array<{ id: number; stance: string | null }>)
     .filter((item) => (denies ? item.stance !== "denies" : item.stance === "denies"))
     .map((item) => item.id);
   const aside = db.prepare("INSERT INTO evidence_set_aside (evidence_id, suggestion_id, at) VALUES (?, ?, ?)");
@@ -825,7 +870,7 @@ export interface CardLine {
 export function acceptLineIn(db: DatabaseSync, line: CardLine, now: string): { fact: number; takeBack: number[] } {
   const rows = line.ids.map((id) => waitingRow(db, id));
   const holds = sourceHolds(db);
-  const own = (row: SuggestionRow): Change => saidFreely(row, holds)?.change ?? KeptChangeSchema.parse(JSON.parse(row.what));
+  const own = (row: SuggestionRow): Change => freely(row, holds).change;
   const waits = line.fact === null ? null : one(db, "SELECT * FROM career_nodes WHERE id = ?", line.fact);
   const evidenceOf = (id: number): Marked[] => many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ? ORDER BY id", `node:${id}`) as unknown as Marked[];
   const stood = waits && waits.confirmation_state !== "owner_confirmed" ? { node: waits, yes: one(db, "SELECT * FROM owner_yes WHERE node_id = ?", line.fact), evidence: evidenceOf(line.fact!) } : null;
@@ -859,8 +904,8 @@ export function refuseLineIn(db: DatabaseSync, line: { ids: readonly number[]; f
   const rows = line.ids.map((id) => waitingRow(db, id));
   if (line.fact !== null) sayNoIn(db, line.fact, now);
   const said = { from: line.change.from ?? null, to: line.change.to ?? null, fact: line.about };
-  const facts = factIdentities(db);
-  for (const row of rows.length ? rows : [cardRow(db, line.change, now)]) recordRefusal(db, row.id, now, { line: said, facts });
+  const facts = factIdentities(db), holds = sourceHolds(db);
+  for (const row of rows.length ? rows : [cardRow(db, line.change, now)]) refuseOne(db, row.id, now, holds, { line: said, facts });
 }
 
 /**
@@ -875,12 +920,9 @@ export function accept(home: string, ids: readonly number[], opts: { change?: Ed
   if (refused.some((id) => ids.includes(id))) throw new Error("A suggestion cannot get a yes and a no at once");
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {
-    // The other side of a dispute that was still waiting: a no in the same transaction, so the dispute is settled at once.
-    for (const id of refused) {
-      waitingRow(db, id);
-      recordRefusal(db, id, now);
-    }
     const holds = sourceHolds(db);
+    // The other side of a dispute that was still waiting: a no in the same transaction, so the dispute is settled at once.
+    for (const id of refused) refuseOne(db, id, now, holds);
     const yes = ids.map((id) => {
       const { row, own } = waitingFreely(db, id, holds);
       return acceptOne(db, row, opts.change ? editedChange(opts.change, own) : own, now, holds, undefined, !!opts.change, opts.target, opts.change?.do === "fact" && opts.change.employer === null);
@@ -926,11 +968,8 @@ export function decide(home: string, input: { yes: readonly Decision[]; no?: rea
   const said = input.said?.trim().slice(0, SAID_MAX) || undefined;
   const now = input.now ?? new Date().toISOString();
   return write(home, (db) => {
-    for (const id of no) {
-      waitingRow(db, id);
-      recordRefusal(db, id, now);
-    }
     const holds = sourceHolds(db);
+    for (const id of no) refuseOne(db, id, now, holds);
     const yes = input.yes.map((item) => {
       const { row, own } = waitingFreely(db, item.id, holds);
       const change = item.change ? editedChange(item.change, own) : null;
@@ -948,10 +987,8 @@ export function decide(home: string, input: { yes: readonly Decision[]; no?: rea
 export function refuse(home: string, ids: readonly number[], opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
   write(home, (db) => {
-    for (const id of ids) {
-      waitingRow(db, id);
-      recordRefusal(db, id, now);
-    }
+    const holds = sourceHolds(db);
+    for (const id of ids) refuseOne(db, id, now, holds);
   });
 }
 

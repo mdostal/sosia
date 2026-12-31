@@ -30,7 +30,8 @@ export interface AddedRecording {
   kind: "recording";
   link: string;
   id: number;
-  name: string;
+  /** Null while it is held: its title can be the private part. */
+  name: string | null;
   addedAt: string;
   /** Why it waits, or null when the owner's turns are searchable. */
   held: string | null;
@@ -94,14 +95,14 @@ export function listAdded(db: DatabaseSync, opts: { limit?: number } = {}): { it
     const choices = choicesOf(row.metadata);
     const media = metadataOf(row.metadata).localMedia === true;
     const own = [...(media ? [] : names), ...(choices.ownerSpeakers ?? [])];
-    const link = `sosia:recording/${row.id}`;
+    const link = `sosia:recording/${row.id}`, held = recordingHoldOf(db, row.id);
     items.push({
       kind: "recording",
       link,
       id: Number(row.id),
-      name: row.title,
+      name: held === null ? row.title : null,
       addedAt: row.ingested_at,
-      held: recordingHoldOf(db, row.id),
+      held,
       speakers: (speakers.all(row.id) as Array<{ speaker: string | null; at: number | null }>).filter((turn) => turn.speaker).map((turn) => ({ name: turn.speaker!, owner: isOwner(turn.speaker!, own), ...(media && turn.at !== null ? { atSeconds: turn.at } : {}) })),
       released: choices.notPrivate === true,
       heldByOwner: choices.heldByOwner === true,

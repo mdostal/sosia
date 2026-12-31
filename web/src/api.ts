@@ -698,7 +698,8 @@ export interface AddedRecording {
   kind: "recording";
   link: string;
   id: number;
-  name: string;
+  /** Null while it is held: its title can be the private part. */
+  name: string | null;
   addedAt: string;
   held: string | null;
   speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;

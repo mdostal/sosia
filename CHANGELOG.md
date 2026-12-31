@@ -3,6 +3,9 @@
 ## Unreleased
 
 - On a phone, the first tap after swiping a voice card is no longer lost.
+- A suggestion that a held recording and another source both make now waits for your yes from the other source alone, whichever came first. What the recording says stays out of what is shown, of which fact it goes onto and of what is stored, until you let the recording in.
+- A suggestion from an older Sosia that cannot tell what each source said waits as a whole while one of them is held.
+- Add no longer shows the title of a held transcript.
 
 ## 0.7.3: your work, with its dates
 

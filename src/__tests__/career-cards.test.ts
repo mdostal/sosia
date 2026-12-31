@@ -538,9 +538,10 @@ describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", 
     suggest(home, { change: { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" }, source: `${doc}#line=1`, passage: "Potter at Quill Kilns", program: "gigradar" });
     write(home, (db) => {
       const row = db.prepare("SELECT id FROM suggestions ORDER BY id DESC LIMIT 1").get() as { id: number };
+      const change = { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" };
       const sources = JSON.stringify([
-        { source: `${doc}#line=1`, passage: "Potter at Quill Kilns" },
-        { source: `sosia:recording/${recId}#turn=0`, passage: "I was a Potter at Quill Kilns" },
+        { source: `${doc}#line=1`, passage: "Potter at Quill Kilns", change },
+        { source: `sosia:recording/${recId}#turn=0`, passage: "I was a Potter at Quill Kilns", change },
       ]);
       db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(sources, row.id);
     });
@@ -597,10 +598,11 @@ describe("second review: one question about held recordings, and separate stays"
   /** One suggestion that a paper and a recording both say. */
   const saidByBoth = (second: string): number => {
     const doc = paper("Potter at Quill Kilns");
-    suggest(home, { change: { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" }, source: `${doc}#line=1`, passage: "Potter at Quill Kilns", program: "gigradar" });
+    const change = { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" } as const;
+    suggest(home, { change, source: `${doc}#line=1`, passage: "Potter at Quill Kilns", program: "gigradar" });
     return write(home, (db) => {
       const { id } = db.prepare("SELECT id FROM suggestions ORDER BY id DESC LIMIT 1").get() as { id: number };
-      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify([{ source: `${doc}#line=1`, passage: "Potter at Quill Kilns" }, { source: second, passage: "I was a Potter at Quill Kilns" }]), id);
+      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify([{ source: `${doc}#line=1`, passage: "Potter at Quill Kilns", change }, { source: second, passage: "I was a Potter at Quill Kilns", change }]), id);
       return id;
     });
   };
