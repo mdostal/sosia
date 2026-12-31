@@ -132,7 +132,7 @@ const inUse = () => new UpgradeError("in_use", "Something else has the twin open
 function changesFrom(from: number): Record<string, string[]> {
   const all: Record<string, string[]> = {};
   for (let format = from; format < TWIN_FORMAT; format++) {
-    for (const [table, columns] of Object.entries(UPGRADE_CHANGES[format] ?? {})) all[table] = [...(all[table] ?? []), ...columns];
+    for (const [table, columns] of Object.entries(UPGRADE_CHANGES[format] ?? {})) all[table] = [...(Object.hasOwn(all, table) ? all[table]! : []), ...columns];
   }
   return all;
 }
@@ -190,7 +190,7 @@ export function compareContents(before: DatabaseSync, after: DatabaseSync, chang
     const now = new Set(columnsOf(after, table).map((column) => column.name));
     // Also one that may change: changing is not dropping.
     if (old.some((column) => !now.has(column.name))) throw new CheckFailed(`${table} lost a column`);
-    const kept = old.map((column) => column.name).filter((name) => !changed[table]?.includes(name));
+    const kept = old.map((column) => column.name).filter((name) => !(Object.hasOwn(changed, table) && changed[table]!.includes(name)));
 
     let key = old.filter((column) => column.pk > 0).sort((a, b) => a.pk - b.pk).map((column) => quote(column.name));
     if (!key.length) key = [["rowid", "_rowid_", "oid"].find((name) => !old.some((column) => column.name.toLowerCase() === name)) ?? "rowid"];
@@ -224,7 +224,7 @@ export function compareContents(before: DatabaseSync, after: DatabaseSync, chang
   }
   const now = madeOf(after);
   for (const [made, sql] of madeOf(before)) {
-    if (now.get(made) !== sql && !(made.slice(made.indexOf(" ") + 1) in changed)) throw new CheckFailed(`the ${made} is not what it was`);
+    if (now.get(made) !== sql && !Object.hasOwn(changed, made.slice(made.indexOf(" ") + 1))) throw new CheckFailed(`the ${made} is not what it was`);
   }
 }
 
@@ -412,9 +412,9 @@ export function upgradeTwin(home: string, opts: { now?: Date; freeBytes?: (dir: 
     }
     opts.stop?.("snapshot");
     flush(snapshot);
+    original.hold();
     flushFolder(home);
     flush(copy);
-    original.hold();
     // Windows does not rename over a file that is open.
     if (process.platform === "win32") original.db.close();
     renameLocked(copy, file);

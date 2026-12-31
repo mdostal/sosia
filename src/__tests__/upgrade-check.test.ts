@@ -147,8 +147,12 @@ describe("what the window hears when the twin does not open", () => {
     const file = formatSeven();
     run(file, "UPDATE career_nodes SET kind = 'skill'; DROP TABLE held_evidence");
     expect(await status()).toMatchObject({ status: 409, error: { code: "not_upgraded" } });
-    vi.spyOn(fs, "copyFileSync").mockImplementation(() => { throw Object.assign(new Error(`ENOSPC: ${root}`), { code: "ENOSPC" }); });
+    const fault = (code: string) => vi.spyOn(fs, "copyFileSync").mockImplementation(() => { throw Object.assign(new Error(`${code}: ${root}`), { code }); });
+    fault("EACCES");
     expect(await status()).toMatchObject({ status: 409, error: { code: "unreadable" } });
+    // A disk that fills up while the copy is made is too little room as well.
+    fault("ENOSPC");
+    expect(await status()).toMatchObject({ status: 409, error: { code: "no_room" } });
   });
 });
 
@@ -220,6 +224,19 @@ describe("a twin with a write-ahead log, or open elsewhere", () => {
     } finally {
       writer.close();
     }
+  });
+
+  it("another program cannot write while the folder and the copy are flushed", () => {
+    // Flushing the snapshot, which is the old file under a second name, drops the lock; it is taken again at once.
+    const file = formatSeven();
+    const sync = fs.fsyncSync;
+    const tried: string[] = [];
+    vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+      if (fs.fstatSync(fd).ino !== fs.statSync(file).ino && !tried.length) tried.push(spawnSync(process.execPath, ["-e", `const {DatabaseSync}=require("node:sqlite");new DatabaseSync(${JSON.stringify(file)}).exec("DELETE FROM documents")`], { encoding: "utf8" }).stderr);
+      sync(fd);
+    });
+    expect(upgradeTwin(home)).toMatchObject({ from: 7 });
+    expect(tried[0]).toMatch(/database is locked/);
   });
 
   it.each<UpgradeStop>(["copied", "upgraded", "checked", "snapshot"])("another program cannot write between %s and the rename", (at) => {
@@ -428,6 +445,13 @@ describe("compareContents", () => {
       expect(pair(made, `DROP ${kind} ${name}`, { [name]: [] })).not.toThrow();
     }
     expect(pair(made, "DROP INDEX by_word; CREATE INDEX by_word ON loose(word DESC)")).toThrow(/by_word/);
+  });
+
+  it("takes only names a step wrote down, not what every object has", () => {
+    const odd = "CREATE TABLE t (id INTEGER PRIMARY KEY, v); CREATE VIEW toString AS SELECT v FROM t; CREATE TABLE constructor (id INTEGER PRIMARY KEY, v); INSERT INTO constructor VALUES (1, 'a');";
+    expect(pair(odd, "")).not.toThrow();
+    expect(pair(odd, "DROP VIEW toString")).toThrow(/toString/);
+    expect(pair(odd, "UPDATE constructor SET v = 'b'")).toThrow(/a row of constructor/);
   });
 
   const EDGES = "CREATE TABLE career_edges (id INTEGER PRIMARY KEY, from_id INTEGER, to_id INTEGER, relation TEXT, invalidated_at TEXT);";

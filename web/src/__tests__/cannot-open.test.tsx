@@ -7,6 +7,7 @@ import { Add } from "../screens/Add.tsx";
 import { Home } from "../screens/Home.tsx";
 import { SkillMap } from "../screens/Map.tsx";
 import { Record } from "../screens/Record.tsx";
+import { Recording } from "../screens/Recording.tsx";
 import { Timeline } from "../screens/Timeline.tsx";
 import { Waiting } from "../screens/Waiting.tsx";
 import { fakeServer } from "./fake-server.ts";
@@ -41,4 +42,14 @@ it.each(Object.entries(SCREENS).filter(([name]) => name !== "Add"))("%s: an upgr
   expect(await screen.findByText(/Another part of Sosia is using the twin/)).toBeTruthy();
   expect(screen.queryByText("No twin yet")).toBeNull();
   expect(screen.queryByLabelText("What are you called?")).toBeNull();
+});
+
+it("a recording says why too, and keeps its own words for one that is not on file", async () => {
+  fakeServer({ "/api/recordings/3": { status: 409, body: { error: { code: "no_room", message: ROOM } } } });
+  render(<Recording id={3} turn={null} onSessionEnded={() => {}} />);
+  expect(await screen.findByText(ROOM)).toBeTruthy();
+  cleanup();
+  fakeServer({});
+  render(<Recording id={3} turn={null} onSessionEnded={() => {}} />);
+  expect(await screen.findByText(/That recording is not on file/)).toBeTruthy();
 });

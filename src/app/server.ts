@@ -35,9 +35,9 @@ import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../b
 import { demoHome } from "../demo.ts";
 import { prepareSoundForget, forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
-import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
+import { getMeta, isBusy, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
-import { UpgradeError, type UpgradeProblem } from "../upgrade.ts";
+import { knownProblem, openTwinOrSay, TwinProblem, type TwinProblemCode } from "../twin-problem.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
@@ -114,7 +114,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | UpgradeProblem | "unreadable" | "internal";
+export type ErrorCode = TwinProblemCode | "session_ended" | "held" | "not_found" | "mirror" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | "internal";
 
 class AppError extends Error {
   readonly status: number;
@@ -153,27 +153,14 @@ function send(res: ServerResponse, status: number, body: string | Buffer, type: 
 const json = (res: ServerResponse, status: number, value: unknown, extra: Record<string, string> = {}) => send(res, status, JSON.stringify(value), "application/json; charset=utf-8", extra);
 const fail = (res: ServerResponse, status: number, code: ErrorCode, message: string) => json(res, status, { error: { code, message } });
 
-const SQLITE_NOTADB = 26;
-/** Why a twin that is there does not open: something runs, or its upgrade stopped. Never "no_twin": the window would offer to make one. */
-function twinProblem(error: unknown): AppError | null {
-  if (error instanceof BusyError) return new AppError(409, "busy", error.message);
-  if (!(error instanceof UpgradeError)) return null;
-  return new AppError(409, error.code, error.code === "not_upgraded" ? "This twin is from an older Sosia and could not be upgraded. It was left as it was; the Sosia that wrote it still reads it." : `${error.message}.`);
-}
+const asAppError = (problem: TwinProblem): AppError => new AppError(409, problem.code, problem.message);
 
 /** Opens the twin for one request. Errors carry a code and never the folder's path. */
 function openForRequest(home: string): DatabaseSync {
-  if (!fs.existsSync(twinDbPath(home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   try {
-    return openTwin(home);
+    return openTwinOrSay(home);
   } catch (error) {
-    const known = twinProblem(error);
-    if (known) throw known;
-    const message = error instanceof Error ? error.message : "";
-    if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
-    if (message.includes("is not a twin") || (error as { errcode?: unknown } | null)?.errcode === SQLITE_NOTADB) throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
-    // Any other fault says nothing about whether there is a twin.
-    throw new AppError(409, "unreadable", "Sosia could not open the twin. It was left as it was. Try again in a moment.");
+    throw error instanceof TwinProblem ? asAppError(error) : error;
   }
 }
 
@@ -1060,7 +1047,7 @@ const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.numbe
 async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   const mirrored = (): boolean => {
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try {
       return getMeta(db, "mode") !== "own";
     } finally {
@@ -1071,7 +1058,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     if (mirrored()) return json(res, 200, { talk: null, mirror: true });
     const skip = Number(searchParams.get("skip") ?? 0);
     if (!Number.isInteger(skip) || skip < 0) return fail(res, 400, "bad_request", "skip is a whole number from 0.");
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try {
       return json(res, 200, { talk: nextTalk(db, { skip }) });
     } finally {
@@ -1084,7 +1071,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   if (mirrored()) throw decisionError(new MirrorError());
   const { answer, skip = 0, yes } = parsed.data;
   if (yes === undefined) {
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try {
       return json(res, 200, { readBack: readBack(db, answer, { skip }) });
     } finally {
@@ -1098,7 +1085,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     if (error instanceof ChangedError) throw new AppError(409, "changed", error.message);
     throw decisionError(error);
   }
-  const db = openTwin(opts.home);
+  const db = openForRequest(opts.home);
   try {
     return json(res, 200, { stored, talk: nextTalk(db, { skip }) });
   } finally {
@@ -1111,8 +1098,8 @@ function decisionError(error: unknown): AppError {
   if (error instanceof z.ZodError) return badRequest();
   if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
   if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
-  const known = twinProblem(error);
-  if (known) return known;
+  const known = knownProblem(error);
+  if (known) return asAppError(known);
   if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
   if (error instanceof DecisionError) return error.code === "not_found" ? notFound() : new AppError(409, "decided", `${error.message}. Nothing was changed.`);
   if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");
@@ -1365,7 +1352,7 @@ async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   if (pathname === "/api/intake/status" && req.method === "GET") return json(res, 200, intakeStatus(opts.home));
   if (pathname === "/api/intake/sync" && req.method === "POST") {
     try {
-      const db = openTwin(opts.home);
+      const db = openForRequest(opts.home);
       try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
       return json(res, 202, startIntakeRead(opts.home, { signal: opts.soundSignal }));
     } catch (error) {
@@ -1422,7 +1409,7 @@ async function speechSetupRoute(req: IncomingMessage, res: ServerResponse, opts:
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   if (req.method === "GET") return json(res, 200, speechSetupStatus(opts.home));
   if (req.method === "POST") {
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
     const status = startSpeechSetup(opts.home, { signal: opts.soundSignal });
     return json(res, status.running ? 202 : 200, status);
@@ -2450,8 +2437,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     result.catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
-      const known = twinProblem(error);
-      if (known) return fail(res, known.status, known.code, known.message);
+      const known = knownProblem(error);
+      if (known) return fail(res, 409, known.code, known.message);
       if (isBusy(error)) return fail(res, 409, "busy", new BusyError(null).message);
       // Never the error's own text: it may hold a path or a record.
       fail(res, 500, "internal", "Something went wrong in Sosia.");
