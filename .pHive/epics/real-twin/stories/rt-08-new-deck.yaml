@@ -1,0 +1,67 @@
+id: rt-08-new-deck
+epic: real-twin
+title: A new deck that knows who it is for
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-06-marks
+description: |-
+  training/voice.py tells the voices who each message is for, and writes both versions of a work card without smileys. The deck carries the audience; old decks still load. The app says that no smileys at work is a rule here, not something the voice has learned. The owner asked for this deck; it runs on the owner's computer and prints counts only, never a word. Cards already waiting are not changed.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given a made-up voice, when a card is made, then the prompt names the reader.
+- Given a work card, when made, then neither version has a smiley; given a friends card, then smileys are left alone.
+- Given a deck from the last release, when loaded, then it works.
+- Given the run on real writing, when it prints, then only counts come out.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: training/voice.py
+    purpose: Makes the deck.
+files_to_modify:
+- file: training/voice.py
+  change: the reader in the prompt, the smiley rule, the audience in the deck
+- file: src/voice/cards.ts
+  change: the audience
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: A8, a new deck. Marks do not make today's cards better; new cards do.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.

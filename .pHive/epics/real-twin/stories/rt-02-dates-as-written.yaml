@@ -1,0 +1,90 @@
+id: rt-02-dates-as-written
+epic: real-twin
+title: Dates the way a source writes them
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on: []
+description: |-
+  Roles keep their dates as the source wrote them, "Mar 2019", in attributes.start and attributes.end. The date fields take only 2019, 2019-05 or 2019-05-04, so the timeline calls the role undated. Read the written form when a fact is shown. Store nothing: the mirror stays an exact copy and readForSwitch stays as it is.
+
+  A new pure file, src/graph/dates.ts. readWrittenDate(text) gives { at }, { ongoing: true } or null; the body of linkedInDate moves there and it also reads 03/2019, seasons (the year only), Present, Current, Now and Today. datesOf(row) gives { from, to, end: known | ongoing | unknown, read }.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given "Mar 2019" or "03/2019", when read, then 2019-03; given "Summer 2019", then 2019; given "Present", then ongoing; given "last spring" or "13/2019", then unknown.
+- Given a stored date and a written one, when both are there, then the stored one is used.
+- Given a role, employer, client, project or education with written dates, when shown, then it is dated; given a skill made from a certificate, then its dates and freshness do not move.
+- Given a role linked by role_at to two or more employers, when shown, then it has no read date; a withdrawn link does not count.
+- Given a read end before the start, when shown, then both read dates are dropped.
+- Given no end on file, when shown, then every screen says the end is not on file, never "now"; given "Present", then it says still going.
+- Given a mirror with written dates, when readForSwitch compares, then it still says the same, and no row was written.
+- Given an answer for somebody else, when it carries a role, then a test fixes which date it carries.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/graph/store.ts
+    purpose: PARTIAL_DATE and toNode.
+  - path: src/material/linkedin.ts
+    purpose: linkedInDate, the reader that exists.
+  - path: src/graph/freshness.ts
+    purpose: 'Starts its clock at valid_to: why skills are left out.'
+files_to_modify:
+- file: src/graph/dates.ts
+  change: 'new: the reader'
+- file: src/graph/store.ts
+  change: toNode uses it
+- file: src/material/linkedin.ts
+  change: linkedInDate comes from there
+- file: src/owner.ts
+  change: FactRow gains end and datesRead
+- file: src/twin.ts
+  change: the order of a kind's list
+- file: web/src/screens/Timeline.tsx
+  change: still going, or end not on file
+- file: web/src/screens/Record.tsx
+  change: no more "now" for an unknown end
+design_decisions:
+- decision: Read, not stored
+  rationale: A written row would make the mirror differ from GigRadar and stop the switch.
+- decision: Only five kinds
+  rationale: A certificate that ran out must not make a skill look old.
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: Dates are read on the way out and never stored. A stored date always wins. Reading a date confirms nothing.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.
