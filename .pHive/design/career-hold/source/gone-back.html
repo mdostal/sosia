@@ -10,13 +10,14 @@
 <script>
 // ?state=done|again|again-failed|device
 let step = ask.get("state") ?? "done"; if (!["done", "again", "again-failed", "device"].includes(step)) step = "done";
-const page = document.getElementById("page");
-const again = () => `<h2>If you want the update after all</h2><p>Sosia ${Back.NOW} then updates this twin once more. What you lost by going back does not come back with it.</p>${step === "again-failed" ? `<div class="box" role="alert"><p>${icon("cross")} <b>Sosia could not update your twin.</b> It is as it was before the update, and nothing was changed.</p></div>` : ""}${step === "again" ? '<p class="run" id="run" tabindex="-1">Updating your twin. Keep Sosia open.</p>' : '<button type="button" class="btn" id="again">Update again</button>'}`;
+let pressed = false; const page = document.getElementById("page");
+const again = () => `<h2>If you want the update after all</h2><p>Sosia ${Back.NOW} then updates this twin once more. What you lost by going back does not come back with it.</p>${step === "again-failed" ? `<div class="box" role="alert"><p class="${pressed ? "mo-appear" : ""}">${icon("cross")} <b>Sosia could not update your twin.</b> It is as it was before the update, and nothing was changed.</p></div>` : ""}${step === "again" ? '<p class="run" id="run" tabindex="-1">Updating your twin. Keep Sosia open.</p>' : '<button type="button" class="btn" id="again">Update again</button>'}`;
 page.innerHTML = `<h1 tabindex="-1">Your twin is as it was before the update</h1>${step === "device" ? '<p class="lead">What to do now stands on the computer Sosia runs on.</p>' : `<p class="lead">This version of Sosia leaves it alone until you ask for the update.</p>
-<ol class="steps"><li><span><b>Close Sosia.</b></span></li><li><span><b>Install version 0.13.0.</b><small class="soft">You find it at github.com/mdostal/sosia/releases</small></span></li><li><span><b>Open Sosia again.</b><small class="soft">The twin you had until today is kept aside in your twin’s folder.</small></span></li></ol>
+<ol class="steps"><li><span><b>Close Sosia.</b></span></li><li><span><b>Install version 0.13.0.</b><small class="soft">You find it at github.com/mdostal/sosia/releases</small></span></li><li><span><b>Open Sosia again.</b><small class="soft">The twin you had before going back is kept aside in your twin’s folder.</small></span></li></ol>
 <section class="again" id="more">${again()}</section>`}`;
 page.querySelector("h1").focus({ focusVisible: false }); // the page came by itself, not by a key
-page.addEventListener("click", (e) => { if (e.target.id !== "again") return; step = "again"; document.getElementById("more").innerHTML = again(); document.getElementById("run").focus();
+page.addEventListener("click", (e) => { if (e.target.id !== "again" || e.detail > 1) return; pressed = true; step = "again"; document.getElementById("more").innerHTML = again(); document.getElementById("run").focus();
   setTimeout(() => { if (ask.get("fail")) { step = "again-failed"; document.getElementById("more").innerHTML = again(); document.getElementById("again").focus(); } else location.assign("settings.html"); }, 1500); });
+page.addEventListener("keydown", (e) => { if (e.repeat && ["Enter", " "].includes(e.key)) e.preventDefault(); }); // a key held down presses once
 document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
 </script>

@@ -618,12 +618,15 @@ svg.is-source{stroke:var(--ink)!important;stroke-width:2!important}
 .heldlist .soft.sm{max-width:68ch}
 .f{display:grid;grid-template-columns:.9fr 1.05fr 1.5fr;gap:4px 24px;align-items:center;min-height:56px;padding:5px 0;border-top:1px solid var(--line)}
 .f>b{font:500 var(--text-sm)/1.35 var(--font-heading);overflow-wrap:anywhere}.f>b a{display:inline-block;padding:9px 0;margin:-9px 0}
-.f small{display:block}.f .do{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center}
+.f small{display:block}.f>.st[style]{align-content:center}.f .do{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center}
+.spare{grid-column:1/-1}
+/* As in the app: what gets the focus never lies under the phone's bar. */
+@media(max-width:760px){html:has(.bar){scroll-padding-bottom:4.875rem}}
 .look{max-width:44rem;margin:14px 0 18px}.look progress{display:block;width:100%;height:10px;margin:8px 0;appearance:none;border:1px solid var(--edge);border-radius:99px;overflow:hidden;background:none}
 .look progress::-webkit-progress-bar{background:none}.look progress::-webkit-progress-value{background:var(--twin-text)}.look progress::-moz-progress-bar{background:var(--twin-text)}
 .more{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
 @media(max-width:760px){
-.f{grid-template-columns:minmax(0,1fr);gap:2px;padding:10px 0 4px}
+.f{grid-template-columns:minmax(0,1fr);gap:2px;padding:10px 0 4px}.f[style]{align-content:start}.f>.st[style]{align-content:start}
 .held-rows .f{grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:8px 0}.held-rows .f>b{grid-column:1}.held-rows .f>.st{grid-column:1}.held-rows .f>.do{grid-column:2;grid-row:1/3;align-self:start}.held-rows .lk.hold{justify-content:flex-end}
 }
 @media(forced-colors:active){.look progress{border-color:CanvasText}.look progress::-webkit-progress-value{background:Highlight}}
@@ -1126,12 +1129,12 @@ globalThis.Bars = (() => {
 // `now` is what just happened to this paper: null | "saving" | "slow" | "held" | "free" | "failed". It is not kept.
 const Hold = (() => {
   const LOOKS = "It looks like health, legal or tax.";
-  const WHY = { owner: "You held it.", health: LOOKS, legal: LOOKS, tax: LOOKS, someone_else: "It seems to be about someone else.", unsure: "Sosia is not sure, so it waits for you." };
+  const WHY = { owner: "You held it.", health: LOOKS, legal: LOOKS, tax: LOOKS, someone_else: "It seems to be about someone else.", unsure: "Sosia is not sure, so it is held." };
   const held = (h) => h.state === "held";
   const why = (h) => WHY[h.reason];
   const DOES = "A held paper is not read and not searched, and nothing from it is shown or used. What was found in it goes, and comes back when you let it go.";
   const act = (h) => (held(h) ? "Let it go" : "Hold this paper");
-  const BACK = "Let go. What was found in it is back.";
+  const BACK = "Let go. Your twin may use it again.";
   const kept = (h) => `${held(h) ? "It is still held" : "It is not held"}, and nothing was changed.`;
   const notSaved = (p, h) => `<div class="nosave"><p class="mo-appear">${icon("cross")}<span><b>Not saved.</b> ${kept(h)}</span></p><button type="button" class="lk" data-again="${p.id}">Try again<span class="vh">: ${act(h).toLowerCase()}: ${esc(p.name)}</span></button></div>`;
   /** A mark and its words. The pill never stands alone. */
@@ -1141,12 +1144,13 @@ const Hold = (() => {
   const words = (h, now) => now === "slow" ? (held(h) ? "Letting go…" : "Holding…") : act(h); // "slow": saving takes more than 240 ms
   // The words that are seen come first in its name; after them what a list needs: which paper.
   const busy = (now) => now === "saving" || now === "slow";
-  const button = (p, h, now, cls = "lk") => `<button type="button" class="${cls} hold mo-press" data-hold="${p.id}"${busy(now) ? ' aria-disabled="true"' : ""}>${words(h, now)}<span class="vh">: ${esc(p.name)}</span></button>`;
-  const panel = (p, h, now, { mirror = false, name = false } = {}) => `<section class="part holding" aria-labelledby="hold-h"><h3 id="hold-h">Holding ${name ? "the paper it comes from" : "this paper"}</h3>${name ? `<p><b>${esc(p.name)}</b></p>` : ""}${mirror
+  // `about` is the id of the words that say what holding does.
+  const button = (p, h, now, { cls = "lk", about = "" } = {}) => `<button type="button" class="${cls} hold mo-press" data-hold="${p.id}"${about ? ` aria-describedby="${about}"` : ""}${busy(now) ? ' aria-disabled="true"' : ""}>${words(h, now)}<span class="vh">: ${esc(p.name)}</span></button>`;
+  const panel = (p, h, now, { mirror = false, name = false, loud = true } = {}) => `<section class="part holding" aria-labelledby="hold-h"><h3 id="hold-h">Holding ${name ? "the paper it comes from" : "this paper"}</h3>${name ? `<p><b>${esc(p.name)}</b></p>` : ""}${mirror
     ? "<p>This twin is a copy of what GigRadar holds, so no paper can be held here. Make it your own first.</p><p><a href=\"#\">Settings, Your records</a></p>"
-    : `<p class="is${now && now !== "saving" ? " mo-appear" : ""}">${held(h) ? heldLine(h) : now === "free" ? BACK : h.state === "not_looked_at" ? "Sosia has not looked at this paper yet. It is not read before that." : "Your twin uses this paper."}</p><p class="soft sm">${DOES}</p>
-<div class="acts">${button(p, h, now, "btn")}${held(h) ? `<button type="button" class="lk" data-show="${p.id}">Show it to me<span class="vh">: ${esc(p.name)}</span></button>` : ""}</div>${now === "failed" ? notSaved(p, h) : ""}`}</section>`;
-  const said = (p, h, now) => now === "failed" ? `Not saved: ${p.name}. ${kept(h)}` : now === "held" ? `Held: ${p.name}. ${why(h)}` : now === "free" ? `Let go: ${p.name}. What was found in it is back.` : "";
+    : `<p class="is${loud && (now === "held" || now === "free") ? " mo-appear" : ""}">${held(h) ? heldLine(h) : now === "free" ? BACK : h.state === "not_looked_at" ? "Sosia has not looked at this paper yet. It is not read before that." : "Your twin uses this paper."}</p><p class="soft sm" id="does-this">${DOES} What your Claude has read before cannot be called back.</p>
+<div class="acts">${button(p, h, now, { cls: "btn", about: "does-this" })}${held(h) ? `<button type="button" class="lk" data-show="${p.id}">Show it to me<span class="vh">: ${esc(p.name)}</span></button>` : ""}</div>${loud && now === "failed" ? notSaved(p, h) : ""}`}</section>`;
+  const said = (p, h, now) => now === "failed" ? `Not saved: ${p.name}. ${kept(h)}` : now === "held" ? `Held: ${p.name}. ${why(h)}` : now === "free" ? `Let go: ${p.name}. Your twin may use it again.` : "";
   return { held, why, DOES, BACK, cell, does, button, notSaved, panel, said };
 })();
 
@@ -1166,6 +1170,6 @@ const ALL = [
   ["Not saved, letting go", "", P("i", "scan-004.txt", ""), W("health"), "failed"],
 ];
 const more = (h) => (Hold.held(h) ? "" : `<button type="button" class="lk">Read and mark</button>${h.state === "free" ? '<button type="button" class="lk">Read it for me</button>' : ""}`);
-document.getElementById("all").innerHTML = ALL.map(([name, about, p, h, now]) => `<section class="st0"><h2>${name}</h2>${about ? `<p>${about}</p>` : ""}<div class="three"><div><div class="mini"><h3>Added lately</h3><ul><li class="f"><b>${p.name}</b><span class="st">${Hold.cell(p, h, now)}</span><span class="do">${Hold.button(p, h, now)}${more(h)}</span>${now === "failed" ? Hold.notSaved(p, h) : ""}</li></ul></div><div class="mini"><h3>Before Read my papers (brief C places it)</h3><ul><li class="f"><b>${p.name}</b><span class="st">${Hold.does(h)}</span><span class="do">${Hold.button(p, h, now)}</span>${now === "failed" ? Hold.notSaved(p, h) : ""}</li></ul></div></div><div><h3>On the opened paper</h3><div class="opened">${Hold.panel(p, h, now).replace('aria-labelledby="hold-h"', `aria-label="${name}, on the opened paper"`).replace(' id="hold-h"', "")}</div></div></div></section>`).join("");
+document.getElementById("all").innerHTML = ALL.map(([name, about, p, h, now]) => `<section class="st0"><h2>${name}</h2>${about ? `<p>${about}</p>` : ""}<div class="three"><div><div class="mini"><h3>Added lately</h3><ul><li class="f"><b>${p.name}</b><span class="st">${Hold.cell(p, h, now)}</span><span class="do">${Hold.button(p, h, now)}${more(h)}</span>${now === "failed" ? Hold.notSaved(p, h) : ""}</li></ul></div><div class="mini"><h3>Before Read my papers (brief C places it)</h3><ul><li class="f"><b>${p.name}</b><span class="st">${Hold.does(h)}</span><span class="do">${Hold.button(p, h, now)}</span>${now === "failed" ? Hold.notSaved(p, h) : ""}</li></ul></div></div><div><h3>On the opened paper</h3><div class="opened">${Hold.panel(p, h, now).replace('aria-labelledby="hold-h"', `aria-label="${name}, on the opened paper"`).replace(' id="hold-h"', "").replaceAll("does-this", `does-${p.id}`)}</div></div></div></section>`).join("");
 document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
 </script></body></html>

@@ -618,12 +618,15 @@ svg.is-source{stroke:var(--ink)!important;stroke-width:2!important}
 .heldlist .soft.sm{max-width:68ch}
 .f{display:grid;grid-template-columns:.9fr 1.05fr 1.5fr;gap:4px 24px;align-items:center;min-height:56px;padding:5px 0;border-top:1px solid var(--line)}
 .f>b{font:500 var(--text-sm)/1.35 var(--font-heading);overflow-wrap:anywhere}.f>b a{display:inline-block;padding:9px 0;margin:-9px 0}
-.f small{display:block}.f .do{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center}
+.f small{display:block}.f>.st[style]{align-content:center}.f .do{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center}
+.spare{grid-column:1/-1}
+/* As in the app: what gets the focus never lies under the phone's bar. */
+@media(max-width:760px){html:has(.bar){scroll-padding-bottom:4.875rem}}
 .look{max-width:44rem;margin:14px 0 18px}.look progress{display:block;width:100%;height:10px;margin:8px 0;appearance:none;border:1px solid var(--edge);border-radius:99px;overflow:hidden;background:none}
 .look progress::-webkit-progress-bar{background:none}.look progress::-webkit-progress-value{background:var(--twin-text)}.look progress::-moz-progress-bar{background:var(--twin-text)}
 .more{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
 @media(max-width:760px){
-.f{grid-template-columns:minmax(0,1fr);gap:2px;padding:10px 0 4px}
+.f{grid-template-columns:minmax(0,1fr);gap:2px;padding:10px 0 4px}.f[style]{align-content:start}.f>.st[style]{align-content:start}
 .held-rows .f{grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:8px 0}.held-rows .f>b{grid-column:1}.held-rows .f>.st{grid-column:1}.held-rows .f>.do{grid-column:2;grid-row:1/3;align-self:start}.held-rows .lk.hold{justify-content:flex-end}
 }
 @media(forced-colors:active){.look progress{border-color:CanvasText}.look progress::-webkit-progress-value{background:Highlight}}
@@ -641,11 +644,12 @@ main section{margin-top:36px}main h2+ul{margin-top:10px}main h2+p{margin:4px 0 1
 .panel .head{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}.panel h2:focus{outline:none}
 .panel .part{margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}.panel .part p{margin:6px 0 10px}.panel .part .acts{margin-top:4px}
 .doc-at{margin-top:10px;padding-left:40px;list-style:decimal}.doc-at li{padding:4px 8px;border-left:3px solid transparent}.doc-at .here{border-left-color:var(--source);background:var(--source-pale)}
-#words{display:flow-root}.panel blockquote{margin:6px 0 8px;padding:8px 12px;border-left:3px solid var(--source)}.hid{display:flex;align-items:center;min-height:44px}.seen label{display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:8px 0}.seen input{width:20px;height:20px;margin:2px 0 0;accent-color:var(--ink)}
+#words{display:flow-root}.panel blockquote{margin:6px 0 8px;padding:8px 12px;border-left:3px solid var(--source)}.hid{display:flex;align-items:center;min-height:44px}.seen label{display:flex;gap:10px;align-items:flex-start;min-height:44px;padding:8px 0}.seen input{flex:none;width:20px;height:20px;margin:2px 0 0;accent-color:var(--ink)}
 .state0{margin-bottom:16px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--radius-large)}
 @media(min-width:1100px){.app:has(.panel) main{padding-right:480px}.app:has(.panel) .f{grid-template-columns:1fr 1.2fr}.app:has(.panel) .held-rows .f{grid-template-columns:1fr 1.1fr 6.75rem}.app:has(.panel) .held-rows .f>.do{grid-column:3}.app:has(.panel) .ways{grid-template-columns:repeat(3,minmax(0,1fr))}.app:has(.panel) .f>.do{grid-column:1/-1}}
 @media(max-width:1000px){.ways{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:760px){.dz{display:block;padding:18px}.dz .btn{margin-top:14px}.ways{grid-template-columns:minmax(0,1fr);gap:6px}main section{margin-top:28px}.panel{bottom:62px;width:100vw;padding:18px 16px;border-left:0}}
+@media(max-width:760px){.dz{display:block;padding:18px}.dz .btn{margin-top:14px}.ways{grid-template-columns:minmax(0,1fr);gap:6px}main section{margin-top:28px}.panel{bottom:0;padding-bottom:4.875rem!important;scroll-padding-bottom:4.875rem;width:100vw;padding:18px 16px;border-left:0}}
+@media(min-width:761px) and (max-width:1099px){main[inert]{opacity:.35}}
 
 </style></head><body>
 <script>// ?theme=dark|light and ?motion=reduce, as in the voice-cards drawings.
@@ -1131,12 +1135,12 @@ globalThis.Bars = (() => {
 // `now` is what just happened to this paper: null | "saving" | "slow" | "held" | "free" | "failed". It is not kept.
 const Hold = (() => {
   const LOOKS = "It looks like health, legal or tax.";
-  const WHY = { owner: "You held it.", health: LOOKS, legal: LOOKS, tax: LOOKS, someone_else: "It seems to be about someone else.", unsure: "Sosia is not sure, so it waits for you." };
+  const WHY = { owner: "You held it.", health: LOOKS, legal: LOOKS, tax: LOOKS, someone_else: "It seems to be about someone else.", unsure: "Sosia is not sure, so it is held." };
   const held = (h) => h.state === "held";
   const why = (h) => WHY[h.reason];
   const DOES = "A held paper is not read and not searched, and nothing from it is shown or used. What was found in it goes, and comes back when you let it go.";
   const act = (h) => (held(h) ? "Let it go" : "Hold this paper");
-  const BACK = "Let go. What was found in it is back.";
+  const BACK = "Let go. Your twin may use it again.";
   const kept = (h) => `${held(h) ? "It is still held" : "It is not held"}, and nothing was changed.`;
   const notSaved = (p, h) => `<div class="nosave"><p class="mo-appear">${icon("cross")}<span><b>Not saved.</b> ${kept(h)}</span></p><button type="button" class="lk" data-again="${p.id}">Try again<span class="vh">: ${act(h).toLowerCase()}: ${esc(p.name)}</span></button></div>`;
   /** A mark and its words. The pill never stands alone. */
@@ -1146,18 +1150,19 @@ const Hold = (() => {
   const words = (h, now) => now === "slow" ? (held(h) ? "Letting go…" : "Holding…") : act(h); // "slow": saving takes more than 240 ms
   // The words that are seen come first in its name; after them what a list needs: which paper.
   const busy = (now) => now === "saving" || now === "slow";
-  const button = (p, h, now, cls = "lk") => `<button type="button" class="${cls} hold mo-press" data-hold="${p.id}"${busy(now) ? ' aria-disabled="true"' : ""}>${words(h, now)}<span class="vh">: ${esc(p.name)}</span></button>`;
-  const panel = (p, h, now, { mirror = false, name = false } = {}) => `<section class="part holding" aria-labelledby="hold-h"><h3 id="hold-h">Holding ${name ? "the paper it comes from" : "this paper"}</h3>${name ? `<p><b>${esc(p.name)}</b></p>` : ""}${mirror
+  // `about` is the id of the words that say what holding does.
+  const button = (p, h, now, { cls = "lk", about = "" } = {}) => `<button type="button" class="${cls} hold mo-press" data-hold="${p.id}"${about ? ` aria-describedby="${about}"` : ""}${busy(now) ? ' aria-disabled="true"' : ""}>${words(h, now)}<span class="vh">: ${esc(p.name)}</span></button>`;
+  const panel = (p, h, now, { mirror = false, name = false, loud = true } = {}) => `<section class="part holding" aria-labelledby="hold-h"><h3 id="hold-h">Holding ${name ? "the paper it comes from" : "this paper"}</h3>${name ? `<p><b>${esc(p.name)}</b></p>` : ""}${mirror
     ? "<p>This twin is a copy of what GigRadar holds, so no paper can be held here. Make it your own first.</p><p><a href=\"#\">Settings, Your records</a></p>"
-    : `<p class="is${now && now !== "saving" ? " mo-appear" : ""}">${held(h) ? heldLine(h) : now === "free" ? BACK : h.state === "not_looked_at" ? "Sosia has not looked at this paper yet. It is not read before that." : "Your twin uses this paper."}</p><p class="soft sm">${DOES}</p>
-<div class="acts">${button(p, h, now, "btn")}${held(h) ? `<button type="button" class="lk" data-show="${p.id}">Show it to me<span class="vh">: ${esc(p.name)}</span></button>` : ""}</div>${now === "failed" ? notSaved(p, h) : ""}`}</section>`;
-  const said = (p, h, now) => now === "failed" ? `Not saved: ${p.name}. ${kept(h)}` : now === "held" ? `Held: ${p.name}. ${why(h)}` : now === "free" ? `Let go: ${p.name}. What was found in it is back.` : "";
+    : `<p class="is${loud && (now === "held" || now === "free") ? " mo-appear" : ""}">${held(h) ? heldLine(h) : now === "free" ? BACK : h.state === "not_looked_at" ? "Sosia has not looked at this paper yet. It is not read before that." : "Your twin uses this paper."}</p><p class="soft sm" id="does-this">${DOES} What your Claude has read before cannot be called back.</p>
+<div class="acts">${button(p, h, now, { cls: "btn", about: "does-this" })}${held(h) ? `<button type="button" class="lk" data-show="${p.id}">Show it to me<span class="vh">: ${esc(p.name)}</span></button>` : ""}</div>${loud && now === "failed" ? notSaved(p, h) : ""}`}</section>`;
+  const said = (p, h, now) => now === "failed" ? `Not saved: ${p.name}. ${kept(h)}` : now === "held" ? `Held: ${p.name}. ${why(h)}` : now === "free" ? `Let go: ${p.name}. Your twin may use it again.` : "";
   return { held, why, DOES, BACK, cell, does, button, notSaved, panel, said };
 })();
 
 
-// ?state=look|look-stopped|some|none|forty|mirror  ?open=<id>  ?from=quote (opened from a passage)  ?fail=1 (the next press is not saved)  ?slow=1 (it takes a second)
-const state = ask.get("state") ?? "some", mirror = state === "mirror";
+// ?state=look|look-none|look-stopped|some|none|forty|mirror|loading|list-failed  ?open=<id>  ?from=quote (opened from a passage)  ?fail=1 (the next press is not saved)  ?slow=1 (it takes a second)
+let state = ask.get("state") ?? "some"; const mirror = state === "mirror";
 const F = { state: "free", by: null, reason: null }, N = { state: "not_looked_at", by: null, reason: null }, O = { state: "held", by: "owner", reason: "owner" }, W = (reason) => ({ state: "held", by: "words", reason });
 const paper = (id, name, says, h, map = "") => ({ id, name, says, h, map });
 const PAPERS = [
@@ -1186,15 +1191,18 @@ const NONE = "None is held. Hold one on its line under Added lately, or when you
 const count = () => [...new Set([...heldList.map((p) => p.id), ...lately.map((p) => p.id)])].filter((id) => Hold.held(all.get(id).h)).length;
 
 // `loud` is the row that was pressed: only its words fade in. The same paper in the other list changes at once.
-const row = (p, where, loud = false) => { const h = p.h, n = now.get(p.id), list = where === "held";
+const row = (p, where, loud = false) => { const h = p.h, n = now.get(p.id), list = where === "held", ofIt = `<span class="vh">: ${esc(p.name)}</span>`;
   const st = list ? (Hold.held(h) ? Hold.why(h) : Hold.BACK) : Hold.cell(p, h, n);
-  const free = !Hold.held(h), more = list ? "" : `${free ? '<button type="button" class="lk">Read and mark</button>' : ""}${h.state === "free" ? '<button type="button" class="lk">Read it for me</button>' : ""}`;
-  return `<li class="f" data-row="${where}-${p.id}"><b>${list ? `<a class="src" href="#" data-open="${p.id}">${esc(p.name)}</a>` : esc(p.name)}</b><span class="st${loud && (n === "held" || n === "free") ? " mo-appear" : ""}">${st}${!list && h.state === "free" && n !== "free" && p.map ? `<small class="soft">On the map: ${p.map}</small>` : ""}</span><span class="do">${mirror ? "" : Hold.button(p, h, n)}${more}</span>${loud && n === "failed" ? Hold.notSaved(p, h) : ""}</li>`; };
-const looking = () => `<div class="look"><p id="look-says">${state === "look" ? "Sosia is still looking at your papers, 38 of 142." : "Sosia looked at 38 of 142 papers. It goes on when Sosia starts again."}</p><progress max="142" value="38" aria-labelledby="look-says"></progress><p class="soft sm">It holds what looks private, on this computer, before anything is read. No paper is read before Sosia has looked at it. You need not wait here.</p></div>`;
+  const free = !Hold.held(h), more = list ? "" : `${free ? `<button type="button" class="lk">Read and mark${ofIt}</button>` : ""}${h.state === "free" ? `<button type="button" class="lk">Read it for me${ofIt}</button>` : ""}`;
+  return `<li class="f" data-row="${where}-${p.id}"><b>${list ? `<a class="src" href="#" data-open="${p.id}">${esc(p.name)}</a>` : `<a class="src" href="#" data-open="${p.id}">${esc(p.name)}</a>`}</b><span class="st${loud && (n === "held" || n === "free") ? " mo-appear" : ""}">${st}${!list && h.state === "free" && n !== "free" && p.map ? `<small class="soft">On the map: ${p.map}</small>` : ""}</span><span class="do">${mirror ? "" : Hold.button(p, h, n, { about: "does" })}${more}</span>${loud && n === "failed" ? Hold.notSaved(p, h) : ""}</li>`; };
+const looking = () => `<div class="look"><p id="look-says">${state !== "look-stopped" ? "Sosia is still looking at your papers, 38 of 142." : "Sosia looked at 38 of 142 papers. It goes on when Sosia starts again."}</p><progress max="142" value="38" aria-labelledby="look-says"></progress><p class="soft sm">It holds what looks private, on this computer, before anything more is read. No paper is read before Sosia has looked at it. You need not wait here.</p></div>`;
 const heldPart = () => { const n = count(), look = state.startsWith("look");
   if (mirror) return `<section class="heldlist"><h2 id="held">Held papers</h2><p>This twin is a copy of what GigRadar holds, so no paper can be held here. Make it your own first, in <a href="#">Settings, Your records</a>.</p></section>`;
-  if (!heldList.length) return `<section class="heldlist"><h2 id="held" tabindex="-1">Held papers</h2><p id="none">${NONE}</p><p class="soft sm">${Hold.DOES}</p></section>`;
-  return `<section class="heldlist"><h2 id="held" tabindex="-1">Held papers, ${n}${look ? " so far" : ""}</h2><p class="soft sm">${Hold.DOES}</p>${look ? looking() : ""}
+  if (state === "loading") return `<section class="heldlist"><h2 id="held" tabindex="-1">Held papers</h2><p role="status">Opening…</p><p class="soft sm" id="does">${Hold.DOES}</p></section>`;
+  if (state === "list-failed") return `<section class="heldlist"><h2 id="held" tabindex="-1">Held papers</h2><div class="nosave" role="alert"><p>${icon("cross")}<span><b>Sosia could not list the held papers.</b> They are still held, and nothing was changed.</span></p><button type="button" class="lk" data-list>Try again<span class="vh">: held papers</span></button></div><p class="soft sm" id="does" style="margin-top:4px">${Hold.DOES}</p></section>`;
+  if (!heldList.length && look) return `<section class="heldlist"><h2 id="held" tabindex="-1">Held papers</h2><p class="soft sm" id="does">${Hold.DOES}</p>${looking()}<p id="none">None is held so far.</p></section>`;
+  if (!heldList.length) return `<section class="heldlist"><h2 id="held" tabindex="-1">Held papers</h2><p id="none">${NONE}</p><p class="soft sm" id="does">${Hold.DOES}</p></section>`;
+  return `<section class="heldlist"><h2 id="held" tabindex="-1">Held papers, ${n}${look ? " so far" : ""}</h2><p class="soft sm" id="does">${Hold.DOES}</p>${look ? looking() : ""}
 <ul class="held-rows" aria-labelledby="held">${heldList.slice(0, shown).map((p) => row(all.get(p.id), "held")).join("")}</ul>${heldList.length > 10 ? `<div class="more">${shown < heldList.length ? `<button type="button" class="btn" data-more>Show ${Math.min(10, heldList.length - shown)} more</button>` : ""}<span>${Math.min(shown, heldList.length)} of ${heldList.length} shown</span></div>` : ""}</section>`; };
 const WAYS = [["Just talk", "Tell a story. Your twin listens."], ["Paste text", "A document, or a transcript of a talk."], ["Add a web page", "One of your own public pages, by its address."], ["Answer questions", "What waits for your yes or no."], ["Connect", "Other programs, if you have them."]];
 // As today and not part of this drawing: the box, the ways, and the three parts below, here without their forms.
@@ -1203,13 +1211,13 @@ const page = () => `<h1>Give your twin something to learn from</h1><div class="d
 <div id="heldpart">${heldPart()}</div>
 <section><h2>Sound and video</h2><p class="soft">Writing out recordings is set up on this computer.</p></section>
 <section><h2>Folders Sosia reads</h2><p class="soft">No folders yet.</p></section>
-<section><h2>Added lately</h2><ul id="lately" aria-label="Added lately">${lately.map((p) => row(all.get(p.id), "added")).join("")}<li class="f"><b><a class="src" href="#">Studio call, 34 minutes</a></b><span>Searchable</span><span class="do"><button type="button" class="lk">Hold it</button></span></li></ul></section>`;
+<section><h2 id="lately-h" tabindex="-1">Added lately</h2>${mirror ? "" : '<p class="soft sm" >Hold a paper, and your twin leaves it alone until you let it go.</p>'}<ul id="lately" aria-label="Added lately">${lately.map((p) => row(all.get(p.id), "added")).join("")}<li class="f"><b><a class="src" href="#">Studio call, 34 minutes</a></b><span>Searchable</span><span class="do"><button type="button" class="lk">Hold it</button></span></li></ul></section>`;
 
 const LINES = ["Notes for the new timetable", "Bus 14 leaves the depot at 06:10", "Wrote the first draft of the winter timetable", "Checked it with Bramblewick Cycles, who open at 07:00", "Two drivers asked for a longer break"];
 const lines = () => quote ? `<blockquote>${LINES[2]}</blockquote><p><a class="src" href="#">Open the document at this line</a></p>` : `<ol class="doc-at" aria-label="Where it is written">${LINES.map((t, i) => `<li${i === 2 ? ' class="here" aria-current="true"' : ""}>${t}</li>`).join("")}</ol><p class="soft">12 lines in all.</p>`;
-const text = (p) => mirror || (!Hold.held(p.h) && now.get(p.id) !== "free") || opened ? lines() : showing ? `<p id="shown" tabindex="-1" style="margin:10px 0"><b>Shown to you only.</b> It is still held: it stays out of every answer.</p><div class="mo-appear">${lines()}</div>` : `<div class="hid">${Hold.held(p.h) ? "<p>Its words are not shown here.</p>" : `<button type="button" class="lk" data-words>Show its words</button>`}</div>`; // after Let it go they do not push the button down: they come at a press
-const quote = ask.get("from") === "quote", heldOf = (p, n) => Hold.panel(p, p.h, n, { mirror, name: quote });
-const panel = () => { const p = all.get(openId); return `<aside class="panel" aria-label="Source"><div class="head"><h2 tabindex="-1">Source</h2><button type="button" class="btn" data-close>Close</button></div>
+const text = (p) => mirror || (!Hold.held(p.h) && now.get(p.id) !== "free") || opened ? lines() : showing ? `<p id="shown" tabindex="-1" style="margin:10px 0"><b>Shown to you only.</b> It is still held: it stays out of every answer.</p><div class="mo-appear">${lines()}</div>` : `<div class="hid">${Hold.held(p.h) ? `<p>${quote ? `This comes from ${esc(p.name)}. ` : ""}Its words are not shown here.</p>` : `<button type="button" class="lk" data-words>Show its words</button>`}</div>`; // after Let it go they do not push the button down: they come at a press
+const quote = ask.get("from") === "quote", heldOf = (p, n, loud = false) => Hold.panel(p, p.h, n, { mirror, name: quote, loud });
+const panel = () => { const p = all.get(openId); return `<aside class="panel" aria-label="Source: ${esc(p.name)}"><div class="head"><h2 tabindex="-1">Source<span class="vh">: ${esc(p.name)}</span></h2><button type="button" class="btn" data-close>Close</button></div>
 ${mirror ? '<div class="state0"><h3>GigRadar owns this</h3><p>This twin is a copy. Change it in GigRadar.</p></div>' : ""}<div class="body" id="body">${quote ? '<p class="soft">Evidence</p>' : `<p class="soft">Document</p><h3>${esc(p.name)}</h3><p class="soft">Added 2026-12-29</p>`}<div id="words">${text(p)}</div></div>
 <div id="holdpart">${heldOf(p, now.get(p.id))}</div>
 <section class="part seen"><h3>Who may see it</h3><fieldset style="border:0;margin:0;padding:0"><legend class="soft">For anybody but you. New pieces are private until you say otherwise.</legend>${[["Private", "Nobody but you sees it, or that it is there."], ["May be described", "The skill and its proof may be told, not the words."], ["Public", "Its words may be shown, with their source."]].map(([a, b], i) => `<label><input type="radio" name="seen"${i ? "" : " checked"}><span><b>${a}</b> <span class="soft">${b}</span></span></label>`).join("")}</fieldset></section>
@@ -1217,27 +1225,46 @@ ${mirror ? '<div class="state0"><h3>GigRadar owns this</h3><p>This twin is a cop
 
 const root = document.getElementById("page"), main = document.getElementById("main"); root.innerHTML = page();
 // One quiet place for what was saved, and one for what was not. They are there from the start, and only the pressed line speaks.
-main.insertAdjacentHTML("beforeend", '<p class="vh" role="status" id="says"></p><p class="vh" role="alert" id="fails"></p>');
-const openIt = () => { main.insertAdjacentHTML("afterend", panel()); document.querySelector(".panel h2").focus(); };
-const closeIt = () => { const id = openId; document.querySelector(".panel")?.remove(); openId = null; showing = opened = false; document.querySelector(`[data-open="${id}"]`)?.focus({ preventScroll: true }); };
+main.insertAdjacentHTML("afterend", '<p class="vh" role="status" id="says"></p><p class="vh" role="alert" id="fails"></p>');
+// Where the paper lies over the page (under 1100 px), the page behind it takes no focus and no press. The phone's bar still does.
+const over = matchMedia("(max-width:1099px)"), cover = () => { const lost = main.contains(document.activeElement); main.inert = over.matches && !!document.querySelector(".panel"); if (main.inert && lost) document.querySelector(".panel h2").focus(); }; over.addEventListener("change", cover);
+let opener = null;
+const openIt = () => { main.insertAdjacentHTML("afterend", panel()); cover(); document.querySelector(".panel h2").focus(); };
+const closeIt = () => { const id = openId; document.querySelector(".panel")?.remove(); openId = null; showing = opened = false; cover(); (document.querySelector(`[data-row="${opener}"] [data-open]`) ?? document.querySelector(`#lately [data-open="${id}"], [data-open="${id}"]`) ?? document.getElementById("lately-h")).focus(); };
 if (openId) openIt();
-const redraw = (id, pressed) => { for (const where of ["held", "added"]) { const li = document.querySelector(`[data-row="${where}-${id}"]`); if (!li) continue; const tall = li.querySelector(".st").offsetHeight; li.outerHTML = row(all.get(id), where, pressed === li.dataset.row); document.querySelector(`[data-row="${where}-${id}"] .st`).style.minHeight = `${tall}px`; } // the room of the words stays, so the button under them does not move
+// Changes what is there and leaves the button in place, so its outline and the focus do not blink. `room`: how high the words stood.
+const change = (box, html) => { if (box.matches("li")) box.style.minHeight = `${box.getBoundingClientRect().height}px`; const t = document.createElement("template"); t.innerHTML = html; const next = t.content.firstElementChild, words = box.querySelector(".st, .is"), b = box.querySelector("[data-hold]"), n = next.querySelector("[data-hold]"), msg = box.querySelector(".nosave"), fresh = next.querySelector(".nosave");
+  const w = next.querySelector(".st, .is"); if (!n.hasAttribute("aria-disabled")) { w.style.minHeight = `${words.offsetHeight}px`; words.replaceWith(w); } // while it is being saved the words stay
+  b.innerHTML = n.innerHTML; b.toggleAttribute("aria-disabled", n.hasAttribute("aria-disabled")); if (n.hasAttribute("aria-disabled")) b.setAttribute("aria-disabled", "true"); while (b.nextSibling) b.nextSibling.remove(); while (n.nextSibling) b.after(n.parentNode.lastChild);
+  // The room of "Not saved" stays, empty, until the next press elsewhere: else what is below slides under the pointer.
+  if (fresh) { box.querySelector(".spare")?.remove(); if (msg) msg.replaceWith(fresh); else b.parentNode.after(fresh); } else if (msg) { const spare = document.createElement("div"); spare.className = "spare"; spare.style.height = `${msg.offsetHeight}px`; msg.replaceWith(spare); } };
+const redraw = (id, pressed) => { for (const where of ["held", "added"]) { const li = document.querySelector(`[data-row="${where}-${id}"]`); if (li) change(li, row(all.get(id), where, pressed === li.dataset.row)); }
   const h = document.getElementById("held"); h.textContent = `Held papers${count() ? `, ${count()}` : ""}${state.startsWith("look") ? " so far" : ""}`; const none = document.getElementById("none"); if (none) none.textContent = count() ? "What you hold now stands here when you open Add again." : NONE; };
-const press = (id, from) => { const p = all.get(id), was = p.h, inPanel = from === ".panel", key = inPanel ? null : /data-row="([^"]+)"/.exec(from)[1]; if (["saving", "slow"].includes(now.get(id))) return;
-  const again = () => { redraw(id, key); if (openId === id) { const part = document.getElementById("holdpart"), tall = part.querySelector(".is").offsetHeight; part.innerHTML = heldOf(p, now.get(id)); part.querySelector(".is").style.minHeight = `${tall}px`; } document.querySelector(`${from} [data-hold="${id}"]`)?.focus({ preventScroll: true }); };
+const rest = new Map(); // a second press within 400 ms of the result is the end of a double click, not a wish
+const press = (id, from) => { const p = all.get(id), was = p.h, inPanel = from === ".panel", key = inPanel ? null : /data-row="([^"]+)"/.exec(from)[1]; if (["saving", "slow"].includes(now.get(id)) || performance.now() < (rest.get(id) ?? 0)) return;
+  // The room other rows kept goes now; the window moves with it, so the button that was pressed does not.
+  // At the end of the page the window cannot move that far: then the room stays.
+  if (!inPanel) { const at = document.querySelector(from), top = at.getBoundingClientRect().top, y = scrollY, room = [...document.querySelectorAll(".spare, li.f[style]")].filter((e) => !e.closest(from)).map((e) => [e, e.style.cssText]);
+    for (const [e] of room) e.style.cssText = e.matches(".spare") ? "display:none" : ""; scrollBy(0, at.getBoundingClientRect().top - top);
+    if (Math.abs(at.getBoundingClientRect().top - top) > 1) { for (const [e, css] of room) e.style.cssText = css; scrollTo(0, y); } else for (const [e] of room) if (e.matches(".spare")) e.remove(); }
+  const again = () => { redraw(id, key); if (openId === id) change(document.getElementById("holdpart"), `<div>${heldOf(p, now.get(id), inPanel)}</div>`); const b = document.querySelector(`${from} [data-hold="${id}"]`); if (document.activeElement !== b) b?.focus({ preventScroll: true }); };
   document.getElementById("fails").textContent = document.getElementById("says").textContent = ""; now.set(id, "saving"); again();
   if (ask.get("slow")) setTimeout(() => { now.set(id, "slow"); again(); }, 240);
   setTimeout(() => { if (fails) { fails = false; now.set(id, "failed"); } else { p.h = Hold.held(was) ? F : O; now.set(id, Hold.held(p.h) ? "held" : "free"); showing = opened = false;
       if (openId === id) { const w = document.getElementById("words"); w.style.minHeight = `${w.offsetHeight}px`; w.innerHTML = text(p); } } // the room of its words stays, so the button does not move
-    again(); document.getElementById(now.get(id) === "failed" ? "fails" : "says").textContent = Hold.said(p, p.h, now.get(id)); }, ask.get("slow") ? 1200 : 60); };
-document.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return;
+    if (now.get(id) !== "failed") rest.set(id, performance.now() + 400); again(); document.getElementById(now.get(id) === "failed" ? "fails" : "says").textContent = Hold.said(p, p.h, now.get(id)); if (now.get(id) === "failed") document.querySelector(`${from} .nosave`).scrollIntoView({ block: "nearest" }); }, ask.get("slow") ? 1200 : 60); };
+document.addEventListener("keydown", (e) => { if (e.repeat && ["Enter", " "].includes(e.key) && e.target.closest("[data-hold], [data-again], [data-more]")) e.preventDefault(); }); // a key held down presses once
+document.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b || e.detail > 1) return;
   if (b.dataset.hold || b.dataset.again) return press(b.dataset.hold ?? b.dataset.again, b.closest(".panel") ? ".panel" : `[data-row="${b.closest("[data-row]").dataset.row}"]`);
   if ("show" in b.dataset) { showing = true; b.remove(); const w = document.getElementById("words"); w.innerHTML = text(all.get(openId)); w.querySelector("#shown").focus(); return; }
-  if ("words" in b.dataset) { opened = true; const w = document.getElementById("words"); w.innerHTML = `<div class="mo-appear">${lines()}</div>`; w.firstChild.tabIndex = -1; w.firstChild.focus({ preventScroll: true }); return; }
-  if ("more" in b.dataset) { const first = shown; shown += 10; document.getElementById("heldpart").innerHTML = heldPart(); const li = document.querySelectorAll(".held-rows .f"); for (let i = first; i < li.length; i++) for (const el of li[i].querySelectorAll(".st, .do")) el.classList.add("mo-appear"); li[first].querySelector("b a").focus({ preventScroll: true }); li[first].scrollIntoView({ block: "nearest" }); return; }
+  if ("words" in b.dataset) { opened = true; const w = document.getElementById("words"); w.innerHTML = `<p class="soft" tabindex="-1" style="margin:10px 0">Its words:</p><div class="mo-appear">${lines()}</div>`; w.firstChild.focus({ preventScroll: true }); return; }
+  if ("more" in b.dataset) { const first = shown, t = document.createElement("template"); shown += 10; t.innerHTML = heldPart(); const ul = document.querySelector(".held-rows"); for (const next of [...t.content.querySelectorAll(".held-rows .f")].slice(first)) { for (const el of next.querySelectorAll(".st, .do")) el.classList.add("mo-appear"); ul.append(next); } document.querySelector(".more").replaceWith(t.content.querySelector(".more")); const li = ul.children; li[first].querySelector("b a").focus({ preventScroll: true }); li[first].scrollIntoView({ block: "nearest" }); return; }
+  if ("list" in b.dataset) { state = "some"; heldList = HELD; for (const p of HELD) if (!all.has(p.id)) all.set(p.id, { ...p }); document.getElementById("heldpart").innerHTML = heldPart(); const h = document.getElementById("held"); h.focus(); document.getElementById("says").textContent = h.textContent; return; }
   if ("close" in b.dataset) closeIt(); });
+// Beside the paper, where the page behind is pale: a press there closes it.
+document.addEventListener("click", (e) => { if (main.inert && e.target.matches(".app, body, html")) closeIt(); });
 // The name of a held paper opens it: "scan-011.txt" alone does not say whether to let it go.
-document.addEventListener("click", (e) => { const a = e.target.closest("[data-open]"); if (!a) return; e.preventDefault(); document.querySelector(".panel")?.remove(); showing = opened = false; openId = a.dataset.open; openIt(); });
+document.addEventListener("click", (e) => { const a = e.target.closest("[data-open]"); if (!a) return; e.preventDefault(); if (e.detail > 1) return; document.querySelector(".panel")?.remove(); showing = opened = false; openId = a.dataset.open; opener = a.closest("[data-row]").dataset.row; openIt(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && openId) closeIt(); });
 document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
 </script></body></html>

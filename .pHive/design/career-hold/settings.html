@@ -629,12 +629,15 @@ svg.is-source{stroke:var(--ink)!important;stroke-width:2!important}
 .heldlist .soft.sm{max-width:68ch}
 .f{display:grid;grid-template-columns:.9fr 1.05fr 1.5fr;gap:4px 24px;align-items:center;min-height:56px;padding:5px 0;border-top:1px solid var(--line)}
 .f>b{font:500 var(--text-sm)/1.35 var(--font-heading);overflow-wrap:anywhere}.f>b a{display:inline-block;padding:9px 0;margin:-9px 0}
-.f small{display:block}.f .do{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center}
+.f small{display:block}.f>.st[style]{align-content:center}.f .do{display:flex;flex-wrap:wrap;gap:0 20px;align-items:center}
+.spare{grid-column:1/-1}
+/* As in the app: what gets the focus never lies under the phone's bar. */
+@media(max-width:760px){html:has(.bar){scroll-padding-bottom:4.875rem}}
 .look{max-width:44rem;margin:14px 0 18px}.look progress{display:block;width:100%;height:10px;margin:8px 0;appearance:none;border:1px solid var(--edge);border-radius:99px;overflow:hidden;background:none}
 .look progress::-webkit-progress-bar{background:none}.look progress::-webkit-progress-value{background:var(--twin-text)}.look progress::-moz-progress-bar{background:var(--twin-text)}
 .more{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
 @media(max-width:760px){
-.f{grid-template-columns:minmax(0,1fr);gap:2px;padding:10px 0 4px}
+.f{grid-template-columns:minmax(0,1fr);gap:2px;padding:10px 0 4px}.f[style]{align-content:start}.f>.st[style]{align-content:start}
 .held-rows .f{grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:8px 0}.held-rows .f>b{grid-column:1}.held-rows .f>.st{grid-column:1}.held-rows .f>.do{grid-column:2;grid-row:1/3;align-self:start}.held-rows .lk.hold{justify-content:flex-end}
 }
 @media(forced-colors:active){.look progress{border-color:CanvasText}.look progress::-webkit-progress-value{background:Highlight}}
@@ -648,8 +651,8 @@ svg.is-source{stroke:var(--ink)!important;stroke-width:2!important}
 .way h3{margin:20px 0 4px}.way h3:focus{outline-offset:3px}.way>h2+p{margin-top:2px}.way .acts{margin-top:16px}
 .loss li{display:grid;grid-template-columns:2.25rem minmax(0,1fr);gap:0 12px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line)}.loss{margin-top:8px;border-bottom:1px solid var(--line)}.loss b{text-align:right}.loss small{display:block}
 .stays li{display:grid;grid-template-columns:22px 1fr;gap:8px;padding:4px 0}.stays .ic{margin-top:3px}
-.asked{margin-top:16px;padding:14px 16px 16px;border:2px solid var(--edge);border-radius:var(--radius-medium);background:var(--lift)}.asked h3{margin:0 0 4px}.asked .acts{margin-top:14px;gap:12px}
-.way>.running{margin-top:16px;padding:14px 16px;border:2px solid var(--edge);border-radius:var(--radius-medium);background:var(--lift)}
+.asked,#end{scroll-margin:16px}.asked{margin-top:16px;padding:14px 16px 16px;border:2px solid var(--edge);border-radius:var(--radius-medium);background:var(--lift)}.asked h3{margin:0 0 4px}.asked .acts{margin-top:14px;gap:12px}
+.way .running{margin-top:16px;padding:14px 16px;border:2px solid var(--edge);border-radius:var(--radius-medium);background:var(--lift)}
 .way .box{margin:16px 0 0}.way .box .ic{vertical-align:-4px}.way .box .btn{margin-top:12px}
 .stack{display:grid;gap:36px;align-content:start}.stack section+section{margin-top:0}@media(max-width:760px){.stack{margin-top:36px}}
 
@@ -1135,13 +1138,13 @@ const Back = (() => {
     `${num(yeses - automatic, "yes you gave", "yeses you gave")}</span>`,
     `${num(automatic, "thing taken in automatically", "things taken in automatically")}</span>`,
     `${num(ties, "place where you used something", "places where you used something")}${ties ? '<small class="soft">Counted in the two lines above, too.</small>' : ""}</span>`,
-    `${num(added, "thing you added", "things you added")}</span>`,
+    `${num(added, "paper you added", "papers you added")}</span>`,
     `${num(holds, "held paper", "held papers")}${holds ? `<small class="soft">The older Sosia does not know about holding. It may read ${holds === 1 ? "it" : "them"} and show what is in ${holds === 1 ? "it" : "them"}.</small>` : ""}</span>`,
   ];
-  const report = (r, open) => `<h3 id="report-h" tabindex="-1">What you would lose</h3><div class="${open ? "mo-appear" : ""}"><p>All of this came after the update:</p><ul class="loss" aria-labelledby="report-h">${lost(r.lost).map((l) => `<li>${l}</li>`).join("")}</ul>
+  const report = (r, open) => `<h3 id="report-h" tabindex="-1">What you would lose</h3><div class="${open ? "mo-appear" : ""}"><p>All of this came after the update:</p><ul class="loss" aria-labelledby="report-h">${lost(r.lost).map((l) => `<li>${l}</li>`).join("")}</ul><p class="soft sm" style="margin-top:8px">Lost too, but not counted: noes you gave, recordings you added or held, and anything else you changed.</p>
 <h3>What stays</h3><ul class="stays"><li>${icon("tick")}<span>What you made Sosia forget stays forgotten.</span></li><li>${icon("tick")}<span>Today’s twin is not deleted. It is kept aside on this computer.</span></li></ul>
 <h3>What you do then</h3><p>Close Sosia and install version ${r.installVersion}. This version leaves your twin alone until you ask for the update.</p></div>`;
-  const question = () => `<div role="group" class="asked" aria-labelledby="ask-h" aria-describedby="ask-p"><h3 id="ask-h">Go back to how it was before ${DAY}?</h3><p id="ask-p">You lose what is listed above. Once it has begun it cannot be stopped.</p><div class="acts"><button type="button" class="btn" data-do="cancel">Cancel</button><button type="button" class="btn" data-do="go">Go back to before the update</button></div></div>`;
+  const question = (still = false) => `<div role="group" class="asked" aria-labelledby="ask-h" aria-describedby="ask-p"><h3 id="ask-h" class="${still ? "" : "mo-appear"}">Go back to how it was before ${DAY}?</h3><p id="ask-p" class="${still ? "" : "mo-appear"}">You lose what came after the update. Once it has begun it cannot be stopped.</p><div class="acts"><button type="button" class="btn" data-do="cancel">Cancel</button><button type="button" class="btn" data-do="go">Go back to before the update</button></div></div>`;
   return { NOW, DAY, report, question };
 })();
 
@@ -1156,12 +1159,12 @@ const Back = (() => {
 // `now` is what just happened to this paper: null | "saving" | "slow" | "held" | "free" | "failed". It is not kept.
 const Hold = (() => {
   const LOOKS = "It looks like health, legal or tax.";
-  const WHY = { owner: "You held it.", health: LOOKS, legal: LOOKS, tax: LOOKS, someone_else: "It seems to be about someone else.", unsure: "Sosia is not sure, so it waits for you." };
+  const WHY = { owner: "You held it.", health: LOOKS, legal: LOOKS, tax: LOOKS, someone_else: "It seems to be about someone else.", unsure: "Sosia is not sure, so it is held." };
   const held = (h) => h.state === "held";
   const why = (h) => WHY[h.reason];
   const DOES = "A held paper is not read and not searched, and nothing from it is shown or used. What was found in it goes, and comes back when you let it go.";
   const act = (h) => (held(h) ? "Let it go" : "Hold this paper");
-  const BACK = "Let go. What was found in it is back.";
+  const BACK = "Let go. Your twin may use it again.";
   const kept = (h) => `${held(h) ? "It is still held" : "It is not held"}, and nothing was changed.`;
   const notSaved = (p, h) => `<div class="nosave"><p class="mo-appear">${icon("cross")}<span><b>Not saved.</b> ${kept(h)}</span></p><button type="button" class="lk" data-again="${p.id}">Try again<span class="vh">: ${act(h).toLowerCase()}: ${esc(p.name)}</span></button></div>`;
   /** A mark and its words. The pill never stands alone. */
@@ -1171,17 +1174,18 @@ const Hold = (() => {
   const words = (h, now) => now === "slow" ? (held(h) ? "Letting go…" : "Holding…") : act(h); // "slow": saving takes more than 240 ms
   // The words that are seen come first in its name; after them what a list needs: which paper.
   const busy = (now) => now === "saving" || now === "slow";
-  const button = (p, h, now, cls = "lk") => `<button type="button" class="${cls} hold mo-press" data-hold="${p.id}"${busy(now) ? ' aria-disabled="true"' : ""}>${words(h, now)}<span class="vh">: ${esc(p.name)}</span></button>`;
-  const panel = (p, h, now, { mirror = false, name = false } = {}) => `<section class="part holding" aria-labelledby="hold-h"><h3 id="hold-h">Holding ${name ? "the paper it comes from" : "this paper"}</h3>${name ? `<p><b>${esc(p.name)}</b></p>` : ""}${mirror
+  // `about` is the id of the words that say what holding does.
+  const button = (p, h, now, { cls = "lk", about = "" } = {}) => `<button type="button" class="${cls} hold mo-press" data-hold="${p.id}"${about ? ` aria-describedby="${about}"` : ""}${busy(now) ? ' aria-disabled="true"' : ""}>${words(h, now)}<span class="vh">: ${esc(p.name)}</span></button>`;
+  const panel = (p, h, now, { mirror = false, name = false, loud = true } = {}) => `<section class="part holding" aria-labelledby="hold-h"><h3 id="hold-h">Holding ${name ? "the paper it comes from" : "this paper"}</h3>${name ? `<p><b>${esc(p.name)}</b></p>` : ""}${mirror
     ? "<p>This twin is a copy of what GigRadar holds, so no paper can be held here. Make it your own first.</p><p><a href=\"#\">Settings, Your records</a></p>"
-    : `<p class="is${now && now !== "saving" ? " mo-appear" : ""}">${held(h) ? heldLine(h) : now === "free" ? BACK : h.state === "not_looked_at" ? "Sosia has not looked at this paper yet. It is not read before that." : "Your twin uses this paper."}</p><p class="soft sm">${DOES}</p>
-<div class="acts">${button(p, h, now, "btn")}${held(h) ? `<button type="button" class="lk" data-show="${p.id}">Show it to me<span class="vh">: ${esc(p.name)}</span></button>` : ""}</div>${now === "failed" ? notSaved(p, h) : ""}`}</section>`;
-  const said = (p, h, now) => now === "failed" ? `Not saved: ${p.name}. ${kept(h)}` : now === "held" ? `Held: ${p.name}. ${why(h)}` : now === "free" ? `Let go: ${p.name}. What was found in it is back.` : "";
+    : `<p class="is${loud && (now === "held" || now === "free") ? " mo-appear" : ""}">${held(h) ? heldLine(h) : now === "free" ? BACK : h.state === "not_looked_at" ? "Sosia has not looked at this paper yet. It is not read before that." : "Your twin uses this paper."}</p><p class="soft sm" id="does-this">${DOES} What your Claude has read before cannot be called back.</p>
+<div class="acts">${button(p, h, now, { cls: "btn", about: "does-this" })}${held(h) ? `<button type="button" class="lk" data-show="${p.id}">Show it to me<span class="vh">: ${esc(p.name)}</span></button>` : ""}</div>${loud && now === "failed" ? notSaved(p, h) : ""}`}</section>`;
+  const said = (p, h, now) => now === "failed" ? `Not saved: ${p.name}. ${kept(h)}` : now === "held" ? `Held: ${p.name}. ${why(h)}` : now === "free" ? `Let go: ${p.name}. Your twin may use it again.` : "";
   return { held, why, DOES, BACK, cell, does, button, notSaved, panel, said };
 })();
 
 
-// ?state=offer|report|few|asked|running|failed|none|device|mirror   ?fail=1: going back fails
+// ?state=offer|report|few|asked|running|failed|counting|not-counted|none|device|mirror   ?fail=1: going back fails
 const G = { who: ["Who thinks", "Claude, on this computer"], you: ["You", "Your sides, how cards are shown"], see: ["Who may see it", "Other programs, devices, a public copy"], records: ["Your records", "Where they are, backups"], app: ["This app", "Light and dark, updates, the film"] };
 const phone = PHONE.matches, group = ask.get("group") ?? (phone ? "" : "who"), own = ask.get("own") ?? "before";
 const li = (ic, h, cls = "") => `<li class="${cls}">${icon(ic)}<span>${h}</span></li>`;
@@ -1200,27 +1204,29 @@ const BODY = {
 const groups = `<nav class="groups" aria-label="Settings">${Object.entries(G).map(([k, [n, about]]) => `<a href="#"${k === group ? ' aria-current="page"' : ""}><b>${n}</b><small>${about}</small></a>`).join("")}</nav>`;
 
 const step0 = ask.get("state") ?? "offer", FULL = { to: 8, installVersion: "0.13.0", lost: { yeses: 54, automatic: 31, ties: 14, added: 9, holds: 3 } }, FEW = { ...FULL, lost: { yeses: 1, automatic: 0, ties: 0, added: 2, holds: 1 } };
-const r = step0 === "few" ? FEW : FULL; let step = step0 === "few" ? "report" : step0, played = false;
+const r = step0 === "few" ? FEW : FULL; let step = step0 === "few" ? "report" : step0, played = step0 !== "offer", first = true;
 const one = (words) => `<p>${words}</p>`;
 const way = () => {
   const head = '<h2 id="way-h">Before the last update</h2>';
   if (step === "none") return head + one("There is nothing to go back to. No twin from before an update is kept here.");
   if (step === "device") return head + one("Going back to how it was before the update is done at the computer Sosia runs on.");
   if (step === "mirror") return head + one("This twin is a copy of what GigRadar holds, so there is nothing to go back to here.");
-  const open = step !== "offer", under = step === "asked" ? Back.question() : step === "running" ? '<p class="running" id="running" tabindex="-1">Going back. This cannot be stopped now. Keep Sosia open.</p>'
-    : step === "failed" ? `<div class="box" role="alert"><p>${icon("cross")} <b>Sosia could not go back.</b> There is not enough free space for a second copy of your twin.</p><p>Your twin is as it is now, and nothing was changed.</p></div><div class="acts"><button type="button" class="btn" data-do="ask">Try again</button></div>` : "";
-  return `${head}<p>Sosia ${Back.NOW} changed how your twin is kept, on ${Back.DAY}. You can go back. Sosia first shows you what you would lose.</p>
-<div class="acts"><button type="button" class="btn" data-do="open" aria-expanded="${open}"${step === "running" ? ' aria-disabled="true"' : ""}>Go back to how it was before the update</button></div>
-${open ? Back.report(r, !played) : ""}${open && ["report", "asked"].includes(step) ? `<div class="acts"><button type="button" class="btn" data-do="ask" aria-expanded="${step === "asked"}">Go back</button></div>` : ""}${under}`;
+  const open = step !== "offer", counted = open && !["counting", "not-counted"].includes(step), fade = first ? "" : "mo-appear", under = step === "asked" ? Back.question(first) : step === "running" ? '<p class="running" id="running" tabindex="-1">Going back. This cannot be stopped now. Keep Sosia open.</p>'
+    : step === "failed" ? `<div class="box" role="alert"><p class="${fade}">${icon("cross")} <b>Sosia could not go back.</b> There is not enough free space for a second copy of your twin.</p><p class="${fade}">Your twin is as it is now, and nothing was changed.</p></div><div class="acts"><button type="button" class="btn" data-do="ask">Try again</button></div>` : "";
+  return `${head}<p>Sosia ${Back.NOW} changed how your twin is kept, on ${Back.DAY}. You can go back. Sosia first shows you what you would lose. This is about the update only, not about going back to the copy from GigRadar.</p>
+<div class="acts"><button type="button" class="btn" data-do="open" aria-expanded="${open}"${["running", "counting"].includes(step) ? ' aria-disabled="true"' : ""}>Go back to how it was before the update</button></div>
+${step === "counting" ? '<p class="running" id="counting" tabindex="-1">Counting what you would lose. Nothing is changed.</p>' : step === "not-counted" ? `<div class="box" role="alert"><p class="${fade}">${icon("cross")} <b>Sosia could not count what you would lose,</b> so it does not offer to go back. Nothing was changed.</p></div><div class="acts"><button type="button" class="btn" data-do="count">Try again</button></div>` : ""}${counted ? Back.report(r, !played) : ""}<div id="end">${["report", "asked"].includes(step) ? `<div class="acts"><button type="button" class="btn" data-do="ask" aria-expanded="${step === "asked"}">Go back</button></div>` : ""}${under}</div>`;
 };
-const mine = `<section>${OWN.after}</section>`, backup = BODY.records.slice(BODY.records.indexOf("</section>") + 10);
+const mine = `<section>${step0 === "mirror" ? OWN.before : OWN.after}</section>`, backup = BODY.records.slice(BODY.records.indexOf("</section>") + 10);
 const cols = `${mine}<div class="stack">${backup}<section class="way" id="way" aria-labelledby="way-h">${way()}</section></div>`;
 const list = `<nav class="groups" aria-label="Settings">${Object.entries(G).map(([k, [n, about]]) => `<a href="#"${k === "records" ? ' aria-current="page"' : ""}><b>${n}</b><small>${about}</small></a>`).join("")}</nav>`;
 document.getElementById("page").innerHTML = phone ? `<a class="lk" href="#">${icon("left")}Settings</a><h1>${G.records[0]}</h1><div class="cols" style="margin-top:14px">${cols}</div>` : `<h1>Settings</h1><div class="set">${list}<div class="cols">${cols}</div></div>`;
-const el = document.getElementById("way"), to = (next, focus) => { played = step !== "offer"; step = next; el.innerHTML = way(); const f = el.querySelector(focus); f?.focus({ preventScroll: true }); f?.scrollIntoView({ block: "nearest" }); };
+const el = document.getElementById("way"), to = (next, focus) => { const room = document.getElementById("end")?.offsetHeight; played = !["offer", "counting"].includes(step); first = false; step = next; el.innerHTML = way(); const end = document.getElementById("end"); if (["running", "failed"].includes(step)) end.style.minHeight = `${room}px`; // the page does not jump while it runs
+  const f = el.querySelector(focus), group = f?.closest(".asked") ?? (step === "failed" ? end : f); f?.focus({ preventScroll: true }); group?.scrollIntoView({ block: "nearest" }); if (group !== f) f?.scrollIntoView({ block: "nearest" }); }; // a small window cannot hold the whole question: then the button wins
+const count = () => { to("counting", "#counting"); setTimeout(() => (ask.get("count") === "fail" ? to("not-counted", '[data-do="count"]') : to("report", "#report-h")), 400); };
 const go = () => { to("running", "#running"); if (step0 !== "running") setTimeout(() => (ask.get("fail") ? to("failed", '[data-do="ask"]') : location.assign(`gone-back.html${location.search}`)), 1500); };
-el.addEventListener("click", (e) => { const b = e.target.closest("[data-do]"); if (!b || b.getAttribute("aria-disabled")) return;
-  ({ open: () => (step === "offer" ? to("report", "#report-h") : to("offer", '[data-do="open"]')), ask: () => (step === "asked" ? to("report", '[data-do="ask"]') : to("asked", '[data-do="cancel"]')), cancel: () => to("report", '[data-do="ask"]'), go })[b.dataset.do](); });
+el.addEventListener("click", (e) => { const b = e.target.closest("[data-do]"); if (!b || e.detail > 1 || b.getAttribute("aria-disabled")) return; // the second half of a double click presses nothing
+  ({ count, open: () => (step === "offer" ? count() : to("offer", '[data-do="open"]')), ask: () => (step === "asked" ? to("report", '[data-do="ask"]') : to("asked", '[data-do="cancel"]')), cancel: () => to("report", '[data-do="ask"]'), go })[b.dataset.do](); });
 el.addEventListener("keydown", (e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); if (e.key === "Escape" && step === "asked" && e.target.closest(".asked")) { e.preventDefault(); to("report", '[data-do="ask"]'); } });
 document.fonts.ready.then(() => (document.body.dataset.ready = "1"));
 </script></body></html>

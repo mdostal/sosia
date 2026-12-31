@@ -9,12 +9,12 @@
 // `now` is what just happened to this paper: null | "saving" | "slow" | "held" | "free" | "failed". It is not kept.
 const Hold = (() => {
   const LOOKS = "It looks like health, legal or tax.";
-  const WHY = { owner: "You held it.", health: LOOKS, legal: LOOKS, tax: LOOKS, someone_else: "It seems to be about someone else.", unsure: "Sosia is not sure, so it waits for you." };
+  const WHY = { owner: "You held it.", health: LOOKS, legal: LOOKS, tax: LOOKS, someone_else: "It seems to be about someone else.", unsure: "Sosia is not sure, so it is held." };
   const held = (h) => h.state === "held";
   const why = (h) => WHY[h.reason];
   const DOES = "A held paper is not read and not searched, and nothing from it is shown or used. What was found in it goes, and comes back when you let it go.";
   const act = (h) => (held(h) ? "Let it go" : "Hold this paper");
-  const BACK = "Let go. What was found in it is back.";
+  const BACK = "Let go. Your twin may use it again.";
   const kept = (h) => `${held(h) ? "It is still held" : "It is not held"}, and nothing was changed.`;
   const notSaved = (p, h) => `<div class="nosave"><p class="mo-appear">${icon("cross")}<span><b>Not saved.</b> ${kept(h)}</span></p><button type="button" class="lk" data-again="${p.id}">Try again<span class="vh">: ${act(h).toLowerCase()}: ${esc(p.name)}</span></button></div>`;
   /** A mark and its words. The pill never stands alone. */
@@ -24,11 +24,12 @@ const Hold = (() => {
   const words = (h, now) => now === "slow" ? (held(h) ? "Letting go…" : "Holding…") : act(h); // "slow": saving takes more than 240 ms
   // The words that are seen come first in its name; after them what a list needs: which paper.
   const busy = (now) => now === "saving" || now === "slow";
-  const button = (p, h, now, cls = "lk") => `<button type="button" class="${cls} hold mo-press" data-hold="${p.id}"${busy(now) ? ' aria-disabled="true"' : ""}>${words(h, now)}<span class="vh">: ${esc(p.name)}</span></button>`;
-  const panel = (p, h, now, { mirror = false, name = false } = {}) => `<section class="part holding" aria-labelledby="hold-h"><h3 id="hold-h">Holding ${name ? "the paper it comes from" : "this paper"}</h3>${name ? `<p><b>${esc(p.name)}</b></p>` : ""}${mirror
+  // `about` is the id of the words that say what holding does.
+  const button = (p, h, now, { cls = "lk", about = "" } = {}) => `<button type="button" class="${cls} hold mo-press" data-hold="${p.id}"${about ? ` aria-describedby="${about}"` : ""}${busy(now) ? ' aria-disabled="true"' : ""}>${words(h, now)}<span class="vh">: ${esc(p.name)}</span></button>`;
+  const panel = (p, h, now, { mirror = false, name = false, loud = true } = {}) => `<section class="part holding" aria-labelledby="hold-h"><h3 id="hold-h">Holding ${name ? "the paper it comes from" : "this paper"}</h3>${name ? `<p><b>${esc(p.name)}</b></p>` : ""}${mirror
     ? "<p>This twin is a copy of what GigRadar holds, so no paper can be held here. Make it your own first.</p><p><a href=\"#\">Settings, Your records</a></p>"
-    : `<p class="is${now && now !== "saving" ? " mo-appear" : ""}">${held(h) ? heldLine(h) : now === "free" ? BACK : h.state === "not_looked_at" ? "Sosia has not looked at this paper yet. It is not read before that." : "Your twin uses this paper."}</p><p class="soft sm">${DOES}</p>
-<div class="acts">${button(p, h, now, "btn")}${held(h) ? `<button type="button" class="lk" data-show="${p.id}">Show it to me<span class="vh">: ${esc(p.name)}</span></button>` : ""}</div>${now === "failed" ? notSaved(p, h) : ""}`}</section>`;
-  const said = (p, h, now) => now === "failed" ? `Not saved: ${p.name}. ${kept(h)}` : now === "held" ? `Held: ${p.name}. ${why(h)}` : now === "free" ? `Let go: ${p.name}. What was found in it is back.` : "";
+    : `<p class="is${loud && (now === "held" || now === "free") ? " mo-appear" : ""}">${held(h) ? heldLine(h) : now === "free" ? BACK : h.state === "not_looked_at" ? "Sosia has not looked at this paper yet. It is not read before that." : "Your twin uses this paper."}</p><p class="soft sm" id="does-this">${DOES} What your Claude has read before cannot be called back.</p>
+<div class="acts">${button(p, h, now, { cls: "btn", about: "does-this" })}${held(h) ? `<button type="button" class="lk" data-show="${p.id}">Show it to me<span class="vh">: ${esc(p.name)}</span></button>` : ""}</div>${loud && now === "failed" ? notSaved(p, h) : ""}`}</section>`;
+  const said = (p, h, now) => now === "failed" ? `Not saved: ${p.name}. ${kept(h)}` : now === "held" ? `Held: ${p.name}. ${why(h)}` : now === "free" ? `Let go: ${p.name}. Your twin may use it again.` : "";
   return { held, why, DOES, BACK, cell, does, button, notSaved, panel, said };
 })();

@@ -443,8 +443,8 @@ moments:
     why: "Small, and always in one place."
     build: "The place for messages is always on the page. Saved is said politely (status). Not saved is an alert like error: it names the mark, the version and the card, the tick goes back, and Try again stands beside it (rt-04)."
     on_holding: >-
-      Also after Hold this paper and Let it go: the words beside the paper ("You held it", "Let go. What was found in it is
-      back.") fade in where the old ones stood, whose room is kept. In the line that was pressed only: the same paper in
+      Also after Hold this paper and Let it go: the words beside the paper ("You held it", "Let go. Your twin may use it
+      again.") fade in where the old ones stood, whose room is kept. In the line that was pressed only: the same paper in
       another list, the count and the button's words change at once. The button keeps its place, its size and the focus. The
       line stays in its list. Not saved is error (career-hold).
   - id: show-all
