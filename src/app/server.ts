@@ -65,6 +65,7 @@ import { explain, heimdallMessage, ModelError, modelClient, tryModel, type Model
 import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { chosenRuns, lookHere } from "../model/on-this-computer.ts";
+import { followHolds } from "../writing-holds.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
 import { AUDIENCES, markFit, answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, HALF_ANSWERS, HALF_CHANGES, keepTyping, MAX_WORDS, roundNow, setStyle, startRound, STYLES, styleOf, undoStep } from "../voice/cards.ts";
 import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
@@ -1568,6 +1569,7 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
       // This app's own reading ends first; what it was reading belongs to the twin that goes aside.
       if (replace) await stopIntakeRead(opts.home);
       report = await restoreBackup({ file: incoming, home: opts.home, replace });
+      followHolds(opts.home);
     } catch (error) {
       throw backupError(error);
     }
@@ -2280,6 +2282,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   if (demo === own || demo.startsWith(own + path.sep)) throw new Error("The made-up twin needs a folder of its own, outside the twin's.");
   // A twin stopped while it was being made leaves files beside twin.db; they go before anything is read.
   if (opts.home === initial) clearHalfMade(opts.home);
+  // What a stop or an earlier version left behind in the writing store. A twin that cannot be read says so on its own screens.
+  try { followHolds(opts.home); } catch { /* the app opens all the same */ }
   const looking: Looking = { demo, on: false };
   let activeRequests = 0;
   let restarting = false;

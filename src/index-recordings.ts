@@ -13,6 +13,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { holdEvidence, indexEvidence } from "./held.ts";
 import { INTERVIEW, takenBackIn } from "./interview/kept.ts";
 import { CHECKED_SOURCES, holdReason, isOwner, looksPrivate, parseTranscript, type Turn } from "./recordings.ts";
+import { holdAnswers } from "./writing-holds.ts";
 
 export const CHECKED_SQL = `source IN (${CHECKED_SOURCES.map((source) => `'${source}'`).join(", ")})`;
 
@@ -115,7 +116,7 @@ export function indexRecordings(db: DatabaseSync, ownerNames: readonly string[])
  * mind about it, and then which evidence it holds back. Runs inside a write.
  */
 export function reindexRecording(db: DatabaseSync, id: number, ownerNames: readonly string[]): { held: string | null; searchable: number } {
-  const recording = db.prepare(`SELECT id, source, title, body, metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as RecordingRow | undefined;
+  const recording = db.prepare(`SELECT id, source, external_id, title, body, metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as (RecordingRow & { external_id: string }) | undefined;
   if (!recording) throw new Error(`No recording ${id}`);
   db.prepare("DELETE FROM passages WHERE recording_id = ?").run(id);
   db.prepare("DELETE FROM held_recordings WHERE recording_id = ?").run(id);
@@ -125,5 +126,6 @@ export function reindexRecording(db: DatabaseSync, id: number, ownerNames: reado
   db.exec("DELETE FROM held_evidence");
   holdEvidence(db);
   indexEvidence(db);
+  if (recording.source === INTERVIEW && result.held) holdAnswers(db, recording.external_id);
   return { held: result.held, searchable: result.own };
 }

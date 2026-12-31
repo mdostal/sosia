@@ -19,6 +19,7 @@ import { claudeClient } from "./model/claude-here.ts";
 import { modelClient } from "./model/client.ts";
 import { readModel } from "./model/config.ts";
 import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
+import { followHolds } from "./writing-holds.ts";
 import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
 import { makeCopy, planCopy, setAbout } from "./public-copy.ts";
@@ -118,6 +119,8 @@ function voice(home: string, args: readonly string[]): unknown {
 
 async function writing(home: string, action: string | undefined, said: string | undefined, which: { kind?: string; reason?: string }): Promise<unknown> {
   if (action !== "add" && action !== "status" && action !== "list" && !(action === "say" && (said === "own" || said === "held"))) throw new Error(USAGE);
+  // A store from before, or one a stop left behind, is put right before it is counted or changed.
+  followHolds(home);
   const db = openWriting(home);
   try {
     if (action === "status") return writingStatus(db);
@@ -343,7 +346,11 @@ async function main(): Promise<unknown> {
     const made = await makeBackup({ home, ...(values.to ? { to: path.resolve(values.to) } : {}) });
     return { ...made, leftOut: LEFT_OUT };
   }
-  if (command === "restore" && rest[0]) return restoreBackup({ file: path.resolve(rest[0]), home, replace: values.replace ?? false });
+  if (command === "restore" && rest[0]) {
+    const report = await restoreBackup({ file: path.resolve(rest[0]), home, replace: values.replace ?? false });
+    followHolds(home);
+    return report;
+  }
   if (command === "forget" && rest[0]) {
     // Said first, done only with --yes: forgetting cannot be undone.
     if (!values.yes) return { goes: whatGoes(home, rest[0]), forgotten: false, toForget: `sosia forget ${rest[0]} --yes` };

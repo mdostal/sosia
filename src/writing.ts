@@ -19,6 +19,8 @@ export const WRITING_APPLICATION_ID = 0x534f5357; // "SOSW"
 export const SOSIA_CHAT = "sosia-chat";
 /** Answers the owner typed to Sosia's questions (so-24). Judged as the chat is. */
 export const SOSIA_INTERVIEW = "sosia-interview";
+/** Why a piece waits while what it rests on is held. The hold's doing, never the owner's: what it was before is kept beside it. */
+export const ITS_INTERVIEW_HELD = "its interview is held";
 
 export const KINDS = ["email", "poem", "post", "chat", "document"] as const;
 export type WritingKind = (typeof KINDS)[number];
@@ -35,6 +37,8 @@ export interface WritingInput {
   thread?: string | null;
   /** Something was pasted into it. Then it is not surely the owner's own words, however short, and the owner says. */
   pasted?: boolean;
+  /** What it rests on is held: it is kept, and waits until that is let go. */
+  held?: boolean;
 }
 
 /**
@@ -131,12 +135,23 @@ export function writingPrint(input: Pick<WritingInput, "kind" | "text">): string
   return createHash("sha256").update(mask(typed).toLowerCase().replace(/\s+/g, " ")).digest("hex");
 }
 
+/** Columns a store from an earlier version does not have yet. */
+const LATER_COLUMNS = ["held_from_state", "held_from_reason"];
+
+const missingColumns = (db: DatabaseSync): string[] => {
+  const has = new Set((db.prepare("PRAGMA table_info(pieces)").all() as Array<{ name: string }>).map((column) => column.name));
+  return LATER_COLUMNS.filter((column) => !has.has(column));
+};
+
+/** How long a change waits for another process that writes the store. */
+const BUSY_MS = 5000;
+
 export function openWriting(home: string): DatabaseSync {
   const file = path.join(home, "writing.db");
   if (!fs.existsSync(file)) {
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     fs.closeSync(fs.openSync(file, "wx", 0o600));
-    const created = new DatabaseSync(file);
+    const created = new DatabaseSync(file, { timeout: BUSY_MS });
     created.exec(`
       PRAGMA application_id = ${WRITING_APPLICATION_ID}; PRAGMA user_version = 1;
       CREATE TABLE pieces (
@@ -144,6 +159,7 @@ export function openWriting(home: string): DatabaseSync {
         written_at TEXT, title TEXT, text TEXT NOT NULL, words INTEGER NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('own', 'ask', 'held', 'left out')), reason TEXT,
         owner_said INTEGER NOT NULL DEFAULT 0, held_back INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+        held_from_state TEXT, held_from_reason TEXT,
         UNIQUE (source, external_id)
       );
       CREATE INDEX pieces_fingerprint ON pieces (fingerprint);
@@ -151,12 +167,18 @@ export function openWriting(home: string): DatabaseSync {
     `);
     return created;
   }
-  const db = new DatabaseSync(file);
+  const db = new DatabaseSync(file, { timeout: BUSY_MS });
   if (Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id) !== WRITING_APPLICATION_ID) {
     db.close();
     throw new Error(`${file} is not a writing store; nothing was changed`);
   }
   db.exec(FORGOTTEN_SCHEMA);
+  if (missingColumns(db).length) {
+    // Asked again under the write lock: another process may have added them meanwhile.
+    db.exec("BEGIN IMMEDIATE");
+    for (const column of missingColumns(db)) db.exec(`ALTER TABLE pieces ADD COLUMN ${column} TEXT`);
+    db.exec("COMMIT");
+  }
   return db;
 }
 
@@ -171,14 +193,40 @@ export function addWriting(db: DatabaseSync, input: WritingInput): WritingState 
   // A forgotten piece is never taken back, and nothing of it is stored.
   if (db.prepare("SELECT 1 FROM forgotten WHERE fingerprint = ?").get(fingerprint)) return "left out";
   const keep = state !== "left out";
+  const old = db.prepare("SELECT state, reason, owner_said, held_from_state, held_from_reason FROM pieces WHERE source = ? AND external_id = ?").get(input.source, input.id) as
+    | { state: WritingState; reason: string | null; owner_said: number; held_from_state: WritingState | null; held_from_reason: string | null }
+    | undefined;
+  // What it is apart from any hold. What the owner decided about it stays.
+  let real = state, why = reason;
+  if (old?.owner_said) [real, why] = old.held_from_state ? [old.held_from_state, old.held_from_reason] : [old.state, old.reason];
+  // Adding a piece again never lets it go: only the hold does that.
+  const waits = real !== "left out" && (input.held === true || Boolean(old?.held_from_state));
   db.prepare(
-    `INSERT INTO pieces (source, external_id, kind, written_at, title, text, words, state, reason, held_back, fingerprint)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO pieces (source, external_id, kind, written_at, title, text, words, state, reason, held_from_state, held_from_reason, held_back, fingerprint)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (source, external_id) DO UPDATE SET kind = excluded.kind, written_at = excluded.written_at, title = excluded.title,
        text = excluded.text, words = excluded.words, held_back = excluded.held_back, fingerprint = excluded.fingerprint,
-       state = CASE WHEN owner_said = 1 THEN state ELSE excluded.state END, reason = CASE WHEN owner_said = 1 THEN reason ELSE excluded.reason END`,
-  ).run(input.source, input.id, input.kind, input.writtenAt, keep && input.kind !== "email" ? (input.title ?? null) : null, keep ? text : "", keep ? countWords(text) : 0, state, reason, isHeldBack(input.thread ?? `${input.source}/${input.id}`) ? 1 : 0, fingerprint);
-  return state;
+       state = excluded.state, reason = excluded.reason, held_from_state = excluded.held_from_state, held_from_reason = excluded.held_from_reason`,
+  ).run(input.source, input.id, input.kind, input.writtenAt, keep && input.kind !== "email" ? (input.title ?? null) : null, keep ? text : "", keep ? countWords(text) : 0,
+    waits ? "held" : real, waits ? ITS_INTERVIEW_HELD : why, waits ? real : null, waits ? why : null, isHeldBack(input.thread ?? `${input.source}/${input.id}`) ? 1 : 0, fingerprint);
+  return waits ? "held" : state;
+}
+
+/**
+ * Every answer of one interview waits from here on. The state says so, as
+ * training/voice.py reads the store itself; what each one was is kept.
+ */
+export function holdInterview(db: DatabaseSync, interview: string): void {
+  const prefix = `${interview}/`;
+  db.prepare("UPDATE pieces SET held_from_state = state, held_from_reason = reason, state = 'held', reason = ? WHERE source = ? AND substr(external_id, 1, ?) = ? AND state <> 'left out' AND held_from_state IS NULL")
+    .run(ITS_INTERVIEW_HELD, SOSIA_INTERVIEW, prefix.length, prefix);
+}
+
+/** The interview is let go: each answer is what it was, or what the owner has said of it since. */
+export function letGoInterview(db: DatabaseSync, interview: string): void {
+  const prefix = `${interview}/`;
+  db.prepare("UPDATE pieces SET state = held_from_state, reason = held_from_reason, held_from_state = NULL, held_from_reason = NULL WHERE source = ? AND substr(external_id, 1, ?) = ? AND held_from_state IS NOT NULL")
+    .run(SOSIA_INTERVIEW, prefix.length, prefix);
 }
 
 /**
@@ -195,7 +243,7 @@ export function dropWriting(db: DatabaseSync, source: string, thread: string): n
 /** Leaves one piece out, whatever state it had: the owner took it back. Its words are overwritten on disk, and it is not added again. */
 export function leaveOut(db: DatabaseSync, source: string, id: string): boolean {
   db.exec("PRAGMA secure_delete = ON");
-  return Number(db.prepare("UPDATE pieces SET state = 'left out', reason = 'taken back', owner_said = 1, title = NULL, text = '', words = 0, fingerprint = ? WHERE source = ? AND external_id = ?").run(createHash("sha256").update(`taken back\0${source}\0${id}`).digest("hex"), source, id).changes) > 0;
+  return Number(db.prepare("UPDATE pieces SET state = 'left out', reason = 'taken back', owner_said = 1, held_from_state = NULL, held_from_reason = NULL, title = NULL, text = '', words = 0, fingerprint = ? WHERE source = ? AND external_id = ?").run(createHash("sha256").update(`taken back\0${source}\0${id}`).digest("hex"), source, id).changes) > 0;
 }
 
 /**
@@ -224,11 +272,16 @@ export function dropBoilerplate(db: DatabaseSync, atLeast = 5): number {
   return cut;
 }
 
-/** Records what the owner said about every waiting piece of one kind or one reason. It holds through later imports. */
+/**
+ * Records what the owner said about every waiting piece of one kind or one
+ * reason. It holds through later imports. About a piece under a held
+ * interview it is kept for when that is let go: until then the piece waits.
+ */
 export function ownerSays(db: DatabaseSync, state: "own" | "held", which: { kind?: string; reason?: string }): number {
   if (!which.kind && !which.reason) throw new Error("Name a kind or a reason");
-  return Number(db.prepare("UPDATE pieces SET state = ?, owner_said = 1 WHERE state IN ('ask', 'held') AND (? IS NULL OR kind = ?) AND (? IS NULL OR reason = ?)")
-    .run(state, which.kind ?? null, which.kind ?? null, which.reason ?? null, which.reason ?? null).changes);
+  const named = [state, which.kind ?? null, which.kind ?? null, which.reason ?? null, which.reason ?? null];
+  return ([["state", "state IN ('ask', 'held') AND held_from_state IS NULL", "reason"], ["held_from_state", "held_from_state IN ('ask', 'held')", "held_from_reason"]] as const)
+    .reduce((changed, [set, waiting, reason]) => changed + Number(db.prepare(`UPDATE pieces SET ${set} = ?, owner_said = 1 WHERE ${waiting} AND (? IS NULL OR kind = ?) AND (? IS NULL OR ${reason} = ?)`).run(...named).changes), 0);
 }
 
 /** Applies today's rules to what an earlier version let in. It only ever makes a piece wait; the owner's own decisions stay. */

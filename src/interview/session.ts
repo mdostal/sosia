@@ -19,6 +19,7 @@ import { choicesOf, metadataOf, reindexRecording } from "../index-recordings.ts"
 import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, suggestIn, suggestionBatch, withdraw, write, type Change, type SuggestionRow, type SuggestionState } from "../record.ts";
 import { sourceHolds } from "../recording-hold.ts";
 import { looksPrivate, parseTranscript, writeTranscript } from "../recordings.ts";
+import { followHolds } from "../writing-holds.ts";
 import { addWriting, leaveOut, openWriting, SOSIA_INTERVIEW } from "../writing.ts";
 import { chooseFollowUp, probesAsked } from "./follow-up.ts";
 import { ASKER, INTERVIEW, keptInterview, keptInterviews, type Asked, type Kept, type Progress } from "./kept.ts";
@@ -318,7 +319,7 @@ export function answerQuestion(home: string, input: { text: string; pasted?: boo
     } else askNext(db, kept, now);
     // Before the twin keeps the answer: when this fails nothing is kept, and answering again writes the same piece.
     const { id } = kept.progress;
-    inWriting(home, (writing) => addWriting(writing, { source: SOSIA_INTERVIEW, id: `${id}/${turn}`, kind: "chat", writtenAt: now.slice(0, 10), title: null, text, thread: id, ...(input.pasted ? { pasted: true } : {}) }));
+    inWriting(home, (writing) => addWriting(writing, { source: SOSIA_INTERVIEW, id: `${id}/${turn}`, kind: "chat", writtenAt: now.slice(0, 10), title: null, text, thread: id, ...(input.pasted ? { pasted: true } : {}), ...(held ? { held: true } : {}) }));
     return { recording: kept.recording, turn, held };
   });
 }
@@ -404,7 +405,7 @@ export function resumeInterview(home: string, opts: { now?: string } = {}): void
  */
 export function takeBackAnswer(home: string, opts: { now?: string } = {}): { turn: number; yes: number[] } {
   const now = opts.now ?? new Date().toISOString();
-  return step(home, now, (db, kept) => {
+  const taken = step(home, now, (db, kept) => {
     const { progress } = kept;
     const last = live(progress).filter((one) => one.a !== null).at(-1);
     if (!last) throw new DecisionError("decided", "There is no answer to take back");
@@ -424,11 +425,15 @@ export function takeBackAnswer(home: string, opts: { now?: string } = {}): { tur
     inWriting(home, (writing) => leaveOut(writing, SOSIA_INTERVIEW, `${progress.id}/${turn}`));
     return { turn, yes };
   });
+  // Taking a private answer back can let the interview go. Only once the twin has kept that do the other answers follow.
+  followHolds(home);
+  return taken;
 }
 
 /** After the owner let a held interview go: the words of the answers given meanwhile are suggested, once and in order. */
 export function catchUp(home: string, recording: number, opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
+  followHolds(home);
   write(home, (db) => {
     const kept = keptInterview(db, recording);
     if (!kept || !kept.progress.unsuggested.length) return;
