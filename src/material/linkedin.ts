@@ -12,27 +12,10 @@ import { comparePartialDates } from "../graph/store.ts";
 import { careerNodeKey } from "../graph/index.ts";
 import { addDocumentIn, fileName, listSuggestions, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
 import { MAX_FILE_BYTES, ReadError, tidy, unzip, zipNames } from "./read.ts";
+import { LINKEDIN_PARTS, LINKEDIN_TEXT } from "./text-identity.ts";
 
-/** The parts Sosia reads, in the order they are kept. Nothing else in the zip is unpacked. */
-export const LINKEDIN_PARTS = [
-  "Positions.csv",
-  "Skills.csv",
-  "Education.csv",
-  "Publications.csv",
-  "Certifications.csv",
-  "Honors.csv",
-  "Learning.csv",
-  "Volunteering.csv",
-  "Languages.csv",
-  "Profile.csv",
-  "Profile Summary.csv",
-  "Recommendations_Received.csv",
-  "Endorsement_Received_Info.csv",
-] as const;
+export { LINKEDIN_PARTS, LINKEDIN_TEXT };
 type Part = (typeof LINKEDIN_PARTS)[number];
-
-/** Matches any LinkedIn export section header in a kept document. */
-export const LINKEDIN_TEXT = new RegExp(`^LinkedIn export: (${LINKEDIN_PARTS.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`, "m");
 
 /** Parts whose text is other people's words: never the owner's own writing, never in voice training. */
 export const OTHER_PEOPLE_LINKEDIN_PARTS: ReadonlySet<Part> = new Set(["Recommendations_Received.csv", "Endorsement_Received_Info.csv"]);

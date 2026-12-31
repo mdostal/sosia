@@ -1,7 +1,25 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 
-import { LINKEDIN_TEXT } from "./linkedin.ts";
+/** The LinkedIn export parts Sosia reads, in the order they are kept. */
+export const LINKEDIN_PARTS = [
+  "Positions.csv",
+  "Skills.csv",
+  "Education.csv",
+  "Publications.csv",
+  "Certifications.csv",
+  "Honors.csv",
+  "Learning.csv",
+  "Volunteering.csv",
+  "Languages.csv",
+  "Profile.csv",
+  "Profile Summary.csv",
+  "Recommendations_Received.csv",
+  "Endorsement_Received_Info.csv",
+] as const;
+
+/** Matches any LinkedIn export section header in a kept document. */
+export const LINKEDIN_TEXT = new RegExp(`^LinkedIn export: (${LINKEDIN_PARTS.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`, "m");
 
 /** Different originals with the same words count as one source, preserving case. */
 export function documentTextIdentity(text: string): string | null {
