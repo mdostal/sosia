@@ -71,6 +71,8 @@ interface RecordingRow {
 
 /** Checks one recording and stores its turns, its hold or its owner's words in the index. Its old rows must be gone. */
 function indexOne(db: DatabaseSync, recording: RecordingRow, ownerNames: readonly string[]): { held: string | null; own: number } {
+  // Media labels describe anonymous segments. Even a matching alias grants nothing.
+  if (metadataOf(recording.metadata).localMedia === true) ownerNames = [];
   const turns = parseTranscript(recording.body);
   const choices = choicesOf(recording.metadata);
   const names = [...ownerNames, ...(choices.ownerSpeakers ?? [])];

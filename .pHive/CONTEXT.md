@@ -62,6 +62,7 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - `src/home.ts` — opens a twin and refuses any other database.
 - `src/import-gigradar.ts` — the only code that opens another program's database.
 - `src/recordings.ts` — turns, speakers and what is held.
+- `src/material/sound-worker.ts` — serialized local FFmpeg/whisper.cpp, private resumable work, process cancellation and setup checks. `sound.ts` publishes timed passages and content-confirmed Circleback matches; the recording page owns passage choices.
 - `src/writing.ts` — the owner's writing, in its own `writing.db`.
 - `src/voice/store.ts`, `src/voice/cards.ts` — the cards, rounds and answers, in their own `voice.db`.
 - `src/graph/` — the career graph, shared with GigRadar until the switch.

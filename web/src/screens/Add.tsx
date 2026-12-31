@@ -393,16 +393,18 @@ function RecordingRow({ item, onChanged, ended }: { item: AddedRecording; onChan
       <span>{item.held ? <Mark tone="held">{heldSays(item.held)}</Mark> : <Mark tone="ok">Searchable</Mark>}</span>
       <span className="choices">
         {item.onTheMap.length > 0 && <span>On the map: {item.onTheMap.join(", ")}</span>}
-        {!named && item.speakers.length > 0 && <span className="soft">Which of these is you?</span>}
-        {item.speakers.map((speaker) =>
+        {item.speakers[0]?.atSeconds !== undefined
+          ? <a className="mo-link" href={recordingHref(item.id)}>Read the passages and choose your voice</a>
+          : !named && item.speakers.length > 0 && <span className="soft">Which of these is you?</span>}
+        {item.speakers[0]?.atSeconds === undefined && item.speakers.map((speaker) =>
           speaker.owner ? (
             <button key={speaker.name} type="button" className="btn mo-press" disabled={busy} onClick={() => choose("unname", { speaker: speaker.name })}>
               {speaker.name} is not me
             </button>
           ) : (
-            !named && (
+            (!named || speaker.atSeconds !== undefined) && (
               <button key={speaker.name} type="button" className="btn mo-press" disabled={busy} onClick={() => choose("speaker", { speaker: speaker.name })}>
-                {speaker.name}: that is me
+                {speaker.name}{speaker.atSeconds !== undefined && ` at ${speaker.atSeconds}s`}: that is me
               </button>
             )
           ),
