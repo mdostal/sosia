@@ -222,14 +222,14 @@ recordings/<id>.json
 All JSON objects reject unlisted fields. `manifest.json` contains:
 
 - `format`: exactly `1`.
-- `writtenAt`: an ISO UTC timestamp, e.g. `2026-12-31T10:00:00.000Z`.
+- `writtenAt`: a required ISO timestamp ending in `Z` (numeric offsets and local times are rejected), e.g. `2026-12-31T10:00:00.000Z`.
 - `files`: up to 500 `{hash, name, kind, copyOf?}` entries. `hash` and
   `copyOf` are 64 lowercase hexadecimal SHA-256 characters. `name` is a unique
   basename (no slashes, control characters, `.` or `..`), up to 200 characters;
   keep its original extension. `kind` is `original` or `resume`. `copyOf` names
   the base original's hash, even when the base is already held elsewhere.
   A tailored resume retains its original bytes and base relationship but its
-  claims do not become independent sources. Multiple filenames may share a hash.
+  claims do not become independent sources. Multiple filenames may share a hash; their bytes count once toward the total limit. Every entry for one hash must agree on `copyOf` (including its absence). A hash cannot copy itself. The base need not occur in this export; `kind: "resume"` alone does not mean tailored—only `copyOf` marks a copy.
 - `recordings`: up to 500 unique IDs; each begins with an ASCII letter or digit
   and contains only letters, digits, dots, underscores or hyphens (max 200).
 
@@ -242,13 +242,13 @@ that context in the suggestion's origin, without asserting graph relationships.
 Names are nonempty strings of at most 200 characters; passages and summaries
 at most 4000. `in`, `usedIn` and `skills` contain at most 100 names each.
 
-`in` names manifest files containing the quoted passage (whitespace may differ).
+`in` is required and names manifest files containing the quoted passage. Matching collapses whitespace but is otherwise exact and case-sensitive, without Unicode normalization. Quote the text returned by Sosia’s extractor (`src/material/read.ts`), not an independent PDF/OCR extractor whose reading order, ligatures or punctuation may differ.
 It may be empty: the suggestion then names GigRadar as its place, with no invented
 file evidence. Dates, if known, are valid ISO `YYYY`, `YYYY-MM` or `YYYY-MM-DD`;
 omit unknown dates and unknown `confirmed` marks. A boolean `confirmed` is only
 GigRadar's account of the owner's decision there. True, false and absent remain
 distinct in the origin text; **all suggestions wait for the owner's yes here**.
-A refused fact does not return through a different export or file.
+A refused fact does not return through another program, export or file, including withdrawn imported facts and employer legal-suffix aliases. Only an explicit owner addition can revive it.
 
 The supported kinds are the graph's existing kinds: project, employer, role,
 client, skill, domain, deployment, outcome, education, coursework, concept,
@@ -259,22 +259,78 @@ skill names are retained. Other kinds contribute to the report's `unsupported`
 count; they never disappear silently or create new graph kinds.
 
 Each `recordings/<id>.json` has `{id, title, text, at?}`. `id` matches the manifest;
-`text` is a nonempty transcript with `Name: words` lines. `at` is a UTC timestamp,
+`text` is a nonempty transcript with at least one readable `Name: words` turn. `at` is a timestamp ending in `Z` (no offsets or local times),
 null or absent. Recordings retain the normal intake speaker/privacy checks.
 Documents use the existing local PDF/Word/OpenDocument/RTF/HTML/text reader;
 original bytes remain openable, and an original already in the twin adds nothing.
+Supported formats are PDF, `.docx`, legacy `.doc`, `.odt`, `.rtf`, `.html`/`.htm`,
+and nonempty valid UTF-8 text without NUL bytes. File signatures take precedence
+where available; preserve the filename extension for Word/OpenDocument readers.
+Unreadable, encrypted or unsupported bytes reject the export. Picture-only PDFs
+are kept with the reader's “pictures only” note; there is no OCR. Their extracted
+text is empty, so no nonempty passage may cite them. A file with no readable words
+can be kept only if no profile passage cites it.
+
+Required fields cannot be omitted or null. Unknown optional values must be
+**omitted**, not `null` or `""`; the sole nullable field is recording `at`.
+All names, passages, summaries and date strings are trimmed; whitespace-only
+values are rejected. Empty arrays are valid for `files`, `recordings`, `roles`,
+`items`, `in`, `usedIn` and `skills`; `items`, `usedIn` and `skills` may instead
+be omitted. Required `roles` cannot be omitted even when empty. Unknown
+`confirmed` is omitted; false is an explicit GigRadar mark, not a refusal here.
+Do not use empty strings for unknown dates. Dates must be calendar-valid and
+`from` must not be later than `to` at their shared precision.
+
+A role's proposed name is `title at employer`. Its graph identity also includes
+the normalized employer and date range, so two periods in the same title are
+separate roles. Projects and outcomes with an employer are scoped to that
+employer; a same-named project at another employer is separate. Employer legal
+suffix normalization is unchanged. All source spellings and ranges remain on
+the Waiting card and in the accepted fact's source panel. The feed is ordered
+by normalized employer, then start date, with roles first on equal dates.
+Waiting offers Show more pages; this is not the full employer card planned for rt-18.
+
+An ordinary Yes adds the source and confirmation without replacing an existing
+fact's words, dates, side or origin. The card shows existing and proposed values;
+Change it first starts with the existing values, and only that explicit owner
+edit replaces them. Existing originals/recordings likewise retain ownership.
+New evidence points directly to `sosia:document/<id>#line=<n>`; GigRadar is origin
+metadata, not an alternative document address. Evidence inherits its program's
+side. Forgetting a document removes dependent suggestions/evidence and origins;
+taking a Yes back removes origins of the facts/evidence that Yes created.
 
 Limits: each JSON file is at most 2 MiB, each original at most 50 MiB, the
 manifest's total payload at most 100 MiB, and the tree at most 2000 entries
 (including directories), 20 levels deep. No symlinks, hard-linked files, special
 files, foreign owners or group/other permissions are accepted, including on
-unlisted files. Every schema, reference, original hash, passage, date and
+unlisted files. A folder lock covers the complete read and cleanup, and all graph writes use one transaction. Every schema, reference, original hash, passage, date and
 transcript is checked before the first write. Invalid exports change and consume
 nothing. Exporters must not modify the folder concurrently with the reader.
 
 The report contains `suggested`, `seen`, `kept`, `sources`, `recordings`,
-`unsupported`, and `remaining` counts. `sources` counts distinct passages in
-non-copy files, never duplicate files with the same words or fileless claims.
+`unsupported`, `forgotten`, and `remaining` counts (all integers):
+
+| Field | Meaning |
+| --- | --- |
+| `suggested` | Supported profile entries that add a waiting suggestion. |
+| `seen` | Supported entries already known/refused, merged into another suggestion, or citing only copies/forgotten files. |
+| `kept` | Newly stored unique original byte blobs, including tailored copies. |
+| `sources` | Distinct whitespace-collapsed passages cited in non-copy, non-forgotten files; duplicate filenames and fileless claims do not increase it. This counts submitted source passages, even for refused/already-seen facts. |
+| `recordings` | Newly stored recordings. |
+| `unsupported` | Profile entries with unknown kinds (their references/passages must still be valid). |
+| `forgotten` | Unique forgotten file hashes plus forgotten recording IDs skipped during preflight. |
+| `remaining` | Regular files left in the export after cleanup, including unrelated files. |
+
+Forgotten originals and recordings are skipped before writes and consumed with
+the successful export; they never re-enter the twin. Claims citing only skipped
+files produce no suggestion. An entry with another eligible original can still
+use it. `sources` never counts a passage supported solely by forgotten inputs.
+The normal feed command prints only this JSON object to stdout and exits 0.
+Validation, lock, intake or cleanup failure prints a diagnostic to stderr and
+exits 1; malformed command usage exits 2. A cleanup failure can occur *after*
+the transaction commits: retry the same folder to complete cleanup. Missing
+manifest means no import, zero activity counts and the actual `remaining` count;
+a receipt-only cleanup retry also reports zero activity counts.
 Documents, recordings and suggestions retain GigRadar's source side using
 rt-11's existing origin table; no twin format increment is needed.
 
@@ -286,3 +342,43 @@ the export for retry. Content identities prevent duplicate documents,
 recordings or suggestions. A completion receipt in twin metadata allows a
 cleanup interrupted after some unlinks to resume without reimporting; the
 manifest is removed last. Repeat consumption of a completed export adds nothing.
+
+
+A complete minimal format-1 export (fictional person and company):
+
+`manifest.json`:
+
+```json
+{
+  "format": 1,
+  "writtenAt": "2026-12-31T10:00:00Z",
+  "files": [{"hash": "b7bdfabc9ede10db4e8f4d1ce31af1234d19bb727ae707a3e3213d164abb519e", "name": "notes.txt", "kind": "original"}],
+  "recordings": ["kiln-call"]
+}
+```
+
+`profile.json`:
+
+```json
+{
+  "roles": [{"employer": "Northwind", "title": "Potter", "from": "2019", "to": "2022", "passage": "Ines built a kiln at Northwind.", "in": ["notes.txt"], "confirmed": true}],
+  "items": [{"kind": "project", "name": "Kiln", "employer": "Northwind", "summary": "Built a kiln", "passage": "Ines built a kiln at Northwind.", "in": ["notes.txt"]}]
+}
+```
+
+`files/b7bdfabc9ede10db4e8f4d1ce31af1234d19bb727ae707a3e3213d164abb519e` is exactly the UTF-8 text below with one final LF newline:
+
+```text
+Ines built a kiln at Northwind.
+```
+
+`recordings/kiln-call.json`:
+
+```json
+{"id": "kiln-call", "title": "Kiln call", "text": "Ines Hart: I built a kiln.", "at": null}
+```
+
+In an empty own twin, this imports two waiting suggestions, one original and
+one recording; `sources` is 1, and the other counts are 0. The speaker's hold
+status depends on the twin's owner name. No GigRadar confirmation bypasses
+Sosia's owner decision.

@@ -14,7 +14,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { careerNodeKey } from "./graph/index.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { listWaiting } from "./owner.ts";
-import { decide, MirrorError, type Change, type Decision } from "./record.ts";
+import { changeKey, decide, MirrorError, type Change, type Decision } from "./record.ts";
 import type { Level } from "./twin.ts";
 
 /** About eight things at a time. */
@@ -93,7 +93,7 @@ const LEVEL_ORDER: readonly Level[] = ["entry", "intermediate", "advanced", "exp
  */
 export function waitingGroups(db: DatabaseSync): Group[] {
   const rows: Array<{ id: number; change: Change; from: string; passage: string }> = [];
-  for (let after: string | undefined, page; (page = listWaiting(db, { limit: 200, ...(after ? { after } : {}) })); ) {
+  for (let after: string | undefined, page; (page = listWaiting(db, { limit: 200, against: false, ...(after ? { after } : {}) })); ) {
     for (const item of page.items) {
       if (item.type !== "suggestion" || item.held || !item.change) continue;
       // The owner's own words on a facet have no level to say: they get their yes beside the answer, or on Waiting.
@@ -109,7 +109,7 @@ export function waitingGroups(db: DatabaseSync): Group[] {
   for (const row of rows) {
     const c = row.change;
     const asks: Asks = c.kind === "skill" || c.do === "level" || c.do === "test" ? "level" : "yes";
-    const key = JSON.stringify([c.kind, careerNodeKey(c.kind, c.name), asks]);
+    const key = JSON.stringify([c.kind, changeKey(c), asks]);
     if (c.do === "evidence" && c.stance === "denies") disputed.add(key);
     let group = groups.get(key);
     if (!group) {

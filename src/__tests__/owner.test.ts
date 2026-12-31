@@ -287,7 +287,6 @@ describe("what waits for a yes", () => {
       const rows = listWaiting(db).items;
       expect(rows.map((row) => [row.type, row.label])).toEqual([
         ["suggestion", "Brazing"],
-        ["suggestion", "Fortran, at intermediate level"],
         ["suggestion", "Terraform"],
         ["suggestion", "Not Terraform"],
         ["proposal", "Laser cutting"],

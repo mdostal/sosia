@@ -201,7 +201,7 @@ export interface MarkableDocument {
 export function markableDocuments(db: DatabaseSync, choices: HardlyShownChoices): MarkableDocument[] {
   if (!hasTable(db, "documents")) return [];
   return (db.prepare("SELECT id, name, hash, text FROM documents ORDER BY id").all() as Array<{ id: number; name: string; hash: string; text: string }>)
-    .filter((row) => !row.hash.startsWith("commit:") && !LINKEDIN_TEXT.test(row.text))
+    .filter((row) => !row.hash.startsWith("commit:") && !documentCopyOf(db, row.hash) && !LINKEDIN_TEXT.test(row.text))
     .map((row) => {
       const link = `sosia:document/${row.id}`;
       return { link, name: row.name, as: choices.public[link] ?? null };

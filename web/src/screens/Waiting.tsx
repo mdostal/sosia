@@ -135,6 +135,8 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [factWorking, setFactWorking] = useState<string | null>(null);
   const [factFailed, setFactFailed] = useState<{ link: string; message: string } | null>(null);
   const [factFocus, setFactFocus] = useState<string | "top" | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState("");
   const [news, setNews] = useState("");
   const opener = useRef<HTMLButtonElement | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
@@ -157,6 +159,24 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
       live = false;
     };
   }, [onSessionEnded]);
+
+  const showMore = async () => {
+    if (loaded.state !== "ready" || loadingMore) return;
+    setLoadingMore(true); setMoreError("");
+    try {
+      const [facts, suggestions] = await Promise.all([
+        loaded.facts.next ? get<Page<FactRow>>("/api/facts", { waiting: 1, limit: LIMIT, after: loaded.facts.next }) : Promise.resolve(null),
+        loaded.suggestions.next ? get<Page<WaitingRow>>("/api/waiting", { limit: LIMIT, after: loaded.suggestions.next }) : Promise.resolve(null),
+      ]);
+      setLoaded(old => old.state !== "ready" ? old : { ...old,
+        facts: facts ? { items: [...old.facts.items, ...facts.items], next: facts.next } : old.facts,
+        suggestions: suggestions ? { items: [...old.suggestions.items, ...suggestions.items], next: suggestions.next } : old.suggestions,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
+      else setMoreError("Could not load more. Try again.");
+    } finally { setLoadingMore(false); }
+  };
 
   // After a decision the keyboard goes on to the next suggestion that waits, so the owner never needs the mouse.
   useEffect(() => {
@@ -307,7 +327,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
             <Mark tone="ask" /> Nothing here is true until you say so.
           </p>
           <ul className={rowsView ? "asks rows" : "asks"} aria-label="Waiting for your yes" onKeyDown={mirror ? undefined : onKeys}>
-            {rows.map((row) => {
+            {rows.map((row, index) => {
               const done = decided[row.id];
               const heading = `ask-${row.id}`;
               const canDecide = !mirror && decides(row);
@@ -315,6 +335,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
               const name = nameOf(row);
               return (
                 <li key={row.link} className="ask" data-ask={row.id} aria-labelledby={heading} tabIndex={-1}>
+                  {row.change?.do === "fact" && row.change.employer && (index === 0 || (rows[index - 1]?.change as { employer?: string })?.employer !== row.change.employer) && <h2 className="job-heading">{row.change.employer}</h2>}
                   <div className="ask-head">
                     <h2 id={heading}>{name}</h2>
                     <p className="soft">
@@ -324,6 +345,11 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                   {!row.held && row.change?.do === "fact" && row.change.kind === "certification" && (
                     <p>Giver: {row.change.issuer ?? "not on file"} · Number: {row.change.credentialId ?? "not on file"} · Earned: {row.change.from ?? "not on file"} · Expiry: {row.change.to ?? "not on file"}{row.change.skills?.length ? ` · Backs: ${row.change.skills.join(", ")}` : ""}</p>
                   )}
+                  {!row.held && row.existing && row.change?.do === "fact" && <div className="existing-fact">
+                    <p>You said {row.existing.from ?? "unknown"} to {row.existing.to ?? "unknown"}; this file says {row.change.from ?? "unknown"} to {row.change.to ?? "unknown"}.</p>
+                    <p>Your words: {row.existing.summary ?? "not on file"}. This file: {row.change.summary ?? "not on file"}.</p>
+                    <p>A yes adds the source. Change it first to edit your record.</p>
+                  </div>}
                   {row.held && (
                     <p>
                       <Mark tone="held" /> {heldSays(row.held)} What it suggests stays hidden.
@@ -372,6 +398,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                   {canDecide && !done && editing === row.id && row.change && (
                     <ChangeForm
                       change={row.change}
+                      existing={row.existing}
                       busy={busy}
                       onCancel={() => {
                         setEditing(null);
@@ -442,6 +469,8 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
               );
             })}
           </ul>
+          {moreError && <p role="alert">{moreError}</p>}
+          {(loaded.facts.next || loaded.suggestions.next) && <button type="button" className="btn" disabled={loadingMore} onClick={showMore}>{loadingMore ? "Loading…" : "Show more"}</button>}
           <FromWebsite onSessionEnded={onSessionEnded} />
         </div>
       )}
@@ -486,6 +515,7 @@ function Words({ row, of, onOpen }: { row: WaitingRow; of: string; onOpen: Opene
       {row.sources?.length ? row.sources.map((source, index) => (
         <div key={`${source.source}:${index}`}>
           {source.held ? <p className="soft">Source held: {source.held}</p> : <>
+            {source.change?.do === "fact" && <p>{source.change.name}: {source.change.from ?? "unknown"} to {source.change.to ?? "unknown"}{source.change.summary ? ` · ${source.change.summary}` : ""}</p>}
             {source.passage && <blockquote>“{source.passage}”{source.place && <small className="soft"> {source.place}</small>}</blockquote>}
             <Source from={source.source} name={source.sourceName} of={of} onOpen={onOpen} />
           </>}
@@ -548,10 +578,12 @@ function Dispute({ row, name, onOpen, onPick, busy }: { row: WaitingRow; name: s
 }
 
 /** The owner's own wording, then the yes. */
-function ChangeForm({ change, busy, onSave, onCancel }: { change: Change; busy: boolean; onSave: (change: Change) => void; onCancel: () => void }) {
+function ChangeForm({ change, existing, busy, onSave, onCancel }: { change: Change; existing?: WaitingRow["existing"]; busy: boolean; onSave: (change: Change) => void; onCancel: () => void }) {
   const [name, setName] = useState(change.name);
   const [level, setLevel] = useState<Level>(change.do === "level" || change.do === "test" ? change.level : "intermediate");
-  const [summary, setSummary] = useState(change.do === "fact" ? (change.summary ?? "") : "");
+  const [summary, setSummary] = useState(existing ? existing.summary ?? "" : change.do === "fact" ? (change.summary ?? "") : "");
+  const [from, setFrom] = useState(existing ? existing.from ?? "" : change.do === "fact" ? change.from ?? "" : "");
+  const [to, setTo] = useState(existing ? existing.to ?? "" : change.do === "fact" ? change.to ?? "" : "");
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
 
@@ -561,8 +593,8 @@ function ChangeForm({ change, busy, onSave, onCancel }: { change: Change; busy: 
     if (!named) return;
     if (change.do === "level" || change.do === "test") return onSave({ ...change, name: named, level });
     if (change.do === "fact") {
-      const { summary: _old, ...rest } = change;
-      return onSave({ ...rest, name: named, ...(summary.trim() ? { summary: summary.trim() } : {}) });
+      const { summary: _old, from: _from, to: _to, ...rest } = change;
+      return onSave({ ...rest, name: named, ...(from.trim() ? { from: from.trim() } : {}), ...(to.trim() ? { to: to.trim() } : {}), ...(summary.trim() ? { summary: summary.trim() } : {}) });
     }
     onSave({ ...change, name: named });
   };
@@ -590,6 +622,10 @@ function ChangeForm({ change, busy, onSave, onCancel }: { change: Change; busy: 
           <input value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={400} />
         </label>
       )}
+      {change.do === "fact" && <>
+        <label>From<input value={from} onChange={e => setFrom(e.target.value)} placeholder="YYYY, YYYY-MM or YYYY-MM-DD" /></label>
+        <label>To<input value={to} onChange={e => setTo(e.target.value)} placeholder="YYYY, YYYY-MM or YYYY-MM-DD" /></label>
+      </>}
       <div className="ask-buttons">
         <button type="submit" className="btn btn-yes mo-press" disabled={busy || !name.trim()}>
           Yes, as changed

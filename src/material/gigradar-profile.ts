@@ -6,9 +6,12 @@ import path from 'node:path';
 import { z } from 'zod';
 import { getMeta, openTwin, setMeta } from '../home.ts';
 import { CAREER_NODE_KINDS } from '../graph/schema.ts';
-import { addFile, addTranscript, ChangeSchema, MirrorError, noteProgram, suggestIn, write, type Change } from '../record.ts';
-import { readTranscript } from '../recordings.ts';
-import { MAX_FILE_BYTES, readFile } from './read.ts';
+import { addFileIn, addTranscriptIn, suggestionBatch, ChangeSchema, MirrorError, noteProgram, suggestIn, write, type Change } from '../record.ts';
+import { takeLock } from '../lock.ts';
+import { forgottenIn } from '../choices.ts';
+import { careerNodeKey } from '../graph/index.ts';
+import { readTranscript, writeTranscript, recordingPrint } from '../recordings.ts';
+import { MAX_FILE_BYTES, readFile, type Read } from './read.ts';
 import { findPassage } from './suggest.ts';
 
 export const FEED_FORMAT = 1;
@@ -39,8 +42,8 @@ export type FeedItem = z.infer<typeof Item>;
 export type FeedRecording = z.infer<typeof Recording>;
 export interface FeedFile { name: string; text?: string; bytes?: Uint8Array; kind: 'original' | 'resume'; copyOf?: string }
 export interface Feed { writtenAt?: string; files: FeedFile[]; roles: FeedRole[]; items?: FeedItem[]; recordings?: FeedRecording[] }
-export interface FeedReport { suggested: number; seen: number; kept: number; sources: number; recordings: number; unsupported: number; remaining: number }
-const emptyReport = (): FeedReport => ({ suggested: 0, seen: 0, kept: 0, sources: 0, recordings: 0, unsupported: 0, remaining: 0 });
+export interface FeedReport { suggested: number; seen: number; kept: number; sources: number; recordings: number; unsupported: number; remaining: number; forgotten: number }
+const emptyReport = (): FeedReport => ({ suggested: 0, seen: 0, kept: 0, sources: 0, recordings: 0, unsupported: 0, remaining: 0, forgotten: 0 });
 
 /** Distinct quoted passages, excluding tailored copies. Fileless claims are not evidence. */
 export function sourceCount(feed: Feed): number {
@@ -106,6 +109,15 @@ function cleanup(dir: string, entries: Snapshot, receipt: Receipt): number {
 
 /** No real twin is opened implicitly: callers must supply an own twin's home. */
 export async function readGigradarFeed(home: string, dir: string, opts: { now?: string } = {}): Promise<FeedReport> {
+  dir = path.resolve(dir);
+  // Normalize before lstat: a trailing slash must not turn a link into a directory.
+  if (fs.lstatSync(dir).isSymbolicLink()) throw new Error('Export root must not be a link.');
+  openTwin(home).close();
+  const release = takeLock(home, 'feed');
+  try { return await consume(home, dir, opts); } finally { release(); }
+}
+
+async function consume(home: string, dir: string, opts: { now?: string }): Promise<FeedReport> {
   const entries = inspect(dir);
   const exportPath = fs.realpathSync(dir), homePath = fs.realpathSync(home);
   const overlaps = (a: string, b: string) => a === b || a.startsWith(b + path.sep);
@@ -117,6 +129,11 @@ export async function readGigradarFeed(home: string, dir: string, opts: { now?: 
   const manifestBytes = bytesAt(dir, entries, 'manifest.json', MAX_JSON);
   const manifest = Manifest.parse(JSON.parse(manifestBytes.toString('utf8')));
   if (new Set(manifest.files.map(f => f.name)).size !== manifest.files.length || new Set(manifest.recordings).size !== manifest.recordings.length) throw new Error('Duplicate export names.');
+  const copyByHash = new Map<string, string | undefined>();
+  for (const file of manifest.files) {
+    if (file.copyOf === file.hash || (copyByHash.has(file.hash) && copyByHash.get(file.hash) !== file.copyOf)) throw new Error('Self-copy or mixed copy declarations.');
+    copyByHash.set(file.hash, file.copyOf);
+  }
   const receiptKey = `gigradar-feed:${hashOf(manifestBytes)}`;
   const check = openTwin(home);
   let previous: string | null;
@@ -126,17 +143,26 @@ export async function readGigradarFeed(home: string, dir: string, opts: { now?: 
   const profile = Profile.parse(JSON.parse(profileBytes.toString('utf8')));
   const receipt: Receipt = { files: { 'manifest.json': hashOf(manifestBytes), 'profile.json': hashOf(profileBytes) } };
   const fileByName = new Map(manifest.files.map(f => [f.name, f]));
-  const loaded = new Map<string, { bytes: Buffer; text: string }>();
+  const loaded = new Map<string, { bytes: Buffer; text: string; read: Read }>();
+  const blobs = new Map<string, Buffer>();
+  const parsed = new Map<string, Read>();
+  const forgotten = forgottenIn(home);
+  const skipFiles = new Set<string>();
+  const skipRecordings = new Set<string>();
+  const forgottenHashes = new Set<string>();
   let total = manifestBytes.length + profileBytes.length;
   for (const file of manifest.files) {
     const relative = `files/${file.hash}`;
     if (loaded.has(file.name)) continue;
-    const bytes = bytesAt(dir, entries, relative, MAX_FILE_BYTES);
-    total += bytes.length;
+    let bytes = blobs.get(file.hash);
+    if (!bytes) { bytes = bytesAt(dir, entries, relative, MAX_FILE_BYTES); blobs.set(file.hash, bytes); total += bytes.length; }
     if (total > MAX_TOTAL) throw new Error('Export is larger than 100 MiB.');
     if (hashOf(bytes) !== file.hash) throw new Error('Original does not match its SHA-256 hash.');
-    const read = await readFile(file.name, bytes);
-    loaded.set(file.name, { bytes, text: read.text });
+    const readerKey = `${file.hash}:${path.extname(file.name).toLowerCase()}`;
+    let read = parsed.get(readerKey);
+    if (!read) { read = await readFile(file.name, bytes); parsed.set(readerKey, read); }
+    loaded.set(file.name, { bytes, text: read.text, read });
+    if (forgotten.has(file.hash) || forgotten.has(hashOf(read.text))) { skipFiles.add(file.name); forgottenHashes.add(file.hash); }
     receipt.files[relative] = file.hash;
   }
   const recordings = manifest.recordings.map(id => {
@@ -146,11 +172,15 @@ export async function readGigradarFeed(home: string, dir: string, opts: { now?: 
     if (total > MAX_TOTAL) throw new Error('Export is larger than 100 MiB.');
     const recording = Recording.parse(JSON.parse(bytes.toString('utf8')));
     if (recording.id !== id || !readTranscript(recording.text).length) throw new Error('Invalid export recording.');
+    const recordingHash = hashOf(writeTranscript(readTranscript(recording.text)));
+    if (forgotten.has(recordingHash) || forgotten.has(recordingPrint('transcript', recordingHash))) skipRecordings.add(recording.id);
     receipt.files[relative] = hashOf(bytes);
     return recording;
   });
   const aliases: Record<string, string> = { achievement: 'outcome', tool: 'skill', certificate: 'certification', talk: 'milestone' };
   const items: FeedItem[] = [...profile.roles.map(({ title, employer, ...rest }) => ({ ...rest, kind: 'role', name: `${title} at ${employer}`, employer })), ...(profile.items ?? [])];
+  items.sort((a, b) => careerNodeKey('employer', a.employer ?? (a.kind === 'employer' ? a.name : '')).localeCompare(careerNodeKey('employer', b.employer ?? (b.kind === 'employer' ? b.name : ''))) || (a.from ?? '').localeCompare(b.from ?? '') || (a.kind === 'role' ? -1 : b.kind === 'role' ? 1 : 0));
+  report.forgotten = forgottenHashes.size + skipRecordings.size;
   const ready: Array<{ item: FeedItem; change: Change; holders: string[] }> = [];
   const counted = new Set<string>();
   for (const item of items) {
@@ -160,49 +190,57 @@ export async function readGigradarFeed(home: string, dir: string, opts: { now?: 
     }
     const kind = aliases[item.kind] ?? item.kind;
     if (!(CAREER_NODE_KINDS as readonly string[]).includes(kind)) { report.unsupported++; continue; }
-    const holders = item.in.filter(n => !fileByName.get(n)!.copyOf);
+    const holders = item.in.filter(n => !fileByName.get(n)!.copyOf && !skipFiles.has(n));
     // Keep the original tailored bytes but do not promote their invented claims.
     if (item.in.length && !holders.length) { report.seen++; continue; }
     const { from, to, issuer, credentialId, skills, summary } = item;
-    const change = ChangeSchema.parse({ do: 'fact', kind, name: item.name, from, to, issuer, credentialId, skills, summary });
+    const change = ChangeSchema.parse({ do: 'fact', kind, name: item.name, employer: item.employer, from, to, issuer, credentialId, skills, summary });
     if (from && to && from.slice(0, Math.min(from.length, to.length)) > to.slice(0, Math.min(from.length, to.length))) throw new Error('Profile dates are reversed.');
     ready.push({ item, change, holders });
     if (holders.length) counted.add(squeeze(item.passage));
   }
   unchanged(dir, entries);
-  // Every payload and every proposed change has now passed validation.
-  const links = new Map<string, string>();
-  for (const file of manifest.files) {
-    const added = await addFile(home, { name: file.name, bytes: loaded.get(file.name)!.bytes }, opts);
-    if (added.added) report.kept++;
-    links.set(file.name, added.link);
-    write(home, twin => {
-      noteProgram(twin, added.link, PROGRAM);
-      if (file.copyOf) setMeta(twin, `gigradar-copy:${file.hash}`, file.copyOf);
-    });
-  }
-  for (const { item, change, holders } of ready) {
-    const source = `gigradar:${hashOf(squeeze(item.passage))}`;
-    const mark = item.confirmed === undefined ? 'owner confirmation unknown there' : item.confirmed ? 'owner confirmed there' : 'not confirmed there';
-    const place = ['GigRadar', mark, item.employer, ...(item.usedIn ?? []), ...holders.map(n => `${n} (${links.get(n)})`)].filter(Boolean).join('; ');
-    const said = write(home, twin => {
-      const result = suggestIn(twin, { source, change, passage: item.passage, place, program: PROGRAM }, opts);
-      // Certificate regrouping can replace IDs, so tag every retained source match.
-      for (const row of twin.prepare("SELECT id, place, sources FROM suggestions WHERE from_source LIKE 'gigradar:%' OR sources LIKE '%gigradar:%'").all() as Array<{ id: number; place: string | null; sources: string }>) {
-        const places = [row.place, ...(JSON.parse(row.sources) as Array<{ place: string | null }>).map(s => s.place)];
-        noteProgram(twin, `sosia:suggestion/${row.id}`, PROGRAM, places.some(p => p?.includes('GigRadar; owner confirmed there;') || p === 'GigRadar; owner confirmed there'));
+  // One folder lock and one transaction, with already-validated bytes and text.
+  write(home, twin => {
+    const batch = suggestionBatch(twin);
+    const existed = new Set((twin.prepare("SELECT id FROM suggestions").all() as Array<{ id: number }>).map(r => r.id));
+    const links = new Map<string, string>();
+    for (const file of manifest.files) {
+      if (skipFiles.has(file.name)) continue;
+      const prepared = loaded.get(file.name)!;
+      const added = addFileIn(twin, home, { name: file.name, bytes: prepared.bytes }, prepared.read, opts);
+      links.set(file.name, added.link);
+      if (added.added) {
+        report.kept++;
+        noteProgram(twin, added.link, PROGRAM);
+        if (file.copyOf) setMeta(twin, `gigradar-copy:${file.hash}`, file.copyOf);
       }
-      return result;
-    });
-    if (said === 'added') report.suggested++; else report.seen++;
-  }
-  for (const recording of recordings) {
-    const added = addTranscript(home, { name: recording.title, text: recording.text, ...(recording.at ? { date: recording.at } : {}) }, opts);
-    if (added.added) report.recordings++;
-    write(home, twin => noteProgram(twin, added.link, PROGRAM));
-  }
-  report.sources = counted.size;
-  write(home, twin => setMeta(twin, receiptKey, JSON.stringify(receipt)));
+    }
+    for (const { item, change, holders } of ready) {
+      const mark = item.confirmed === undefined ? 'owner confirmation unknown there' : item.confirmed ? 'owner confirmed there' : 'not confirmed there';
+      const place = ['GigRadar', mark, item.employer, ...(item.usedIn ?? [])].filter(Boolean).join('; ');
+      const sources = holders.length ? [...new Set(holders.map(n => `${links.get(n)}#line=${findPassage(loaded.get(n)!.text, item.passage)!.from}`))] : [`gigradar:${hashOf(squeeze(item.passage))}`];
+      let added = false;
+      for (const source of sources) {
+        const touched = new Set<number>();
+        const result = suggestIn(twin, { source, change, passage: item.passage, place, program: PROGRAM }, { ...opts, batch, touched });
+        if (result === 'added') added = true;
+        for (const id of touched) {
+          if (existed.has(id)) continue;
+          // Existing suggestion origin belongs to its creator, too.
+          twin.prepare("INSERT INTO piece_origin (piece, program, said_yes) VALUES (?, ?, ?) ON CONFLICT (piece) DO NOTHING").run(`sosia:suggestion/${id}`, PROGRAM, item.confirmed === true ? 1 : 0);
+        }
+      }
+      if (added) report.suggested++; else report.seen++;
+    }
+    for (const recording of recordings) {
+      if (skipRecordings.has(recording.id)) continue;
+      const added = addTranscriptIn(twin, home, { name: recording.title, text: recording.text, ...(recording.at ? { date: recording.at } : {}) }, opts);
+      if (added.added) { report.recordings++; noteProgram(twin, added.link, PROGRAM); }
+    }
+    report.sources = counted.size;
+    setMeta(twin, receiptKey, JSON.stringify(receipt));
+  }, { lockHeld: true });
   report.remaining = cleanup(dir, entries, receipt);
   return report;
 }

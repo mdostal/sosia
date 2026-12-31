@@ -12,7 +12,7 @@ import { addSide, openChoices, setSourceSide, setSourceSeen } from "../choices.t
 import { makeDemo } from "../demo.ts";
 import { openTwin } from "../home.ts";
 import { readGigradarFeed, sourceCount, type Feed } from "../material/gigradar-profile.ts";
-import { listSuggestions, programOf, refuse } from "../record.ts";
+import { listSuggestions, refuse } from "../record.ts";
 import { frequentWords, readHardlyShown } from "../hardly-shown.ts";
 import { open as openPiece } from "../twin.ts";
 import { seenLimit } from "../for-others.ts";
@@ -84,7 +84,8 @@ describe("a GigRadar export", () => {
     try {
       const waiting = listSuggestions(db, "waiting");
       expect(waiting).toHaveLength(1);
-      expect(programOf(waiting[0]!.source)).toBe("gigradar");
+      expect(waiting[0]!.source).toMatch(/^sosia:document\/\d+#line=/);
+      expect(db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${waiting[0]!.id}`)).toEqual({ program: "gigradar" });
       expect(db.prepare("SELECT count(*) AS n FROM career_nodes WHERE name LIKE '%Northwind%' AND confirmation_state = 'owner_confirmed'").get()).toEqual({ n: 0 });
       refuse(home, [waiting[0]!.id], { now: NOW });
     } finally {
@@ -193,7 +194,7 @@ describe('the reviewed hand-over contract', () => {
       expect(rows.every(x => x.state === 'waiting')).toBe(true);
       expect(rows.find(x => x.change.name === 'Made-up certificate')?.change).toMatchObject({ kind: 'certification', issuer: 'Imaginary Guild', from: '2020' });
       expect(rows.find(x => x.change.name === 'Made-up skill')?.place).toContain('Northwind Kilns');
-      expect(rows.find(x => x.change.name === 'Made-up skill')?.place).toContain('sosia:document/');
+      expect(rows.find(x => x.change.name === 'Made-up skill')?.source).toContain('sosia:document/');
       expect(rows.find(x => x.change.name === 'Made-up skill')?.place).toContain('confirmed');
       expect(rows.find(x => x.change.name === 'Fileless craft')?.place).toContain('GigRadar');
     } finally { db.close(); }

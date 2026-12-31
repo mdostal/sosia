@@ -41,6 +41,8 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
 
+The feed waits in **Waiting**, grouped by employer with **Show more** for later pages. Existing words and dates stay unchanged on Yes; **Change it first** makes an explicit edit. Refused facts and forgotten sources stay out. Export writers follow the [format-1 contract](docs/neighbours.md#gigradar-export-hand-over-format-1).
+
 To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), make a backup, and use the GigRadar installation that advertises continued collecting:
 
 ```sh

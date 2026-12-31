@@ -150,6 +150,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   const ifTable = (table: string, sql: string, ...values: Array<string | number>): void => {
     if (hasTable(db, table)) run(sql, ...values);
   };
+  for (const link of goneLinks(p)) ifTable("piece_origin", "DELETE FROM piece_origin WHERE piece = ?", link);
   for (const id of p.evidence) {
     run("DELETE FROM career_evidence WHERE id = ?", id);
     ifTable("held_evidence", "DELETE FROM held_evidence WHERE evidence_id = ?", id);

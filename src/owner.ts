@@ -369,7 +369,8 @@ export interface AgainstRow {
 }
 
 export interface WaitingRow {
-  sources?: Array<{ source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
+  existing?: { name: string; summary: string | null; from: string | null; to: string | null };
+  sources?: Array<{ change?: Change; source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner can say yes or no here. "proposal": it came with an import, and only waits. */
   type: "suggestion" | "proposal";
@@ -422,7 +423,7 @@ export function countWaiting(db: DatabaseSync): number {
  * an import. Nothing here is true yet. Suggestions page as `s<id>`, proposals
  * by their id.
  */
-export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRow> {
+export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean } = {}): Page<WaitingRow> {
   const limit = limitOf(opts.limit);
   const after = opts.after;
   if (after !== undefined && !/^s?\d+$/.test(after)) throw new Error(`Not a cursor from this list: ${after}`);
@@ -445,22 +446,28 @@ export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRo
       made_at: string;
       sources: string;
     }>;
-    const waiting = (db.prepare("SELECT id, from_source, what, passage FROM suggestions WHERE state = 'waiting'").all() as Array<{ id: number; from_source: string; what: string; passage: string }>).map((row) => ({
-      ...row,
-      change: KeptChangeSchema.parse(JSON.parse(row.what)),
-    }));
+    const waitingByKey = new Map<string, Array<{ id: number; from_source: string; passage: string; change: Change }>>();
+    if (opts.against !== false) {
+      for (const row of db.prepare("SELECT id, from_source, what, passage FROM suggestions WHERE state = 'waiting'").all() as Array<{ id: number; from_source: string; what: string; passage: string }>) {
+        const change = KeptChangeSchema.parse(JSON.parse(row.what));
+        const key = `${change.kind}:${changeKey(change)}`;
+        const group = waitingByKey.get(key) ?? []; group.push({ ...row, change }); waitingByKey.set(key, group);
+      }
+    }
     for (const row of rows) {
       const change = KeptChangeSchema.parse(JSON.parse(row.what));
       const recording = RECORDING_SOURCE.exec(row.from_source);
       const held = recording ? heldOf(Number(recording[1])).held : null;
       const key = changeKey(change, db);
+      const existing = key === null ? undefined : db.prepare("SELECT name, summary, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ?").get(change.kind, key) as WaitingRow['existing'];
       items.push({
+        ...(held || !existing ? {} : { existing }),
         id: row.id,
         type: "suggestion",
-        sources: (JSON.parse(row.sources ?? "[]") as Array<{ source: string; passage: string; place: string | null }>).map(source => {
+        sources: (JSON.parse(row.sources ?? "[]") as Array<{ source: string; passage: string; place: string | null; change?: Change }>).map(source => {
           const recording = RECORDING_SOURCE.exec(source.source);
           const held = recording ? heldOf(Number(recording[1])).held : null;
-          return { source: source.source, passage: held ? null : source.passage, place: held ? null : source.place, held, sourceName: held ? null : sourceNameOf(db, source.source) };
+          return { ...(held || !source.change ? {} : { change: source.change }), source: source.source, passage: held ? null : source.passage, place: held ? null : source.place, held, sourceName: held ? null : sourceNameOf(db, source.source) };
         }),
         link: `sosia:suggestion/${row.id}`,
         kind: change.kind,
@@ -472,7 +479,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRo
         passage: held ? null : row.passage,
         place: held ? null : row.place,
         change: held ? null : change,
-        against: held || key === null ? [] : againstOf(db, row.id, row.from_source, change, key, waiting),
+        against: held || key === null || opts.against === false ? [] : againstOf(db, row.id, row.from_source, change, key, waitingByKey.get(`${change.kind}:${changeKey(change)}`) ?? []),
       });
     }
     if (items.length > limit) return { items: items.slice(0, limit), next: `s${items[limit - 1]!.id}` };
@@ -512,7 +519,7 @@ function againstOf(db: DatabaseSync, id: number, source: string, change: Change,
     }
   }
   for (const other of waiting) {
-    if (other.id === id || other.change.kind !== change.kind || changeKey(other.change, db) !== key) continue;
+    if (other.id === id) continue;
     if (!opposite(denies(other.change) ? "denies" : "affirms")) continue;
     const recording = RECORDING_SOURCE.exec(other.from_source);
     const held = recording ? recordingHoldOf(db, Number(recording[1])) : null;
@@ -529,9 +536,23 @@ function recordingHoldOf(db: DatabaseSync, id: number): string | null {
 /** Owner window only: certificate numbers never belong to the program door. */
 export function openSource(db: DatabaseSync, link: string) {
   const result = open(db, link);
+  const context = (source: string, nodeId: number): string[] => {
+    if (!hasTable(db, "suggestions")) return [];
+    const rows = db.prepare("SELECT from_source, what, place, sources FROM suggestions WHERE state = 'yes' AND json_extract(undo, '$.nodeId') = ? AND (from_source = ? OR EXISTS (SELECT 1 FROM json_each(suggestions.sources) WHERE json_extract(value, '$.source') = ?))").all(nodeId, source, source) as Array<{ from_source: string; what: string; place: string | null; sources: string }>;
+    return [...new Set(rows.flatMap(row => {
+      const stored = JSON.parse(row.sources) as Array<{ source: string; place: string | null; change?: Change }>;
+      const parts = stored.length ? stored : [{ source: row.from_source, place: row.place, change: JSON.parse(row.what) as Change }];
+      return parts.filter(p => p.source === source).map(p => [p.change?.name, p.change?.do === "fact" ? `${p.change.from ?? "unknown"} to ${p.change.to ?? "unknown"}` : null, p.place].filter(Boolean).join("; "));
+    }))];
+  };
+  if (result && "evidence" in result && result.evidence) {
+    const target = (db.prepare("SELECT target FROM career_evidence WHERE id = ?").get(Number(link.split('/')[1])) as { target: string }).target;
+    return { ...result, context: target.startsWith('node:') ? context(result.evidence.source, Number(target.slice(5))) : [] };
+  }
+  if (result && "fact" in result && result.fact && result.fact.node.kind !== "certification") return { ...result, fact: { ...result.fact, evidence: result.fact.evidence.map(e => ({ ...e, context: context(e.source, result.fact.node.id) })) } };
   if (!result || !("fact" in result) || !result.fact || result.fact.node.kind !== "certification") return result;
   const node = getCareerNode(result.fact.node.id, { db });
-  return { ...result, fact: { ...result.fact, certificate: {
+  return { ...result, fact: { ...result.fact, evidence: result.fact.evidence.map(e => ({ ...e, context: context(e.source, result.fact.node.id) })), certificate: {
     issuer: typeof node?.attributes.issuer === "string" ? node.attributes.issuer : null,
     credentialId: typeof node?.attributes.credentialId === "string" ? node.attributes.credentialId : null,
   } } };
