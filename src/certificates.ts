@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // A certificate's qualifiers stay in its name: level, version and exam number
 // cannot disappear when two files are compared.
 export interface CertificateIdentity {
@@ -27,7 +29,8 @@ export function exactCertificate<T extends CertificateIdentity>(a: T, b: Certifi
   return result;
 }
 export function certificateKey(c: CertificateIdentity): string {
-  return `certificate:${JSON.stringify([words(c.name), words(c.issuer ?? ""), number(c.credentialId ?? ""), c.from ?? "", c.to ?? ""])}`;
+  const identity = JSON.stringify([words(c.name), words(c.issuer ?? ""), number(c.credentialId ?? ""), c.from ?? "", c.to ?? ""]);
+  return `certificate:${createHash("sha256").update(identity).digest("hex")}`;
 }
 
 /** A refusal covers only the same detail or less; new detail needs a new yes. */

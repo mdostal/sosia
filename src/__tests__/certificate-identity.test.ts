@@ -7,6 +7,8 @@ import { makeDemo } from '../demo.ts';
 import { openTwin, twinDbPath } from '../home.ts';
 import { upsertCareerNode, listCareerNodes } from '../graph/index.ts';
 import { accept, suggest, listSuggestions, takeBack, changeKey, type Change } from '../record.ts';
+import { certificateKey } from '../certificates.ts';
+import { open } from '../twin.ts';
 import { readAnswer } from '../material/suggest.ts';
 let home: string;
 beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'cert-identity-')); makeDemo({home, mode:'own'}); });
@@ -69,7 +71,7 @@ it('upgrades format 5 without losing pending certificate sources',()=>{
  const db=new DatabaseSync(twinDbPath(home)); db.exec("ALTER TABLE suggestions DROP COLUMN sources; PRAGMA user_version=5");db.close();
  add('one'); add('two',{issuer:'Ember Guild'});
  expect(waiting()[0]?.sources).toHaveLength(2);
- expect(read(db=>db.prepare('PRAGMA user_version').get())).toEqual({user_version:6});
+ expect(read(db=>db.prepare('PRAGMA user_version').get())).toEqual({user_version:7});
 });
 it('forgetting a secondary document removes the whole pending question',async()=>{
  const {addText,suggestFromLines}=await import('../record.ts');
@@ -97,4 +99,26 @@ it('an ambiguous active match never reuses a name-only existing identity key',()
  const db=new DatabaseSync(twinDbPath(home));upsertCareerNode({kind:'certification',name:base.name,identityKey:'other',attributes:{issuer:'B'}},{db});db.close();
  add('third');expect(()=>accept(home,[waiting()[0]!.id])).not.toThrow();
  expect(read(db=>listCareerNodes({kind:'certification'},{db}))).toHaveLength(3);
+});
+
+it('uses opaque deterministic certificate keys without copying the credential', () => {
+ const identity={name:base.name,issuer:'Ember Guild',credentialId:'field-credential-9981',from:'2019'};
+ const key=certificateKey(identity);
+ expect(key).toMatch(/^certificate:[a-f0-9]{64}$/);
+ expect(key).not.toContain(identity.credentialId);
+ expect(certificateKey({...identity,name:'KILN SAFETY Certified',credentialId:'FIELD-CREDENTIAL-9981'})).toBe(key);
+ expect(certificateKey({...identity,credentialId:'different'})).not.toBe(key);
+});
+it('matches legacy credential-bearing keys by attributes and omits the key at the program door', () => {
+ const credentialId='legacy-credential-9981';
+ const db=new DatabaseSync(twinDbPath(home));
+ const node=upsertCareerNode({kind:'certification',name:base.name,identityKey:`certificate:["kiln safety certification","ember guild","${credentialId}","2019",""]`,attributes:{issuer:'Ember Guild',credentialId},validFrom:'2019'},{db});
+ db.close();
+ expect(JSON.stringify(read(db=>open(db,`sosia:fact/${node.id}`)))).not.toContain(credentialId);
+ add('legacy-match',{issuer:'Ember Guild',credentialId,from:'2019'});
+ accept(home,[waiting()[0]!.id]);
+ const nodes=read(db=>listCareerNodes({kind:'certification'},{db}));
+ expect(nodes).toHaveLength(1);
+ expect(nodes[0]?.id).toBe(node.id);
+ expect(nodes[0]?.key).toBe(node.key);
 });
