@@ -1,0 +1,32 @@
+story_id: rt-11-own-now
+reviewed_head: 9d8db56
+additional_reviewed_changes:
+  - src/__tests__/certificate-identity.test.ts
+  - src/__tests__/old-document-upgrade.test.ts
+skill_invoked: skills/review/SKILL.md
+verify_skill_invoked: skills/verify/SKILL.md
+independent: true
+change_verdict: passed
+report: review-fixes-review.md
+audit_first_walk: "complete (7/7 ACs evidenced, 5/5 task refs re-read)"
+rubric: default-reviewer
+criteria:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  test-coverage: pass
+findings: []
+evidence:
+  implementation: review-fixes-implementation.md
+  failing_first: review-fixes-test-spec.md
+  backend_selection: "218/221 initially; three version-expectation failures fixed; affected two-file rerun 19/19. Cumulatively green, not a whole-selection rerun."
+  web_record: "42/42 passed"
+  typechecks: "root and web passed; root rerun passed after test edits"
+  public_hygiene: "passed, 762 files"
+limitations:
+  - "scripts/verify deferred to owner/dragon by explicit instruction"
+  - "Dependency features inspected for integration with seven fixes, not independently reviewed in full"
+  - "No real twin accessed and no full suite or heavy build run"

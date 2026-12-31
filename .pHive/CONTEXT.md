@@ -28,6 +28,8 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Voice** — one trained add-on (a small model trained on the owner's words); it replaces "personal model". It gives voice, never facts. The 0 to 1 number in `src/check.ts` is the **voice score**.
 - **Recipe** — which writing a voice learns from: years, kinds, sources.
 - **Card** — one plain draft and two rewrites of it by two voices, in random order. The owner answers first, second, neither or later, or writes a fix. Kept in `voice.db`.
+- **Audience** — work or friends: who a version sounds right for.
+- **Mark** — the owner's yes that a displayed version fits an audience, independent of the pick. Both audiences may be marked. No mark, including a taken-back mark, means “not said”. Marks are append-only in `voice.db`; they never finish a card or change pick counts. Marked versions teach only for their audiences; test cards never teach.
 - **Round** — five cards dealt together. Which voice wrote which version is said only once the round has ended.
 - **Pick** — an answer that prefers one version. ("Choices" keeps its old meaning, `choices.db`.)
 - **Fix** — the owner's own words for a card instead of either version.
@@ -35,12 +37,15 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Later** — puts a card back further in the deck. It counts for nobody.
 - **Test piece** — writing kept from training (`held_back` in `writing.db`); a test card is one that does not teach. "Held" stays the word for private.
 - **Writing kit / training kit** — the two downloads: one to use a voice, one to make one.
-- **The switch** — the day Sosia owns the records instead of GigRadar.
+- **The switch** — the day Sosia owns the records instead of GigRadar. `switch now --solid` skips the two quiet weeks explicitly, makes and verifies its own backup under the folder lock and checks GigRadar’s collecting capability, and keeps fourteen days to go back.
+- **GigRadar says you confirmed this** — an imported confirmation, kept as provenance rather than the owner’s yes in Sosia. It waits for one confirmation here.
+- **Piece origin** — the program a copied piece came from, retained in format 8 after ownership so its source side still applies.
 - **The app** — the planned download: the owner's own twin with a chat and every record in view.
 - **Chat** — the owner talking to their twin through a model they chose. Kept in `chats.db`, on their computer.
 - **Choices** — what only Sosia knows about a piece: its side and, later, who may see it. Kept in `choices.db`, so an import does not wipe it.
 - **Neighbour** — a program that asks Sosia or gives to it through an adapter: GigRadar, Cardea, Suada.
-- **Moment** — one source at one time where something came up. Ten mentions in one call are one moment.
+- **Document** — an original file kept with its extracted lines and links. Add and Intake read PDF, Word (.doc/.docx), OpenDocument, RTF, HTML and text locally. A scan with images and no readable words says **Pictures only**, and stays on file.
+- **Moment** — one source at one time where something came up. Ten mentions in one call are one moment. Different document files with the same extracted words count as one source on the map and in frequent-word suggestions; both originals and their links stay.
 - **Theme** — a skill, subject or project and its moments over the years.
 - **Connection** — two things that belong together, with the reasons why.
 - **Strong** — proof 2 or more, confirmed, and moments in at least 3 sources. A rule, not a score.
@@ -72,3 +77,18 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 
 - [ARCHITECTURE](../docs/ARCHITECTURE.md) — design, neighbours and the move out of GigRadar.
 - [README](../README.md) — use and promises.
+
+- rt-16: Certificates import from LinkedIn and documents as separate owner-approved facts, with giver, number, earned date and expiry. Compatible missing fields and coarse dates merge only an unambiguous certificate identity, gathering sources; conflicting credentials stay distinct. Accepted evidence links show certificate details and count as proof without changing skill freshness. Numbers and their source-passage occurrences stay owner-only. Record has Certificates; Timeline uses earned-date points with the same precision in chart, table and list.
+
+New voice decks name the reader in both voice prompts and carry an intended `audience` (`work`, `friends`, or unknown). Explicit work recipients get both versions without smileys; friends keep theirs. This is an application rule, not learned style or an owner mark. Old decks and upgraded stores keep an unknown audience, and adding cards never changes cards already waiting. The owner runs `training/voice.py cards` on their own computer: generation prints aggregate counts only, without voice names, paths or writing. The audience-aware generator uses a new card-ID prefix so its cards do not collide with legacy decks of the same seed.
+
+Training pairs and singles carry the intended `audience` independently of owner `audiences` marks; a legacy or unspecified reader is null. Work smiley cleanup only removes standalone ASCII faces and whole face emoji sequences, tidying at removal sites without rewriting other text.
+
+- rt-16: Certificates import from LinkedIn and documents as separate owner-approved facts, with giver, number, earned date and expiry. Compatible missing fields and coarse dates merge only an unambiguous certificate identity, gathering sources; conflicting credentials stay distinct. Accepted evidence links show certificate details and count as proof without changing skill freshness. LinkedIn's number is taken out before the text is kept; it lives only with the certificate, for the owner. Record has Certificates; Timeline uses earned-date points with the same precision in chart, table and list.
+New voice decks name the reader in both voice prompts and carry an intended `audience` (`work`, `friends`, or unknown). Explicit work recipients get both versions without smileys; friends keep theirs. This is an application rule, not learned style or an owner mark. Old decks and upgraded stores keep an unknown audience, and adding cards never changes cards already waiting. The owner runs `training/voice.py cards` on their own computer: generation prints aggregate counts only, without voice names, paths or writing. The audience-aware generator uses a new card-ID prefix so its cards do not collide with legacy decks of the same seed.
+
+Training pairs and singles carry the intended `audience` independently of owner `audiences` marks; a legacy or unspecified reader is null. Work smiley cleanup only removes standalone ASCII faces and whole face emoji sequences, tidying at removal sites without rewriting other text.
+
+## Automatic backups (rt-14)
+
+Own twins are backed up daily while the app is open; an attempt starts once the owner has changed nothing for three minutes (after two hours without such a pause, anyway), the app's own requests wait while a backup holds the folder instead of answering busy, and shutdown aborts an attempt without awaiting stalled I/O. Verification compares a real throwaway restore with live twin table counts captured under the copy lock. Normal automatic verification and all scratch cleanup run outside that lock; the switch keeps it through verification and ownership change. Settings selects an existing external parent; Sosia creates its own private `Sosia backups` child without changing the parent’s rights. A filesystem that cannot keep private rights remains usable with a plain Settings warning. Busy folder changes and changes in the made-up twin answer 409 without saved changes. Per folder, keep existing copies from the last seven distinct local days and the first existing copy each local month; never prune manual copies. Future saved dates do not postpone due work or consume retention slots, and the newest published copy is always kept. Lock contention and concurrent owner writes retry at the next tick without a disk error; three source-change retries make the fourth attempt retain its lock through capture, restore checking, destination transfer and publication, then release it before retention and cleanup. Managed backup paths reject symlink redirection while allowing a real home beneath a linked ancestor. Forget refuses linked backups and backups/automatic, including dangling links, before changing the source; the switch refuses linked backups too. PID-named backup scratch and part leftovers are removed at startup, before backups and before forget when dead or older than a day; links and unrelated names are untouched. Live young or unknown legacy leftovers prevent forget with busy. Publication rechecks the destination and whether another process already backed up, then syncs file/renamed directory before pruning. Transient retries retain any saved disk error until a good backup. Cancellation preserves the last good copy and state; it remains cooperative across synchronous filesystem calls. Local schedule state is excluded from portable backups.

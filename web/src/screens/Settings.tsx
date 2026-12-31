@@ -185,6 +185,7 @@ export function Settings({ onSessionEnded }: { onSessionEnded: () => void }) {
         </p>
       </section>
       <Updates ended={ended} />
+      <AutomaticBackups onSessionEnded={onSessionEnded} />
       <BackUp onSessionEnded={onSessionEnded} />
       <OpeningAgain />
     </div>
@@ -951,4 +952,60 @@ function TryPart({ model, stopped = false, ended }: { model: ModelView; stopped?
       </div>
     </div>
   );
+}
+
+
+type AutomaticBackup = { destination: string; lastSuccess: string | null; lastFile: string | null; error: string | null; warning: string | null };
+
+const backedUpAt = (iso: string) => new Date(iso).toLocaleString("en", { dateStyle: "long", timeStyle: "short" });
+
+/** Copies belong to this computer, so another disk is chosen by its local folder path. */
+export function AutomaticBackups({ onSessionEnded }: { onSessionEnded: () => void }) {
+  const [view, setView] = useState<AutomaticBackup | null>(null);
+  const [folder, setFolder] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const id = useId();
+  useEffect(() => {
+    let live = true;
+    let first = true;
+    const refresh = () => get<AutomaticBackup>("/api/backup/automatic").then(found => {
+      if (!live) return;
+      setView(found);
+      if (first) { setFolder(found.destination); first = false; }
+    }).catch(error => {
+      if (!live) return;
+      if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
+      setProblem(error instanceof ApiError ? error.message : "The backup settings could not be read.");
+    });
+    void refresh();
+    const timer = setInterval(() => void refresh(), 60_000);
+    return () => { live = false; clearInterval(timer); };
+  }, [onSessionEnded]);
+  const save = async () => {
+    setSaving(true);
+    setProblem(null);
+    try {
+      const found = await send<AutomaticBackup>("PUT", "/api/backup/automatic", { destination: folder });
+      setView(found);
+      setFolder(found.destination);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") onSessionEnded();
+      setProblem(error instanceof ApiError ? error.message : "The backup folder could not be saved.");
+    } finally { setSaving(false); }
+  };
+  return <section aria-labelledby="automatic-backups">
+    <h2 id="automatic-backups">Automatic backups</h2>
+    <p>Sosia makes a copy of a twin of its own once a day, when you pause, and checks that it can be put back. The last seven days and the first copy of each month stay. Backups you make yourself are never removed.</p>
+    {view && <>
+      <p>Last checked backup: {view.lastSuccess ? <time dateTime={view.lastSuccess}>{backedUpAt(view.lastSuccess)}</time> : "none yet"}</p>
+      <label htmlFor={id}>Backup folder</label>
+      <input id={id} value={folder} onChange={event => setFolder(event.target.value)} disabled={saving} />
+      <p className="soft">The full path of a folder, best on another disk. Sosia makes its own private folder “Sosia backups” in it.</p>
+      <button type="button" className="btn mo-press" disabled={saving} onClick={() => void save()}>Use backup folder</button>
+      {view.warning && <p>{view.warning}</p>}
+      {view.error && <p role="alert">{view.error}</p>}
+    </>}
+    {problem && <p role="alert">{problem}</p>}
+  </section>;
 }

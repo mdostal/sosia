@@ -2773,7 +2773,7 @@ dependencies = [
 
 [[package]]
 name = "sosia-desktop"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "ctrlc",
  "gtk",

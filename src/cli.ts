@@ -10,13 +10,13 @@ import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./c
 import { demoHome, makeDemo } from "./demo.ts";
 import { forget, whatGoes } from "./forget.ts";
 import { openTwin, twinDbPath, twinHome } from "./home.ts";
-import { importGigradar } from "./import-gigradar.ts";
+import { importGigradar, importGigradarHourly } from "./import-gigradar.ts";
 import { addFolder, allowFolder, FOLDER_KINDS, type FolderKind, readIntake, refuseFolder, removeFolder, syncIntake } from "./intake.ts";
 import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
 import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
 import { checkAddress, layerFile, meaningClient, meaningFor, meaningOff, MeaningError, readMeaning, search, syncMeaning, useMeaning } from "./meaning.ts";
 import { makeCopy, planCopy, setAbout } from "./public-copy.ts";
-import { switchBack, switchCheck, switchOver, switchState } from "./switch.ts";
+import { switchBack, switchCheck, switchNow, switchOver, switchState } from "./switch.ts";
 import { bears, named, open, prove, resumeFacts, status } from "./twin.ts";
 import { addDeckFile, cardCounts } from "./voice/cards.ts";
 import { openVoice } from "./voice/store.ts";
@@ -58,6 +58,7 @@ sosia backup [--to <file>]   writes the whole folder but the model key, the owne
 sosia restore <file> [--replace]   puts a backup back, on this computer or another; --replace keeps the twin there aside, whole
 sosia switch [state]     whether the twin owns its records, and until when the way back is open
 sosia switch check --db <gigs.db>   compares every count and link with GigRadar and reads its two quiet weeks; changes nothing
+sosia switch now --db <gigs.db> --solid [--backup <destination>] --gigradar <directory>   become own now, skipping two quiet weeks; fourteen days to go back
 sosia switch go --db <gigs.db> --solid   the twin owns its records from now on; only when the owner calls Sosia solid and the check passes
 sosia switch back [--yes]   within two weeks: names everything written since the switch; --yes keeps it aside and GigRadar owns again
 sosia upgrade            upgrades a twin from an older Sosia: a copy is upgraded and checked, the old one is kept as a snapshot
@@ -208,10 +209,14 @@ function publicCopy(home: string, rest: string[], to: string | undefined): unkno
   throw new Error(USAGE);
 }
 
-function switchCommand(home: string, action = "state", db: string | undefined, solid: boolean, yes: boolean): unknown {
+async function switchCommand(home: string, action = "state", db: string | undefined, solid: boolean, yes: boolean, backup?: string, gigradar?: string): Promise<unknown> {
   if (action === "state") return switchState(home);
   if (action === "back") return switchBack({ home, yes });
   if (!db) throw new Error(USAGE);
+  if (action === "now") {
+    if (!gigradar) throw new Error("Name the --gigradar program directory; --backup optionally names the new backup destination");
+    return switchNow({home, source: db, solid, backup, gigradar});
+  }
   if (action === "go") return switchOver({ home, source: db, solid });
   if (action !== "check") throw new Error(USAGE);
   const found = switchCheck({ home, source: db });
@@ -232,7 +237,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, backup: { type: "string" }, gigradar: { type: "string" }, hourly: { type: "boolean" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (values.help) return usageFor(command);
   if (command === "demo") {
@@ -268,12 +273,12 @@ async function main(): Promise<unknown> {
     return { goes: forget(home, rest[0]), forgotten: true };
   }
   if (command === "public") return publicCopy(home, rest, values.to);
-  if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false);
+  if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false, values.backup, values.gigradar);
   if (command === "upgrade") {
     const done = upgradeTwin(home);
     return done ? { upgraded: true, ...done } : { upgraded: false, format: twinFormat(home) };
   }
-  if (command === "import" && rest[0] === "gigradar" && values.db) return importGigradar({ source: values.db, home, ownerNames: values.owner ?? [] });
+  if (command === "import" && rest[0] === "gigradar" && values.db) return (values.hourly ? importGigradarHourly : importGigradar)({ source: values.db, home, ownerNames: values.owner ?? [] });
   const reads: Record<string, (db: ReturnType<typeof openTwin>) => unknown> = {
     find: (db) => {
       const { kind } = values;

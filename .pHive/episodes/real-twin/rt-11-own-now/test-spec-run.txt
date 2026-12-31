@@ -1,0 +1,210 @@
+
+ RUN  v4.1.12 <checkout>n/pantheon-5b09125b12b4/pant-4673-edcef1c54b07/workdir/sosia
+
+ ❯ src/__tests__/switch-now.test.ts (28 tests | 28 failed) 523ms
+     × keeps imported links, takes a final import and opens the fourteen day way back 30ms
+     × refuses consent and leaves the mirror unchanged 20ms
+     × refuses missing backup and leaves the mirror unchanged 17ms
+     × refuses stale backup and leaves the mirror unchanged 29ms
+     × refuses future backup and leaves the mirror unchanged 29ms
+     × refuses corrupt backup and leaves the mirror unchanged 17ms
+     × refuses wrong twin backup and leaves the mirror unchanged 37ms
+     × refuses missing sign and leaves the mirror unchanged 17ms
+     × refuses a malformed capability without changing the twin 18ms
+     × refuses a extra output capability without changing the twin 17ms
+     × refuses a nonzero capability without changing the twin 18ms
+     × refuses a not collecting capability without changing the twin 17ms
+     × refuses a old version capability without changing the twin 17ms
+     × refuses a future version capability without changing the twin 16ms
+     × lowers imported confirmation, retains its provenance, and accepts one owner yes 16ms
+     × reopens wholly mirror or own after a crash at imported 16ms
+     × reopens wholly mirror or own after a crash at checked 16ms
+     × reopens wholly mirror or own after a crash at snapshot 16ms
+     × reopens wholly mirror or own after a crash at committed 15ms
+     × reopens wholly mirror or own after a crash at published 15ms
+     × preserves source sides on imported recordings while new own facts have no imported origin 16ms
+     × going back within fourteen days restores the mirror and names and keeps own additions 15ms
+     × opening a format five twin migrates to six and keeps a readable format five copy 18ms
+     × settled accepted interviews do not block the step 17ms
+     × settled rejected interviews do not block the step 16ms
+     × an interview still waiting refuses before changing the mirror 16ms
+     × normal import still refuses an own twin 15ms
+     × hourly import skips an own twin without needing the source 15ms
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 28 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > keeps imported links, takes a final import and opens the fourteen day way back
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:49:26
+     47|     const source = new DatabaseSync(f.source);
+     48|     const fresh = upsertCareerNode({kind:'skill',name:'Glazing'}, {db:…
+     49|     const result = await switchNow({...f,solid:true,now});
+       |                          ^
+     50|     expect(result.snapshot).toBeTruthy();
+     51|     expect(result.wayBackUntil).toBe('2027-01-13T12:00:00.000Z');
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses consent and leaves the mirror unchanged
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses missing backup and leaves the mirror unchanged
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses stale backup and leaves the mirror unchanged
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses future backup and leaves the mirror unchanged
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses corrupt backup and leaves the mirror unchanged
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses wrong twin backup and leaves the mirror unchanged
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses missing sign and leaves the mirror unchanged
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:72:20
+     70|       if (reason === 'wrong twin backup') {const other = await fixture…
+     71|       const before = state(f.home);
+     72|       await expect(switchNow({...f,solid,now})).rejects.toThrow(/owner…
+       |                    ^
+     73|       expect(state(f.home)).toEqual(before);
+     74|     });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses a malformed capability without changing the twin
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses a extra output capability without changing the twin
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses a nonzero capability without changing the twin
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses a not collecting capability without changing the twin
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses a old version capability without changing the twin
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > refuses a future version capability without changing the twin
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:85:18
+     83|   ])('refuses a %s capability without changing the twin', async (_name…
+     84|     const f = await fixture(); capability(f.gigradar,body); const befo…
+     85|     await expect(switchNow({...f,solid:true,now})).rejects.toThrow(/Gi…
+       |                  ^
+     86|     expect(state(f.home)).toEqual(before);
+     87|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > lowers imported confirmation, retains its provenance, and accepts one owner yes
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:90:38
+     88|
+     89|   it('lowers imported confirmation, retains its provenance, and accept…
+     90|     const f = await fixture(); await switchNow({...f,solid:true,now});
+       |                                      ^
+     91|     let db = openTwin(f.home);
+     92|     try {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > reopens wholly mirror or own after a crash at imported
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > reopens wholly mirror or own after a crash at checked
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > reopens wholly mirror or own after a crash at snapshot
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > reopens wholly mirror or own after a crash at committed
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > reopens wholly mirror or own after a crash at published
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:105:18
+    103|   it.each(['imported','checked','snapshot','committed','published'] as…
+    104|     const f = await fixture();
+    105|     await expect(switchNow({...f,solid:true,now,stop:(at: string) => {…
+       |                  ^
+    106|     // Opening the public state reader must recover an interrupted pub…
+    107|     switchState(f.home,now);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > preserves source sides on imported recordings while new own facts have no imported origin
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:122:11
+    120|     const side = addSide(choices,{name:'Work',tone:'Clear'}); setSourc…
+    121|     let db = openTwin(f.home); const before = sideOf(db,choices,'recor…
+    122|     await switchNow({...f,solid:true,now});
+       |           ^
+    123|     db = new DatabaseSync(join(f.home,'twin.db')); const afterChoices …
+    124|     try {
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > going back within fourteen days restores the mirror and names and keeps own additions
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:133:11
+    131|   it('going back within fourteen days restores the mirror and names an…
+    132|     const f = await fixture(); const before = state(f.home);
+    133|     await switchNow({...f,solid:true,now});
+       |           ^
+    134|     const db = new DatabaseSync(join(f.home,'twin.db')); const own = u…
+    135|     const result = await switchBack({home:f.home,yes:true,now:new Date…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > opening a format five twin migrates to six and keeps a readable format five copy
+AssertionError: expected { user_version: 5 } to match object { user_version: 6 }
+
+- Expected
++ Received
+
+  {
+-   "user_version": 6,
++   "user_version": 5,
+  }
+
+ ❯ src/__tests__/switch-now.test.ts:147:58
+    145|     db.exec('DROP TABLE IF EXISTS piece_origin; PRAGMA user_version=5'…
+    146|     db = openTwin(f.home);
+    147|     try {expect(db.prepare('PRAGMA user_version').get()).toMatchObject…
+       |                                                          ^
+    148|     finally {db.close();}
+    149|     const copy = readdirSync(f.home).find(name => name.startsWith('twi…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > settled accepted interviews do not block the step
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > settled rejected interviews do not block the step
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:160:11
+    158|     db.exec('CREATE TABLE interview_proposals (id INTEGER PRIMARY KEY,…
+    159|     db.prepare('INSERT INTO interview_proposals VALUES(1,1,?)').run(st…
+    160|     await switchNow({...f,solid:true,now}); expect(state(f.home).mode)…
+       |           ^
+    161|   });
+    162|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > an interview still waiting refuses before changing the mirror
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:167:18
+    165|     db.exec("CREATE TABLE interview_proposals (id INTEGER PRIMARY KEY,…
+    166|     const before = state(f.home);
+    167|     await expect(switchNow({...f,solid:true,now})).rejects.toThrow(/pr…
+       |                  ^
+    168|     expect(state(f.home)).toEqual(before);
+    169|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > normal import still refuses an own twin
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:172:38
+    170|
+    171|   it('normal import still refuses an own twin', async () => {
+    172|     const f = await fixture(); await switchNow({...f,solid:true,now});
+       |                                      ^
+    173|     expect(() => importGigradar({home:f.home,source:f.source,ownerName…
+    174|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/28]⎯
+
+ FAIL  src/__tests__/switch-now.test.ts > rt-11 own now > hourly import skips an own twin without needing the source
+TypeError: switchNow is not a function
+ ❯ src/__tests__/switch-now.test.ts:177:38
+    175|
+    176|   it('hourly import skips an own twin without needing the source', asy…
+    177|     const f = await fixture(); await switchNow({...f,solid:true,now});
+       |                                      ^
+    178|     expect(await importGigradarHourly({home:f.home,source:join(f.root,…
+    179|     expect(state(f.home).mode).toBe('own');
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/28]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  28 failed (28)
+   Start at  22:21:19
+   Duration  731ms (transform 108ms, setup 0ms, import 152ms, tests 523ms, environment 0ms)
+

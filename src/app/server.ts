@@ -1,3 +1,4 @@
+import { backupLetsGo, readAutomaticBackup, runAutomaticBackup, setAutomaticBackupDestination } from "../automatic-backup.ts";
 import { updateSchedule } from "./update-schedule.ts";
 // The local server behind the window. Node's own http, on 127.0.0.1 with a
 // port the system picks. Every request passes the guard (guard.ts) first. The
@@ -36,8 +37,8 @@ import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
-import { countWaiting, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
-import { accept, addFile, addText, addTranscript, ChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
+import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
+import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, syncIntake } from "../intake.ts";
@@ -48,7 +49,7 @@ import { answerQuestion, ANSWER_MAX_CHARS, catchUp, keepGoing, openGigradarInter
 import { readDocument as modelReads } from "../material/suggest.ts";
 import { meaningFor, search } from "../meaning.ts";
 import { ANSWER_MAX, ChangedError, nextTalk, readBack, storeAnswer } from "../review.ts";
-import { find, open, prove, readDocument, status } from "../twin.ts";
+import { find, prove, readDocument, status } from "../twin.ts";
 import { checkDraftClaims, lookInTwin, type LinkLook } from "../draft/claims.ts";
 import { checkTone } from "../draft/tone.ts";
 import { ask, type ChatEvent, type Conversation, type Engine } from "../model/chat.ts";
@@ -58,7 +59,7 @@ import { engineFor } from "../model/engine.ts";
 import { ModelSettingError, readModel, saveModel, SettingInput, viewOf, type ModelSetting } from "../model/config.ts";
 import { chosenRuns, lookHere } from "../model/on-this-computer.ts";
 import { addWriting, dropWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
-import { answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, HALF_ANSWERS, HALF_CHANGES, keepTyping, MAX_WORDS, roundNow, setStyle, startRound, STYLES, styleOf, undoStep } from "../voice/cards.ts";
+import { AUDIENCES, markFit, answerCard, ANSWERS, CardError, cardCounts, CHANGES, changeAnswer, earlierAnswers, fixCard, HALF_ANSWERS, HALF_CHANGES, keepTyping, MAX_WORDS, roundNow, setStyle, startRound, STYLES, styleOf, undoStep } from "../voice/cards.ts";
 import { openVoice, voicePath, VoiceStoreError } from "../voice/store.ts";
 import { deleteChat, goOn, listChats, loadConversation, openChats, readChat, saveChat } from "./chats.ts";
 import { addSide, changeSide, ChoiceError, getSide, listSides, openChoices, removeSide, setSourceSide } from "../choices.ts";
@@ -219,7 +220,7 @@ const READS: Record<string, Read> = {
     const { link } = parse(QUERIES.open, p);
     let found: unknown;
     try {
-      found = open(db, link);
+      found = openSource(db, link);
     } catch {
       throw badRequest("That is not a link to the twin.");
     }
@@ -911,7 +912,7 @@ function chatsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptio
 const SuggestionId = z.number().int().positive();
 const DECISIONS = {
   // One yes at a time, and at most one other side refused with it: there is no yes to everything.
-  accept: z.object({ id: SuggestionId, change: ChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional() }).strict(),
+  accept: z.object({ id: SuggestionId, change: EditedChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional() }).strict(),
   refuse: z.object({ id: SuggestionId }).strict(),
   "take-back": z.object({ id: SuggestionId }).strict(),
 } as const;
@@ -1028,6 +1029,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
 }
 
 function decisionError(error: unknown): AppError {
+  if (error instanceof z.ZodError) return badRequest();
   if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
   if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
   if (error instanceof BusyError) return new AppError(409, "busy", error.message);
@@ -1694,6 +1696,7 @@ const cardId = z.number().int().positive();
 // In a round dealt the one way an answer names the version it is about (half 0 or 1) and says yes or no.
 const half = z.union([z.literal(0), z.literal(1)]).optional();
 const VOICE_INPUT = {
+  fits: z.object({ card: cardId, half: z.union([z.literal(0), z.literal(1)]), audience: z.enum(AUDIENCES), marked: z.boolean() }),
   answer: z.object({ card: cardId, answer: z.enum([...ANSWERS, ...HALF_ANSWERS]), half }),
   fix: z.object({ card: cardId, words: z.string().max(MAX_WORDS), half }),
   typing: z.object({ card: cardId, words: z.string().max(MAX_WORDS) }),
@@ -1709,6 +1712,7 @@ const VOICE_BODY = 2 * MAX_WORDS * 4 + 1024;
  * - POST /api/voice/round: deals the next five when the latest round has ended.
  * - POST /api/voice/answer {card, answer: first | second | neither | later}; in a round dealt the
  *   one way (vt-06) {card, half: 0 | 1, answer: yes | no | later}.
+ * - POST /api/voice/fits {card, half, audience: work | friends, marked}: a mark independent of the answer.
  * - POST /api/voice/fix {card, words, half?}: the owner's own words are the answer.
  * - PUT /api/voice/typing {card, words}: the words of a fix while they are typed.
  * - POST /api/voice/undo: takes back the latest step.
@@ -1725,10 +1729,11 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
     if (!parsed.success) throw badRequest();
     return parsed.data;
   };
-  const known = new Set(["GET /api/voice/round", "POST /api/voice/round", "POST /api/voice/answer", "POST /api/voice/fix", "PUT /api/voice/typing", "POST /api/voice/undo", "POST /api/voice/change", "GET /api/voice/earlier", "GET /api/voice/style", "PUT /api/voice/style"]);
+  const known = new Set(["POST /api/voice/fits", "GET /api/voice/round", "POST /api/voice/round", "POST /api/voice/answer", "POST /api/voice/fix", "PUT /api/voice/typing", "POST /api/voice/undo", "POST /api/voice/change", "GET /api/voice/earlier", "GET /api/voice/style", "PUT /api/voice/style"]);
   if (!known.has(where)) return fail(res, 404, "not_found", "Nothing is here.");
   const input =
     where === "POST /api/voice/answer" ? await body(VOICE_INPUT.answer)
+    : where === "POST /api/voice/fits" ? await body(VOICE_INPUT.fits)
     : where === "POST /api/voice/fix" ? await body(VOICE_INPUT.fix)
     : where === "PUT /api/voice/typing" ? await body(VOICE_INPUT.typing)
     : where === "POST /api/voice/change" ? await body(VOICE_INPUT.change)
@@ -1760,6 +1765,10 @@ async function voiceRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
       case "POST /api/voice/answer": {
         const { card, answer, half } = input as z.infer<typeof VOICE_INPUT.answer>;
         return json(res, 200, answerCard(db, card, answer, { half }));
+      }
+      case "POST /api/voice/fits": {
+        const { card, half, audience, marked } = input as z.infer<typeof VOICE_INPUT.fits>;
+        return json(res, 200, { fits: markFit(db, card, half, audience, marked) });
       }
       case "POST /api/voice/fix": {
         const { card, words, half } = input as z.infer<typeof VOICE_INPUT.fix>;
@@ -2043,6 +2052,19 @@ async function handle(
   }
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
   if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res, Boolean(remote));
+  if (pathname === "/api/backup/automatic" && (req.method === "GET" || req.method === "PUT")) {
+    if (remote) return fail(res, 403, "forbidden", "Choose the backup folder on this computer.");
+    if (req.method === "GET") return json(res, 200, readAutomaticBackup(opts.home));
+    if (looking.on) return fail(res, 409, "forbidden", "Leave the made-up twin before choosing a backup folder.");
+    const input = await readJson(req, 8192, "a backup folder") as { destination?: unknown } | null;
+    if (!input || typeof input.destination !== "string") return fail(res, 400, "bad_request", "Give the full path of an existing backup folder.");
+    try { return json(res, 200, setAutomaticBackupDestination(opts.home, input.destination)); }
+    catch (error) {
+      if (error instanceof BusyError) return fail(res, 409, "busy", error.message);
+      if (isBusy(error)) throw error;
+      return fail(res, 400, "bad_request", "Choose an existing, writable backup folder outside the twin's folder.");
+    }
+  }
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
   if (pathname === "/api/model" || pathname === "/api/model/keys" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, url, Boolean(remote));
@@ -2124,6 +2146,8 @@ async function handle(
 
 export interface ServerOptions {
   port?: number;
+  /** How long the owner has changed nothing before an automatic backup starts. */
+  backupQuietMs?: number;
   onUpdateRestart?: (automatic: boolean) => Promise<boolean>;
   updateWindowVisible?: () => boolean;
   /** Signed release source for desktop integration tests. */
@@ -2247,11 +2271,19 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   let closing = false;
   const stopReconnecting = new AbortController();
   let mutations: Promise<void> = Promise.resolve();
+  let lastChange = Date.now();
+  let quietSince = lastChange;
   const server = http.createServer((req, res) => {
     if (closing) { res.writeHead(503); res.end(); return; }
     if (restarting) return fail(res, 503, "busy", "Sosia is restarting.");
     activeRequests += 1;
-    const run = () => handle(req, res, opts, port, looking, activeName, updateRoute, pairing);
+    const changes = req.method !== "GET" && req.method !== "HEAD";
+    if (changes) lastChange = Date.now();
+    // The owner's tap waits for the moment a backup holds the folder; it is never answered with "busy" by our own backup.
+    const run = async () => {
+      if (changes) await backupLetsGo(opts.home);
+      return handle(req, res, opts, port, looking, activeName, updateRoute, pairing);
+    };
     const serial = req.method !== "GET" && /^\/api\/(devices|desktop)(?:\/|$)/.test(req.url ?? "");
     const result = serial ? mutations.then(run) : run();
     if (serial) mutations = result.catch(() => {});
@@ -2316,6 +2348,28 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     }
   }
 
+  // Follow the selected owner folder, never the demo. Shutdown cancels publication
+  // without waiting for an unavailable destination to finish its pending I/O.
+  const stopBackingUp = new AbortController();
+  let backupFlight: Promise<unknown> = Promise.resolve();
+  let backingUp = false;
+  const backUpAutomatically = () => {
+    if (closing || backingUp || process.env.SOSIA_UPDATE_PROBE === "1") return backupFlight;
+    backingUp = true;
+    backupFlight = runAutomaticBackup({ home: opts.home, signal: stopBackingUp.signal }).finally(() => { backingUp = false; });
+    return backupFlight;
+  };
+  // A backup starts when the owner has changed nothing for three minutes, so opening the app
+  // never competes with it. On a day without such a pause it starts after two hours anyway.
+  const quiet = opts.backupQuietMs ?? 3 * 60_000;
+  const backUpWhenQuiet = () => {
+    const now = Date.now();
+    if (now - lastChange < quiet && now - quietSince < 2 * 60 * 60_000) return;
+    quietSince = now;
+    void backUpAutomatically().catch(() => {});
+  };
+  const backupTimer = setInterval(backUpWhenQuiet, Math.min(60_000, Math.max(50, quiet)));
+  backupTimer.unref();
   return {
     address: address.address,
     port,
@@ -2331,6 +2385,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     },
     close: async () => {
       closing = true;
+      clearInterval(backupTimer);
+      stopBackingUp.abort();
       stopReconnecting.abort();
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
