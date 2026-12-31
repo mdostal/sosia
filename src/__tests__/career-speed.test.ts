@@ -154,7 +154,7 @@ describe("the same answers as before", () => {
           6,
           "1ac5005ced1b5e36",
         ],
-        "829c4097c0575b4b",
+        "06b1f63513263351",
       ]
     `);
     expect(digest(read(home, (db) => careerCards(db, { limit: 100 })))).toMatchInlineSnapshot(`"3dadcc0b69c70950"`);

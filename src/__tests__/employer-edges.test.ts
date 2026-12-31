@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { makeDemo } from "../demo.ts";
 import { takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "../employer-edges.ts";
+import { forget } from "../forget.ts";
 import { addCareerEvidence, invalidateCareerNode, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { evidenceHold } from "../held.ts";
 import { TWIN_FORMAT, twinDbPath } from "../home.ts";
@@ -512,5 +513,256 @@ describe("live yeses and take-back (whole-table equality)", () => {
   it("writeEmployerEdge and takeBackEmployer exports handle direct calls cleanly", () => {
     expect(typeof writeEmployerEdge).toBe("function");
     expect(typeof takeBackEmployer).toBe("function");
+  });
+});
+
+describe("PR #241 review blocker regressions", () => {
+  const FOURTH = "2026-07-04T10:00:00.000Z";
+
+  it("blocker 1a: moving employer Northwind -> Southwind -> Northwind and taking back s3 re-closes Northwind and restores whole tables", () => {
+    const northwind = write(home, (db) => upsertCareerNode({ kind: "employer", name: "Northwind", confirmationState: "owner_confirmed" }, { db, now: NOW }).id);
+    const southwind = write(home, (db) => upsertCareerNode({ kind: "employer", name: "Southwind", confirmationState: "owner_confirmed" }, { db, now: NOW }).id);
+
+    const d1 = paper("Potter at Northwind.");
+    const d2 = paper("Potter moved to Southwind.");
+    const d3 = paper("Potter back at Northwind.");
+    const s1 = offer(`${d1.link}#line=1`, { do: "fact", kind: "role", name: "Potter", employer: "Northwind", from: "2018" }, "Potter at Northwind.", NOW);
+    const s2 = offer(`${d2.link}#line=1`, { do: "fact", kind: "role", name: "Potter", employer: "Northwind", from: "2018" }, "Potter moved to Southwind.", LATER);
+    const s3 = offer(`${d3.link}#line=1`, { do: "fact", kind: "role", name: "Potter", employer: "Southwind", from: "2018" }, "Potter back at Northwind.", THIRD);
+
+    const beforeS1 = rows();
+    const link = accept(home, [s1], { now: NOW })[0]!.link;
+    const roleId = Number(link.split("/")[1]);
+    const e1 = Number(all("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = 'role_at'", roleId, northwind)[0]!.id);
+
+    const beforeS2 = rows();
+    accept(home, [s2], { change: { do: "fact", kind: "role", name: "Potter", employer: "Southwind", from: "2018" }, now: LATER });
+    const e2 = Number(all("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = 'role_at'", roleId, southwind)[0]!.id);
+    expect(all("SELECT id, invalidated_at FROM career_edges WHERE from_id = ? ORDER BY id", roleId)).toEqual([
+      { id: e1, invalidated_at: LATER },
+      { id: e2, invalidated_at: null },
+    ]);
+
+    const beforeS3 = rows();
+    accept(home, [s3], { change: { do: "fact", kind: "role", name: "Potter", employer: "Northwind", from: "2018" }, now: THIRD });
+    expect(all("SELECT id, invalidated_at FROM career_edges WHERE from_id = ? ORDER BY id", roleId)).toEqual([
+      { id: e1, invalidated_at: null },
+      { id: e2, invalidated_at: THIRD },
+    ]);
+
+    takeBack(home, s3);
+    expect(all("SELECT id, invalidated_at, updated_at FROM career_edges WHERE from_id = ? ORDER BY id", roleId)).toEqual([
+      { id: e1, invalidated_at: LATER, updated_at: LATER },
+      { id: e2, invalidated_at: null, updated_at: LATER },
+    ]);
+    expect(rows()).toEqual(beforeS3);
+
+    takeBack(home, s2);
+    expect(rows()).toEqual(beforeS2);
+
+    takeBack(home, s1);
+    expect(rows()).toEqual(beforeS1);
+  });
+
+  it("blocker 1b: clearing employer (Moorhen Press -> null), reopening via later yes, then taking back s3 restores closed edge and whole tables", () => {
+    const d1 = paper("Potter at Moorhen Press.");
+    const d2 = paper("Potter independent.");
+    const d3 = paper("Potter at Moorhen Press again.");
+    const s1 = offer(`${d1.link}#line=1`, { do: "fact", kind: "role", name: "Potter", employer: "Moorhen Press", from: "2018" }, "Potter at Moorhen Press.", NOW);
+    const s2 = offer(`${d2.link}#line=1`, { do: "fact", kind: "role", name: "Potter", employer: "Moorhen Press", from: "2018" }, "Potter independent.", LATER);
+    const s3 = offer(`${d3.link}#line=1`, { do: "fact", kind: "role", name: "Potter", employer: "Moorhen Press", from: "2018" }, "Potter at Moorhen Press again.", THIRD);
+
+    const link = accept(home, [s1], { now: NOW })[0]!.link;
+    const roleId = Number(link.split("/")[1]);
+    const e1 = Number(all("SELECT id FROM career_edges WHERE from_id = ? AND relation = 'role_at'", roleId)[0]!.id);
+
+    accept(home, [s2], { change: { do: "fact", kind: "role", name: "Potter", employer: null, from: "2018" }, now: LATER });
+    expect(all("SELECT id, invalidated_at FROM career_edges WHERE id = ?", e1)).toEqual([{ id: e1, invalidated_at: LATER }]);
+
+    const beforeS3 = rows();
+    accept(home, [s3], { now: THIRD });
+    expect(all("SELECT id, invalidated_at FROM career_edges WHERE id = ?", e1)).toEqual([{ id: e1, invalidated_at: null }]);
+
+    takeBack(home, s3);
+    expect(all("SELECT id, invalidated_at, updated_at FROM career_edges WHERE id = ?", e1)).toEqual([
+      { id: e1, invalidated_at: LATER, updated_at: LATER },
+    ]);
+    expect(rows()).toEqual(beforeS3);
+  });
+
+  it("blocker 2a: pre-existing inferred GigRadar edge touched by auto s1 then confirmed by owner s2 restores inferred and original updated_at on takeBack(s2)", () => {
+    const { roleId, edgeId } = write(home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "inferred" }, { db, now: NOW });
+      const role = upsertCareerNode({ kind: "role", name: "Senior developer", validFrom: "2018", confirmationState: "inferred" }, { db, now: NOW });
+      const edge = linkCareerNodes({ fromId: role.id, toId: emp.id, relation: "role_at" }, { db, now: NOW });
+      addCareerEvidence({ nodeId: role.id }, { sourceKind: "linkedin", source: "gigradar:1", passage: "Senior developer at Gullwing Ferries" }, { db, now: NOW });
+      db.exec("DELETE FROM find_index WHERE kind IN ('fact', 'evidence')");
+      indexFacts(db);
+      return { roleId: role.id, edgeId: edge.id };
+    });
+    expect(all("SELECT confirmation_state, updated_at FROM career_edges WHERE id = ?", edgeId)).toEqual([
+      { confirmation_state: "inferred", updated_at: NOW },
+    ]);
+
+    const d1 = paper("Senior developer at Gullwing Ferries (auto).");
+    const d2 = paper("Senior developer at Gullwing Ferries (owner).");
+    const s1 = offer(`${d1.link}#line=1`, { do: "fact", kind: "role", name: "Senior developer", employer: "Gullwing Ferries", from: "2018" }, "Senior developer at Gullwing Ferries (auto).", LATER);
+    const s2 = offer(`${d2.link}#line=1`, { do: "fact", kind: "role", name: "Senior developer", employer: "Gullwing Ferries", from: "2018" }, "Senior developer at Gullwing Ferries (owner).", THIRD);
+
+    // Simulate auto yes s1 touching the pre-existing inferred edge without confirming it.
+    write(home, (db) => {
+      const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(s1) as { id: number; from_source: string; what: string; passage: string; sources: string; undo: string | null };
+      addCareerEvidence({ nodeId: roleId }, { sourceKind: "document", source: `${d1.link}#line=1`, passage: "Senior developer at Gullwing Ferries (auto)." }, { db, now: LATER });
+      const res = writeEmployerEdge(db, roleId, "Gullwing Ferries", row, "auto", LATER)!;
+      db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, accepted_by = 'auto', undo = ? WHERE id = ?").run(
+        LATER,
+        JSON.stringify({ seq: 1, nodeId: roleId, employerEdges: [res.edge] }),
+        s1,
+      );
+      db.exec("DELETE FROM find_index WHERE kind IN ('fact', 'evidence')");
+      indexFacts(db);
+    });
+    expect(all("SELECT confirmation_state, updated_at FROM career_edges WHERE id = ?", edgeId)).toEqual([
+      { confirmation_state: "inferred", updated_at: NOW },
+    ]);
+
+    const beforeS2 = rows();
+    accept(home, [s2], { now: THIRD });
+    expect(all("SELECT confirmation_state, updated_at FROM career_edges WHERE id = ?", edgeId)).toEqual([
+      { confirmation_state: "owner_confirmed", updated_at: THIRD },
+    ]);
+
+    takeBack(home, s2);
+    expect(all("SELECT confirmation_state, updated_at FROM career_edges WHERE id = ?", edgeId)).toEqual([
+      { confirmation_state: "inferred", updated_at: NOW },
+    ]);
+    expect(rows()).toEqual(beforeS2);
+  });
+
+  it("blocker 2b: auto yes s1 creates edge at T0, owner yes s2 confirms at T2, takeBack(s2) restores proposed and updated_at = T0 with whole-table equality", () => {
+    const empId = write(home, (db) => upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "owner_confirmed" }, { db, now: NOW }).id);
+    const d1 = paper("Senior developer at Gullwing Ferries (source one).");
+    const d2 = paper("Senior developer at Gullwing Ferries (source two).");
+    const s1 = offer(`${d1.link}#line=1`, { do: "fact", kind: "role", name: "Senior developer", employer: "Gullwing Ferries", from: "2018" }, "Senior developer at Gullwing Ferries (source one).", NOW);
+    const link = accept(home, [s1], { now: NOW })[0]!.link;
+    const roleId = Number(link.split("/")[1]);
+    stripEmployerEdgesForFormat9([s1]);
+    write(home, (db) => {
+      db.prepare("UPDATE suggestions SET accepted_by = 'auto' WHERE id = ?").run(s1);
+      db.prepare("DELETE FROM career_evidence WHERE target = ? AND source = ?").run(`node:${roleId}`, `sosia:suggestion/${s1}`);
+      db.prepare("UPDATE career_evidence SET owner_confirmed = 0 WHERE target = ?").run(`node:${roleId}`);
+      db.prepare("UPDATE career_nodes SET confirmation_state = 'proposed' WHERE id = ?").run(roleId);
+      db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(roleId);
+      const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(s1) as { id: number; from_source: string; what: string; passage: string; sources: string; undo: string | null };
+      const res = writeEmployerEdge(db, roleId, "Gullwing Ferries", row, "auto", LATER)!;
+      const undo = JSON.parse(row.undo!) as Record<string, unknown>;
+      undo.employerEdges = [res.edge];
+      db.prepare("UPDATE suggestions SET undo = ? WHERE id = ?").run(JSON.stringify(undo), s1);
+    });
+
+    const edgeId = Number(all("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ?", roleId, empId)[0]!.id);
+    expect(all("SELECT confirmation_state, updated_at FROM career_edges WHERE id = ?", edgeId)).toEqual([
+      { confirmation_state: "proposed", updated_at: LATER },
+    ]);
+
+    const s2 = offer(`${d2.link}#line=1`, { do: "fact", kind: "role", name: "Senior developer", employer: "Gullwing Ferries", from: "2018" }, "Senior developer at Gullwing Ferries (source two).", THIRD);
+    const beforeS2 = rows();
+    accept(home, [s2], { now: FOURTH });
+    expect(all("SELECT confirmation_state, updated_at FROM career_edges WHERE id = ?", edgeId)).toEqual([
+      { confirmation_state: "owner_confirmed", updated_at: FOURTH },
+    ]);
+
+    takeBack(home, s2);
+    expect(all("SELECT confirmation_state, updated_at FROM career_edges WHERE id = ?", edgeId)).toEqual([
+      { confirmation_state: "proposed", updated_at: LATER },
+    ]);
+    expect(rows()).toEqual(beforeS2);
+  });
+
+  it("blocker 2c: pre-existing inferred GigRadar edge with two owner yeses preserves first yes updated_at on takeBack(s2) and restores original on takeBack(s1)", () => {
+    const { edgeId } = write(home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Gullwing Ferries", confirmationState: "inferred" }, { db, now: NOW });
+      const role = upsertCareerNode({ kind: "role", name: "Senior developer", validFrom: "2018", confirmationState: "inferred" }, { db, now: NOW });
+      const edge = linkCareerNodes({ fromId: role.id, toId: emp.id, relation: "role_at" }, { db, now: NOW });
+      addCareerEvidence({ nodeId: role.id }, { sourceKind: "linkedin", source: "gigradar:1", passage: "Senior developer at Gullwing Ferries" }, { db, now: NOW });
+      db.exec("DELETE FROM find_index WHERE kind IN ('fact', 'evidence')");
+      indexFacts(db);
+      return { edgeId: edge.id };
+    });
+    const d1 = paper("Senior developer at Gullwing Ferries (one).");
+    const d2 = paper("Senior developer at Gullwing Ferries (two).");
+    const s1 = offer(`${d1.link}#line=1`, { do: "fact", kind: "role", name: "Senior developer", employer: "Gullwing Ferries", from: "2018" }, "Senior developer at Gullwing Ferries (one).", LATER);
+    const s2 = offer(`${d2.link}#line=1`, { do: "fact", kind: "role", name: "Senior developer", employer: "Gullwing Ferries", from: "2018" }, "Senior developer at Gullwing Ferries (two).", THIRD);
+
+    const beforeS1 = rows();
+    accept(home, [s1], { now: LATER });
+    const beforeS2 = rows();
+    accept(home, [s2], { now: THIRD });
+
+    takeBack(home, s2);
+    expect(all("SELECT confirmation_state, updated_at FROM career_edges WHERE id = ?", edgeId)).toEqual([
+      { confirmation_state: "owner_confirmed", updated_at: LATER },
+    ]);
+    expect(rows()).toEqual(beforeS2);
+
+    takeBack(home, s1);
+    expect(all("SELECT confirmation_state, updated_at FROM career_edges WHERE id = ?", edgeId)).toEqual([
+      { confirmation_state: "inferred", updated_at: NOW },
+    ]);
+    expect(rows()).toEqual(beforeS1);
+  });
+
+  it("blocker 3: forgetting one source of a retained multi-source suggestion then taking back a later yes preserves edge, made employer, and surviving evidence without leaking forgotten words", () => {
+    const MARKER = "zq9841kp";
+    const d1 = paper(`Potter at Moorhen Press (${MARKER} draft).`);
+    const d2 = paper("Potter at Moorhen Press (surviving portfolio).");
+    const d3 = paper("Potter at Moorhen Press (third resume).");
+
+    const change: Change = { do: "fact", kind: "role", name: "Potter", employer: "Moorhen Press", from: "2018" };
+    expect(suggest(home, { source: `${d1.link}#line=1`, change, passage: `Potter at Moorhen Press (${MARKER} draft).`, program: "gigradar" }, { now: NOW })).toBe("added");
+    expect(suggest(home, { source: `${d2.link}#line=1`, change, passage: "Potter at Moorhen Press (surviving portfolio).", program: "gigradar" }, { now: NOW })).toBe("seen");
+    const s1 = Number(all("SELECT max(id) AS id FROM suggestions")[0]!.id);
+    const s1Sources = JSON.parse(String(all("SELECT sources FROM suggestions WHERE id = ?", s1)[0]!.sources));
+    expect(s1Sources).toHaveLength(2);
+
+    const link = accept(home, [s1], { now: NOW })[0]!.link;
+    const roleId = Number(link.split("/")[1]);
+    const empId = Number(all("SELECT id FROM career_nodes WHERE kind = 'employer' AND name = 'Moorhen Press'")[0]!.id);
+    const edgeId = Number(all("SELECT id FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = 'role_at'", roleId, empId)[0]!.id);
+
+    const s2 = offer(`${d3.link}#line=1`, change, "Potter at Moorhen Press (third resume).", LATER);
+    accept(home, [s2], { now: LATER });
+
+    // Forget D1: s1 is retained (backed by D2), and D1's marker disappears completely from the twin file.
+    forget(home, d1.link, { now: THIRD });
+    expect(fs.readFileSync(twinDbPath(home)).includes(MARKER)).toBe(false);
+    const s1AfterForget = all("SELECT state, undo FROM suggestions WHERE id = ?", s1)[0]!;
+    expect(s1AfterForget.state).toBe("yes");
+    const s1Undo = JSON.parse(String(s1AfterForget.undo));
+    expect(s1Undo.forgotten).toBe(true);
+    // Retained undo must not keep any evidence ids that could point at forgotten rows.
+    expect(s1Undo.employerEdges?.every((e: Record<string, unknown>) => !("added" in e))).toBe(true);
+    expect(s1Undo.madeEmployer?.added ?? []).toEqual([]);
+
+    // Take back s2: edge E, made employer M, and s1/D2's surviving copies MUST remain intact.
+    takeBack(home, s2);
+    expect(all("SELECT id, confirmation_state, invalidated_at FROM career_edges WHERE id = ?", edgeId)).toEqual([
+      { id: edgeId, confirmation_state: "owner_confirmed", invalidated_at: null },
+    ]);
+    expect(all("SELECT id, confirmation_state FROM career_nodes WHERE id = ?", empId)).toEqual([
+      { id: empId, confirmation_state: "proposed" },
+    ]);
+    expect(all("SELECT source FROM career_evidence WHERE target = ? ORDER BY source", `edge:${edgeId}`).map((r) => r.source)).toEqual(
+      [`${d2.link}#line=1`, `sosia:suggestion/${s1}`].sort(),
+    );
+    expect(all("SELECT source FROM career_evidence WHERE target = ? ORDER BY source", `node:${empId}`).map((r) => r.source)).toEqual(
+      [`${d2.link}#line=1`, `sosia:suggestion/${s1}`].sort(),
+    );
+
+    // Forgetting D2 too cleanly removes the retained suggestion, edge, made employer, and role.
+    forget(home, d2.link, { now: FOURTH });
+    expect(all("SELECT * FROM career_edges WHERE id = ?", edgeId)).toEqual([]);
+    expect(all("SELECT * FROM career_nodes WHERE id IN (?, ?)", roleId, empId)).toEqual([]);
+    expect(all("SELECT * FROM suggestions WHERE id = ?", s1)).toEqual([]);
   });
 });

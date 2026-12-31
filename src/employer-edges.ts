@@ -22,7 +22,7 @@ export interface EmployerEdge {
   was?: string | null;
   /** Confirmation state before the yes touched a pre-existing edge, so take-back restores it row for row. */
   wasState?: string;
-  /** updated_at before the yes touched a pre-existing edge, so take-back restores it row for row. */
+  /** updated_at before this yes modified the edge, so take-back restores it row for row. */
   wasUpdatedAt?: string;
   /** Copied evidence row ids added onto this edge by this yes. */
   added?: number[];
@@ -332,18 +332,19 @@ export function writeEmployerEdge(
     edgeId = Number(existingEdge.id);
     const otherYeses = otherYesesListingEdge(db, fact, edgeId, yes.id);
     const madeByYes = otherYeses.some((other) => other.entry.was === undefined);
-    if (by === "owner" && existingEdge.confirmation_state !== "owner_confirmed") {
+    const upgraded = by === "owner" && existingEdge.confirmation_state !== "owner_confirmed";
+    if (upgraded) {
       db.prepare("UPDATE career_edges SET confirmation_state = 'owner_confirmed', updated_at = ? WHERE id = ?").run(now, edgeId);
     }
     if (madeByYes) {
-      edgeEntry = { id: edgeId };
+      edgeEntry = upgraded ? { id: edgeId, wasUpdatedAt: existingEdge.updated_at } : { id: edgeId };
     } else {
       const prior = otherYeses.find((other) => other.entry.was !== undefined)?.entry;
       edgeEntry = {
         id: edgeId,
-        was: prior ? prior.was : existingEdge.invalidated_at,
+        was: existingEdge.invalidated_at,
         wasState: prior?.wasState ?? existingEdge.confirmation_state,
-        wasUpdatedAt: prior?.wasUpdatedAt ?? existingEdge.updated_at,
+        ...(upgraded ? { wasUpdatedAt: existingEdge.updated_at } : {}),
       };
     }
   }
@@ -416,21 +417,25 @@ export function takeBackEmployer(db: DatabaseSync, suggestion: number, undo: Emp
 
     const others = otherYesesListingEdge(db, undo.nodeId, edge.id, suggestion);
     if (edge.was !== undefined) {
-      if (others.length === 0) {
+      if (edge.was !== null || others.length === 0) {
         db.prepare(
           "UPDATE career_edges SET invalidated_at = ?, confirmation_state = COALESCE(?, confirmation_state), updated_at = COALESCE(?, updated_at) WHERE id = ?",
         ).run(edge.was, edge.wasState ?? null, edge.wasUpdatedAt ?? null, edge.id);
       } else {
         const hasOwnerYes = others.some((other) => other.acceptedBy !== "auto");
-        const state = hasOwnerYes || edge.wasState === "owner_confirmed" ? "owner_confirmed" : "proposed";
-        db.prepare("UPDATE career_edges SET invalidated_at = NULL, confirmation_state = ? WHERE id = ?").run(state, edge.id);
+        const state = hasOwnerYes ? "owner_confirmed" : (edge.wasState ?? "proposed");
+        db.prepare(
+          "UPDATE career_edges SET invalidated_at = NULL, confirmation_state = ?, updated_at = COALESCE(?, updated_at) WHERE id = ?",
+        ).run(state, edge.wasUpdatedAt ?? null, edge.id);
       }
     } else if (others.length === 0) {
       deleteTargetEvidence(db, edgeTarget);
       removeCareerEdge(edge.id, { db });
     } else {
       const hasOwnerYes = others.some((other) => other.acceptedBy !== "auto");
-      db.prepare("UPDATE career_edges SET confirmation_state = ? WHERE id = ?").run(hasOwnerYes ? "owner_confirmed" : "proposed", edge.id);
+      db.prepare(
+        "UPDATE career_edges SET confirmation_state = ?, updated_at = COALESCE(?, updated_at) WHERE id = ?",
+      ).run(hasOwnerYes ? "owner_confirmed" : "proposed", edge.wasUpdatedAt ?? null, edge.id);
     }
   }
 
