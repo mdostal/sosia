@@ -11,3 +11,25 @@ decisions:
   - Add repository-scoped hourly guard; external scheduler rollout is outside checkout.
   - Owner reserves format 6 for old documents and format 7 for certificates; switch provenance is format 8.
   - Review fixes follow failing-first tests, implementation, and independent review; scripts/verify remains with owner.
+escalations:
+  - trigger: ui:major
+    placement: pre-exec
+    severity: major
+    stories: [rt-30-brief-a-marks, rt-31-brief-b-years-and-trays, rt-32-brief-i-hold-and-way-back, rt-33-brief-c-read-my-papers, rt-34-brief-d-automatic, rt-35-brief-e-page-with-margin, rt-36-brief-f-job-card-and-questions, rt-37-brief-g-record, rt-38-brief-h-forms-judging-settings, rt-102-brief-j-voice-reply]
+    reason: "Ten screen groups need a drawing first. Screen stories wait for theirs; data stories do not."
+    raised_by: ui-designer
+    raised_at: "2026-12-31"
+  - trigger: security:plan-audit
+    placement: pre-exec
+    severity: moderate
+    stories: [rt-45-marker-word, rt-51-one-state-held-edges-silent, rt-53-doors-tell-taken-in, rt-54a-paper-hold-and-gate, rt-54b-papers-held-by-words, rt-66-passes-for-ties]
+    reason: "What leaves the twin toward a neighbour, a resume or a model, and what is taken in without a yes. The plan was audited (career-security-review.md); each of these stories gets a security review of its code."
+    raised_by: architect
+    raised_at: "2026-12-31"
+  - trigger: performance:audit
+    placement: pre-exec
+    severity: moderate
+    stories: [rt-48-spans, rt-51-one-state-held-edges-silent, rt-62-distinct-sources]
+    reason: "Edges are read by many small queries. Each of these stories measures on made-up twins of full size."
+    raised_by: architect
+    raised_at: "2026-12-31"
