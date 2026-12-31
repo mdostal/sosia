@@ -146,3 +146,8 @@ stories:
   complexity: low
   depends_on:
   - rt-25-career-cards-data
+- id: rt-26-linkedin-rest
+  title: The rest of a LinkedIn export
+  complexity: medium
+  depends_on:
+  - rt-23-the-first-load
