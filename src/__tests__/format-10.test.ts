@@ -86,9 +86,9 @@ async function afterForgetting(link: string): Promise<string[]> {
 }
 
 describe("the upgrade to format 10", () => {
-  it("is this Sosia's format, and changes no old column", () => {
+  it("is this Sosia's format, and only updates suggestions.undo for old employer edges", () => {
     expect(TWIN_FORMAT).toBe(10);
-    expect(UPGRADE_CHANGES[9] ?? {}).toEqual({});
+    expect(UPGRADE_CHANGES[9]).toEqual({ suggestions: ["undo"] });
   });
 
   it.each([7, 8, 9] as const)("brings a twin of format %i here whole, with one snapshot, every table empty and the shape of a new one", (format) => {
