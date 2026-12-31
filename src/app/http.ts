@@ -1,16 +1,16 @@
 // What a route needs (story rt-101): the answer's shape and headers, the errors,
 // reading a body, and opening the twin for one request. server.ts and the files
 // in routes/ import from here; nothing here imports them.
-import fs from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 
 import { z } from "zod";
 
 import { ForgottenError } from "../forget.ts";
-import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
+import { getMeta, isBusy } from "../home.ts";
 import { BusyError } from "../lock.ts";
 import { DecisionError, MirrorError } from "../record.ts";
+import { knownProblem, openTwinOrSay, TwinProblem, type TwinProblemCode } from "../twin-problem.ts";
 
 /** On every answer, refusals and errors included. */
 export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
@@ -25,7 +25,7 @@ export const SAFETY_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /** The codes the window knows, and two of the guard's own. */
-export type ErrorCode = "no_twin" | "newer_format" | "session_ended" | "held" | "not_found" | "mirror" | "busy" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | "internal";
+export type ErrorCode = TwinProblemCode | "session_ended" | "held" | "not_found" | "mirror" | "decided" | "changed" | "bad_request" | "forbidden" | "forgotten" | "not_seen" | "bad_place" | "no_link" | "site" | "internal";
 
 export class AppError extends Error {
   readonly status: number;
@@ -46,18 +46,14 @@ export function send(res: ServerResponse, status: number, body: string | Buffer,
 export const json = (res: ServerResponse, status: number, value: unknown, extra: Record<string, string> = {}) => send(res, status, JSON.stringify(value), "application/json; charset=utf-8", extra);
 export const fail = (res: ServerResponse, status: number, code: ErrorCode, message: string) => json(res, status, { error: { code, message } });
 
+const asAppError = (problem: TwinProblem): AppError => new AppError(409, problem.code, problem.message);
+
 /** Opens the twin for one request. Errors carry a code and never the folder's path. */
 export function openForRequest(home: string): DatabaseSync {
-  if (!fs.existsSync(twinDbPath(home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   try {
-    return openTwin(home);
+    return openTwinOrSay(home);
   } catch (error) {
-    if (error instanceof BusyError) throw new AppError(409, "busy", error.message);
-    const message = error instanceof Error ? error.message : "";
-    if (message.includes("failed its check")) throw new AppError(409, "no_twin", "This twin is from an older Sosia and could not be upgraded. It was left as it was; the Sosia that wrote it still reads it.");
-    if (message.includes("newer Sosia")) throw new AppError(409, "newer_format", "This twin was written by a newer Sosia. Update Sosia to read it.");
-    if (message.includes("older Sosia")) throw new AppError(409, "no_twin", "This twin was written by an older Sosia. Import it again.");
-    throw new AppError(409, "no_twin", "The file in the twin's folder is not a twin.");
+    throw error instanceof TwinProblem ? asAppError(error) : error;
   }
 }
 
@@ -102,7 +98,8 @@ export function decisionError(error: unknown): AppError {
   if (error instanceof z.ZodError) return badRequest();
   if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
   if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");
-  if (error instanceof BusyError) return new AppError(409, "busy", error.message);
+  const known = knownProblem(error);
+  if (known) return asAppError(known);
   if (isBusy(error)) return new AppError(409, "busy", new BusyError(null).message);
   if (error instanceof DecisionError) return error.code === "not_found" ? notFound() : new AppError(409, "decided", `${error.message}. Nothing was changed.`);
   if (error instanceof Error && /restore was stopped/.test(error.message)) return new AppError(409, "busy", "A restore was stopped before it finished; nothing was changed. Finish it first.");

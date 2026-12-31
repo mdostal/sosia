@@ -1,0 +1,11 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31T18:32:21Z"
+artifacts:
+  - src/upgrade.ts
+  - src/graph/dates.ts
+  - src/private-folder.ts
+  - src/app/server.ts
+notes: |-
+  No step from 1 to 7 changes a value in an old row: they add tables, columns and rows, and step 3 copies career_evidence whole. UPGRADE_CHANGES stays empty.
+  The window called an upgrade that found no room "not a twin"; one line in src/app/server.ts passes the real reason on.

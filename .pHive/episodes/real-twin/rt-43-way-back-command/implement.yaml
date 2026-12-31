@@ -1,0 +1,14 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31T19:38:33Z"
+artifacts:
+  - src/upgrade-held.ts
+  - src/upgrade-back.ts
+  - src/upgrade.ts
+  - src/cli.ts
+  - src/backup.ts
+  - docs/ARCHITECTURE.md
+notes: |-
+  BackReport has one more field, kept: the name of today's file.
+  A mark that cannot be read holds until the owner asks.
+  An old file that is a mirror is refused when today's twin owns its records.

@@ -8,7 +8,7 @@ import { proveNode } from "./twin.ts";
 import { evidenceHolds, originOf } from "./held.ts";
 import { openChoices, pieceSeen } from "./choices.ts";
 import { sideLimit } from "./sides.ts";
-import { openTwin } from "./home.ts";
+import { openTwinOrSay } from "./twin-problem.ts";
 import { openNeighbours, type Neighbour } from "./neighbours.ts";
 import { lifeOf } from "./graph/life.ts";
 
@@ -114,7 +114,7 @@ export function skillsFor(home: string, neighbour: Neighbour, input: { since?: s
   const opened: DatabaseSync[] = [];
   const keep = (db: DatabaseSync) => { opened.push(db); return db; };
   try {
-    const db = keep(openTwin(home)), choices = keep(openChoices(home)), store = keep(openNeighbours(home));
+    const db = keep(openTwinOrSay(home)), choices = keep(openChoices(home)), store = keep(openNeighbours(home));
     const unknown = { error: "mark_unknown" };
     // Removed since it was let in: nothing is told or kept. Its next call is refused at the door.
     const auth = store.prepare("SELECT token_hash FROM neighbours WHERE id = ?").get(neighbour.id);

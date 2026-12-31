@@ -35,8 +35,9 @@ import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../b
 import { demoHome } from "../demo.ts";
 import { prepareSoundForget, forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
-import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
+import { getMeta, isBusy, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
+import { knownProblem } from "../twin-problem.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { answerCard as answerCareerCard, careerCards, careerDate, MAX_SEEN } from "../career-cards.ts";
@@ -977,7 +978,7 @@ const ReviewInput = z.object({ answer: z.string().max(ANSWER_MAX), skip: z.numbe
 async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, searchParams: URLSearchParams): Promise<void> {
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   const mirrored = (): boolean => {
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try {
       return getMeta(db, "mode") !== "own";
     } finally {
@@ -988,7 +989,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     if (mirrored()) return json(res, 200, { talk: null, mirror: true });
     const skip = Number(searchParams.get("skip") ?? 0);
     if (!Number.isInteger(skip) || skip < 0) return fail(res, 400, "bad_request", "skip is a whole number from 0.");
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try {
       return json(res, 200, { talk: nextTalk(db, { skip }) });
     } finally {
@@ -1001,7 +1002,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   if (mirrored()) throw decisionError(new MirrorError());
   const { answer, skip = 0, yes } = parsed.data;
   if (yes === undefined) {
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try {
       return json(res, 200, { readBack: readBack(db, answer, { skip }) });
     } finally {
@@ -1015,7 +1016,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
     if (error instanceof ChangedError) throw new AppError(409, "changed", error.message);
     throw decisionError(error);
   }
-  const db = openTwin(opts.home);
+  const db = openForRequest(opts.home);
   try {
     return json(res, 200, { stored, talk: nextTalk(db, { skip }) });
   } finally {
@@ -1268,7 +1269,7 @@ async function intakeRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   if (pathname === "/api/intake/status" && req.method === "GET") return json(res, 200, intakeStatus(opts.home));
   if (pathname === "/api/intake/sync" && req.method === "POST") {
     try {
-      const db = openTwin(opts.home);
+      const db = openForRequest(opts.home);
       try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
       return json(res, 202, startIntakeRead(opts.home, { signal: opts.soundSignal }));
     } catch (error) {
@@ -1325,7 +1326,7 @@ async function speechSetupRoute(req: IncomingMessage, res: ServerResponse, opts:
   if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
   if (req.method === "GET") return json(res, 200, speechSetupStatus(opts.home));
   if (req.method === "POST") {
-    const db = openTwin(opts.home);
+    const db = openForRequest(opts.home);
     try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
     const status = startSpeechSetup(opts.home, { signal: opts.soundSignal });
     return json(res, status.running ? 202 : 200, status);
@@ -2309,6 +2310,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     result.catch((error: unknown) => {
       if (res.headersSent) return res.destroy();
       if (error instanceof AppError) return fail(res, error.status, error.code, error.message);
+      const known = knownProblem(error);
+      if (known) return fail(res, 409, known.code, known.message);
       if (isBusy(error)) return fail(res, 409, "busy", new BusyError(null).message);
       // Never the error's own text: it may hold a path or a record.
       fail(res, 500, "internal", "Something went wrong in Sosia.");

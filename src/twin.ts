@@ -117,6 +117,9 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   return [...facts, ...hits.filter((hit) => !seen.has(hit.link))].slice(0, limit);
 }
 
+/** The question itself is wrong. Its message is about what was asked only, so whoever asked may read it. */
+export class QuestionError extends Error {}
+
 const LINK = /^sosia:(fact|evidence|recording|document)\/(\d+)(?:#(turn|t|line|slide)=(\d+))?$/;
 
 /**
@@ -134,7 +137,7 @@ export function open(db: DatabaseSync, link: string) {
   }
   const match = LINK.exec(link.trim());
   const units: Record<string, ReadonlyArray<string | undefined>> = { fact: [undefined], evidence: [undefined], recording: [undefined, "turn", "t"], document: [undefined, "line", "slide"] };
-  if (!match || !units[match[1]!]!.includes(match[3])) throw new Error(`Not a twin link: ${link}`);
+  if (!match || !units[match[1]!]!.includes(match[3])) throw new QuestionError(`Not a twin link: ${link}`);
   const [, kind, rawId, unit, place] = match;
   const id = Number(rawId);
   if (kind === "document") return openDocument(db, link, id, place === undefined ? 1 : Number(place), `sosia:document/${id}`, unit === "slide" ? "slide" : "line");
