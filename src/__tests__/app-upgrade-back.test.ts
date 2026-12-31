@@ -96,8 +96,8 @@ async function started(): Promise<{ here: Asker; there: Asker }> {
 describe("what going back would lose", () => {
   it("is told with the version to install, and nothing on disk changes", async () => {
     upgraded();
-    addText(home, { name: "Raku notes", text: "I fire raku in the pit." });
-    run("CREATE TABLE paper_holds (hash TEXT PRIMARY KEY, state TEXT NOT NULL); INSERT INTO paper_holds VALUES ('a', 'held');");
+    const added = addText(home, { name: "Raku notes", text: "I fire raku in the pit." });
+    run(`INSERT INTO paper_holds (document_id, state, "by", looked_at) VALUES (${added.id}, 'held', 'owner', '2026-07-02');`);
     const { here } = await started();
     const before = folder();
     const { status, json } = await here("GET", "/api/upgrade/back");
