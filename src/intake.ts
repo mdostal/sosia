@@ -17,7 +17,7 @@ import { BusyError } from "./lock.ts";
 
 import { getMeta, openTwin } from "./home.ts";
 import { ForgottenError } from "./choices.ts";
-import { checkSoundStop, cancelSoundFile, discardSound, readPending, unreadableSound, SoundRefused, SoundForgotten, cleanSoundScratch, dropProgress, privateJson, soundQueue, soundStatus, SoundChanged, SoundError } from "./material/sound-worker.ts";
+import { homePlace, stopSound, checkSoundStop, cancelSoundFile, discardSound, readPending, unreadableSound, SoundRefused, SoundForgotten, cleanSoundScratch, dropProgress, privateJson, soundQueue, soundStatus, SoundChanged, SoundError } from "./material/sound-worker.ts";
 import { SEEN_FILE } from "./intake-constants.ts";
 export { SEEN_FILE } from "./intake-constants.ts";
 import { addSound, SOUND } from "./material/sound.ts";
@@ -419,39 +419,48 @@ export interface IntakeStatus {
   report: SyncReport | null;
   error: string | null;
 }
-const reads = new Map<string, { done: Promise<void>; report: SyncReport | null; error: string | null; running: boolean; resume: boolean; fullRequested: boolean }>();
+const reads = new Map<string, { done: Promise<void>; report: SyncReport | null; error: string | null; running: boolean; resume: boolean; fullRequested: boolean; stopped: boolean }>();
 export function intakeStatus(home: string): IntakeStatus {
-  home = path.resolve(home);
+  home = homePlace(home);
   const read = reads.get(home);
   const status = soundStatus(home);
   return { ...status, running: status.running || !!read?.running, report: read?.report ?? null, error: read?.error ?? null };
 }
 export function startIntakeRead(home: string, opts: { resume?: boolean; signal?: AbortSignal } = {}): IntakeStatus {
-  home = path.resolve(home);
+  home = homePlace(home);
   const current = reads.get(home);
   if (current?.running) {
     if (!opts.resume && current.resume) current.fullRequested = true;
     return intakeStatus(home);
   }
-  const read = { done: Promise.resolve(), report: null as SyncReport | null, error: null as string | null, running: true, resume: !!opts.resume, fullRequested: false };
+  const read = { done: Promise.resolve(), report: null as SyncReport | null, error: null as string | null, running: true, resume: !!opts.resume, fullRequested: false, stopped: false };
   reads.set(home, read);
   read.done = (async () => {
     try {
       read.report = await syncIntake(home, { ...opts, retryFailures: !opts.resume });
     } catch (error) {
       // Resuming is Sosia's own idea: on a mirror there is nothing to resume, and nothing to tell.
-      if (!opts.signal?.aborted && !(error instanceof SoundForgotten) && !(opts.resume && error instanceof MirrorError)) read.error = whyNot(error);
+      if (!read.stopped && !opts.signal?.aborted && !(error instanceof SoundForgotten) && !(opts.resume && error instanceof MirrorError)) read.error = whyNot(error);
     }
     try {
-      if (read.fullRequested && !opts.signal?.aborted) {
-        // Let the app's waiting forget request finish its synchronous mutation.
-        await pause(0);
+      // Let the app's waiting forget request finish its synchronous mutation.
+      if (read.fullRequested) await pause(0);
+      if (read.fullRequested && !read.stopped && !opts.signal?.aborted) {
         read.resume = false;
         read.report = await syncIntake(home, { signal: opts.signal, retryFailures: true });
       }
-    } catch (error) { if (!opts.signal?.aborted && !(error instanceof SoundForgotten)) read.error = whyNot(error); }
+    } catch (error) { if (!read.stopped && !opts.signal?.aborted && !(error instanceof SoundForgotten)) read.error = whyNot(error); }
     finally { read.running = false; }
   })();
   return intakeStatus(home);
 }
-export async function finishIntakeRead(home: string) { await reads.get(path.resolve(home))?.done; }
+export async function finishIntakeRead(home: string) { await reads.get(homePlace(home))?.done; }
+/** Ends the reading and the one asked for after it: the twin it was for is about to go aside. */
+export async function stopIntakeRead(home: string) {
+  home = homePlace(home);
+  const read = reads.get(home);
+  if (read) read.stopped = true;
+  await stopSound(home);
+  await read?.done;
+  if (reads.get(home) === read) reads.delete(home);
+}

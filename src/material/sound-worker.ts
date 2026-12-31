@@ -36,10 +36,16 @@ export function assertSoundIdle(home: string, unless?: "own" | ReadonlySet<strin
 /** Whether this process reads one of these recordings now. */
 function readingOne(home: string, prints: ReadonlySet<string>): boolean {
   // By where the folder really is: a twin opened through a link is the same twin.
-  if (!active?.file || fs.realpathSync(active.home) !== fs.realpathSync(home)) return false;
-  const hash = readPending(pendingSound(home, active.file))?.hash;
-  return !!hash && (prints.has(hash) || prints.has(recordingPrint("transcript", hash)));
+  if (!active?.file || !sameHome(active.home, home)) return false;
+  // Not known yet which recording this is: it may be one of these.
+  const { hash } = active;
+  return hash === null || prints.has(hash) || prints.has(recordingPrint("transcript", hash));
 }
+/** Where a twin's folder really is, so one opened through a link is the same twin. */
+export function homePlace(home: string): string {
+  try { return fs.realpathSync(home); } catch { return path.resolve(home); }
+}
+const sameHome = (a: string, b: string): boolean => homePlace(a) === homePlace(b);
 export class SoundChanged extends SoundError {
   constructor() { super("Recording changed. Read again.", true); }
 }
@@ -90,22 +96,27 @@ export function unchanged(file: string, before: fs.Stats) {
   if (!current?.isFile() || current.size !== before.size || current.mtimeMs !== before.mtimeMs
     || current.ino !== before.ino || current.dev !== before.dev) throw new SoundChanged();
 }
-export interface SoundWork { home: string; signal: AbortSignal; file: string | null; at: number; }
+export interface SoundWork { home: string; signal: AbortSignal; file: string | null; at: number; /** The recording being read; null until its bytes are known. */ hash: string | null; }
 const scope = new AsyncLocalStorage<SoundWork>();
 const jobs = new Set<{ home: string; controller: AbortController; done: Promise<unknown>; source?: AbortSignal }>();
 let queue: Promise<unknown> = Promise.resolve();
 export function soundStatus(home: string) {
-  const job = [...jobs].find(j => j.home === path.resolve(home));
-  return { running: !!job, file: active?.home === path.resolve(home) && active.file ? path.basename(active.file) : null, at: active?.home === path.resolve(home) ? active.at : 0 };
+  const mine = active && sameHome(active.home, home) ? active : null;
+  return { running: [...jobs].some(j => sameHome(j.home, home)), file: mine?.file ? path.basename(mine.file) : null, at: mine?.at ?? 0 };
 }
 let active: SoundWork | null = null;
 export function soundPosition(file: string, at: number) {
   const work = scope.getStore();
   if (work) { work.file = path.resolve(file); work.at = at; }
 }
+/** Says which recording the file being read holds; null while its bytes are still being read. */
+export function soundKnown(hash: string | null) {
+  const work = scope.getStore();
+  if (work) work.hash = hash;
+}
 export async function cancelSoundFile(home: string, file?: string, reason: Error = new SoundRefused()) {
   const work = active;
-  if (work?.home !== path.resolve(home) || (file && work.file !== path.resolve(file))) return;
+  if (!work || !sameHome(work.home, home) || (file && work.file !== path.resolve(file))) return;
   const job = [...jobs].find(j => j.controller.signal === work.signal);
   if (job) {
     job.controller.abort(reason);
@@ -114,6 +125,8 @@ export async function cancelSoundFile(home: string, file?: string, reason: Error
 }
 // A pending marker identifies the source without reading or retaining its words.
 export async function cancelSoundPrints(home: string, prints: ReadonlySet<string>) {
+  // Wait until it is known which recording is read: one that is not asked about goes on.
+  while (active?.file && active.hash === null && sameHome(active.home, home)) await pause(20);
   if (readingOne(home, prints)) await cancelSoundFile(home, active!.file!, new SoundForgotten());
 }
 export function checkSoundStop() { scope.getStore()?.signal.throwIfAborted(); }
@@ -172,7 +185,8 @@ async function takeSoundLock(home: string, signal: AbortSignal): Promise<() => v
 
 export function soundQueue<T>(home: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   home = path.resolve(home);
-  if (scope.getStore()?.home === home) return run();
+  const within = scope.getStore();
+  if (within && sameHome(within.home, home)) return run();
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason);
   if (signal?.aborted) abort();
@@ -183,7 +197,7 @@ export function soundQueue<T>(home: string, run: () => Promise<T>, signal?: Abor
     if (!fs.existsSync(home)) return run();
     cleanSoundScratch(home);
     const release = await takeSoundLock(home, controller.signal);
-    const work: SoundWork = { home, signal: controller.signal, file: null, at: 0 };
+    const work: SoundWork = { home, signal: controller.signal, file: null, at: 0, hash: null };
     try { active = work; return await scope.run(work, run); }
     finally { active = null; release(); }
   });
@@ -197,7 +211,7 @@ export function soundQueue<T>(home: string, run: () => Promise<T>, signal?: Abor
   return result;
 }
 export async function stopSound(home?: string, source?: AbortSignal) {
-  const matching = [...jobs].filter(j => !home || j.home === path.resolve(home) || (source && j.source === source));
+  const matching = [...jobs].filter(j => !home || sameHome(j.home, home) || (source && j.source === source));
   for (const job of matching) job.controller.abort();
   await Promise.allSettled(matching.map(j => j.done));
 }
@@ -344,6 +358,7 @@ export function discardSound(home: string, marker: string) {
   fs.rmSync(marker, { force: true });
 }
 export function trackSound(home: string, file: string, stat: fs.Stats, archive: boolean, hash: string): string {
+  soundKnown(hash);
   const marker = pendingSound(home, file);
   const old = readPending(marker);
   if (old?.hash !== hash) dropProgress(home, old?.hash);

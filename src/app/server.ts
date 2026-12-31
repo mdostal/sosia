@@ -42,7 +42,7 @@ import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSche
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { stopSound } from "../material/sound-worker.ts";
-import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead } from "../intake.ts";
+import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
 import { readAnswers } from "../interview/read.ts";
@@ -1566,7 +1566,7 @@ async function restoreRoute(req: IncomingMessage, res: ServerResponse, opts: Ser
       letKeyGo();
       const replace = flag.parse(searchParams.get("replace") ?? undefined) ?? false;
       // This app's own reading ends first; what it was reading belongs to the twin that goes aside.
-      if (replace) await stopSound(opts.home);
+      if (replace) await stopIntakeRead(opts.home);
       report = await restoreBackup({ file: incoming, home: opts.home, replace });
     } catch (error) {
       throw backupError(error);

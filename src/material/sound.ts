@@ -9,7 +9,7 @@ import { metadataOf, reindexRecording } from "../index-recordings.ts";
 import { keptOut, namesOf, write } from "../record.ts";
 import { ForgottenError } from "../choices.ts";
 import { parseTranscript, recordingPrint, sameCall, writeTranscript, type Turn } from "../recordings.ts";
-import { checkSoundStop, soundPosition, pendingSound, discardSound, unreadableSound, SoundRefused, dropProgress, soundHash, soundQueue, SoundChanged, SoundError, speechTools, unchanged, inspectSound, transcribeSound, type Media, trackSound, stageSoundArchive } from "./sound-worker.ts";
+import { checkSoundStop, soundKnown, soundPosition, pendingSound, discardSound, unreadableSound, SoundRefused, dropProgress, soundHash, soundQueue, SoundChanged, SoundError, speechTools, unchanged, inspectSound, transcribeSound, type Media, trackSound, stageSoundArchive } from "./sound-worker.ts";
 import type { DatabaseSync } from "node:sqlite";
 
 export const SOUND = new Set([".opus", ".m4a", ".mp3", ".wav", ".mp4", ".mov", ".mkv", ".webm"]);
@@ -49,6 +49,7 @@ export function addSound(home: string, file: string, stat: fs.Stats, archive: bo
     const allowed = () => { if (opts.allowed && !opts.allowed()) throw new SoundRefused(); };
     try {
       allowed();
+      soundKnown(null);
       soundPosition(file, 0);
       unchanged(file, stat);
       hash = await soundHash(file);

@@ -2,6 +2,7 @@
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -14,6 +15,7 @@ import { forget, prepareSoundForget } from "../forget.ts";
 import { startServer } from "../app/server.ts";
 import { Session } from "../app/launch.ts";
 import { BusyError } from "../lock.ts";
+import { trackSound } from "../material/sound-worker.ts";
 
 let root: string, home: string, folder: string, db: DatabaseSync;
 function tool(name: string, code: string) {
@@ -113,6 +115,67 @@ echo '{"streams":[{"codec_type":"audio"}],"format":{"duration":"65"}}'`);
   await prepareSoundForget(home, `sosia:recording/${own}`);
   forget(home, `sosia:recording/${own}`);
   fs.writeFileSync(path.join(root, "go"), ""); await finishIntakeRead(home);
+  await syncIntake(home, { retryFailures: true });
+  expect(recordings()).toBe(0);
+});
+it("a queued Read now does not follow a restore", async () => {
+  const { file } = await makeBackup({ home, to: path.join(root, "copy.sosia") });
+  const session = new Session();
+  const app = await startServer({ home, session, port: 0 });
+  const base = new URL(app.url).origin, headers = { Origin: base, "Content-Type": "application/json" };
+  try {
+    const { key } = await fetch(base + "/api/start", { method: "POST", headers, body: JSON.stringify({ code: session.pageCode }) }).then(r => r.json()) as { key: string };
+    const go = path.join(root, "go"), started = path.join(root, "started");
+    tool("ffprobe", `touch "${started}"; while [ ! -e "${go}" ]; do sleep 0.05; done
+echo '{"streams":[{"codec_type":"audio"}],"format":{"duration":"65","tags":{"creation_time":"2026-06-01T11:00:00Z"}}}'`);
+    // One left half read, so the start of the app goes on with it; then the owner asks for a whole reading.
+    const call = path.join(folder, "call.mov");
+    trackSound(home, call, fs.statSync(call), false, createHash("sha256").update("made up").digest("hex"));
+    startIntakeRead(home, { resume: true });
+    await vi.waitFor(() => expect(fs.existsSync(started)).toBe(true), { timeout: 5000 });
+    startIntakeRead(home);
+    const asked = fetch(base + "/api/restore?replace=1", { method: "POST", headers: { Origin: base, "Content-Type": "application/octet-stream", Authorization: `Bearer ${key}` }, body: fs.readFileSync(file) });
+    const answer = await asked;
+    expect(answer.status, await answer.text()).toBe(200);
+    fs.writeFileSync(go, "");
+    await finishIntakeRead(home);
+    expect(recordings()).toBe(0);
+    expect(intakeStatus(home)).toMatchObject({ running: false, error: null });
+  } finally { await app.close(); }
+});
+/** One recording on file, then a large copy of it whose bytes are still being read. */
+async function copyBeingHashed(from = home) {
+  const call = path.join(folder, "call.mov");
+  fs.writeFileSync(call, Buffer.alloc(4 * 1024 * 1024, "made up"));
+  await syncIntake(home, { retryFailures: true });
+  const held = new DatabaseSync(twinDbPath(home), { readOnly: true });
+  const own = Number(held.prepare("SELECT id FROM episodes WHERE json_extract(metadata, '$.localMedia')").get()!.id); held.close();
+  fs.copyFileSync(call, path.join(folder, "again.mov"));
+  const real = fs.createReadStream;
+  let letGo!: () => void;
+  const wait = new Promise<void>(resolve => { letGo = resolve; });
+  let hashing = false;
+  vi.spyOn(fs, "createReadStream").mockImplementation(((file: fs.PathLike, opts?: never) => {
+    const stream = real(file, opts);
+    if (!String(file).endsWith("again.mov") || hashing) return stream;
+    hashing = true;
+    return (async function* () { await wait; yield* stream; })() as never;
+  }) as never);
+  startIntakeRead(from);
+  await vi.waitFor(() => expect(hashing).toBe(true), { timeout: 5000 });
+  return { own, letGo };
+}
+it.each(["the twin itself", "a link to the twin"])("a copy whose bytes are not known yet cannot outlive forgetting, read through %s", async (which) => {
+  let from = home;
+  if (which !== "the twin itself") { from = path.join(root, "link"); fs.symlinkSync(home, from); }
+  const { own, letGo } = await copyBeingHashed(from);
+  expect(() => forget(home, `sosia:recording/${own}`)).toThrow(BusyError);
+  const ready = prepareSoundForget(home, `sosia:recording/${own}`);
+  letGo();
+  await ready;
+  forget(home, `sosia:recording/${own}`);
+  await finishIntakeRead(home);
+  expect(fs.readdirSync(home).filter(name => /^\.pending-sound-|^\.speech-/.test(name))).toEqual([]);
   await syncIntake(home, { retryFailures: true });
   expect(recordings()).toBe(0);
 });
