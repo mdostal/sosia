@@ -1,5 +1,7 @@
 // PANT-4673 second review: synthetic twins only; each case owns its temporary folder.
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { cleanupBackupLeftovers } from '../backup-leftovers.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -49,6 +51,27 @@ describe('second review backup publication',()=>{
     const spy=vi.spyOn(fs,'renameSync').mockImplementation((from,to)=>{if(String(to)===target)publishedFrom.push(String(from));original(from,to);});
     try{await makeVerifiedBackupLocked({home:f.home,to:target,now});}finally{spy.mockRestore();release();}
     expect(publishedFrom).toHaveLength(1);expect(publishedFrom[0]).toMatch(new RegExp('\\.part[-.]'+process.pid+'(?:[-.]|$)'));expect(integrity(target)).toBe('ok');
+  });
+  it('cleans killed backup SQLite companions while preserving live and unrelated files',async()=>{
+    const f=fixture();
+    const script=`import {makeVerifiedBackupLocked} from ${JSON.stringify(new URL('../backup.ts',import.meta.url).href)};
+      import {takeLock} from ${JSON.stringify(new URL('../lock.ts',import.meta.url).href)};
+      takeLock(${JSON.stringify(f.home)},'switch');
+      await makeVerifiedBackupLocked({home:${JSON.stringify(f.home)},midway:()=>process.kill(process.pid,'SIGKILL')});`;
+    const child=spawnSync(process.execPath,['--input-type=module','--eval',script],{encoding:'utf8',timeout:15000});
+    expect(child.signal,child.stderr).toBe('SIGKILL');
+    const directory=join(f.home,'backups');
+    const owned=fs.readdirSync(directory).filter(name=>name.includes('.part-'));
+    expect(owned.some(name=>name.endsWith('-journal'))).toBe(true);
+    const base=owned.find(name=>!/-journal$|-wal$|-shm$/.test(name))!;expect(base).toBeTruthy();
+    // SQLite may use rollback or WAL mode; cleanup must own all companion names.
+    fs.writeFileSync(join(directory,base+'-wal'),'fixture WAL');fs.writeFileSync(join(directory,base+'-shm'),'fixture SHM');
+    const live='automatic-'+randomUUID()+'.sosia.part-'+process.pid+'-'+randomUUID();
+    const kept=[live,live+'-journal',live+'-wal',live+'-shm','owner-notes-journal','previous-good.sosia'];
+    for(const name of kept)fs.writeFileSync(join(directory,name),'preserve '+name);
+    cleanupBackupLeftovers(f.home);
+    expect(fs.readdirSync(directory).filter(name=>name.startsWith(base))).toEqual([]);
+    for(const name of kept)expect(fs.readFileSync(join(directory,name),'utf8')).toBe('preserve '+name);
   });
   it('failed verification never publishes the archive and cleans its PID staging file',async()=>{
     const f=fixture(),target=join(f.root,'new.sosia'),note=join(f.home,'note.txt');fs.writeFileSync(note,'before');
@@ -109,7 +132,7 @@ describe('second review rollback recovery',()=>{
       switchBack({home:${JSON.stringify(f.home)},yes:true,now:new Date(${JSON.stringify(now.toISOString())}),stop:at=>{if(at===${JSON.stringify(stage)})process.kill(process.pid,'SIGKILL')}});`;
     const child=spawnSync(process.execPath,['--input-type=module','--eval',script],{encoding:'utf8',timeout:15000});
     expect(child.signal,child.stderr).toBe('SIGKILL');expect(integrity(join(f.home,'twin.db'))).toBe('ok');
-    if(mode(f.home)==='own')expect(switchBack({home:f.home,yes:true,now}).done).toBe(true);
+    expect(switchBack({home:f.home,yes:true,now}).done).toBe(true);
     expect(mode(f.home)).toBe('mirror');expect(integrity(join(f.home,'twin.db'))).toBe('ok');expect(fs.readFileSync(good)).toEqual(goodBytes);
     expect(names(f.home).filter(n=>/\.back-|\.part|twin\.db\.new(?:-|$)/.test(n))).toEqual([]);
     const kept=names(f.home).filter(n=>n.startsWith('twin.db.after-switch-')&&n!=='twin.db.after-switch-previous-good');

@@ -31,3 +31,12 @@ An intermediate switch-now run passed74/75: its privacy test intercepted only mk
 ## Review notes
 
 All three code correction groups and the README correction are implemented. Kill tests observe process-crash recovery; power-loss durability also requires reviewing the sync/rename ordering. The external target is checked before work and again immediately before rename. The folder lock coordinates Sosia writers. No commits, branch merges, platform comments or PR changes were made by this implementation worker; integration and final independent review remain with the coordinator/parent.
+
+
+## Independent-review follow-up
+
+The fresh reviewer reproduced a killed verified backup leaving its SQLite journal: the imported PR168 cleanup regex recognized only the main PID/UUID part. `src/backup-leftovers.ts` now accepts only the three SQLite companion suffixes (`-journal`, `-wal`, `-shm`) after the same recognized archive/owner shape. Existing process-liveness, age, file-kind and folder-identity checks remain in force.
+
+The tester supplied the failing kill regression. With explicit coordinator approval after the tester thread limit was reached, the backend worker changed only its live fixture basename from unrecognized `live.sosia` to recognized `automatic-<UUID>.sosia`, retaining every assertion. This narrow exception verifies actual matching live-PID companions are preserved, alongside unrelated files.
+
+Final follow-up command: `npx vitest run src/__tests__/second-review.test.ts --maxWorkers=1 --testTimeout=30000 --testNamePattern='cleans killed backup|rollback renamed|rollback published'` — 3 passed, 22 skipped, 2.59s. `npm run typecheck` after that fixture correction — exit 0. The unchanged 132-case checks above were not rerun. Source frozen for final independent inspection.

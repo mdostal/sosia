@@ -7,7 +7,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const OWNER = `(?:([1-9][0-9]*)-)?${UUID}`;
 const SCRATCH = new RegExp(`^\\.backup-check\\.part-${OWNER}$`);
 const TARGET = `(?:automatic-${UUID}|sosia-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}\\.[0-9]{3}Z-${UUID})\\.sosia`;
-const PART = new RegExp(`^${TARGET}\\.part-${OWNER}$`);
+const PART = new RegExp(`^${TARGET}\\.part-${OWNER}(?:-journal|-wal|-shm)?$`);
 const MANUAL_PART = /^sosia-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}-[0-9]{2}Z\.sosia\.part-([1-9][0-9]*)-[0-9a-f]{8}(-journal|-wal|-shm|\.d)?$/;
 const DAY = 24 * 60 * 60 * 1000;
 

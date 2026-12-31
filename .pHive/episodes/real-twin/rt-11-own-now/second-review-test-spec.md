@@ -58,3 +58,11 @@ tests:
 README removal is a documentation correction, checked by review rather than a test. Transaction and fsync ordering need independent implementation review in addition to crash observations; a process kill cannot prove power-loss durability. Ten proposed switchBack fault hooks follow existing switchNow test style; coordinator approved their stage names. Existing story references `.pHive/epics/real-twin/docs/design-discussion.md` and `architect-review.md` were re-read, including the ownership/way-back/backup contracts. Prior story coverage remains in existing switch-now, switch, backup and UI tests; this phase does not claim to rerun it. Full `scripts/verify` stays with the owner.
 
 audit-first walk: complete for second-review scope (3/3 code correction groups covered, 1/1 documentation correction assigned to review, refs 2/2 re-read). Test-spec red is complete; green and independent durability review remain implementation-phase obligations. No completion marker for implementation or overall story is written.
+
+## Independent-review follow-up: killed backup companions
+
+Added `cleans killed backup SQLite companions while preserving live and unrelated files` to `second-review.test.ts`. A real child holds the switch lock, starts verified backup, and SIGKILLs itself in `midway`. The test requires a real surviving rollback journal before cleanup, supplies corresponding WAL/SHM fixture companions, and requires cleanup of the dead process's main file and all companions while preserving current-process part files and unrelated prior archives/notes.
+
+Executed only `npx vitest run src/__tests__/second-review.test.ts --maxWorkers=1 --testNamePattern='cleans killed backup|rollback renamed|rollback published'`: 1 failed, 2 passed, 22 skipped (25 total), 1.12 seconds of tests. Red evidence: cleanup removed the killed archive main part but left its `-journal`, `-shm`, and `-wal` paths. No implementation change made by tester.
+
+The rollback matrix now unconditionally calls switchBack again with identical `now`, including after `renamed` and `published`; both focused reruns passed. This closes the earlier retry-coverage gap without relaxing the retained-copy or integrity assertions. All child processes collected.
