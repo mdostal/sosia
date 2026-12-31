@@ -41,12 +41,19 @@ try {
   } else {
     const tools = speechTools(home);
     console.log("Installed tools:", tools);
+    // Homebrew's folders are always looked in, and what is already there is not downloaded: that would prove nothing.
+    const others = Object.values(tools).filter((file) => !file.startsWith(path.join(home, "tools") + path.sep));
+    if (others.length) throw new Error(`These are not the downloaded ones: ${others.join(", ")}. On a Mac with Homebrew, hide it; \`say\` is silent in there, so make the file first:
+  say -o said.wav --file-format=WAVE --data-format=LEI16@22050 "${SPOKEN}"
+  sandbox-exec -p '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew"))' node scripts/try-speech-setup said.wav`);
 
-    // A spoken file from the command line, or one that espeak-ng says. A tone would prove nothing.
+    // A spoken file from the command line, or one that espeak-ng or a Mac says. A tone would prove nothing.
     const wav = path.join(home, "made-up-speech.wav");
     process.env.PATH = oldPath;
     if (process.argv[2]) fs.copyFileSync(process.argv[2], wav);
-    else if (spawnSync("espeak-ng", ["-w", wav, SPOKEN], { stdio: "ignore" }).status !== 0) {
+    else if (process.platform === "darwin") {
+      if (spawnSync("say", ["-o", wav, "--file-format=WAVE", "--data-format=LEI16@22050", SPOKEN], { stdio: "ignore" }).status !== 0) throw new Error("This Mac could not say the made-up sentence.");
+    } else if (spawnSync("espeak-ng", ["-w", wav, SPOKEN], { stdio: "ignore" }).status !== 0) {
       throw new Error(`No espeak-ng here. Give a WAV file in which somebody says: "${SPOKEN}"`);
     }
     process.env.PATH = "";

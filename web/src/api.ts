@@ -986,6 +986,7 @@ export interface SpeechSetupStatus {
   items: SpeechSetupItem[];
   totalBytes: number;
   manualSteps: string[];
+  notTried: string | null;
   running: boolean;
   stage: string | null;
   error: string | null;
