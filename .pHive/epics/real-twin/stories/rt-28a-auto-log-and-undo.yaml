@@ -1,0 +1,162 @@
+id: rt-28a-auto-log-and-undo
+epic: real-twin
+title: The log and undo in Waiting (PANT-4793)
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-67-undo-that-holds
+- rt-18-career-cards
+- rt-34-brief-d-automatic
+- rt-49-marks-words-explanation
+description: |-
+  Show what was taken in automatically, and let the owner take any of it back. Waiting gets two tabs: "For you" (what stands there today) and "Taken in automatically": by pass, inside it by job, each line with its sources and Undo. Passes are still shut; the screen is tested with a pass that a test ran.
+
+  src/app/routes/passes.ts (from rt-27b) is made complete, owner:
+
+  | Route | In | Out |
+  | --- | --- | --- |
+  | GET /api/auto | | `{ enabled, level, passes, lines }`, by pass and job, 50 a page; an undone line has its `press` |
+  | POST /api/auto/look | `{ level? }` | counts per kind, `wideWouldAdd`, three examples |
+  | POST /api/auto/set | `{ enabled?, level? }` | settings |
+  | POST /api/auto/run | `{ level?, limit? }` | the pass |
+  | POST /api/auto/undo | `{ line }`, `{ job }`, `{ pass }` or `{ all: true }` | `{ undone, press, kept: [{ id, reason }], left }` |
+  | POST /api/auto/again | `{ press }` | what `takeAgain` says |
+
+  web/src/parts/AutoLog.tsx (new), and the two tabs in web/src/screens/Waiting.tsx.
+
+  States it must name: none, few, many, undone, again with what was left out, kept because of a later yes, undo of 1,000 stopped half way, failed.
+
+  Words: "Nothing taken in yet. It starts after your papers are read."; "3 lines were left for you, because sources disagree"; "Undone. Take it in again"; "rests on one source now". A line whose name may not be said: "A line from a held source".
+
+  Do:
+  - keep an undone line in its place, struck through, with "Take it in again"
+  - open a job by itself when the pass has under 10 lines; else closed, "Larkspur Maps, 23 lines, at least 2 sources each"; five passes, then "Earlier passes"
+  - ask once in the page before Undo all, with the number
+  - send a long undo in steps, show progress, and let it be stopped
+  - give each line its sources, which open as everywhere
+
+  Do not change:
+  - PASSES_OPEN
+  - Cards and Rows, keys and focus of what stands in "For you"
+  - the badge: nothing of the log counts in it
+  - no rating here: right, wrong and lessons are rt-86
+  - no movement `waiting-yes` for what was taken in automatically
+
+  Run:
+  - npx vitest run src/__tests__/app-passes.test.ts src/__tests__/auto-undo.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm test -w web -- auto-log.test.tsx waiting-keys.test.tsx waiting-feed.test.tsx
+  - npm run e2e -w web -- waiting.spec.ts auto-log.spec.ts
+  - npm run typecheck && npm run typecheck -w web && npm test && npm test -w web
+
+  The rule of every screen story (D79): Drawn by brief D (and A for the marks); compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/app-passes.test.ts (rt-27b), src/__tests__/auto-undo.test.ts (rt-67), src/__tests__/marker-everywhere.test.ts (rt-45), src/app/routes/passes.ts (rt-27b), src/auto-accept.ts (rt-27b), web/src/api/passes.ts (rt-27b), .pHive/design/career-automatic/ (rt-34).
+
+  Side by side: web/src/screens/Waiting.tsx after rt-18. src/app/server.ts already has the line of rt-27b. rt-73 may run beside it. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given 214 made-up lines in 3 passes, when the tab opens at 1440, then passes and jobs stand left, the picked job's lines right; at 390 one column, Undo under its line.
+- Given nothing was taken in, then the tab says "Nothing taken in yet. It starts after your papers are read."
+- Given a line is undone, then it stays in its place, struck through, and "Take it in again" brings it back.
+- Given a pass was undone, one paper held and one line refused since, when it is taken in again, then the page says how many came back and names each one left out with its reason.
+- Given the owner said yes to a job since, when its pass is undone, then the page says that it stays and why.
+- Given Undo all of 1,000 lines stopped at 400, then the page says 400 undone, 600 as before, and Go on.
+- Given an undo fails, then the alert stands at that line, says what happened and that nothing was changed, and has Try again.
+- Given a line whose sources became one family, then it says "rests on one source now".
+- Given an undone line of a held paper, then no name is on the page.
+- Given the page is read out, then each line says "Taken in automatically"; given it is seen, then the half square and the words, never a tick.
+- Given each route with no key, then 401; from a paired device, then answered; from a removed one, then 401; on a copy of GigRadar, then 409 mirror; with a body that is too long, then 413. On that copy the tab opens and says why it cannot write.
+- Given keys only, then the tabs change with the arrows, a job opens with Enter and closes with Escape, and after Undo the focus is on "Take it in again".
+- Given the built screen, when /plugin-hive:visual-qa compares it with brief D, then it matches.
+steps:
+- id: ui-design
+  description: Brief D is the story rt-34-brief-d-automatic; the marks are brief A (rt-30). Read .pHive/design/career-automatic/ and check that all eight states are drawn.
+  agent: ui-designer
+  delegates_to: design
+- id: research
+  description: Read web/src/screens/Waiting.tsx after rt-18, web/src/parts/Tabs.tsx, src/app/routes/passes.ts, `undoAuto` and `takeAgain`.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: 'Write the route cases, web/src/__tests__/auto-log.test.tsx per state, and web/e2e/auto-log.spec.ts with all eight states. A test makes its pass with `open: true` on the made-up career.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Complete the routes, then AutoLog.tsx, then the tabs.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Run /plugin-hive:visual-qa against career-automatic and Ariadne for light, dark and motion. Undo with keys only at 390. Look at a page of 50 lines with a slow server.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/screens/Waiting.tsx
+    purpose: the tabs go around what is there
+  - path: web/src/parts/Tabs.tsx
+    purpose: the tabs of the app
+  - path: src/app/routes/passes.ts
+    purpose: (new in rt-27b)
+  - path: src/auto-accept.ts
+    purpose: '`autoOverview`, `undoAuto`, `takeAgain`'
+  - path: web/src/parts/states.ts
+    purpose: the words, with those of rt-49
+files_to_modify:
+- file: src/app/routes/passes.ts
+  change: again; undo by job; pages of 50; `press`
+- file: src/auto-accept.ts
+  change: '`autoOverview` by pass and job'
+- file: web/src/api/passes.ts
+  change: (new in rt-27b) the types
+- file: web/src/parts/AutoLog.tsx
+  change: new
+- file: web/src/screens/Waiting.tsx
+  change: two tabs
+- file: web/src/route.ts
+  change: '`tab=auto` on waiting'
+- file: web/src/app.css
+  change: the log, from tokens
+- file: src/__tests__/app-passes.test.ts
+  change: again, and the job
+- file: web/src/__tests__/auto-log.test.tsx
+  change: new
+- file: web/e2e/auto-log.spec.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The log of what was taken in"; no other paragraph changed
+code_examples:
+- from: web/src/screens/Waiting.tsx
+  snippet: '          <Tabs label="Show as" tabs={VIEWS} on={view} onPick={show} />'
+- from: src/auto-accept.ts
+  snippet: 'export function autoOverview(db: DatabaseSync) {'
+design_decisions:
+- The log stands in Waiting as a second tab, by pass and job; undo for a line, a job, a pass and all (D17, D33).
+- Undo is itself undoable and names what it left out (D35, D64).
+- It says "pass", never "round" (D79).
+- The screen comes before the first pass (D57); PANT-4793 is this story and rt-28b.
+cross_cutting:
+- concern: documentation
+  action: docs/ARCHITECTURE.md, .pHive/CONTEXT.md (pass, taken in, the log) and README.md where Waiting is described.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The log can grow to thousands of lines. It is read by pages, never whole.
+- 'A job is no column of the log: the group is worked out from the target. A line that has no target any more stands under the employer its suggestion names, or under "No employer named".'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: rt-28a, the table of routes; "`GET /api/auto` gives `press` on an undone line too, or the screen cannot call `again`."
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '1.4: "Every line opens its sources. Filter by kind. Disputed and held lines are never in it."'

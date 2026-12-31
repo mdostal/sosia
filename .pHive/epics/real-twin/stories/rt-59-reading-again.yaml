@@ -1,0 +1,122 @@
+id: rt-59-reading-again
+epic: real-twin
+title: Reading again
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-58-reading-asks-for-ties
+description: |-
+  Papers will be read a second time, by a better reader or after a change. Then nothing the owner decided may come back, and a waiting row may gain what it lacked. This story fixes what happens in eight cases, as one table test.
+
+  | Case | Expected |
+  | --- | --- |
+  | same words again | seen; nothing new |
+  | a waiting row gains its employer, one can be meant | same row |
+  | a fact with a yes gains its employer | no new fact; the employer waits on its job card |
+  | two could be meant | one new row that asks |
+  | a name reworded | a second row, "also written as" on the card |
+  | a summary reworded after a no | still no; no row (changes today's "other words are a new ask") |
+  | a tie that waits, or has a yes, met again | seen |
+  | a refused tie met again, in the same or another paper | still no; no row |
+
+  The mark that a paper was read keeps its key `read-by-model:<hash>`; its value is `{"v":2,"at":…}` since rt-58. A mark that is a plain date is version 1. `wasRead` stays true for both; a new `readVersion(db, hash): 1 | 2 | null` tells them apart.
+
+  Do:
+  - `suggestIn` in src/record.ts: an employer gained is attached to the one waiting row that can be meant, with the new passage beside the old
+  - keep the passage of the first reading: a row gains sources, it loses none
+  - let a paper read by version 1 be read again only when somebody asks for it: "Read it for me" on that paper, or rt-73
+
+  Do not change:
+  - the fingerprint of a suggestion that is on file
+  - the owner's edited words
+  - what a no covers for ties (rt-47)
+  - no paper is read again by itself because of this story
+
+  Run:
+  - npx vitest run src/__tests__/reading-again.test.ts src/__tests__/suggest-from-documents.test.ts src/__tests__/suggestion-rules.test.ts src/__tests__/record.test.ts src/__tests__/read-all.test.ts src/__tests__/forget.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: src/record.ts: after rt-27b and before rt-66. src/material/suggest.ts and src/suggestion-identity.ts: before rt-72a and rt-68. Take that turn. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given each row of the table as made-up suggestions of Marlo Quill, when the paper is read a second time with the fixed answer, then the number of rows and their states are as the table says.
+- Given "Systems developer" with no employer waits from resume.txt, when it is read again as "Systems developer, Gullwing Ferries", then it is the same row with the employer, and both passages stand under it.
+- Given two waiting "Developer" rows, one from 2009 and one from 2014, when a third reading gives "Developer, Moorhen Press" without dates, then one new row asks which is meant.
+- 'Given the owner refused "Tide table: made timetables", when the reading says "Tide table: wrote the timetables", then no row appears.'
+- Given the refused tie "Ledgerline at Gullwing Ferries", when a second paper says it, then no row appears.
+- Given a paper with a version 1 mark, then wasRead is true and readVersion is 1; after a new reading it is 2.
+- Given the paper is forgotten, then its mark is gone in either form.
+steps:
+- id: research
+  description: Read `suggestIn`, `askedBefore` and `fingerprint` in src/record.ts, src/suggestion-refusals.ts, src/suggestion-identity.ts, and READ_MARK in src/material/suggest.ts.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/reading-again.test.ts: one table, one row each case, the same check for all. Mark the expectation of an older test that a reworded summary is a new ask, and change it.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Change `suggestIn` for the employer gained and the reworded summary; add `readVersion`.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Read the same paper three times in every order of the cases. Try an employer gained on a row that the owner has edited, and one that is held.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/record.ts
+    purpose: '`suggestIn`, `askedBefore`, `fingerprint`'
+  - path: src/material/suggest.ts
+    purpose: READ_MARK, `wasRead`, `readDocument`
+  - path: src/suggestion-refusals.ts
+    purpose: what a no covers
+  - path: src/suggestion-identity.ts
+    purpose: when two claims are one
+files_to_modify:
+- file: src/record.ts
+  change: the employer gained; the reworded summary
+- file: src/material/suggest.ts
+  change: '`readVersion`'
+- file: src/suggestion-refusals.ts
+  change: a refused fact covers another summary
+- file: src/suggestion-identity.ts
+  change: '`oneMeant`: the single waiting row that can be meant'
+- file: src/__tests__/reading-again.test.ts
+  change: new
+- file: src/__tests__/record.test.ts
+  change: the changed expectation
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Reading again"; no other paragraph changed
+code_examples:
+- from: src/record.ts
+  snippet: // A no covers its own words. Other words from the same place are a new ask.
+- from: src/material/suggest.ts
+  snippet: |-
+    /** Whether the owner's model read this document to its end before. */
+    export const wasRead = (db: DatabaseSync, hash: string): boolean => getMeta(db, `${READ_MARK}${hash}`) !== null;
+design_decisions:
+- The eight rows of the table (D23).
+- The mark carries the reading's version in its value, never in its key, because forget deletes the key (D6).
+- 'It goes out with (d), not (b): the mark''s version came with rt-58 (D74).'
+cross_cutting:
+- concern: documentation
+  action: A paragraph "Reading again" with the table.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- '"One can be meant" too wide joins two jobs of one title. When in doubt the row asks.'
+references:
+- path: .pHive/epics/real-twin/docs/career-design-discussion.md
+  relevant_excerpt: The table under "Reading again, with a table test (D23)".

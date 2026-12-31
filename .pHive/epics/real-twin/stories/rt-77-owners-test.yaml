@@ -1,0 +1,86 @@
+id: rt-77-owners-test
+epic: real-twin
+title: The owner's test
+status: pending
+complexity: low
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-76-release-d-own-twin
+description: |-
+  The owner tests release (d) on their own twin and says what is not right. The planner gives them a short note first, so that what is known to be missing does not come back as a fault, and takes their findings into triage.
+
+  The note to the owner, one page at most:
+  - what to try, in five lines: a technology they used in an early job; a job card in Waiting; the log and one Undo; a certificate; the switch in Settings
+  - what is known and not a fault: two spellings of one technology are still two rows; pointing explains technologies but not yet today's job bars; the drawn timeline and Record for jobs come in slice 2; a certificate without its paper cannot be typed in yet; a page list for the website is not there yet
+  - how to answer: any words, a picture, or one line each; nothing has to be complete
+
+  Findings go through `/plugin-hive:triage`, each with what they saw, what they expected, and on which screen.
+
+  Do:
+  - send the note through the app the owner uses with the planner, not as a file to look for
+  - ask nothing the twin already answers
+  - turn each finding into words with made-up names before it goes into the repo
+
+  Do not change:
+  - no finding is argued away: also "this is ugly" is one
+  - no fix in this story
+  - the owner is not asked to go through all questions or all waiting lines
+
+  Rules for this story: it is done by the planner on the owner's own computer, not by a builder. Every live step comes after a backup that was checked. Only counts, places and states are written down: never a name, a firm, a line or a word of a paper, neither here nor in a pull request, an issue or a chat with an agent. No agent opens the real twin; the planner uses the app and its commands. Scratch goes under /pantheon/scratch.
+
+  Not on dev on 31 December, made by an earlier story: .pHive/epics/real-twin/docs/release-d-own-twin.md (rt-76).
+acceptance_criteria:
+- Given the note, when it is sent, then it names the two spellings and today's job bars, and fits on one page.
+- Given the owner's findings, when they are taken in, then each is in .pHive/triage/queue.yaml with screen, seen and expected, without a name from their twin.
+- Given a finding that something true is missing or something false is on file, then it stands first in the queue.
+- 'Given the owner''s words on the early jobs, then the note of the story says whether the technologies of their first jobs are there: yes, partly or no.'
+- Given all findings are in, then slice 1 is closed or its open rest is named.
+steps:
+- id: note
+  description: Write the note from the changelog of (d) and the results of rt-76. Read it as somebody who has seen none of the plans.
+  agent: planner
+- id: test
+  description: Send it and wait. Answer questions; do not steer.
+  agent: planner
+  depends_on:
+  - note
+- id: triage
+  description: Run /plugin-hive:triage with the findings, one by one.
+  agent: planner
+  depends_on:
+  - test
+- id: close
+  description: Write the outcome in two lines into the epic's cycle notes; scripts/check-public; draft pull request to dev.
+  agent: planner
+  depends_on:
+  - triage
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: CHANGELOG.md
+    purpose: what (d) holds
+  - path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+    purpose: 'part 4, release (d): what is said once'
+  - path: .pHive/epics/real-twin/docs/release-d-own-twin.md
+    purpose: (new in rt-76) the counts
+files_to_modify:
+- file: .pHive/triage/queue.yaml
+  change: new or added to by /plugin-hive:triage
+design_decisions:
+- The owner is asked to test after release (d), not before all sources are in (O16, D60).
+- Two spellings stay two rows until slice 2, and the note says so (D38).
+- The explanation box on today's job bars comes in slice 2, and the note says so (D46).
+cross_cutting:
+- concern: documentation
+  action: None in the product; the findings are the output.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- A long note is not read. Five lines to try, five that are known.
+- Findings hold names. They are rewritten before they are saved.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '"rt-77 the owner''s test; findings into `/plugin-hive:triage`."'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: '"Two spellings are two rows. A changelog line is not enough: rt-77''s note to the owner names it, or it comes back as a fault."'

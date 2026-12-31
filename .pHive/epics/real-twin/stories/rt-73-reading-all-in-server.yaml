@@ -1,0 +1,145 @@
+id: rt-73-reading-all-in-server
+epic: real-twin
+title: Reading all papers, in the server
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-59-reading-again
+- rt-62-distinct-sources
+- rt-66-passes-for-ties
+- rt-101-routes-and-api-folders
+description: |-
+  Reading all papers takes hours. It must not hang on an open window: the app's server reads, keeps where it is, goes on after a restart, stops when the owner says so, and says plainly when the plan's limit is reached. `readAll` (rt-24) does the reading; this story gives it a place to live and the right order. No screen (rt-74).
+
+  src/material/reading.ts (new):
+
+      startReading(home: string, reader: ModelClient): ReadingState
+      stopReading(home: string): ReadingState
+      readingState(home: string): ReadingState
+      resumeReading(home: string, reader: ModelClient | null): void     // called once at the start of the server
+
+      interface ReadingState { state: "going" | "stopped" | "limit" | "done"; byOwner: boolean; read: number; left: number;
+        held: number; close: number; msPerPaper: number | null; stopped: string | null }
+
+  It is kept in `reading.json` in the twin's folder: counts, states and times only; never a name or a word of a paper.
+
+  src/material/read-all.ts: papers about work first (resumes, LinkedIn, website), the longest of each family (`familiesOf`, rt-62) first; the others of a family are not read and are counted in `passedOver.close`.
+
+  Do:
+  - ask `checkPapers` (rt-54) first; a paper not looked at yet, or held, is never given out
+  - ask again before each part whether the paper is held or gone
+  - go on by itself after a restart, unless `byOwner` is true
+  - tell the plan's limit (`too_many`) from other stops: state "limit"; it goes on when somebody presses Go on, and once an hour (†) it tries one paper
+  - measure time after five papers and leave `msPerPaper` null before
+  - let a pass follow a finished reading. While passes are shut that is a no: call `runAuto` and take "Not yet" as an answer. An upgrade never starts one
+  - put reading.json in LEFT_OUT and TOP_LEFT_OUT of src/backup.ts
+  - clear what is held in memory when something is forgotten
+
+  Do not change:
+  - how one paper is read (`readDocument`)
+  - AT_ONCE, FAILS_IN_A_ROW and what stops a run
+  - `sosia read` and its report, apart from the added count `close`
+  - nothing starts a reading by itself the first time: only a press does
+
+  Run:
+  - npx vitest run src/__tests__/reading.test.ts src/__tests__/read-all.test.ts src/__tests__/backup.test.ts src/__tests__/backup-leftovers.test.ts src/__tests__/forget.test.ts src/__tests__/app-server.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/auto-accept.ts (rt-27b), src/distinct-sources.ts (rt-62).
+
+  Side by side: src/material/read-all.ts after rt-54a; src/app/server.ts beside rt-28a: one block each. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given eight versions of one made-up resume, when the reading runs, then the longest is read, seven are not, and `close` is 7.
+- Given 142 papers of which 4 are held and 2 not looked at, then none of the six is sent to the scripted model, and `held` is 4.
+- Given a reading at paper 38, when the server stops and starts, then it goes on at the 39th and asks nothing twice.
+- Given the owner pressed Stop at paper 38, when the server starts again, then it stays stopped with `byOwner` true.
+- Given the model answers `too_many`, then the state is "limit", `stopped` says so in words, and what was found is kept.
+- Given a paper is held while it waits in the queue, then it is not sent; given it is held between two parts, then the second part is not sent.
+- Given four papers are read, then msPerPaper is null; given five, then it is a number.
+- Given a finished reading with passes shut, then no pass ran and no error is shown.
+- Given reading.json, when it is read, then it holds no name and no word of any paper; and no backup holds the file.
+- Given a copy of GigRadar, then startReading refuses with MirrorError and nothing is sent.
+- Given two presses on start, then one reading runs.
+steps:
+- id: research
+  description: Read src/material/read-all.ts, how src/app/server.ts starts and ends long work (sound, automatic backup), src/backup.ts lines 35 to 85, and the first look of rt-54.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/reading.test.ts with the scripted model of src/model/fake.ts: order, stop, restart, limit, held in between.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Order and `close` in read-all.ts first, then src/material/reading.ts, then the start of the server, then the backup lists.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Kill the server in the middle of a paper. Let a backup and an update run beside the reading. Fill the disk for reading.json: the reading goes on or says why.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/material/read-all.ts
+    purpose: '`toRead`, `readAll`, STOPS, `passedOver`'
+  - path: src/material/suggest.ts
+    purpose: '`readDocument`'
+  - path: src/distinct-sources.ts
+    purpose: (new in rt-62) `familiesOf`
+  - path: src/auto-accept.ts
+    purpose: '`runAuto`'
+  - path: src/backup.ts
+    purpose: LEFT_OUT and TOP_LEFT_OUT
+  - path: src/app/server.ts
+    purpose: where long work starts and ends
+files_to_modify:
+- file: src/material/reading.ts
+  change: new
+- file: src/material/read-all.ts
+  change: order, `close`, the hold asked again
+- file: src/backup.ts
+  change: reading.json left out
+- file: src/app/server.ts
+  change: goes on at the start, ends with the server
+- file: src/__tests__/reading.test.ts
+  change: new
+- file: src/__tests__/read-all.test.ts
+  change: '`close`'
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Reading all papers, in the server"; no other paragraph changed
+code_examples:
+- from: src/material/read-all.ts
+  snippet: 'const passedOver = { readBefore: 0, same: 0, copies: 0, byCode: 0 };'
+- from: src/material/read-all.ts
+  snippet: '  const rows = db.prepare("SELECT id, hash, name, text FROM documents WHERE hash NOT LIKE ''commit:%'' ORDER BY id").all()'
+design_decisions:
+- The reading runs in the app's server and goes on by itself after a restart unless the owner pressed Stop (D27).
+- The longest of each family first, the others offered, not read (D27, D76).
+- A pass follows a finished reading; an upgrade never starts one.
+- reading.json stays out of backups (D78).
+- A held paper is checked in `toRead` and before each part is sent (D48).
+cross_cutting:
+- concern: documentation
+  action: A paragraph "Reading all papers, in the server"; the line about `sosia read` in README.md.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- Two processes on one twin, the app and the command line, may both read. The lock decides; the second says who reads.
+- Trying again once an hour is a starting value; the limit of a plan may last longer.
+- '`toRead` loads every text to order by length. With 600 papers measure it.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-73: "Goes on by itself after a restart unless byOwner; checkPapers first; a pass follows a finished reading and each turning on of the switch; an upgrade starts none."'
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: 'Item 1: "The hold is checked in toRead, again before each part is sent".'

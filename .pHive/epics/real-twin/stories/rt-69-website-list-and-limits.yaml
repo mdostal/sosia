@@ -1,0 +1,158 @@
+id: rt-69-website-list-and-limits
+epic: real-twin
+title: 'The owner''s website: list and limits'
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-62-distinct-sources
+- rt-101-routes-and-api-folders
+description: |-
+  From one address of the owner's website Sosia finds the pages, and offers them to tick. This story makes the list and its limits, and widens the fetcher just enough: site maps and PDFs, on the same host only. No screen (rt-70).
+
+  src/material/page-list.ts (new):
+
+      listSite(url: string, opts?: ListOptions): Promise<{ pages: Array<{ url: string; title: string | null }>; cut: boolean }>
+      takePages(home: string, list: string, urls: readonly string[], opts?): Promise<{ added: AddedPage[]; failed: Array<{ url: string; reason: string }> }>
+
+  - The site's own list of pages, if it has one (robots.txt, /sitemap.xml); else the addresses on the given page and one step further.
+  - 60 pages at most; `cut` says that there were more. Addresses that differ only in their query or fragment are one.
+  - The last list is kept in `page-list.json` in the twin's folder with an id. `takePages` takes only addresses of that list, checks each again, and adds it through `addPage`.
+
+  src/material/page.ts: `fetchPage` takes `{ sameHost?: string, types?: readonly ("html" | "text" | "xml" | "pdf")[] }`. Without them it is as today.
+
+  | Limit | Value |
+  | --- | --- |
+  | requests for one list, site maps counted | 60 |
+  | one page | 2 MB, 15 s, 5 redirects (as today) |
+  | all together | 5 min (†), 50 MB (†) |
+  | site map | depth 2 (†), 5 MB unpacked (†) |
+  | PDF | 10 MB (†) |
+  | at the same time | one |
+
+  src/app/routes/pages.ts (new), owner: `POST /api/pages/list { url }`, `POST /api/pages/take { list, urls }` (60 at most). (`/api/site/*` is the link to the public website; do not use it.)
+
+  Do:
+  - refuse another host after EVERY redirect when `sameHost` is set; "www." and the bare name are the same host only when the first page redirects from one to the other
+  - read a PDF like a file that was dropped on Add
+  - say of a page with no text without scripts: "This page shows nothing without scripts. Save it and add the file."
+  - put page-list.json in LEFT_OUT and TOP_LEFT_OUT of src/backup.ts, and let a forget of a page take its line out
+  - give titles as plain text
+
+  Do not change:
+  - the checks of src/material/page.ts: https only, private addresses refused, the looked-up address is the one used
+  - `POST /api/documents/page` and what it answers
+  - no page is read or added without a tick
+  - no cookie, no sign-in, no script is run
+
+  Run:
+  - npx vitest run src/__tests__/page-list.test.ts src/__tests__/page-fetch.test.ts src/__tests__/app-pages.test.ts src/__tests__/slides-and-pages.test.ts src/__tests__/backup.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/distinct-sources.ts (rt-62).
+
+  Side by side: src/app/server.ts gets one line; rt-71b too. A merge there is two added lines. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given the made-up site marlo.example with a site map of 12 pages, when it is listed, then 12 pages come with their titles and `cut` is false.
+- Given no site map, then the pages linked from the given page and from those come, on the same host only.
+- Given a site with 300 pages, then 60 come and `cut` is true, after 60 requests at most.
+- Given an endless calendar (`/day/1` links to `/day/2`), then it ends within the limits.
+- Given a site map that lists itself, then it is read once.
+- Given a page that redirects to this computer, to an address of a private network or to another host, then it is refused at that redirect.
+- Given a packed site map that unpacks to 50 MB, then it stops at 5 MB.
+- Given `/work?a=1` and `/work?a=2`, then one address stands in the list.
+- Given takePages with an address that is not in the list, then it is refused and nothing is added.
+- Given a page whose list line was fine and that now redirects elsewhere, then it is in `failed` with its reason, and the others are added.
+- Given a page that is nearly the resume, then distinctSources counts them as one.
+- Given the two routes with no key, then 401; from a paired device, then answered; from a removed one, then 401; on a mirror, then 409; with 61 addresses or a body that is too long, then refused.
+steps:
+- id: research
+  description: Read all of src/material/page.ts and src/__tests__/page-fetch.test.ts (how a test answers in place of a site), `addPage`, and item 12 of the security review.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/page-list.test.ts with a made-up site served by the test's own `request` and `lookup`; the endless calendar, the self-listing map and the inside redirect first. Then src/__tests__/app-pages.test.ts.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Options of `fetchPage` first, with every old test green; then page-list.ts; then the route.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Attack it: a redirect after the third hop, a name that changes its address between two requests, a title with markup, an address with a user name in it. Count the requests yourself.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/material/page.ts
+    purpose: '`fetchPage`, `fetchWithin`, `addPage`, `checkPageUrl`'
+  - path: src/material/read.ts
+    purpose: how a PDF file is read
+  - path: src/distinct-sources.ts
+    purpose: (new in rt-62)
+  - path: src/backup.ts
+    purpose: LEFT_OUT and TOP_LEFT_OUT
+  - path: src/app/server.ts
+    purpose: POST /api/documents/page, today's one page
+files_to_modify:
+- file: src/material/page-list.ts
+  change: new
+- file: src/material/page.ts
+  change: '`sameHost` and `types`'
+- file: src/app/routes/pages.ts
+  change: new
+- file: src/app/server.ts
+  change: one dispatch line
+- file: src/backup.ts
+  change: page-list.json left out
+- file: src/forget-twin.ts
+  change: a forgotten page leaves the list
+- file: web/src/api/pages.ts
+  change: 'new: the types'
+- file: src/__tests__/page-list.test.ts
+  change: new
+- file: src/__tests__/app-pages.test.ts
+  change: new
+- file: src/__tests__/page-fetch.test.ts
+  change: rows for the two options
+- file: .pHive/CONTEXT.md
+  change: '"no followed links" is no longer true for the owner''s own site'
+- file: docs/ARCHITECTURE.md
+  change: 'one short paragraph under a new heading "The owner''s website: its pages"; no other paragraph changed'
+code_examples:
+- from: src/material/page.ts
+  snippet: |2-
+            next = new URL(location, url).href;
+            continue;
+- from: src/material/page.ts
+  snippet: '      if (type && !isPlain && type !== "text/html" && type !== "application/xhtml+xml") throw new ReadError("That address did not return a web page or plain text.");'
+design_decisions:
+- The site's own list, else the given page and one step further; same host, 60 at most; the owner ticks (D32).
+- It does not hold up release (d) (D75).
+- page-list.json stays out of backups (D78).
+- The routes are /api/pages/*, because /api/site/* is taken (D78).
+cross_cutting:
+- concern: documentation
+  action: .pHive/CONTEXT.md, README.md where pages are described, and a paragraph with the table of limits.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- This story loosens a check that keeps the app away from the inside of a network. Every loosening is an option that is off by default.
+- The daggers are starting values; a site on a slow host may need more than 5 minutes.
+- Sites that build themselves with scripts give an empty list. The words must say so, not "nothing found".
+references:
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: 'Item 12: "listed pages stay on the same site after every redirect, and the server checks the ticked addresses again. The 60 limit counts requests, site maps included."'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'Item 12 limits: "today''s 2 MB, 15 s, 5 redirects; †5 min and 50 MB in all; †site map depth 2, 5 MB unpacked; †PDF 10 MB; one at a time".'

@@ -1,0 +1,109 @@
+id: rt-33-brief-c-read-my-papers
+epic: real-twin
+title: 'Brief C: Read my papers'
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-30-brief-a-marks
+- rt-32-brief-i-hold-and-way-back
+description: |-
+  Draw brief C: one press reads all papers. On Add: what is in and what is not, what would go to the owner's Claude and what is held, start, progress, stop, and the receipt; on Home one line while it runs. The list before the start is the one of `career-hold` (rt-32). The pages of a website are drawn here too; they are built later (rt-70).
+
+  Part 1.3 of the UI review says "Stopped after 38 … Go on" for a restart. That was replaced: after a restart the reading goes on by itself, unless the owner stopped it.
+
+  The call, word for word:
+
+  /plugin-hive:design "design the flow Read my papers on Add, with the list of which sources are in and which are not, and its line on Home. All ten states of 1.3 in .pHive/epics/real-twin/docs/career-ui-review.md: before, running, stopped, Claude not reachable, some unreadable, finished with its receipt, held, nothing to read, copy of GigRadar, missing kinds. Follow part 5 there. It goes on by itself after a restart unless the owner stopped it; states for the plan's limit, no model chosen, and close versions offered, not read; the list of career-hold before the start. Also the pages of a website: one address, its list to tick, 60 at most, a page without text, some failed, taken." --topic career-reading
+
+  Rules for every brief: start from `.pHive/design/real-twin/` and its `source/` build; tokens, type and marks from `.pHive/brand/`; nothing in the approved drawing changes unless named. Add new moments to `.pHive/brand/motion.yaml` first. Draw light and dark at 390 and 1440 and check 320, 1100 and 1280. Draw every state listed. Made-up names of the drawing only (Larkspur Maps, Corrigan & Vale Print, Orderbase, Press tools, Print orders, Tansy & Rook). HTML buttons, not SVG shapes; 44 px targets (24 for bars on a wide window); full use with keys; less motion shown. No second yes of the owner is awaited (D8).
+
+  Do:
+  - run the skill `/plugin-hive:design` itself with its own agents and output files; if one of its tools is missing, say which step did not run
+  - read the documents the call names before drawing
+  - draw the receipt with three links: taken in automatically, questions, one source so far
+  - draw the kinds that are missing as "not added yet" with Add
+  - say for certificates: "The certificate itself is not on file. Add the paper."
+  - add the entry `career-reading` to .pHive/design/index.yaml with brief, export paths, motion and story
+  - then run `/plugin-hive:design-review` on the result and put right what it finds
+
+  Do not change:
+  - .pHive/design/real-twin/ (the approved drawing)
+  - anything under src/ and web/: this story draws, it does not build
+  - an existing entry of motion.yaml
+  - no new colour, no new type size, no new mark
+
+  Run:
+  - scripts/check-tokens
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: comes after rt-32 (its list of held papers) and beside briefs B, D and E. .pHive/design/index.yaml and motion.yaml are shared: add your own entries only.
+acceptance_criteria:
+- Given 142 papers of which 4 are held, when the state "before" is drawn, then it says how many go to the owner's Claude, how many are held, and leads to the list with "Hold this paper" and "Let it go".
+- Given a running reading, then "Paper 38 of 142", a bar that moves only when a paper is done, "Found so far", and Stop; a time left only once five papers have been measured.
+- Given the plan's limit, no model chosen, and Claude not reachable, then each says its cause in words, what is kept, and what to do; none looks like the end.
+- Given close versions of one resume, then the longest is read and the others are "offered, not read" with a way to read one.
+- Given the website's pages, then the drawings show the list to tick, a list cut at 60, one page only, a page with no text without scripts, some failed, another host refused, and taken.
+- Given 390 px, then the reading comes first and Stop stays above the bottom bar.
+- Given .pHive/design/index.yaml, when it is read, then `career-reading` is there and every path it names exists.
+- Given motion.yaml, when it is compared with dev, then entries were only added, each with its less-motion form.
+- Given /plugin-hive:design-review, when it has run on the drawing, then its review file stands beside it and no blocking finding is open.
+- Given every picture, when it is looked at, then only made-up names stand in it.
+steps:
+- id: ui-design
+  description: Run /plugin-hive:design with the call above (topic career-reading).
+  agent: ui-designer
+  delegates_to: design
+- id: review
+  description: Run /plugin-hive:design-review against the call, the list of states and the brand; walk each state at 390 and 1440, light and dark; measure new colour pairs.
+  agent: reviewer
+  depends_on:
+  - ui-design
+- id: revise
+  description: Put right what the review found, and draw the changed states again.
+  agent: ui-designer
+  depends_on:
+  - review
+- id: integrate
+  description: Draft pull request to dev with the drawing, the index entry and the motion entries; scripts/gate-summary where it applies.
+  agent: developer
+  depends_on:
+  - revise
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/real-twin/brief.md
+    purpose: the approved look this drawing stays inside
+  - path: .pHive/design/real-twin/source/build.mjs
+    purpose: how the approved pages were built
+  - path: .pHive/brand/brand-system.yaml
+    purpose: colours, type, marks
+  - path: .pHive/brand/motion.yaml
+    purpose: the movements that exist
+  - path: .pHive/design/index.yaml
+    purpose: where a drawing is listed
+files_to_modify:
+- file: .pHive/design/career-reading/
+  change: 'new: brief, drawings as HTML, PNGs at 390 and 1440 in light and dark, the constraint files the skill writes'
+- file: .pHive/design/index.yaml
+  change: one new entry, career-reading
+- file: .pHive/brand/motion.yaml
+  change: new entries only, where the brief needs one
+design_decisions:
+- One press reads all; time is shown after five papers and never promised (D27).
+- It goes on by itself after a restart unless the owner pressed Stop (D27).
+- The website's list is drawn here (D32, D79).
+- Held papers never go out, and the list before the start says so (D48).
+cross_cutting:
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- Two flows in one brief. If the drawing grows too large, draw the reading first; the website's pages wait for rt-70.
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '1.3, the table of ten states; "Not in Settings: it is a thing to do."'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'Part 5, C, and part 4, release (d): "Your website: 4 pages in. Add another page by its address." No button for a page list before rt-70.'

@@ -1,0 +1,123 @@
+id: rt-71a-certificate-paper-and-version
+epic: real-twin
+title: 'Certificates: the paper itself, one or two, the version'
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-58-reading-asks-for-ties
+- rt-63-ties-on-job-card
+- rt-64b-question-and-answer
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  Of a certificate three things must be clear: is the certificate itself on file or only a mention of it, are two entries one certificate or two, and which version is it. This story decides them in code.
+
+  src/certificates.ts, new:
+
+      isPaperOf(doc: { text: string; readAsCertificate: boolean }, certificate: CertificateIdentity, owners: readonly string[]): boolean
+      paperOf(db: DatabaseSync, factId: number): string | "held" | null      // sosia:document/N; "held": there is one, and it is not named
+      versionIn(name: string): string | null                        // "5" in "Harbour safety 5"
+      versionsApart(a: string, b: string): boolean                  // the names differ in nothing but a version
+
+  - A document is the paper itself when the certificate reader took it from an uploaded file, or when its text names the owner, the giver and this certificate, and no other certificate. A resume that mentions it is not.
+  - Same number: one certificate. Another number, or another date: two.
+  - Two names that differ in nothing but a version, with no number and no date to tell them apart: ONE card line with the question "Which version?" (rt-64b asks it; the answer renames the certificate). With a number or a date that differs: two.
+  - A version stands in the name, only when a source writes it.
+
+  Do:
+  - show nothing on screen here; rt-74 says "The certificate itself is not on file. Add the paper." from `paperOf`
+  - keep the exam number and the level as what they are: "Level 2" and "Level 3" are two certificates, "4" and "5" after the same name are versions
+  - read owners' names as src/recordings.ts does
+
+  Do not change:
+  - a `version` field: there is none (format 10 is frozen)
+  - `certificateKey` and the prints of what is on file
+  - what a certificate's dates mean
+  - the typed certificate (rt-71b) and its form
+
+  Run:
+  - npx vitest run src/__tests__/certificate-paper.test.ts src/__tests__/certificate-identity.test.ts src/__tests__/certificate-compatibility.test.ts src/__tests__/certificates.test.ts src/__tests__/certificate-evidence.test.ts src/__tests__/card-questions.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/marker-everywhere.test.ts (rt-45).
+  This story does not wait for these, so look whether they are on dev: src/__tests__/card-questions.test.ts (rt-64b), src/card-questions.ts (rt-64b). If one is not, leave it out of your run and your change, and name it in the pull request.
+
+  Side by side: rt-59, rt-66, rt-68 and rt-72a run beside it in other files. It needs src/card-questions.ts, which release (c) brings. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given an uploaded "harbour-safety.pdf" that names Marlo Quill, Tidewell Institute and "Harbour safety", then isPaperOf is true and paperOf gives its link.
+- Given a resume that lists "Harbour safety, Tidewell Institute" and "First aid", then it is not the paper, and paperOf is null.
+- Given a certificate made out to another made-up person, then it is not the owner's paper.
+- Given number TI-204 in two papers that write the name differently in case and sign, then it is one certificate.
+- Given numbers TI-204 and TI-377, then two; given 2014 and 2019 with no number, then two.
+- Given "Harbour safety 4" and "Harbour safety 5" from Tidewell Institute with no number and no date, then one line with the question "Which version?"; given 5 is chosen, then the certificate is named "Harbour safety 5".
+- Given "Rigging Level 2" and "Rigging Level 3", then two certificates and no question.
+- Given the paper is held, then paperOf is "held", and neither its name nor its link comes out.
+- Given "Harbour safety 5", then versionIn is "5"; given "Harbour safety", "Rigging Level 2" or "Safety course 2014", then null.
+steps:
+- id: research
+  description: Read src/certificates.ts, src/linked-certificates.ts, how the certificate reader marks a document, and the version row in src/card-questions.ts.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/certificate-paper.test.ts as two tables: which document is the paper; one, two or a question.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write the four functions; let `sameCertificate` join two versions only through `versionsApart` and only on a card.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Try names that end in a year, in a roman number, in a course code. A wrong join loses a certificate; a wrong split only asks twice.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/certificates.ts
+    purpose: '`sameCertificate`: names must be equal today'
+  - path: src/linked-certificates.ts
+    purpose: what a certificate says of itself
+  - path: src/card-questions.ts
+    purpose: (new in rt-64b) the question "version"
+  - path: src/recordings.ts
+    purpose: '`isOwner`: the owner''s names'
+files_to_modify:
+- file: src/certificates.ts
+  change: the four functions; the join of versions
+- file: src/__tests__/certificate-paper.test.ts
+  change: new
+- file: src/__tests__/certificate-identity.test.ts
+  change: rows for versions
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The certificate itself, and its version"; no other paragraph changed
+code_examples:
+- from: src/certificates.ts
+  snippet: |2-
+      return chronological && words(a.name) === words(b.name)
+        && (!a.issuer || !b.issuer || words(a.issuer) === words(b.issuer))
+design_decisions:
+- A source is the certificate itself only when the certificate reader took it from an uploaded file, or its text names the owner, the giver and this one certificate (D29).
+- Same number one; other number or date two; two versions with nothing else ask (D29).
+- The version stays in the name; "Which version?" renames (D71).
+cross_cutting:
+- concern: documentation
+  action: A paragraph "The certificate itself, and its version" with both tables.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- A fact with the owner's yes is never renamed without their answer.
+- rt-64b builds the question on a line made by its test; here such a line comes from the reader for the first time.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-71a: "`isPaperOf(doc, certificate, owners)` … same number one; other number or date two; Which version?".'

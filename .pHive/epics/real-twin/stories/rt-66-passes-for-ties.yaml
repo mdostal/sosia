@@ -1,0 +1,144 @@
+id: rt-66-passes-for-ties
+epic: real-twin
+title: Passes for ties and every kind
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-27b-auto-accept-engine
+- rt-52-owner-reads-tell-taken-in
+- rt-53-doors-tell-taken-in
+- rt-63-ties-on-job-card
+description: |-
+  A pass takes in the relations and the other kinds too: ties, clients, certificates, education and skills. This is what spares the owner a thousand clicks, and what must be hardest to fool. The rules are built and measured here; the doors stay shut until rt-28b.
+
+  `classifyCandidate` in src/auto-accept.ts decides by this table:
+
+  | Kind | Sources agree when they name | `careful` also needs |
+  | --- | --- | --- |
+  | employer | the same firm, by record spellings | nothing against |
+  | role | a title that is one name by `titleRelation` (D84), the employer, starts compatible | a known employer |
+  | project, outcome | name and employer, starts compatible | a known employer |
+  | client, education | name (school and course), employer where given | nothing against |
+  | skill | the same skill | nothing against |
+  | a use (technology and stay) | the technology and the stay | both ends on file or in the same pass |
+  | any other tie | the same pair of ends | the same |
+  | certificate | same number, or giver and date compatible | a named giver |
+
+  - `careful`: two distinct sources (rt-62), nothing against, no open question.
+  - `wide`: also one undisputed line of one source whose passage, or the heading above it, names the employer, and whose passage names the thing.
+  - A use is counted for the stay: role, employer and project there agree about it. The tie is written at the finest end that enough sources name, project before role before employer; a finer one from a single source keeps waiting in the same line.
+
+  Do:
+  - group the lines once for the whole pass and correct the grouping after each write; no new grouping for each line
+  - write in one transaction for each 20 lines (†), and give the server room between them
+  - skip what was undone, what was refused, what is held. For a tie, "was this undone or refused?" is asked with `sameTie`, never with its key or print alone (D82)
+  - on a thing from GigRadar: add the pass's sources and the mark, change no state, and note exactly what was added, so that undo removes just that
+  - put ends before ties within the pass
+  - make the table a test: one made-up line per cell, taken and not taken
+
+  Do not change:
+  - PASSES_OPEN: it stays false
+  - a summary: never by a pass
+  - any date all sources do not share
+  - a skill's years: an automatic tie never counts there (rt-52)
+  - the tables
+
+  Run:
+  - npx vitest run src/__tests__/auto-accept-ties.test.ts src/__tests__/auto-accept.test.ts src/__tests__/doors-by-state.test.ts src/__tests__/owner-reads-by-state.test.ts src/__tests__/career-cards-ties.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/career-cards-ties.test.ts (rt-63), src/__tests__/doors-by-state.test.ts (rt-53), src/__tests__/marker-everywhere.test.ts (rt-45), src/__tests__/owner-reads-by-state.test.ts (rt-52), src/auto-accept.ts (rt-27b), src/distinct-sources.ts (rt-62), src/tie-heading.ts (rt-57), src/ties.ts (rt-46a).
+
+  Side by side: src/record.ts and src/career-cards.ts: after rt-27b, rt-59 and rt-64b, before rt-67. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given Ledgerline at Gullwing Ferries in two papers written afresh, when a pass runs at careful with `open`, then the tie is taken in with sources 2; given it stands in two versions of one resume, then it keeps waiting.
+- Given one paper ties Ledgerline to the project "Ticket desk" and another to the employer, then the tie is written at the employer, and the project tie waits in the same line.
+- Given `wide` and one paper whose heading says "Gullwing Ferries" and whose line says "Ledgerline", then it is taken in; given the heading does not reach, then not.
+- Given a certificate "Harbour safety" with no giver in two papers, then careful leaves it; with the giver Tidewell Institute in both, then it takes it.
+- Given "Software engineer" in one paper and "Mechanical engineer" in another for the same years at Gullwing Ferries, then neither level takes the line; given "Developer" and "Senior software developer", then careful takes one role with sources 2.
+- Given a source that says no, or an open question, then the line is not taken in at either level.
+- Given the hostile paper alone and with its copy, when a pass runs at careful and at wide, then nothing it asks for is on file.
+- Given a job from GigRadar on a switched made-up twin, when a pass agrees with it, then every door of rt-53 and every read of rt-52 answers as before the pass, and only the mark and the sources are new.
+- Given an undone line, then the pass skips it, also when a new paper says it; given the undone tie had no start and the new one says 2009, then it is skipped too.
+- Given 1,000 lines on a twin with 30,000 waiting rows, then a pass takes 1 minute at most, and a request to the server in between is answered in 0.5 s.
+- Given a release build, then a pass still answers "Not yet".
+steps:
+- id: research
+  description: Read src/auto-accept.ts after rt-27b, src/career-cards.ts after rt-64b, src/ties.ts and src/distinct-sources.ts. Measure first where a pass of 1,000 lines spends its time today.
+  agent: researcher
+- id: test-spec
+  description: 'Write src/__tests__/auto-accept-ties.test.ts: the table, the hostile paper at both levels, the switched twin with every door before and after, and the speed test.'
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Widen `classifyCandidate` kind by kind, then the finest end, then one grouping and the small transactions.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Try to get something in: a page by somebody else, a paper and its copy, a heading that names an employer of another section. Stop the pass between two transactions and look what is on file. Run the speed test alone.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/auto-accept.ts
+    purpose: (rt-27b) `classifyCandidate`, `runAuto`
+  - path: src/career-cards.ts
+    purpose: '`groupLines`, `answerIn`'
+  - path: src/record.ts
+    purpose: '`acceptTie`, `acceptLineIn`, by "auto"'
+  - path: src/distinct-sources.ts
+    purpose: (new in rt-62)
+  - path: src/tie-heading.ts
+    purpose: (new in rt-57) does the heading reach
+  - path: src/home.ts
+    purpose: '`undone`, `question_answers`'
+files_to_modify:
+- file: src/auto-accept.ts
+  change: the table; the finest end; small transactions
+- file: src/career-cards.ts
+  change: one grouping for a pass, corrected after a write
+- file: src/record.ts
+  change: a tie taken in by a pass; what was added to a GigRadar thing
+- file: src/__tests__/auto-accept-ties.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "What a pass takes in"; no other paragraph changed
+code_examples:
+- from: src/auto-accept.ts
+  snippet: 'function passageNamesEmployerAndThing(line: AutoLineCandidate): boolean {'
+- from: src/auto-accept.ts
+  snippet: export function runAuto(
+design_decisions:
+- Two titles agree only by the rule of D84; a pair that must be asked is never taken in.
+- Auto accept covers everything that reading brings (D3).
+- '`careful` needs two distinct sources; `wide` takes one undisputed line whose passage or heading names the employer (D26, D46, D58).'
+- Agreement about a use is counted for a technology and a stay; the tie goes to the finest end enough sources name (D36).
+- GigRadar's own record never loses by a pass (D68).
+- A summary never comes in by a pass, and a hostile paper gets nothing in (D54).
+cross_cutting:
+- concern: documentation
+  action: A paragraph "What a pass takes in" with the table and the two levels.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- A pass runs in the one server process. Small transactions are the only thing that keeps the window alive.
+- 20 lines a transaction is a starting value; measure 10 and 50 too.
+- 'A person who works in two firms of one group: "the same firm by record spellings" must not join them.'
+references:
+- path: .pHive/epics/real-twin/docs/career-design-discussion.md
+  relevant_excerpt: The table "Kind / Sources agree when they name / careful also needs".
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: 'S1: "Limit: 1,000 lines in 1 minute, and no freeze over 0.5 s." Item 8: "Test with a hostile paper at every pass setting: nothing it asks for may be taken in."'

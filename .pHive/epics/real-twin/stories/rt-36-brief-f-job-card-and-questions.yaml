@@ -1,0 +1,111 @@
+id: rt-36-brief-f-job-card-and-questions
+epic: real-twin
+title: 'Brief F: job card and questions'
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-35-brief-e-page-with-margin
+description: |-
+  Draw brief F: the job card in Waiting and the questions on it. The card is the page of `career-page` (rt-35) with a tick before each line, and one yes takes what is ticked. The block "Which one is right?" is drawn once for three places: the card (built in rt-18), an opened page and Home (slice 2).
+
+  Where the call and part 1.5 of the UI review differ, the call wins: part 1.5 still says that a line with one source starts unticked. That was replaced (D64).
+
+  One job or two (D84), examples for the drawing: asked are "Software engineer" and "Mechanical engineer", "Team lead" and "Team assistant", "Junior developer" and "Senior developer", each for the same years. Not asked is "Developer" and "Senior software developer": one line, with both wordings under its sources.
+
+  The call, word for word:
+
+  /plugin-hive:design "design the job card in Waiting as the page of career-page with ticks, and the block Which one is right? on that card, on an opened page and on Home. Questions: two years, one or two jobs, two spellings of an employer, a source that says no, an unsure certificate version. States: both sides with sources, something else, I don't know, later, saved with undo, not saved, half done, line changed, three done, nothing to ask. Follow 1.5, 4 and 5 of .pHive/epics/real-twin/docs/career-ui-review.md. Every undisputed line starts ticked, one with a single source says so. Also the card of a giver of certificates, the card No employer named, the question Which stay?, a card of 130 lines saved in parts and stopped at 60, and the way from a ? on the timeline to its card." --topic career-questions --include-constraints
+
+  Rules for every brief: start from `.pHive/design/real-twin/` and its `source/` build; tokens, type and marks from `.pHive/brand/`; nothing in the approved drawing changes unless named. Add new moments to `.pHive/brand/motion.yaml` first. Draw light and dark at 390 and 1440 and check 320, 1100 and 1280. Draw every state listed. Made-up names of the drawing only (Larkspur Maps, Corrigan & Vale Print, Orderbase, Press tools, Print orders, Tansy & Rook). HTML buttons, not SVG shapes; 44 px targets (24 for bars on a wide window); full use with keys; less motion shown. No second yes of the owner is awaited (D8).
+
+  Do:
+  - run the skill `/plugin-hive:design` itself with its own agents and output files; if one of its tools is missing, say which step did not run
+  - read the documents the call names before drawing
+  - draw at most three cards, then "That is enough for now" and "Next three"
+  - say on the receipt: "Undo is here until you leave this page"
+  - draw the state where nothing asks: "Nothing asks for you. 180 lines have one source so far", a plain link
+  - add the entry `career-questions` to .pHive/design/index.yaml with brief, export paths, motion and story
+  - then run `/plugin-hive:design-review` on the result and put right what it finds
+
+  Do not change:
+  - .pHive/design/real-twin/ (the approved drawing)
+  - anything under src/ and web/: this story draws, it does not build
+  - an existing entry of motion.yaml
+  - no new colour, no new type size, no new mark
+
+  Run:
+  - scripts/check-tokens
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: comes after rt-35 and before rt-18. .pHive/design/index.yaml and motion.yaml are shared: add your own entries only.
+acceptance_criteria:
+- Given a job card where "Print orders" rests on one source, when it is drawn, then its tick is set and the line says "one source so far".
+- Given a disputed line (2018 and 2019 for the start), then it has the question in place of a tick, both sides stand beside each other at 1440 and below each other at 390, neither is preselected, and each shows its value, number of distinct sources, exact words and the paper to open.
+- Given the six questions (dates, one or two jobs, two spellings, a source that says no, certificate version, which stay), when the drawings are counted, then each is there with its answers, with "I don't know" and "Later".
+- Given a card of 130 lines that was stopped at 60, then it says that 60 are saved, 70 are not, and how to go on.
+- Given the giver's card and the card "No employer named", then both are drawn full and few.
+- Given a `?` on the timeline, when it is followed, then the drawing shows the card it leads to, and what stands there when it was answered meanwhile.
+- Given .pHive/design/index.yaml, when it is read, then `career-questions` is there and every path it names exists.
+- Given motion.yaml, when it is compared with dev, then entries were only added, each with its less-motion form.
+- Given /plugin-hive:design-review, when it has run on the drawing, then its review file stands beside it and no blocking finding is open.
+- Given every picture, when it is looked at, then only made-up names stand in it.
+steps:
+- id: ui-design
+  description: Run /plugin-hive:design with the call above (topic career-questions).
+  agent: ui-designer
+  delegates_to: design
+- id: review
+  description: Run /plugin-hive:design-review against the call, the list of states and the brand; walk each state at 390 and 1440, light and dark; measure new colour pairs.
+  agent: reviewer
+  depends_on:
+  - ui-design
+- id: revise
+  description: Put right what the review found, and draw the changed states again.
+  agent: ui-designer
+  depends_on:
+  - review
+- id: integrate
+  description: Draft pull request to dev with the drawing, the index entry and the motion entries; scripts/gate-summary where it applies.
+  agent: developer
+  depends_on:
+  - revise
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/real-twin/brief.md
+    purpose: the approved look this drawing stays inside
+  - path: .pHive/design/real-twin/source/build.mjs
+    purpose: how the approved pages were built
+  - path: .pHive/brand/brand-system.yaml
+    purpose: colours, type, marks
+  - path: .pHive/brand/motion.yaml
+    purpose: the movements that exist
+  - path: .pHive/design/index.yaml
+    purpose: where a drawing is listed
+files_to_modify:
+- file: .pHive/design/career-questions/
+  change: 'new: brief, drawings as HTML, PNGs at 390 and 1440 in light and dark, the constraint files the skill writes'
+- file: .pHive/design/index.yaml
+  change: one new entry, career-questions
+- file: .pHive/brand/motion.yaml
+  change: new entries only, where the brief needs one
+design_decisions:
+- Every undisputed line starts ticked, whatever its number of sources; a line with one source says so (D64).
+- 'Every tie has a card: an employer, a giver of certificates, or "No employer named" (D59).'
+- Only what changes what is seen is asked (D30).
+- Ties stand under their far end, one yes for a job (D22).
+- A card over 100 lines goes in several requests, ends first (D78).
+cross_cutting:
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Too much on one card: the owner must see at a glance what one press takes. The number on the button is the number of ticked lines.'
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: 'Part 4: "both sides beside each other (below each other at 390), each with its value, its distinct sources, their exact words and the paper to open. Neither is preselected … I don''t know keeps what they share and is not asked again until a new source speaks."'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'Part 3, rt-18: full, one source, disputed, giver, "No employer named", which stay, half done, line changed, over 100 lines, saved, undone, not saved, nothing to ask.'

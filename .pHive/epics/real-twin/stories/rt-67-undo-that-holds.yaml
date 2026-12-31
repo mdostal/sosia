@@ -1,0 +1,135 @@
+id: rt-67-undo-that-holds
+epic: real-twin
+title: Undo that holds; take it in again
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-66-passes-for-ties
+description: |-
+  What the owner takes back must stay back. Today an undone line is waiting again, and the next pass would take it in once more. This story remembers an undo by what the line says, lets one press bring back the same set, and closes a pass that was stopped. Passes stay shut.
+
+  src/auto-accept.ts:
+
+      undoAuto(home, { line } | { job } | { pass } | { all: true }, opts?): { undone: number[]; press: string; kept: Array<{ id: number; reason: string }>; left: number }
+      takeAgain(home, press: string, opts?): { taken: number; leftOut: Array<{ name: string | null; why: "held" | "forgotten" | "refused" | "one source" }> }
+
+  - Each undone line gets a row in `undone`: its suggestion, its print (one-way, kind and names), one `press` for the whole button, `by` owner. A pass skips what is there: by the print, and for a tie by `sameTie` with the suggestion the row names, because a tie without a start is the same as the one from 2009 while the prints differ (D82).
+  - `takeAgain` asks again for each line whether it is held, forgotten, refused, or has too few sources now; it restores the rest and names what it left out. The name comes from `nameOfAccept`; null when it may not be said.
+  - The rows of a print go when the owner says yes to it, or when it is taken in again. When its last paper is forgotten, they go too; while another row says the same, they move to that one.
+  - A thing the owner has said yes to since, or edited, is kept, with the reason. An upgrade and a pass are not the owner's edits.
+  - `{ job }` is the number of an employer on file; the lines are those whose target stands at that employer.
+
+  Look at AUTO_TABLES in src/home.ts on dev before you start: the columns are not settled in the plans. The outline and the story rt-27a name `job`, `line_key`, `suggestion_ids`, `take_back_ids`, `level` and the states owner_yes and owner_no in `auto_accepts`. Pull request 214 (open on 31 December) builds without them: `auto_accepts` (pass_id, line_kind, target, made, added, open_dates, sources_count, accepted_at, state active or undone), a table `auto_accept_suggestions` (accept_id, suggestion_id), and `pid` in `auto_passes`. Use what is merged and add no column. Where there is no `job`, read it from the target; where there is no owner_yes, read a later yes from `accepted_by` and the table `owner_yes`. The criteria hold with either.
+
+  Do:
+  - add the names in `leftOut` and `kept` to PLACES in src/__tests__/marker-everywhere.test.ts
+  - undo in steps of 50 lines (†), each its own transaction, so that it can be stopped half way: what is undone stays undone, `left` says the rest, and the same press goes on
+  - give progress as 212's run does
+  - close a pass that is still "running" with no living pid as "stopped" at the next start, and let the next pass run
+  - ask every suggestion once for the whole undo, not once per line
+
+  Do not change:
+  - PASSES_OPEN: it stays false
+  - the owner's own Take back (rt-46, rt-47), except that a yes clears `undone`
+  - rating: a rating of "wrong" is rt-86, and never overwrites a later yes or edit
+  - the tables: `undone` is frozen in format 10
+
+  Run:
+  - npx vitest run src/__tests__/auto-undo.test.ts src/__tests__/auto-accept.test.ts src/__tests__/auto-accept-ties.test.ts src/__tests__/record.test.ts src/__tests__/forget.test.ts src/__tests__/held-everywhere.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/auto-accept-ties.test.ts (rt-66), src/__tests__/marker-everywhere.test.ts (rt-45), src/auto-accept.ts (rt-27b).
+
+  Side by side: src/record.ts and src/career-cards.ts: after rt-66. It is the last of both queues in this release. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given a pass took in Ledgerline at Gullwing Ferries, when the owner undoes the line and a pass runs again, then the line keeps waiting; when a new paper says it too, then still.
+- Given an undone line, when the owner takes it in again by its press and a pass runs, then it is taken in and not skipped.
+- Given an undone line, the owner's yes to it, then that yes taken back, then a pass skips it, because taking back writes a new row.
+- 'Given a pass of 10 lines was undone, and since then the papers of one line were held, those of another forgotten and a third refused, when it is taken in again, then `taken` is 7 and `leftOut` has three entries: held, forgotten, refused.'
+- Given an undone line whose paper is then held, then `leftOut` has it with name null and why "held".
+- Given a job the owner has said yes to since the pass, when all is undone, then it stays and `kept` says "confirmed by the owner".
+- Given an upgrade ran between pass and undo, then no line counts as edited by the owner.
+- Given an undo of 1,000 lines, then it takes 10 s at most and reports progress; when it is stopped at 400, then 400 are undone, `left` is 600, and nothing is half undone.
+- Given a pass that took its sources to a job from GigRadar, when it is undone, then just those sources and the mark go.
+- Given a pass row "running" of a process that is gone, when Sosia starts, then it is "stopped", and a new pass can run.
+- Given every table, when it is searched after an undo, then `undone` holds no name.
+steps:
+- id: research
+  description: 'Read `undoAuto` and `ownerTouchedReason` in src/auto-accept.ts, `takeBack`, `takeBackIn` and `waitAgain` in src/record.ts, `undone` in src/home.ts. Walk each criterion through the columns on paper first: they are frozen.'
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/auto-undo.test.ts from the criteria, the two orders of undo, yes and pass first. Add the speed test and the stopped undo.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Write the prints, then the press, then `takeAgain`, then the closing of a stopped pass at the start.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Undo while a pass is wanted, undo twice, take in again twice, take in again after everything was forgotten. Kill the process between two steps and start again.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/auto-accept.ts
+    purpose: '`undoAuto`, `ownerTouchedReason`'
+  - path: src/record.ts
+    purpose: '`takeBack`, `waitAgain`, `acceptOne`, `acceptTie`'
+  - path: src/forget-twin.ts
+    purpose: what a forget does to `undone`
+  - path: src/home.ts
+    purpose: '`undone` (format 10, rt-40b)'
+files_to_modify:
+- file: src/auto-accept.ts
+  change: undo by print and press, `takeAgain`, stopped passes
+- file: src/record.ts
+  change: the owner's yes clears `undone`; undo in one read
+- file: src/career-cards.ts
+  change: the print of a line, if it is made there
+- file: src/forget-twin.ts
+  change: the print moves or goes
+- file: src/app/server.ts
+  change: a stopped pass is closed at the start
+- file: src/__tests__/auto-undo.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "An undo that holds"; no other paragraph changed
+- file: src/__tests__/marker-everywhere.test.ts
+  change: your places in PLACES
+code_examples:
+- from: src/auto-accept.ts
+  snippet: '  if (node.updated_at > row.accepted_at) return "edited by the owner";'
+- from: src/auto-accept.ts
+  snippet: '      rows = db.prepare("SELECT * FROM auto_accepts WHERE state = ''active'' ORDER BY id DESC").all() as unknown as AutoAcceptRow[];'
+design_decisions:
+- Undone by the owner is remembered by a one-way print of what the line says, until they press "Take it in again" (D51, D52).
+- '"Take it in again" brings back the same set, less what no longer qualifies, and names it (D35, D64).'
+- The owner's yes and "Take it in again" delete every `undone` row with that print (D81).
+- A name in the log is read live, through the hold check (D81).
+cross_cutting:
+- concern: documentation
+  action: 'A paragraph "An undo that holds": print, press, what is kept and why.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- '`updated_at` is touched by an upgrade or a pass; reading it as an edit by the owner would keep lines that should go.'
+- Step size 50 is a starting value.
+- When the merged log has no `take_back_ids`, the yeses to take back are those of the line's suggestions that are `accepted_by` auto.
+references:
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: 'Item 6: "That press checks again for held, forgotten, refused and enough sources, and restores only what still qualifies. … A stopped round is closed at the next start."'
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: 'S4: undo of a 1,000-line pass under 10 s, with progress, safe to stop halfway.'

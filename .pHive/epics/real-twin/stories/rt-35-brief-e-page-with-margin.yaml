@@ -1,0 +1,106 @@
+id: rt-35-brief-e-page-with-margin
+epic: real-twin
+title: 'Brief E: the page with its margin'
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-30-brief-a-marks
+description: |-
+  Draw brief E: the page with its margin. What is claimed stands left, where it is written stands right, and every line ends in small numbers that also stand before the sources. The job card (rt-36, rt-18) is this page with ticks, and slice 2 builds it whole.
+
+  The call, word for word:
+
+  /plugin-hive:design "design one opened page for a job, project, client, technology and certificate: claims left, numbered sources right, the maroon edge between a claim and its source; under its row on the drawn timeline, in one column at 390 and in 320 px. Show pointing at a line, a source unfolded, another name followed with Back, years-from after a press on a technology. States: full (14 projects, 11 sources), few, nothing under it, own word only, waiting, taken in, a source that says no, held, conflict on top, error. Follow parts 2, 3 and 5 of .pHive/epics/real-twin/docs/career-ui-review.md" --topic career-page --include-constraints
+
+  Rules for every brief: start from `.pHive/design/real-twin/` and its `source/` build; tokens, type and marks from `.pHive/brand/`; nothing in the approved drawing changes unless named. Add new moments to `.pHive/brand/motion.yaml` first. Draw light and dark at 390 and 1440 and check 320, 1100 and 1280. Draw every state listed. Made-up names of the drawing only (Larkspur Maps, Corrigan & Vale Print, Orderbase, Press tools, Print orders, Tansy & Rook). HTML buttons, not SVG shapes; 44 px targets (24 for bars on a wide window); full use with keys; less motion shown. No second yes of the owner is awaited (D8).
+
+  Do:
+  - run the skill `/plugin-hive:design` itself with its own agents and output files; if one of its tools is missing, say which step did not run
+  - read the documents the call names before drawing
+  - draw the page for each of the five kinds of piece; a technology turns it around: "used in 2 jobs", then a block for each work
+  - keep the head as name, when, how sure; a conflict comes directly under it
+  - at most three numbers on a line, then "+4"
+  - add the entry `career-page` to .pHive/design/index.yaml with brief, export paths, motion and story
+  - then run `/plugin-hive:design-review` on the result and put right what it finds
+
+  Do not change:
+  - .pHive/design/real-twin/ (the approved drawing)
+  - anything under src/ and web/: this story draws, it does not build
+  - an existing entry of motion.yaml
+  - no new colour, no new type size, no new mark
+
+  Run:
+  - scripts/check-tokens
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: briefs D (rt-34) and B may be drawn at the same time. .pHive/design/index.yaml and motion.yaml are shared: each brief only adds its own entries. rt-36 starts from this drawing.
+acceptance_criteria:
+- Given a job with 14 projects and 11 sources, when the page is drawn at 1440, then the head says name, when, how sure in that order, claims stand left, numbered sources right, and "All 14" and "All 11" lead to the rest.
+- Given the same page at 390 and at 320 px, then it is one column, sources at the end, and a pressed number opens its source under the line.
+- Given the ten states (full, few, nothing under it, own word only, waiting, taken in, a source that says no, held, conflict on top, error), when the drawings are counted, then each is there in light and dark at 390 and 1440.
+- Given a name on the page that is followed, when the next page is drawn, then Back is there and it says where it leads.
+- Given pointing at a line, then the maroon edge joins the line to its source, as `claim-link` does in Talk.
+- Given .pHive/design/index.yaml, when it is read, then `career-page` is there and every path it names exists.
+- Given motion.yaml, when it is compared with dev, then entries were only added, each with its less-motion form.
+- Given /plugin-hive:design-review, when it has run on the drawing, then its review file stands beside it and no blocking finding is open.
+- Given every picture, when it is looked at, then only made-up names stand in it.
+steps:
+- id: ui-design
+  description: Run /plugin-hive:design with the call above (topic career-page).
+  agent: ui-designer
+  delegates_to: design
+- id: review
+  description: Run /plugin-hive:design-review against the call, the list of states and the brand; walk each state at 390 and 1440, light and dark; measure new colour pairs.
+  agent: reviewer
+  depends_on:
+  - ui-design
+- id: revise
+  description: Put right what the review found, and draw the changed states again.
+  agent: ui-designer
+  depends_on:
+  - review
+- id: integrate
+  description: Draft pull request to dev with the drawing, the index entry and the motion entries; scripts/gate-summary where it applies.
+  agent: developer
+  depends_on:
+  - revise
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/real-twin/brief.md
+    purpose: the approved look this drawing stays inside
+  - path: .pHive/design/real-twin/source/build.mjs
+    purpose: how the approved pages were built
+  - path: .pHive/brand/brand-system.yaml
+    purpose: colours, type, marks
+  - path: .pHive/brand/motion.yaml
+    purpose: the movements that exist
+  - path: .pHive/design/index.yaml
+    purpose: where a drawing is listed
+files_to_modify:
+- file: .pHive/design/career-page/
+  change: 'new: brief, drawings as HTML, PNGs at 390 and 1440 in light and dark, the constraint files the skill writes'
+- file: .pHive/design/index.yaml
+  change: one new entry, career-page
+- file: .pHive/brand/motion.yaml
+  change: new entries only, where the brief needs one
+design_decisions:
+- 'The page is one idea for chat, timeline, Record and job card: claims left, numbered sources right (part 2 of the UI review).'
+- Every line carries its state, source numbers and conflict (D45).
+- A drawing does not wait for another yes of the owner (D8).
+- A screen draws one use per stay (D36).
+cross_cutting:
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The thin line `years-from` may already be in motion.yaml from brief A. Then use it; do not add a second one.
+- 'A page that is too full on a phone: the few-state must not be the only one that reads well.'
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: 'Part 2: "Left: what is claimed. Right: where it is written. Between them one straight edge. … Numbers belong to the page and start at 1. Three at most on a line, then +4. Five sources, then All 11."'
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: 'Part 3, the marks: on a page the head gives the number and each line has the small square, no pill on each line.'

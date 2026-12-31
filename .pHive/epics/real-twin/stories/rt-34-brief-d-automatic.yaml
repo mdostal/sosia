@@ -1,0 +1,109 @@
+id: rt-34-brief-d-automatic
+epic: real-twin
+title: 'Brief D: automatic acceptance'
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-30-brief-a-marks
+description: |-
+  Draw brief D: automatic acceptance. Three places: the switch in Settings (address `#automatic`), the log as a second tab in Waiting ("For you | Taken in automatically"), and one notice on Home. The screens are rt-28a (log and undo) and rt-28b (switch and notice).
+
+  Part 1.4 of the UI review still says "round". The word is "pass" everywhere (this call says so).
+
+  The call, word for word:
+
+  /plugin-hive:design "design automatic acceptance: the switch with careful and wide in Settings, the tab Taken in automatically in Waiting by pass and job, undo and take in again for a line, a job, a pass and all, and the first notice on Home. On by default. States of 1.4 in .pHive/epics/real-twin/docs/career-ui-review.md, with 214 lines in 3 passes, few, none, off, undo failed, some since confirmed by the owner. Follow parts 3 and 5 there. Say pass, never round. Show what Take it in again left out and why, an undo stopped half way, and lines that rest on one source now." --topic career-automatic
+
+  Rules for every brief: start from `.pHive/design/real-twin/` and its `source/` build; tokens, type and marks from `.pHive/brand/`; nothing in the approved drawing changes unless named. Add new moments to `.pHive/brand/motion.yaml` first. Draw light and dark at 390 and 1440 and check 320, 1100 and 1280. Draw every state listed. Made-up names of the drawing only (Larkspur Maps, Corrigan & Vale Print, Orderbase, Press tools, Print orders, Tansy & Rook). HTML buttons, not SVG shapes; 44 px targets (24 for bars on a wide window); full use with keys; less motion shown. No second yes of the owner is awaited (D8).
+
+  Do:
+  - run the skill `/plugin-hive:design` itself with its own agents and output files; if one of its tools is missing, say which step did not run
+  - read the documents the call names before drawing
+  - draw none ("Nothing taken in yet. It starts after your papers are read."), few (open when under 10), many (closed by job, 5 passes and "Earlier passes"), off with its date
+  - keep today's Cards and Rows inside "For you"
+  - draw the notice: "214 lines were taken in automatically, because your sources agree. None of it counts as your yes. Look · Undo all · Turn off"
+  - add the entry `career-automatic` to .pHive/design/index.yaml with brief, export paths, motion and story
+  - then run `/plugin-hive:design-review` on the result and put right what it finds
+
+  Do not change:
+  - .pHive/design/real-twin/ (the approved drawing)
+  - anything under src/ and web/: this story draws, it does not build
+  - an existing entry of motion.yaml
+  - no new colour, no new type size, no new mark
+
+  Run:
+  - scripts/check-tokens
+  - scripts/check-public
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: may be drawn beside briefs B, C and E. .pHive/design/index.yaml and motion.yaml are shared: add your own entries only.
+acceptance_criteria:
+- Given 214 lines in 3 passes, when the log is drawn at 1440, then passes and jobs stand left and the picked job's lines right; at 390 it is one column with Undo under its line, 44 px.
+- Given a closed job, then it says its name, its number of lines and "at least 2 sources each".
+- Given "Take it in again" that left out three things, then each is named with its reason (held, forgotten, refused, one source), and one without a name says only the reason.
+- Given an undo stopped half way, then the drawing says how many are undone, that the rest is as before, and how to go on.
+- Given lines that rest on one source now, then they say so in words, without a new mark.
+- Given the switch, then on and off, careful and wide each have one sentence, the number each would take now, and three examples.
+- Given the text of the drawings, when it is searched, then the word "round" is not in it.
+- Given .pHive/design/index.yaml, when it is read, then `career-automatic` is there and every path it names exists.
+- Given motion.yaml, when it is compared with dev, then entries were only added, each with its less-motion form.
+- Given /plugin-hive:design-review, when it has run on the drawing, then its review file stands beside it and no blocking finding is open.
+- Given every picture, when it is looked at, then only made-up names stand in it.
+steps:
+- id: ui-design
+  description: Run /plugin-hive:design with the call above (topic career-automatic).
+  agent: ui-designer
+  delegates_to: design
+- id: review
+  description: Run /plugin-hive:design-review against the call, the list of states and the brand; walk each state at 390 and 1440, light and dark; measure new colour pairs.
+  agent: reviewer
+  depends_on:
+  - ui-design
+- id: revise
+  description: Put right what the review found, and draw the changed states again.
+  agent: ui-designer
+  depends_on:
+  - review
+- id: integrate
+  description: Draft pull request to dev with the drawing, the index entry and the motion entries; scripts/gate-summary where it applies.
+  agent: developer
+  depends_on:
+  - revise
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: .pHive/design/real-twin/brief.md
+    purpose: the approved look this drawing stays inside
+  - path: .pHive/design/real-twin/source/build.mjs
+    purpose: how the approved pages were built
+  - path: .pHive/brand/brand-system.yaml
+    purpose: colours, type, marks
+  - path: .pHive/brand/motion.yaml
+    purpose: the movements that exist
+  - path: .pHive/design/index.yaml
+    purpose: where a drawing is listed
+files_to_modify:
+- file: .pHive/design/career-automatic/
+  change: 'new: brief, drawings as HTML, PNGs at 390 and 1440 in light and dark, the constraint files the skill writes'
+- file: .pHive/design/index.yaml
+  change: one new entry, career-automatic
+- file: .pHive/brand/motion.yaml
+  change: new entries only, where the brief needs one
+design_decisions:
+- On by default at `careful`, and it can be turned off (D3, D17).
+- The mark is the half square of brief A; it is never called confirmed or yes and has no tick.
+- Undo is itself undoable; it names what it left out (D35, D64).
+- No movement when a line is taken in automatically; `waiting-yes` is for the owner's own yes only.
+cross_cutting:
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The log could read as a to-do list. It has no badge and asks for nothing.
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '1.4: "Off stops new ones. What was taken in stays; undo it in the list."'
+- path: .pHive/epics/real-twin/docs/career-ui-plan-review.md
+  relevant_excerpt: 'Part 5, D: "Say pass, never round. Show what Take it in again left out and why, an undo stopped half way, and lines that rest on one source now."'

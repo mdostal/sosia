@@ -18,8 +18,8 @@ description: |-
   - titleRelation(a: TitleClaim, b: TitleClaim): "one_name" | "promotion" | "one_or_two", for two claims about one stay at one employer, in this order:
     1. the same words after folding (careerNodeKey("role", title)) and after sr=senior, jr=junior, dev=developer, eng=engineer, mgr=manager: one_name
     2. the same source: promotion
-    3. both say a start, or both say an end, and those are in different years: promotion
-    4. they share a word other than the rank words senior, junior, lead, principal, staff, head, chief: one_name
+    3. years that do not touch: both say a start or both say an end in different years, or one ends before the other starts: promotion
+    4. the same words, or one title's words all in the other's, after word order, short forms with one meaning (CTO, CEO, CFO, VP, SRE, DBA) and a few true synonyms (software developer, software engineer, programmer): one_name; but ask when both say a rank and the ranks differ, or when only one says a rank that makes another job (intern, trainee, apprentice, assistant, deputy, vice) (D84)
     5. else: one_or_two
   Rules 1 (the short forms) and 4 and 5 are starting values: test them on made-up titles and tune.
 
@@ -101,7 +101,7 @@ cross_cutting:
 - concern: open-source
   action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
 risks:
-- '"Clearly different" is not defined in the design; the word rule here is a first reading. A wrong one_or_two asks the owner a needless question; a wrong one_name hides one.'
+- '"Clearly different" is not defined in the design; D84 settles it: containment, not a shared word. A wrong one_or_two asks the owner a needless question; a wrong one_name hides one.'
 - Titles in other languages share no words and will be asked; that is the safer side.
 references:
 - path: .pHive/epics/real-twin/docs/career-ui-review.md

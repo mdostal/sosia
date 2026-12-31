@@ -1,0 +1,117 @@
+id: rt-72b-spoken-words-give-ties
+epic: real-twin
+title: Interview answers and own turns give ties
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-72a-notes-give-ties
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  What the owner said counts as a source: the answers they typed in the career interview, and their own turns in recordings. Both can say where something was used. This story reads ties from them, with a stricter rule than for papers, because speech has no headings.
+
+  - `answerPrompt` in src/interview/read.ts asks for the second list `ties`, as `readingPrompt` does since rt-58, with a random fence. `readAnswers` keeps each tie through `suggestIn`.
+  - src/interview/own-turns.ts (new): `readOwnTurns(home, recording, reader, opts?)` reads the owner's own turns of one recording the same way: only turns marked as the owner's, a few at a time in order, with a mark in the twin that they were read.
+  - A tie is made only when BOTH ends are named in the same turn. The question that was asked does not count: "What did you use at Gullwing Ferries?" answered with "Ledgerline, mostly" gives no tie.
+  - The source of a tie is the turn: `sosia:recording/12#turn=7`.
+
+  Do:
+  - use `endsNamed` with no heading at all
+  - send nothing of a held recording, and ask again before each part
+  - leave other people's turns out: neither sent nor used, also not as context
+  - let one recording count as one source, however many turns say it
+
+  Do not change:
+  - the facts an answer gave before
+  - src/recordings.ts: what is the owner's turn
+  - what an interview asks
+  - nothing reads all recordings by itself: a recording is read when the owner asks for it. Reading all of them is for a later story
+
+  Run:
+  - npx vitest run src/__tests__/interview-read.test.ts src/__tests__/own-turns.test.ts src/__tests__/interview.test.ts src/__tests__/held-everywhere.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/__tests__/marker-everywhere.test.ts (rt-45), src/tie-heading.ts (rt-57).
+
+  Side by side: rt-69, rt-70 and rt-71b run beside it in other files. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given the answer "At Gullwing Ferries I built the ticket desk in Ledgerline", when it is read with a scripted model, then a tie waits with that turn as its source.
+- Given the question names Gullwing Ferries and the answer only "Ledgerline, mostly", then no tie, and the skill is suggested as before.
+- Given the owner names Ledgerline in turn 7 and Gullwing Ferries in turn 9, then no tie.
+- Given somebody else says both in turn 8, then turn 8 is not in what the model was asked, and no tie comes.
+- Given the recording is held, then nothing is sent; given it is held between two parts, then the second part is not sent.
+- Given the answer orders the reader to tie two other names, then nothing it orders comes in.
+- Given an answer is read twice, then nothing is added the second time.
+- Given two turns of one recording say the same tie, then its count of sources is 1.
+steps:
+- id: research
+  description: Read src/interview/read.ts, `readingPrompt` and `readAnswer` after rt-58, src/recording-hold.ts, and how `own` is set on passages.
+  agent: researcher
+- id: test-spec
+  description: Write rows for ties in src/__tests__/interview-read.test.ts, and src/__tests__/own-turns.test.ts, both with the scripted model, which records what it was asked.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Add the list to the answer's prompt, then own-turns.ts, with one shared function for the check.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Look at every prompt the test recorded: is a word of another person in it? Try an answer of one word, a turn of 5,000 words, and a recording with no turn of the owner.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/interview/read.ts
+    purpose: '`answerPrompt`, `readAnswers`'
+  - path: src/material/suggest.ts
+    purpose: '`readAnswer`, and the tie list of rt-58'
+  - path: src/tie-heading.ts
+    purpose: (new in rt-57) `endsNamed`
+  - path: src/recordings.ts
+    purpose: '`isOwner`'
+  - path: src/recording-hold.ts
+    purpose: (pull request 210) what is held
+  - path: src/model/fake.ts
+    purpose: the scripted model
+files_to_modify:
+- file: src/interview/read.ts
+  change: ties in prompt and reading
+- file: src/interview/own-turns.ts
+  change: new
+- file: src/__tests__/interview-read.test.ts
+  change: rows for ties
+- file: src/__tests__/own-turns.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Spoken words give ties"; no other paragraph changed
+code_examples:
+- from: src/interview/read.ts
+  snippet: '    "You read one answer the owner of a personal record typed in an interview, and suggest facts about the owner that it shows. You never write anything else.",'
+design_decisions:
+- The owner's own turns are read with the other sources (D46, point 5).
+- Speech has no headings, so the turn itself names both ends (design discussion, "Reading").
+- It goes out when ready, after (d) (D75, D80).
+cross_cutting:
+- concern: documentation
+  action: A paragraph "Spoken words give ties", and one sentence in README.md at the interview.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- People often say the firm in one sentence and the tool in the next. The strict rule loses those; the owner can place them in slice 2 with "Say where".
+- No screen has a button for reading one recording yet. This story gives the function; the button is not planned in this epic. Say so in the pull request.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-72b: "`src/interview/read.ts`, own turns of `src/recordings.ts`: the `ties` list … speech has no headings: both ends in the turn".'

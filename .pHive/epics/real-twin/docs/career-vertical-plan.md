@@ -1,6 +1,6 @@
 # Vertical plan: the career is in the twin
 
-31 December 2026, second version: brought in line with the [architect's review of this plan](career-architect-plan-review.md), taken over as D71 to D77, and with D78 to D81. Epic `real-twin`. It cuts [career-horizontal-plan](career-horizontal-plan.md) (layers L1 to L16) into increments that each leave the app working. Fixed: the order of D43 as D73 changed it, the releases (a) to (d) of D60 with D74 and D75, D64, D65; then slice 2, slice 3 and the voice. "Item" and "S" numbers are the [security review](career-security-review.md)'s; † is a starting value (D67), tested and tuned by its story; the 0.5 s for an opened job and for a find, and the slow paragraph of the voice, are this plan's own. Made-up names only.
+31 December 2026, second version: brought in line with the [architect's review of this plan](career-architect-plan-review.md), taken over as D71 to D77, and with D78 to D86. Epic `real-twin`. It cuts [career-horizontal-plan](career-horizontal-plan.md) (layers L1 to L16) into increments that each leave the app working. Fixed: the order of D43 as D73 changed it, the releases (a) to (d) of D60 with D74 and D75, D64, D65; then slice 2, slice 3 and the voice. "Item" and "S" numbers are the [security review](career-security-review.md)'s; † is a starting value (D67), tested and tuned by its story; the 0.5 s for an opened job and for a find, and the slow paragraph of the voice, are this plan's own. Made-up names only.
 
 ## 1. Slicing strategy
 
@@ -421,7 +421,9 @@ Every point and decision with its stories ("rt-" left out). Where no story is ne
 | D75 | 69, 70, 71b, 72b, 76 | D76 | 40a, 40b, 46a, 46b, 54a, 54b, 64a, 64b, 28a, 28b, 18, 87, 68 |
 | D77 | 101 | D78 | 40a, 54b, 18, 73, 101 |
 | D79 | 30 to 38, 102, 103, 41, 48, 50, 55, 63, 18, 79, 05 | D80 | 39a, 39b, 71a, 71b, 72a, 72b, 64b, 40b |
-| D81 | 51, 41, 47, 67, 43, 32, 48, 64b | | |
+| D81 | 51, 41, 47, 67, 43, 32, 48, 64b | D82 | 46a, 46b, 47, 48, 66, 67 |
+| D83 | 45 | D84 | 64a, 64b, 63, 66, 18, 36, 39b |
+| D85 | 84, 97, 99, 86, 92, 98 | D86 | 64b, 71a, 27a |
 
 ## 10. What cannot be built in this order as written
 
