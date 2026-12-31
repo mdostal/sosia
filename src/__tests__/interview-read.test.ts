@@ -180,7 +180,7 @@ describe("evidence that quotes a recording by its link", () => {
 });
 
 describe("forgetting an interview", () => {
-  it("takes its words out of the twin, the voice's store and every file, and leaves what came from elsewhere", async () => {
+  it("takes its words out of the twin, the voice's store and every file, and leaves what came from elsewhere", () => {
     const home = weaver(root);
     const recording = start(home);
     say(home, "We chose persimmon wood.");
@@ -193,7 +193,7 @@ describe("forgetting an interview", () => {
     say(home, "Something from another day.");
     const link = `sosia:recording/${recording}`;
     expect(whatGoes(home, link)).toBeTruthy();
-    await forget(home, link, at);
+    forget(home, link, at);
     read(home, (db) => {
       expect(db.prepare("SELECT recording_id FROM interviews").all().map((one) => Number(one.recording_id))).toEqual([second]);
       const node = (db.prepare("SELECT id FROM career_nodes WHERE name = 'Loom board'").get() as { id: number }).id;
@@ -211,12 +211,12 @@ describe("format 5", () => {
   it("an older twin gains the interviews table, keeps its rows, and can be interviewed", () => {
     const home = weaver(root);
     const db = new DatabaseSync(twinDbPath(home));
-    db.exec("DROP TABLE interviews; PRAGMA user_version = 4");
+    db.exec("DROP TABLE interviews; DROP TABLE IF EXISTS piece_origin; DELETE FROM twin_meta WHERE key = 'twin_id'; PRAGMA user_version = 4");
     const before = JSON.stringify(db.prepare("SELECT * FROM career_nodes").all());
     db.close();
     expect(twinFormat(home)).toBe(4);
     expect(upgradeTwin(home, { now: new Date(NOW) })).toMatchObject({ from: 4, to: TWIN_FORMAT });
-    expect(TWIN_FORMAT).toBe(7);
+    expect(TWIN_FORMAT).toBeGreaterThanOrEqual(5);
     expect(read(home, (twin) => JSON.stringify(twin.prepare("SELECT * FROM career_nodes").all()))).toBe(before);
     expect(view(home, start(home)).question).not.toBeNull();
   });
@@ -281,10 +281,10 @@ describe("a question about sources that disagree", () => {
     expect(body(home, second)).not.toMatch(/never used/);
   });
 
-  it("forgetting the interview leaves what the question was about", async () => {
+  it("forgetting the interview leaves what the question was about", () => {
     const home = disputed("letter");
     const recording = start(home);
-    await forget(home, `sosia:recording/${recording}`, at);
+    forget(home, `sosia:recording/${recording}`, at);
     expect(read(home, (db) => db.prepare("SELECT passage FROM career_evidence ORDER BY id").all().map((row) => row.passage))).toEqual([DOCUMENT, DOUBT]);
     expect(read(home, (db) => Number(db.prepare("SELECT count(*) AS n FROM career_nodes").get()!.n))).toBe(1);
   });

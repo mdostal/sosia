@@ -279,7 +279,10 @@ describe("taking back and forgetting (AC 4)", () => {
   }
 
   it("a forgotten piece is gone from the copy in the folder, and a copy elsewhere is out of date", async () => {
-    const { home } = demo();
+    const { home: realHome } = demo();
+    // A linked ancestor and its resolved path still identify the same own copy.
+    const home = path.join(dir, "linked-home");
+    fs.symlinkSync(realHome, home, "dir");
     const piece = await notes(home);
     const elsewhere = path.join(dir, "site", "public.db");
     copy(home);
@@ -289,7 +292,7 @@ describe("taking back and forgetting (AC 4)", () => {
 
     // Said before the yes, as it is after (PANT-4348). The copy in the folder is Sosia's to write again.
     expect(whatGoes(home, piece.link).publicCopies).toEqual([expect.objectContaining({ file: elsewhere, state: "replace", goes: 2 })]);
-    expect((await forget(home, piece.link, { now: NOW })).publicCopies).toEqual([expect.objectContaining({ file: elsewhere, state: "replace", goes: 2 })]);
+    expect(forget(fs.realpathSync(home), piece.link, { now: NOW }).publicCopies).toEqual([expect.objectContaining({ file: elsewhere, state: "replace", goes: 2 })]);
     // Forgetting leaves nothing of the source in the twin's folder: the copy there is made again without it.
     expect(holds(publicPath(home), `${GOES}x`)).toBe(false);
     expect(holds(publicPath(home), GOES)).toBe(true);
@@ -317,7 +320,7 @@ describe("taking back and forgetting (AC 4)", () => {
     const link = `sosia:document/${added.id}`;
     // The document is private and in no copy; the skill's yes goes with it.
     expect(whatGoes(home, link).publicCopies).toEqual([expect.objectContaining({ file: elsewhere, state: "replace" })]);
-    expect((await forget(home, link, { now: NOW })).publicCopies).toEqual([expect.objectContaining({ file: elsewhere, state: "replace" })]);
+    expect(forget(home, link, { now: NOW }).publicCopies).toEqual([expect.objectContaining({ file: elsewhere, state: "replace" })]);
     expect(planCopy(home).skills.map((skill) => skill.name)).not.toContain("TIG welding");
   });
 

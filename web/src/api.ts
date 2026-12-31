@@ -163,6 +163,8 @@ export interface FactRow {
   level: string | null;
   confirmation: string;
   confirmed: boolean;
+  /** Imported confirmation awaiting the owner’s yes in Sosia. */
+  saidByGigradar?: boolean;
   withdrawn: boolean;
   validFrom: string | null;
   validTo: string | null;

@@ -1,0 +1,16 @@
+skill: execute
+epic_id: real-twin
+story_id: rt-14-backups-by-themselves
+scope: single-assigned-story
+methodology: tdd
+gate_lift_fired: false
+plan_source: origin/docs/real-twin-full-history
+execution: sequential-specialists
+skills_invoked:
+  - plugin-hive/skills/execute/SKILL.md
+  - plugin-hive/skills/review/SKILL.md
+  - plugin-hive/skills/verify/SKILL.md
+constraints:
+  - Full gate reserved for dragon by runtime identity.
+  - Dragon SSH unreachable; full gate evidence absent.
+nonsensical_defaults: []

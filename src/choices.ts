@@ -7,6 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { BUSY_WAIT_MS } from "./home.ts";
+
 export const CHOICES_APPLICATION_ID = 0x534f5343; // "SOSC"
 export const CHOICES_FORMAT = 4;
 
@@ -94,24 +96,24 @@ export function openChoices(home: string, opts: { readOnly?: boolean } = {}): Da
   if (!opts.readOnly && !fs.existsSync(file)) {
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     fs.closeSync(fs.openSync(file, "wx", 0o600));
-    const created = new DatabaseSync(file);
+    const created = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
     created.exec(`BEGIN; ${SCHEMA} COMMIT;`);
     created.exec("PRAGMA foreign_keys = ON");
     return created;
   }
-  const db = new DatabaseSync(file, { readOnly: true });
+  const db = new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
   const id = Number((db.prepare("PRAGMA application_id").get() as { application_id: number }).application_id);
   const version = Number((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
   if (opts.readOnly && id === CHOICES_APPLICATION_ID && version === CHOICES_FORMAT) return db;
   db.close();
   if (id !== CHOICES_APPLICATION_ID) throw new ChoiceError(`${file} is not a choices store; nothing was changed`);
   if (version > CHOICES_FORMAT) throw new ChoiceError(`${file} was written by a newer Sosia; update Sosia to use it. Nothing was changed`);
-  const open = new DatabaseSync(file);
+  const open = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
   // An older file only gains empty tables, so even a reader may bring it forward: every choice in it stays.
   if (version < CHOICES_FORMAT) open.exec(`BEGIN; ${SEEN_SCHEMA} ${FORGOTTEN_SCHEMA} ${PUBLIC_SCHEMA} PRAGMA user_version = ${CHOICES_FORMAT}; COMMIT;`);
   if (opts.readOnly) {
     open.close();
-    return new DatabaseSync(file, { readOnly: true });
+    return new DatabaseSync(file, { readOnly: true, timeout: BUSY_WAIT_MS });
   }
   open.exec("PRAGMA foreign_keys = ON");
   return open;

@@ -132,7 +132,7 @@ describe("neighbour drafts", () => {
     const first = await neighbourDraft(home, "Made-up caller", token, request);
     neighbourDraftResult(home, "Made-up caller", token, { id: first.id, approved });
     decideDraftPair(home, first.id, "yes");
-    await forget(home, `sosia:draft/${first.id}`);
+    forget(home, `sosia:draft/${first.id}`);
     const second = await neighbourDraft(home, "Made-up caller", token, request);
     expect(() => neighbourDraftResult(home, "Made-up caller", token, { id: second.id, approved })).toThrow("forgotten");
   });

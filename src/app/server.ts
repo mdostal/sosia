@@ -1,3 +1,4 @@
+import { backupLetsGo, readAutomaticBackup, runAutomaticBackup, setAutomaticBackupDestination } from "../automatic-backup.ts";
 import { updateSchedule } from "./update-schedule.ts";
 // The local server behind the window. Node's own http, on 127.0.0.1 with a
 // port the system picks. Every request passes the guard (guard.ts) first. The
@@ -2055,6 +2056,19 @@ async function handle(
   }
   if (holder && HOLDS_THE_FOLDER.has(holder.what)) return fail(res, 409, "busy", new BusyError(holder).message);
   if (pathname === "/api/update" && (req.method === "GET" || req.method === "POST" || req.method === "PUT")) return updateRoute(req, res, Boolean(remote));
+  if (pathname === "/api/backup/automatic" && (req.method === "GET" || req.method === "PUT")) {
+    if (remote) return fail(res, 403, "forbidden", "Choose the backup folder on this computer.");
+    if (req.method === "GET") return json(res, 200, readAutomaticBackup(opts.home));
+    if (looking.on) return fail(res, 409, "forbidden", "Leave the made-up twin before choosing a backup folder.");
+    const input = await readJson(req, 8192, "a backup folder") as { destination?: unknown } | null;
+    if (!input || typeof input.destination !== "string") return fail(res, 400, "bad_request", "Give the full path of an existing backup folder.");
+    try { return json(res, 200, setAutomaticBackupDestination(opts.home, input.destination)); }
+    catch (error) {
+      if (error instanceof BusyError) return fail(res, 409, "busy", error.message);
+      if (isBusy(error)) throw error;
+      return fail(res, 400, "bad_request", "Choose an existing, writable backup folder outside the twin's folder.");
+    }
+  }
   if (pathname === "/api/backup" && req.method === "POST") return backupRoute(res, opts);
   if (pathname === "/api/restore" && req.method === "POST") return restoreRoute(req, res, opts, searchParams);
   if (pathname === "/api/model" || pathname === "/api/model/keys" || pathname === "/api/model/state" || pathname === "/api/model/try") return modelRoute(req, res, opts, url, Boolean(remote));
@@ -2137,6 +2151,8 @@ async function handle(
 export interface ServerOptions {
   soundSignal?: AbortSignal;
   port?: number;
+  /** How long the owner has changed nothing before an automatic backup starts. */
+  backupQuietMs?: number;
   onUpdateRestart?: (automatic: boolean) => Promise<boolean>;
   updateWindowVisible?: () => boolean;
   /** Signed release source for desktop integration tests. */
@@ -2262,11 +2278,19 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
   const stopReading = new AbortController();
   opts.soundSignal = stopReading.signal;
   let mutations: Promise<void> = Promise.resolve();
+  let lastChange = Date.now();
+  let quietSince = lastChange;
   const server = http.createServer((req, res) => {
     if (closing) { res.writeHead(503); res.end(); return; }
     if (restarting) return fail(res, 503, "busy", "Sosia is restarting.");
     activeRequests += 1;
-    const run = () => handle(req, res, opts, port, looking, activeName, updateRoute, pairing);
+    const changes = req.method !== "GET" && req.method !== "HEAD";
+    if (changes) lastChange = Date.now();
+    // The owner's tap waits for the moment a backup holds the folder; it is never answered with "busy" by our own backup.
+    const run = async () => {
+      if (changes) await backupLetsGo(opts.home);
+      return handle(req, res, opts, port, looking, activeName, updateRoute, pairing);
+    };
     const serial = req.method !== "GET" && /^\/api\/(devices|desktop)(?:\/|$)/.test(req.url ?? "");
     const result = serial ? mutations.then(run) : run();
     if (serial) mutations = result.catch(() => {});
@@ -2335,6 +2359,28 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     }
   }
 
+  // Follow the selected owner folder, never the demo. Shutdown cancels publication
+  // without waiting for an unavailable destination to finish its pending I/O.
+  const stopBackingUp = new AbortController();
+  let backupFlight: Promise<unknown> = Promise.resolve();
+  let backingUp = false;
+  const backUpAutomatically = () => {
+    if (closing || backingUp || process.env.SOSIA_UPDATE_PROBE === "1") return backupFlight;
+    backingUp = true;
+    backupFlight = runAutomaticBackup({ home: opts.home, signal: stopBackingUp.signal }).finally(() => { backingUp = false; });
+    return backupFlight;
+  };
+  // A backup starts when the owner has changed nothing for three minutes, so opening the app
+  // never competes with it. On a day without such a pause it starts after two hours anyway.
+  const quiet = opts.backupQuietMs ?? 3 * 60_000;
+  const backUpWhenQuiet = () => {
+    const now = Date.now();
+    if (now - lastChange < quiet && now - quietSince < 2 * 60 * 60_000) return;
+    quietSince = now;
+    void backUpAutomatically().catch(() => {});
+  };
+  const backupTimer = setInterval(backUpWhenQuiet, Math.min(60_000, Math.max(50, quiet)));
+  backupTimer.unref();
   return {
     address: address.address,
     port,
@@ -2350,6 +2396,8 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
     },
     close: async () => {
       closing = true;
+      clearInterval(backupTimer);
+      stopBackingUp.abort();
       stopReconnecting.abort();
       stopReading.abort();
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));

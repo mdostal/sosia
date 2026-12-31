@@ -401,6 +401,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                       {fact.kind}
                       {fact.level ? `, ${fact.level}` : ", level not set"} · {fact.proofMeans}
                     </p>
+                    {fact.saidByGigradar && <p className="soft">GigRadar says you confirmed this</p>}
                   </div>
                   {done === "yes" && (
                     <p className="mo-appear">

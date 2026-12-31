@@ -1,0 +1,19 @@
+run_id: pant-4673
+skill: execute
+story_id: rt-11-own-now
+methodology: tdd
+gate_lift_fired: false
+backend_sources:
+  execution: sequential_delegated_agents
+  scope: assigned_story
+result: pull_request_open_for_review
+pull_request: https://github.com/mdostal/sosia/pull/175
+review: passed
+focused_backend_tests: 194/194
+affected_web_tests: 39/39
+full_verify: pending_dragon
+limitations:
+  - Full suites and heavy builds prohibited on hive; dragon SSH unavailable.
+  - External hourly scheduler adoption and real backup rollout not performed.
+  - Installed Multica CLI has no pull-request-link write command; PR delivered by issue comment.
+nonsensical_defaults: []

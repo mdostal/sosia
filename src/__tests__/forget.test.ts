@@ -2,6 +2,8 @@
 // the index, the kept files, the chats and the training set, and keeps it out.
 // Made-up twins and made-up people only: every test makes its own folder.
 import fs from "node:fs";
+import { spawnSync } from "node:child_process";
+import { BusyError } from "../lock.ts";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -82,7 +84,7 @@ describe("forgetting a document", () => {
     await makeBackup({ home, now: new Date(NOW) });
 
     expect(holding(home, MARKER).length).toBeGreaterThanOrEqual(5);
-    await forget(home, notes.link, { now: NOW });
+    forget(home, notes.link, { now: NOW });
     expect(holding(home, MARKER)).toEqual([]);
     expect(holding(home, "raku-notes")).toEqual([]);
     // The rest of the twin is still there.
@@ -95,7 +97,7 @@ describe("forgetting a document", () => {
   it("is refused when the same words are added again, as text or as a file", async () => {
     const home = twin();
     const notes = await rakuNotes(home);
-    await forget(home, notes.link, { now: NOW });
+    forget(home, notes.link, { now: NOW });
     expect(() => addText(home, { name: "again", text: NOTES })).toThrow(ForgottenError);
     await expect(addFile(home, { name: "copy.md", bytes: Buffer.from(NOTES) })).rejects.toThrow(ForgottenError);
     // Other documents still come in.
@@ -108,7 +110,7 @@ describe("a skill whose only proof is forgotten", () => {
     const home = twin();
     const notes = await rakuNotes(home);
     expect(read(home, (db) => prove(db, "Raku firing").answer)).toBe("proven");
-    await forget(home, notes.link, { now: NOW });
+    forget(home, notes.link, { now: NOW });
     expect(read(home, (db) => prove(db, "Raku firing").answer)).not.toBe("proven");
     expect(read(home, (db) => find(db, "raku"))).toEqual([]);
     // The owner's yes went with it: nothing is left that could prove it.
@@ -141,7 +143,7 @@ describe("a yes said to a waiting fact itself (PANT-4410)", () => {
     const doc = addText(home, { name: "frame notes", text: "Frame notes\nBrazed lugs for a touring frame." });
     const id = await saidYes(home, [[doc.link, "Brazed lugs for a touring frame."]]);
     expect(state(home, id)).toMatchObject({ node: { state: "owner_confirmed" }, yes: true, owner: 1 });
-    await forget(home, doc.link, { now: NOW });
+    forget(home, doc.link, { now: NOW });
     expect(state(home, id)).toEqual({ node: undefined, yes: false, owner: 0 });
   });
 
@@ -150,7 +152,7 @@ describe("a yes said to a waiting fact itself (PANT-4410)", () => {
     const one = addText(home, { name: "frame notes", text: "Frame notes\nBrazed lugs for a touring frame." });
     const two = addText(home, { name: "shop log", text: "Shop log\nBrazed lugs again, a randonneur this time." });
     const id = await saidYes(home, [[one.link, "Brazed lugs for a touring frame."], [two.link, "Brazed lugs again, a randonneur this time."]]);
-    await forget(home, one.link, { now: NOW });
+    forget(home, one.link, { now: NOW });
     expect(state(home, id)).toEqual({ node: { state: "inferred" }, yes: false, owner: 0 });
   });
 });
@@ -162,15 +164,15 @@ describe("forgetting a recording", () => {
     "[00:21] Speaker 1: About eleven hours with the salt glaze cone ten schedule.",
   ].join("\n");
 
-  it("keeps an added transcript out when it is added again", async () => {
+  it("keeps an added transcript out when it is added again", () => {
     const home = twin();
     const added = addTranscript(home, { name: "kiln-walkthrough.txt", text: KILN_TALK, date: "2026-06-01" });
-    await forget(home, added.link, { now: NOW });
+    forget(home, added.link, { now: NOW });
     expect(read(home, (db) => db.prepare("SELECT count(*) AS n FROM episodes WHERE source = 'transcript'").get())).toEqual({ n: 0 });
     expect(() => addTranscript(home, { name: "again.txt", text: KILN_TALK })).toThrow(ForgottenError);
   });
 
-  it("stays out of a mirror when GigRadar is imported again, and the app says it is still in GigRadar", async () => {
+  it("stays out of a mirror when GigRadar is imported again, and the app says it is still in GigRadar", () => {
     const source = path.join(root, "gigradar.db");
     gigradarDb(source);
     const home = path.join(root, "mirror");
@@ -179,7 +181,7 @@ describe("forgetting a recording", () => {
     const link = `sosia:recording/${id}`;
     expect(whatGoes(home, link)).toMatchObject({ link, stillIn: "GigRadar" });
 
-    await forget(home, link, { now: NOW });
+    forget(home, link, { now: NOW });
     importGigradar({ source, home, ownerNames: [OWNER], now: NOW });
     read(home, (db) => {
       expect(db.prepare("SELECT count(*) AS n FROM episodes WHERE external_id = 'markerexternal'").get()).toEqual({ n: 0 });
@@ -194,7 +196,7 @@ describe("forgetting a recording", () => {
 });
 
 describe("the training set", () => {
-  it("no longer lists a piece once it is forgotten, and does not take it back", async () => {
+  it("no longer lists a piece once it is forgotten, and does not take it back", () => {
     const home = twin();
     const db = openWriting(home);
     const piece = { source: "mail", id: "m-1", kind: "email" as const, writtenAt: "2019-03-02", text: `Dear Ada,\n\nThe ${MARKER} kiln is free on Thursday if you want to bring your bisque ware over.\n\nMarlo` };
@@ -202,7 +204,7 @@ describe("the training set", () => {
     const listed = listWriting(db).find((p) => p.source === "mail")!;
     db.close();
 
-    await forget(home, listed.link, { now: NOW });
+    forget(home, listed.link, { now: NOW });
     const again = openWriting(home);
     try {
       expect(listWriting(again).map((p) => p.link)).not.toContain(listed.link);
@@ -234,4 +236,88 @@ describe("what goes", () => {
     expect(() => whatGoes(home, "sosia:fact/1")).toThrow(/document, a recording or a piece of writing/);
     expect(() => whatGoes(home, "sosia:document/999")).toThrow(/no document 999/i);
   });
+});
+
+
+it("refuses linked backups before changing the source or outside copies", async () => {
+  const home = twin();
+  const notes = await rakuNotes(home);
+  const outside = path.join(root, "outside");
+  fs.mkdirSync(outside);
+  await makeBackup({ home, to: path.join(outside, "saved.sosia"), now: new Date(NOW) });
+  fs.symlinkSync(outside, path.join(home, "backups"), "dir");
+  const ownBefore = everyFile(home);
+  const outsideBefore = everyFile(outside);
+  expect(() => forget(home, notes.link, { now: NOW })).toThrow(/backup.*link/i);
+  expect(everyFile(home)).toEqual(ownBefore);
+  expect(everyFile(outside)).toEqual(outsideBefore);
+});
+
+it("allows a home beneath a linked parent when its backup folder is real", async () => {
+  const home = twin();
+  const notes = await rakuNotes(home);
+  await makeBackup({ home, now: new Date(NOW) });
+  const alias = path.join(root, "alias");
+  fs.symlinkSync(root, alias, "dir");
+  forget(path.join(alias, path.basename(home)), notes.link, { now: NOW });
+  expect(holding(home, MARKER)).toEqual([]);
+});
+
+
+it.each([false, true])("refuses linked automatic backups before mutation (dangling=%s)", async dangling => {
+  const home = twin();
+  const notes = await rakuNotes(home);
+  const outside = path.join(root, "outside");
+  if (!dangling) fs.mkdirSync(outside);
+  fs.mkdirSync(path.join(home, "backups"));
+  fs.symlinkSync(outside, path.join(home, "backups", "automatic"), "dir");
+  const before = everyFile(home);
+  expect(() => forget(home, notes.link)).toThrow(/backup.*link/i);
+  expect(everyFile(home)).toEqual(before);
+});
+
+function backupScratch(home: string, pid: number, suffix = "000000000001"): string {
+  const scratch = path.join(home, `.backup-check.part-${pid}-00000000-0000-4000-8000-${suffix}`);
+  fs.mkdirSync(path.join(scratch, "restored"), { recursive: true });
+  fs.copyFileSync(twinDbPath(home), path.join(scratch, "restored", "twin.db"));
+  fs.writeFileSync(path.join(scratch, "candidate.sosia"), NOTES);
+  return scratch;
+}
+
+it("removes crashed plaintext backups before forget reports success", async () => {
+  const home = twin();
+  const notes = await rakuNotes(home);
+  const gone = Number(spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout);
+  const scratch = backupScratch(home, gone);
+  const reused = backupScratch(home, process.pid, "000000000002");
+  const legacy = path.join(home, ".backup-check.part-00000000-0000-4000-8000-000000000004");
+  fs.mkdirSync(legacy);
+  fs.writeFileSync(path.join(legacy, "candidate.sosia"), NOTES);
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  fs.utimesSync(reused, old, old);
+  fs.utimesSync(legacy, old, old);
+  const uuid = "00000000-0000-4000-8000-000000000003";
+  fs.mkdirSync(path.join(home, "backups", "automatic"), { recursive: true });
+  const parts = [path.join(home, "backups", `sosia-2026-07-01T10-00-00.000Z-${uuid}.sosia.part-${gone}-${uuid}`), path.join(home, "backups", "automatic", `automatic-${uuid}.sosia.part-${gone}-${uuid}`)];
+  for (const part of parts) fs.writeFileSync(part, NOTES);
+  forget(home, notes.link, { now: NOW });
+  for (const leftover of [scratch, reused, legacy, ...parts]) expect(fs.existsSync(leftover)).toBe(false);
+  expect(holding(home, MARKER)).toEqual([]);
+});
+
+it.each(["scratch", "part", "legacy"])("refuses forget as busy over a live or unknown young %s without changing the source", async kind => {
+  const home = twin();
+  const notes = await rakuNotes(home);
+  if (kind === "scratch") backupScratch(home, process.pid);
+  else if (kind === "legacy") {
+    const scratch = path.join(home, ".backup-check.part-00000000-0000-4000-8000-000000000001");
+    fs.mkdirSync(scratch);
+    fs.writeFileSync(path.join(scratch, "candidate.sosia"), NOTES);
+  } else {
+    fs.mkdirSync(path.join(home, "backups"));
+    fs.writeFileSync(path.join(home, "backups", `automatic-00000000-0000-4000-8000-000000000001.sosia.part-${process.pid}-00000000-0000-4000-8000-000000000002`), NOTES);
+  }
+  const before = everyFile(home);
+  expect(() => forget(home, notes.link, { now: NOW })).toThrow(BusyError);
+  expect(everyFile(home)).toEqual(before);
 });

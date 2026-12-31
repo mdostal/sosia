@@ -40,6 +40,18 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
 
+To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), and use the GigRadar installation that advertises continued collecting:
+
+```sh
+node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar /path/to/gigradar
+node src/cli.ts switch back          # names what was written since
+node src/cli.ts switch back --yes    # within fourteen days; keeps those writes in a separate copy
+```
+
+`now` explicitly skips the two quiet weeks. It requires the owner's `--solid` and a successful GigRadar `npm run --silent sosia:capabilities` response. Under the folder lock it creates its own backup immediately before the final import, restores it privately inside the twin folder and verifies every SQLite database plus counts and hashes against the live files. The backup defaults to `backups/`; optional `--backup <destination>` chooses a new output archive. A final import and link checks precede the atomic switch. Imported confirmations become proposals: “GigRadar says you confirmed this” until the owner confirms each fact in Sosia. The older `switch go` keeps its quiet-period checks.
+
+An hourly job should run `node src/cli.ts import gigradar --hourly --db /path/to/gigs.db --owner "Your Name"`. It successfully skips an own twin before accessing GigRadar's database. Normal import still refuses an own twin. This command does not install or update a system scheduler; existing jobs must adopt it separately.
+
 `find` searches by words. To search by meaning too, give Sosia a Mnemosyne instance of its own on this computer. Nothing goes to any other address, and the instance's embedder must run here (none, or Ollama):
 
 ```sh
@@ -240,7 +252,9 @@ The switch happens only when every count and link matches, GigRadar asked Sosia 
 
 ### Backing up and moving
 
-Your twin is the only copy, so keep a backup somewhere else.
+Your twin is the only copy, so keep a backup somewhere else. While the app is open, an own twin gets an automatic backup once a day. Settings → Automatic backups shows the last checked copy and its folder, and lets you choose an existing folder on another disk. Sosia writes inside a private `Sosia backups` child folder without changing the chosen folder’s permissions. Keep that disk connected; a missing folder or full disk is reported there. A disk that cannot enforce private file permissions is allowed, with a plain warning in Settings. A mirror is only backed up when you ask.
+
+Automatic copies are restored into a throwaway folder and every twin table is counted against the live twin counts captured when the copy began before success is reported. In each backup folder, copies from the last seven distinct local calendar days and the first remaining copy of each local calendar month stay; the schedule never removes backups you made yourself. The newest checked copy always stays, and copies dated in the future take no retention slot. The app opens before its first backup starts, and closing cancels an unfinished copy without waiting for a stalled destination. The last good copy stays safe. After a crash, Sosia clears its abandoned temporary copies on restart; forgetting a source asks you to try again while another backup is still using a temporary copy. The switch to an own twin also requires a fresh, checked backup.
 
 ```sh
 node src/cli.ts backup                 # writes backups/sosia-<time>.sosia in the twin's folder
