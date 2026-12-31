@@ -15,6 +15,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { themes, type Moment } from "./connections.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
+import { documentTextIdentity } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
@@ -306,8 +307,13 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
   if (!opts.seen && hasTable(db, "documents")) {
     for (const row of db.prepare("SELECT id, hash, text FROM documents ORDER BY id").iterate() as Iterable<{ id: number; hash: string; text: string }>) {
       if (row.hash.startsWith("commit:")) continue;
+      const key = documentTextIdentity(row.text);
+      if (!key) continue;
       const lines = row.text.split("\n");
-      for (let i = 0; i < lines.length; i += 1) if (lines[i]!.trim()) yield { key: `sosia:document/${row.id}`, link: `sosia:document/${row.id}#line=${i + 1}`, text: lines[i]! };
+      for (let i = 0; i < lines.length; i += 1) {
+        const link = `sosia:document/${row.id}#line=${i + 1}`;
+        if (lines[i]!.trim() && ok(link)) yield { key, link, text: lines[i]! };
+      }
     }
   }
 }

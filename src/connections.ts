@@ -6,8 +6,8 @@
 // turn in a recording that is not held, or a piece of evidence that is not
 // held, naming a fact by its whole name. A mention found by name is a
 // mention, never proof: proof stays what the evidence says (src/twin.ts).
-import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { documentTextIdentity } from "./material/text-identity.ts";
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
@@ -154,8 +154,8 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
   const documents = new Map<string, string>();
   if (hasTable(db, "documents")) {
     for (const row of db.prepare("SELECT id, text FROM documents").iterate() as Iterable<{ id: number; text: string }>) {
-      const normalized = row.text.normalize("NFC").replace(/\s+/g, " ").trim();
-      if (normalized) documents.set(`sosia:document/${row.id}`, `document-text:${createHash("sha256").update(normalized).digest("hex")}`);
+      const identity = documentTextIdentity(row.text);
+      if (identity) documents.set(`sosia:document/${row.id}`, identity);
     }
   }
   const add = (mention: Mention, times = 1) => {

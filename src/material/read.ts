@@ -4,6 +4,7 @@
 // pointed at (sosia:document/<id>#line=<n>). A PDF in two columns is read
 // one column after the other. Nothing here writes; record.ts keeps it.
 import zlib from "node:zlib";
+import { Worker } from "node:worker_threads";
 import { docText, odtText, htmlText, rtfText, MAX_TEXT } from "./legacy.ts";
 
 /** A file that could not be read, and why, in the owner's words. */
@@ -77,7 +78,10 @@ export async function readFile(name: string, bytes: Uint8Array): Promise<Read> {
     if (kind === "odt") {
       const xml = unzip(bytes, "content.xml");
       if (!xml) throw new Error("Missing content");
-      return { kind, text: tidy(odtText(xml)), pages: null };
+      const styles = unzip(bytes, "styles.xml");
+      const text = [odtText(xml), styles ? odtText(styles, true) : ""].filter(Boolean).join("\n");
+      if (text.length > MAX_TEXT) throw new Error("Too much text");
+      return { kind, text: tidy(text), pages: null };
     }
   } catch (error) {
     if (error instanceof ReadError) throw error;
@@ -273,26 +277,41 @@ function pageLines(pieces: Piece[]): string[] {
 type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
 let pdfjs: Promise<PdfJs> | null = null;
 
+/** Inspect images without decoding pixels or sharing pdf.js diagnostics with another read. */
+async function pdfHasImages(bytes: Uint8Array): Promise<boolean> {
+  const worker = new Worker(new URL("./pdf-images.ts", import.meta.url), {
+    workerData: new Uint8Array(bytes),
+    resourceLimits: { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 },
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("PDF image inspection timed out")), 15000);
+      worker.once("message", (found: unknown) => typeof found === "boolean" ? resolve(found) : reject(new Error("PDF image inspection failed")));
+      worker.once("error", reject);
+      worker.once("exit", () => reject(new Error("PDF image inspection stopped")));
+    });
+  } finally {
+    clearTimeout(timer);
+    await worker.terminate();
+  }
+}
+
 async function readPdf(bytes: Uint8Array): Promise<Read> {
   pdfjs ??= import("pdfjs-dist/legacy/build/pdf.mjs");
-  const { getDocument, OPS } = await pdfjs;
+  const { getDocument } = await pdfjs;
   // A copy: pdf.js takes the buffer it is given.
   const task = getDocument({ data: new Uint8Array(bytes), verbosity: 0, disableFontFace: true, useSystemFonts: false, stopAtErrors: false, maxImageSize: 16 * 1024 * 1024 });
   let pages: string[][];
   try {
     const doc = await task.promise;
     if (doc.numPages > 2000) throw new Error("Too many pages");
-    let images = false, chars = 0;
+    let chars = 0;
     pages = [];
     for (let number = 1; number <= doc.numPages; number += 1) {
       const page = await doc.getPage(number);
       const content = await page.getTextContent();
       if (content.items.length > 100000) throw new Error("Too many text items");
-      if (!content.items.some((item) => "str" in item && item.str.trim())) {
-        const operators = await page.getOperatorList();
-        if (operators.fnArray.length > 200000) throw new Error("Too many operators");
-        images ||= operators.fnArray.some((op) => [OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageMaskXObject, OPS.paintImageXObjectRepeat, OPS.paintImageMaskXObjectRepeat].includes(op));
-      }
       const pieces: Piece[] = [];
       for (const item of content.items) {
         if (!("str" in item) || !item.str.trim()) continue;
@@ -308,6 +327,7 @@ async function readPdf(bytes: Uint8Array): Promise<Read> {
     const count = doc.numPages;
     await task.destroy();
     const text = tidy(pages.map((lines) => lines.join("\n")).filter(Boolean).join("\n\n"));
+    const images = !text && await pdfHasImages(bytes);
     return { kind: "pdf", text, pages: count, ...(!text && images ? { note: "pictures only" as const } : {}) };
   } catch (error) {
     await task.destroy().catch(() => {});

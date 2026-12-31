@@ -41,7 +41,7 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Choices** — what only Sosia knows about a piece: its side and, later, who may see it. Kept in `choices.db`, so an import does not wipe it.
 - **Neighbour** — a program that asks Sosia or gives to it through an adapter: GigRadar, Cardea, Suada.
 - **Document** — an original file kept with its extracted lines and links. Add and Intake read PDF, Word (.doc/.docx), OpenDocument, RTF, HTML and text locally. A scan with images and no readable words says **Pictures only**, and stays on file.
-- **Moment** — one source at one time where something came up. Ten mentions in one call are one moment. Different document files with the same extracted words count as one source; both originals and their links stay.
+- **Moment** — one source at one time where something came up. Ten mentions in one call are one moment. Different document files with the same extracted words count as one source on the map and in frequent-word suggestions; both originals and their links stay.
 - **Theme** — a skill, subject or project and its moments over the years.
 - **Connection** — two things that belong together, with the reasons why.
 - **Strong** — proof 2 or more, confirmed, and moments in at least 3 sources. A rule, not a score.

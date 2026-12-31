@@ -12,12 +12,17 @@ function collector() {
 }
 
 /** OpenDocument text, by namespace; external entities and DTDs are refused. */
-export function odtText(xml: Buffer): string {
+export function odtText(xml: Buffer, headersOnly = false): string {
   const out = collector();
   const parser = new SaxesParser({ xmlns: true });
   const office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
   const text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
-  let depth = 0, body = 0, paragraphs = 0, skippedDepth = 0;
+  const style = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+  const stories = new Set(["header", "header-left", "header-first", "footer", "footer-left", "footer-first"]);
+  let depth = 0, body = 0, paragraphs = 0, skippedDepth = 0, masterStyles = 0;
+  const isStory = (uri: string, element: string) => headersOnly
+    ? masterStyles > 0 && uri === style && stories.has(element)
+    : uri === office && element === "text";
   parser.on("doctype", bad);
   parser.on("error", bad);
   parser.on("opentag", (tag) => {
@@ -25,7 +30,8 @@ export function odtText(xml: Buffer): string {
     if (++depth > MAX_DEPTH) bad();
     if (skippedDepth) return;
     if ((tag.uri === text && (element === "tracked-changes" || element === "deletion")) || (tag.uri === office && element === "annotation")) { skippedDepth = depth; return; }
-    if (tag.uri === office && element === "text") body++;
+    if (tag.uri === office && element === "master-styles") masterStyles++;
+    if (isStory(tag.uri, element)) body++;
     if (!body || tag.uri !== text) return;
     if (element === "p" || element === "h") paragraphs++;
     if (!paragraphs) return;
@@ -41,7 +47,8 @@ export function odtText(xml: Buffer): string {
     const { local: element } = tag;
     if (skippedDepth) { if (depth === skippedDepth) skippedDepth = 0; depth--; return; }
     if (body && tag.uri === text && (element === "p" || element === "h")) { out.add("\n"); paragraphs--; }
-    if (tag.uri === office && element === "text") body--;
+    if (isStory(tag.uri, element)) body--;
+    if (tag.uri === office && element === "master-styles") masterStyles--;
     depth--;
   });
   parser.on("text", (value) => { if (!skippedDepth && body && paragraphs) out.add(value); });
@@ -50,81 +57,134 @@ export function odtText(xml: Buffer): string {
   return out.text();
 }
 
+/** Honor a saved page's declared encoding; undeclared older pages may use Windows-1252. */
+function htmlDecode(bytes: Uint8Array): string {
+  const decode = (encoding: string) => new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return decode("utf-16le");
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return decode("utf-16be");
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return decode("utf-8");
+  const prefix = Buffer.from(bytes.subarray(0, 1024)).toString("latin1");
+  for (const tag of prefix.match(/<meta\b[^>]*>/gi) ?? []) {
+    const charset = /\bcharset\s*=\s*["']?\s*([^\s"';/>]+)/i.exec(tag)?.[1];
+    if (charset) return decode(charset);
+  }
+  try { return decode("utf-8"); } catch { return decode("windows-1252"); }
+}
+
 /** HTML is parsed as data. Resource attributes and executable content are ignored. */
 export function htmlText(bytes: Uint8Array): string {
   const out = collector();
-  const hidden = new Set(["head", "script", "style", "template", "iframe", "object", "noscript", "svg", "canvas"]);
-  const block = new Set(["p", "div", "section", "article", "header", "footer", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "td", "th", "table", "blockquote", "pre"]);
-  const stack: boolean[] = [];
-  let skip = false;
+  const hidden = new Set(["head", "title", "textarea", "script", "style", "template", "iframe", "object", "noscript", "svg", "canvas"]);
+  const block = new Set(["p", "div", "section", "article", "header", "footer", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "td", "th", "table", "blockquote", "pre", "dl", "dt", "dd", "main", "aside", "nav", "details", "summary", "figure", "figcaption", "caption", "address", "hr"]);
+  const stack: Array<{ skip: boolean; pre: boolean }> = [];
+  let skip = false, pre = false, last = "\n";
+  const add = (value: string) => { if (value) { out.add(value); last = value.slice(-1); } };
+  const boundary = () => { if (last !== "\n") add("\n"); };
   const parser = new Parser({
     onopentag(name, attributes) {
       if (stack.length >= MAX_DEPTH) bad();
-      stack.push(skip);
-      skip = skip || hidden.has(name) || "hidden" in attributes || attributes["aria-hidden"] === "true";
-      if (!skip && (block.has(name) || name === "br")) out.add("\n");
+      stack.push({ skip, pre });
+      const css = (attributes["style"] ?? "").replace(/\/\*[\s\S]*?\*\//g, "");
+      skip = skip || hidden.has(name) || "hidden" in attributes || attributes["aria-hidden"]?.toLowerCase() === "true"
+        || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i.test(css);
+      if (!skip && (block.has(name) || name === "br")) boundary();
+      pre = pre || name === "pre";
     },
-    ontext(value) { if (!skip) out.add(value.replace(/\s+/g, " ")); },
+    ontext(value) {
+      if (skip) return;
+      if (pre) add(value);
+      else { const text = value.replace(/\s+/g, " "); add(last === "\n" ? text.trimStart() : text); }
+    },
     onclosetag(name) {
-      if (!skip && block.has(name)) out.add("\n");
-      skip = stack.pop() ?? false;
+      if (!skip && block.has(name)) boundary();
+      const parent = stack.pop(); skip = parent?.skip ?? false; pre = parent?.pre ?? false;
     },
   }, { decodeEntities: true });
-  parser.end(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  return out.text().split("\n").map((line) => line.trim()).filter(Boolean).join("\n");
+  parser.end(htmlDecode(bytes));
+  return out.text().replace(/^\n+|\n+$/g, "");
 }
 
-/** RTF groups carry their own Unicode fallback and ignored-destination state. */
+/** RTF groups carry their own encoding, Unicode fallback and destination state. */
 export function rtfText(bytes: Uint8Array): string {
   const input = Buffer.from(bytes).toString("latin1");
-  if (!/^\{\\rtf1\b/.test(input)) bad();
+  if (!/^\{\\rtf(?:1)?\b/.test(input)) bad();
   const out = collector();
-  const ignored = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "objdata", "header", "headerl", "headerr", "footer", "footerl", "footerr", "filetbl", "listtable", "listoverridetable", "datastore", "xmlopen", "xmlattrname", "xmlattrvalue", "fldinst", "generator"]);
-  type State = { skip: boolean; uc: number };
-  let state: State = { skip: false, uc: 1 }, fallback = 0;
+  const ignored = new Set(["fonttbl", "colortbl", "stylesheet", "info", "pict", "object", "objdata", "filetbl", "listtable", "listoverridetable", "datastore", "xmlopen", "xmlattrname", "xmlattrvalue", "fldinst", "generator"]);
+  const stories = new Set(["header", "headerl", "headerr", "headerf", "footer", "footerl", "footerr", "footerf"]);
+  type State = { skip: boolean; uc: number; fallback: number; encoding: string; story: boolean };
+  let state: State = { skip: false, uc: 1, fallback: 0, encoding: "windows-1252", story: false };
   const stack: State[] = [];
-  const decode = new TextDecoder("windows-1252");
-  const emit = (value: string) => { if (fallback) { fallback--; return; } if (!state.skip) out.add(value); };
+  let pending: number[] = [];
+  const flush = () => { if (pending.length) { out.add(new TextDecoder(state.encoding, { fatal: true }).decode(Uint8Array.from(pending))); pending = []; } };
+  const byte = (value: number) => {
+    if (state.skip) return;
+    if (state.fallback) { state.fallback--; return; }
+    if (pending.length >= MAX_TEXT) bad(); pending.push(value);
+  };
+  const emit = (value: string) => { flush(); if (state.skip) return; if (state.fallback) { state.fallback--; return; } out.add(value); };
   let ended = false;
   for (let i = 0; i < input.length;) {
     const c = input[i++]!;
-    if (ended) { if (!/\s/.test(c)) bad(); continue; }
-    if (c === "{") { if (stack.length >= MAX_DEPTH) bad(); stack.push(state); state = { ...state }; continue; }
-    if (c === "}") { if (!stack.length) bad(); state = stack.pop()!; if (!stack.length) ended = true; continue; }
+    if (ended) { if (!/[\s\0]/.test(c)) bad(); continue; }
+    if (c === "{") { flush(); state.fallback = 0; if (stack.length >= MAX_DEPTH) bad(); stack.push(state); state = { ...state }; continue; }
+    if (c === "}") {
+      flush(); if (!stack.length) bad();
+      const parent = stack.pop()!;
+      if (state.story && !parent.story && !state.skip) out.add("\n");
+      state = parent; if (!stack.length) ended = true; continue;
+    }
     if (!stack.length) bad();
     if (c === "\r" || c === "\n") continue;
-    if (c !== "\\") { emit(decode.decode(Uint8Array.of(c.charCodeAt(0)))); continue; }
+    if (c !== "\\") { byte(c.charCodeAt(0)); continue; }
     const next = input[i++]!;
-    if (next === "\\" || next === "{" || next === "}") { emit(next); continue; }
-    if (next === "*") { state.skip = true; continue; }
+    if (next === "\\" || next === "{" || next === "}") { byte(next.charCodeAt(0)); continue; }
     if (next === "'") {
       const hex = input.slice(i, i + 2); if (!/^[0-9a-f]{2}$/i.test(hex)) bad(); i += 2;
-      emit(decode.decode(Uint8Array.of(parseInt(hex, 16)))); continue;
+      byte(parseInt(hex, 16)); continue;
     }
-    if (!/[a-z]/i.test(next ?? "")) { if (next === "~") emit(" "); else if (next === "_") emit("-"); continue; }
+    flush();
+    if (next === "*") { state.skip = true; continue; }
+    if (!/[a-z]/i.test(next ?? "")) {
+      if (next === "\r" || next === "\n") { if (next === "\r" && input[i] === "\n") i++; emit("\n"); }
+      else if (next === "~") emit(" "); else if (next === "_") emit("‑");
+      continue;
+    }
     const start = i - 1;
-    while (/[a-z]/i.test(input[i] ?? "") && i < input.length) i++;
+    while (i < input.length && /[a-z]/i.test(input[i]!)) i++;
     const word = input.slice(start, i);
     const numberStart = i;
     if (input[i] === "-") i++;
     while (i < input.length && /\d/.test(input[i]!)) i++;
-    const raw = input.slice(numberStart, i);
-    const number = raw ? Number(raw) : undefined;
+    const raw = input.slice(numberStart, i), number = raw ? Number(raw) : undefined;
     if (raw && !Number.isSafeInteger(number)) bad();
     if (input[i] === " ") i++;
-    if (ignored.has(word)) state.skip = true;
-    if (word === "bin") { if (number === undefined || number < 0 || i + number > input.length) bad(); i += number; continue; }
+    if (word === "bin") { if (number === undefined || number < 0 || i + number > input.length) bad(); i += number; if (state.fallback) state.fallback--; continue; }
+    if (state.skip) continue;
+    if (state.fallback) { state.fallback--; continue; }
+    if (ignored.has(word)) { state.skip = true; continue; }
+    if (stories.has(word)) { state.story = true; out.add("\n"); }
     if (word === "uc") { if (number === undefined || number < 0 || number > 16) bad(); state.uc = number; }
     else if (word === "u") {
       if (number === undefined || number < -32768 || number > 65535) bad();
-      if (!state.skip) out.add(String.fromCharCode(number & 0xffff)); fallback = state.uc;
-    } else if (word === "par" || word === "line") emit("\n");
-    else if (word === "tab") emit("\t");
+      out.add(String.fromCharCode(number & 0xffff)); state.fallback = state.uc;
+    } else if (["par", "line", "page", "sect", "row", "nestrow"].includes(word)) emit("\n");
+    else if (["tab", "cell", "nestcell"].includes(word)) emit("\t");
+    else if (word === "emspace" || word === "enspace") emit(" ");
+    else if (word === "bullet") emit("• ");
     else if (word === "emdash") emit("—");
     else if (word === "endash") emit("–");
-    else if (word === "lquote" || word === "rquote") emit("’");
-    else if (word === "ldblquote" || word === "rdblquote") emit('"');
-    else if (word === "ansicpg" && number !== 1252) bad();
+    else if (word === "lquote") emit("‘");
+    else if (word === "rquote") emit("’");
+    else if (word === "ldblquote") emit("“");
+    else if (word === "rdblquote") emit("”");
+    else if (word === "ansi") state.encoding = "windows-1252";
+    else if (word === "mac") state.encoding = "macintosh";
+    else if (word === "pc" || word === "pca") bad();
+    else if (word === "ansicpg") {
+      const encodings: Record<number, string> = { 65001: "utf-8", 10000: "macintosh", 932: "shift_jis", 936: "gbk", 949: "euc-kr", 950: "big5", 874: "windows-874" };
+      const encoding = number !== undefined && (number >= 1250 && number <= 1258 ? `windows-${number}` : encodings[number]);
+      if (!encoding) bad(); state.encoding = encoding;
+    }
   }
   if (!ended || stack.length) bad();
   return out.text();
@@ -171,7 +231,7 @@ function compound(bytes: Uint8Array): Map<string, Buffer> {
   const directory = chain(b.readUInt32LE(48), fat, size, sector, count);
   const entries = directory.length / 128;
   if (!entries || directory[66] !== 5) bad();
-  const streamSize = (at: number) => { const n = directory.readBigUInt64LE(at + 120); if (n > BigInt(MAX_TEXT)) bad(); return Number(n); };
+  const streamSize = (at: number) => { const n = version === 3 ? BigInt(directory.readUInt32LE(at + 120)) : directory.readBigUInt64LE(at + 120); if (n > BigInt(MAX_TEXT)) bad(); return Number(n); };
   const rootSize = streamSize(0);
   const mini = rootSize ? chain(directory.readUInt32LE(116), fat, size, sector, count, rootSize) : Buffer.alloc(0);
   const miniCount = b.readUInt32LE(64);
@@ -202,14 +262,21 @@ function compound(bytes: Uint8Array): Map<string, Buffer> {
   return result;
 }
 
-/** Word 97–2007 main-story text from the piece table, never deleted bytes or field instructions. */
+/** Word 97–2007 body, headers and textboxes from the piece table, without field instructions. */
 export function docText(bytes: Uint8Array): string {
   const streams = compound(bytes), word = streams.get("WordDocument");
   if (!word || word.length < 426 || word.readUInt16LE(0) !== 0xa5ec || ![0xc1, 0xd9, 0x101, 0x10c, 0x112].includes(word.readUInt16LE(2))) bad();
   const flags = word.readUInt16LE(10);
   if (flags & 0x8100) bad(); // encrypted or obfuscated: never attempt to unlock it
   const table = streams.get(flags & 0x200 ? "1Table" : "0Table");
-  const ccp = word.readUInt32LE(76);
+  // MS-DOC 2.3: stories are contiguous, with comments/notes between visible stories.
+  let ccp = 0;
+  const ranges: Array<{ from: number; to: number; text: ReturnType<typeof collector> }> = [];
+  for (const offset of [76, 80, 84, 92, 96, 100, 104]) {
+    const count = word.readUInt32LE(offset), from = ccp;
+    ccp += count; if (ccp > MAX_TEXT) bad();
+    if ([76, 84, 100, 104].includes(offset) && count) ranges.push({ from, to: ccp, text: collector() });
+  }
   if (!table || ccp > MAX_TEXT || word.readUInt16LE(32) !== 14 || word.readUInt16LE(62) !== 22 || word.readUInt16LE(152) < 34) bad();
   const fc = word.readUInt32LE(418), length = word.readUInt32LE(422);
   if (fc + length > table.length || length < 5) bad();
@@ -218,7 +285,7 @@ export function docText(bytes: Uint8Array): string {
   if (table[at] !== 2 || at + 5 > fc + length) bad();
   const plcLength = table.readUInt32LE(at + 1); at += 5;
   if (plcLength < 4 || (plcLength - 4) % 12 || at + plcLength !== fc + length) bad();
-  const pieces = (plcLength - 4) / 12, text = collector();
+  const pieces = (plcLength - 4) / 12;
   if (table.readUInt32LE(at) !== 0 || table.readUInt32LE(at + pieces * 4) < ccp) bad();
   const decode = new TextDecoder("windows-1252");
   for (let i = 0; i < pieces; i++) {
@@ -228,20 +295,29 @@ export function docText(bytes: Uint8Array): string {
     if (encoded & 0x80000000) bad();
     const compressed = Boolean(encoded & 0x40000000), offset = (encoded & 0x3fffffff) / (compressed ? 2 : 1);
     if (!Number.isInteger(offset) || offset + (to - from) * (compressed ? 1 : 2) > word.length) bad();
-    if (from >= ccp) continue;
-    const data = word.subarray(offset, offset + (Math.min(to, ccp) - from) * (compressed ? 1 : 2));
-    text.add(compressed ? decode.decode(data) : data.toString("utf16le"));
-  }
-  const out = collector(), fields: boolean[] = [];
-  for (const char of text.text()) {
-    if (char === "\x13") { if (fields.length >= MAX_DEPTH) bad(); fields.push(false); }
-    else if (char === "\x14") { if (!fields.length) bad(); fields[fields.length - 1] = true; }
-    else if (char === "\x15") { if (!fields.length) bad(); fields.pop(); }
-    else if (fields.every(Boolean)) {
-      if (char === "\r" || char === "\x0b" || char === "\x07") out.add("\n");
-      else if (char === "\t" || char >= " ") out.add(char);
+    for (const range of ranges) {
+      const start = Math.max(from, range.from), end = Math.min(to, range.to);
+      if (start >= end) continue;
+      const width = compressed ? 1 : 2;
+      const data = word.subarray(offset + (start - from) * width, offset + (end - from) * width);
+      range.text.add(compressed ? decode.decode(data) : data.toString("utf16le"));
     }
   }
-  if (fields.length) bad();
+  const out = collector();
+  for (const [index, range] of ranges.entries()) {
+    const fields: boolean[] = [];
+    if (index && !ranges[index - 1]!.text.text().endsWith("\r")) out.add("\n");
+    for (const char of range.text.text()) {
+      if (char === "\x13") { if (fields.length >= MAX_DEPTH) bad(); fields.push(false); }
+      else if (char === "\x14") { if (!fields.length) bad(); fields[fields.length - 1] = true; }
+      else if (char === "\x15") { if (!fields.length) bad(); fields.pop(); }
+      else if (fields.every(Boolean)) {
+        if (char === "\r" || char === "\x0b" || char === "\x07" || char === "\x0c" || char === "\x0e") out.add("\n");
+        else if (char === "\x1e") out.add("‑");
+        else if (char === "\t" || char >= " ") out.add(char);
+      }
+    }
+    if (fields.length) bad();
+  }
   return out.text();
 }
