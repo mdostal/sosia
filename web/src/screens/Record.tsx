@@ -342,6 +342,8 @@ const ProofCell = ({ fact }: { fact: FactRow }) => (
         <Mark tone="ask">Disputed</Mark>
       </>
     )}
+    {/* Only where there is one: a column of "None on file" would say nothing. */}
+    {fact.certificates?.map((c) => <p key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</p>)}
   </td>
 );
 
@@ -430,7 +432,6 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
                   <thead>
                     <tr>
                       <th scope="col">Skill</th>
-                      <th scope="col">Certificates</th>
                       <SortHead id="level" label="Level" {...tools} />
                       <SortHead id="proof" label="Proof" {...tools} />
                       <SortHead id="used" label="Last used" {...tools} />
@@ -441,7 +442,6 @@ function Skills({ onOpen, failed, ...tools }: { onOpen: OnOpen; failed: Failed }
                     {arranged(items).map((fact) => (
                       <tr key={fact.link}>
                         <NameCell fact={fact} onOpen={onOpen} />
-                        <td data-label="Certificates">{fact.certificates?.length ? fact.certificates.map(c => <p key={c.link}>{c.name} · Giver: {c.issuer ?? "Not on file"} · Earned {c.validFrom ?? "date not on file"} · {c.validTo ? `ran out in ${c.validTo}` : "Expiry not on file"}</p>) : "None on file"}</td>
                         <td data-label="Level">{fact.level ? upper(fact.level) : "Not set"}</td>
                         <ProofCell fact={fact} />
                         <td data-label="Last used">{lastUsed(fact)}</td>
