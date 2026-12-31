@@ -5,10 +5,11 @@ artifacts:
   - src/ties.ts
   - docs/ARCHITECTURE.md
 validation:
-  - "src/__tests__/ties.test.ts: 226 passed; npm run typecheck and scripts/check-public pass."
+  - "src/__tests__/ties.test.ts: 232 passed; npm run typecheck and scripts/check-public pass."
   - "Every acceptance criterion was checked against its test by the implementer; the independent review is still to come."
 decisions:
   - "An end that is itself an employer is compared through employerKeys too, not only the employer field."
-  - "sameTie compares giver and credential number as sameCertificate does, so punctuation in a giver does not set two apart; tieKey only lower-cases them, as the story says."
+  - "sameTie compares giver and credential number as sameCertificate does, so punctuation in a giver does not set two apart; tieKey keeps the punctuation."
+  - "D82, after the first push: giver and credential number are folded in the key (NFKC, lower case, white space); sameTie folds them too, so one key is always one tie."
 limitations:
   - "The full suite was not run here; the integration host runs the gate."

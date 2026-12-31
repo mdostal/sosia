@@ -42,12 +42,15 @@ export function relationOf(near: CareerNodeKind, far: CareerNodeKind): { relatio
 
 const employerKey = (employer: string | undefined): string => (employer === undefined ? "" : careerNodeKey("employer", employer));
 
-/** The tie's words as one string; "" stands for what it does not say. Takes no facts, so it stays the same when an employer comes on file. */
+/** Words that differ only in how they were typed or read from a page are one. Punctuation stays. In the key, so frozen with it. */
+const fold = (words: string): string => words.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+
+/** The tie's words as one string; "" stands for what it does not say. Takes no facts, so it stays the same when an employer comes on file. Names and employers are folded by careerNodeKey, which goes further. Whether a tie was refused, undone or already said is asked with sameTie, never by this alone. */
 export function tieKey({ kind, name, employer, to }: Tie): string {
   return JSON.stringify([
     kind, careerNodeKey(kind, name), employerKey(employer),
     to.kind, careerNodeKey(to.kind, to.name), employerKey(to.employer),
-    to.from ?? "", to.issuer?.toLowerCase() ?? "", to.credentialId?.toLowerCase() ?? "",
+    to.from ?? "", fold(to.issuer ?? ""), fold(to.credentialId ?? ""),
   ]);
 }
 
@@ -66,6 +69,6 @@ export function sameTie(a: Tie, b: Tie, facts: FactIdentities): boolean {
     x.kind === y.kind && nameKey(x.kind, x.name) === nameKey(y.kind, y.name)
     && (x.employer === undefined || y.employer === undefined || nameKey("employer", x.employer) === nameKey("employer", y.employer));
   // Giver, credential number and start compare as they do for certificates on file; the names were compared above.
-  const details = ({ from, issuer, credentialId }: Tie["to"]) => ({ name: "", ...(from && { from }), ...(issuer && { issuer }), ...(credentialId && { credentialId }) });
+  const details = ({ from, issuer, credentialId }: Tie["to"]) => ({ name: "", ...(from && { from }), ...(issuer && { issuer: fold(issuer) }), ...(credentialId && { credentialId: fold(credentialId) }) });
   return sameEnd(a, b) && sameEnd(a.to, b.to) && sameCertificate(details(a.to), details(b.to));
 }

@@ -119,6 +119,26 @@ describe("the key", () => {
     expect(new Set(ties.map(tieKey)).size).toBe(ties.length);
   });
 
+  it.each([
+    ["composed and decomposed letters", "Caf\u00e9 Board", "Cafe\u0301 Board"],
+    ["a no-break space", "Caf\u00e9 Board", "Caf\u00e9\u00a0Board"],
+    ["double spaces, tabs and line ends", "Caf\u00e9 Board", " Caf\u00e9 \t\n Board "],
+    ["full-width letters", "Caf\u00e9 Board", "\uff23\uff41\uff46\u00e9 \uff22oard"],
+    ["capitals", "Caf\u00e9 Board", "CAF\u00c9 BOARD"],
+  ])("is one for %s, in every word of the far end", (_what, plain, other) => {
+    for (const field of ["name", "employer", "issuer", "credentialId"] as const) {
+      const a = certificate({ [field]: plain }), b = certificate({ [field]: other });
+      expect(tieKey(b), field).toBe(tieKey(a));
+      expect(same(a, b), field).toBe(true);
+    }
+  });
+
+  it("keeps the punctuation of a giver, which sameTie looks past", () => {
+    const comma = certificate({ issuer: "Tidewater Board, Harbour Office" }), none = certificate({ issuer: "Tidewater Board Harbour Office" });
+    expect(tieKey(comma)).not.toBe(tieKey(none));
+    expect(same(comma, none)).toBe(true);
+  });
+
   it("does not depend on the order the fields came in", () => {
     expect(tieKey(TieSchema.parse({ to: { from: "2009-04", employer: "Gullwing Ferries", name: "Systems developer", kind: "role" }, name: "Ledgerline", kind: "skill", do: "tie" }))).toBe(tieKey(TieSchema.parse(LEDGERLINE)));
   });
