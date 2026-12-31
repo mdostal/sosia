@@ -1,3 +1,4 @@
+import { AUTO_LEVELS, AUTO_RATINGS, AUTO_REASONS, autoOverview, lookAuto, rateAuto, runAuto, setAuto, undoAuto } from "../auto-accept.ts";
 import { backupLetsGo, readAutomaticBackup, runAutomaticBackup, setAutomaticBackupDestination } from "../automatic-backup.ts";
 import { updateSchedule } from "./update-schedule.ts";
 // The local server behind the window. Node's own http, on 127.0.0.1 with a
@@ -948,6 +949,72 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
     }
     takeBack(opts.home, id);
     return json(res, 200, { id, state: "waiting" });
+  } catch (error) {
+    throw decisionError(error);
+  }
+}
+
+const AutoLookBody = z.object({ level: z.enum(AUTO_LEVELS).optional() }).strict();
+const AutoSetBody = z.object({ enabled: z.boolean().optional(), level: z.enum(AUTO_LEVELS).optional() }).strict();
+const AutoRunBody = z.object({ level: z.enum(AUTO_LEVELS).optional(), limit: z.number().int().positive().max(10000).optional() }).strict();
+const AutoUndoBody = z.union([
+  z.object({ line: z.number().int().positive() }).strict(),
+  z.object({ round: z.number().int().positive() }).strict(),
+  z.object({ all: z.literal(true) }).strict(),
+]);
+const AutoRateBody = z.object({ id: z.number().int().positive(), rating: z.enum(AUTO_RATINGS), reason: z.enum(AUTO_REASONS).nullable().optional() }).strict();
+
+/**
+ * /api/auto and /api/auto/{look,set,run,undo,rate} (story rt-27).
+ * Guarded like /api/suggestions/*: owner-only, refuses mirrors.
+ */
+async function autoRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptions, pathname: string): Promise<void> {
+  if (!fs.existsSync(twinDbPath(opts.home))) throw new AppError(409, "no_twin", "There is no twin yet.");
+  try {
+    if (pathname === "/api/auto") {
+      if (req.method !== "GET") return fail(res, 404, "not_found", "Nothing is here.");
+      const db = openForRequest(opts.home);
+      try {
+        if (getMeta(db, "mode") !== "own") throw new MirrorError();
+        return json(res, 200, autoOverview(db));
+      } finally {
+        db.close();
+      }
+    }
+    if (req.method !== "POST") return fail(res, 404, "not_found", "Nothing is here.");
+    const which = pathname.slice("/api/auto/".length);
+    if (which === "look") {
+      const parsed = AutoLookBody.safeParse(await readJson(req, 4 * 1024, "auto look"));
+      if (!parsed.success) return fail(res, 400, "bad_request", "Send { level?: 'careful' | 'wide' }.");
+      const db = openForRequest(opts.home);
+      try {
+        if (getMeta(db, "mode") !== "own") throw new MirrorError();
+        return json(res, 200, lookAuto(db, parsed.data.level));
+      } finally {
+        db.close();
+      }
+    }
+    if (which === "set") {
+      const parsed = AutoSetBody.safeParse(await readJson(req, 4 * 1024, "auto set"));
+      if (!parsed.success) return fail(res, 400, "bad_request", "Send { enabled?, level? }.");
+      return json(res, 200, setAuto(opts.home, parsed.data));
+    }
+    if (which === "run") {
+      const parsed = AutoRunBody.safeParse(await readJson(req, 4 * 1024, "auto run"));
+      if (!parsed.success) return fail(res, 400, "bad_request", "Send { level?, limit? }.");
+      return json(res, 200, runAuto(opts.home, parsed.data));
+    }
+    if (which === "undo") {
+      const parsed = AutoUndoBody.safeParse(await readJson(req, 4 * 1024, "auto undo"));
+      if (!parsed.success) return fail(res, 400, "bad_request", "Send { line }, { round }, or { all: true }.");
+      return json(res, 200, undoAuto(opts.home, parsed.data));
+    }
+    if (which === "rate") {
+      const parsed = AutoRateBody.safeParse(await readJson(req, 4 * 1024, "auto rate"));
+      if (!parsed.success) return fail(res, 400, "bad_request", "Send { id, rating, reason? }.");
+      return json(res, 200, rateAuto(opts.home, parsed.data));
+    }
+    return fail(res, 404, "not_found", "Nothing is here.");
   } catch (error) {
     throw decisionError(error);
   }
@@ -2250,6 +2317,7 @@ async function handle(
   if (pathname === "/api/facts/yes" || pathname === "/api/facts/no" || pathname === "/api/facts/life") return factsRoute(req, res, opts, pathname);
   if (pathname === "/api/career-cards") return careerCardsRoute(req, res, opts, searchParams);
   if (pathname === "/api/career-cards/next") return careerCardsRoute(req, res, opts, searchParams, true);
+  if (pathname === "/api/auto" || pathname.startsWith("/api/auto/")) return autoRoute(req, res, opts, pathname);
   if (pathname === "/api/review") return reviewRoute(req, res, opts, searchParams);
   if (pathname === "/api/forget" && (req.method === "GET" || req.method === "POST")) return forgetRoute(req, res, opts, searchParams);
   if (pathname === "/api/intake" || pathname === "/api/intake/sync" || pathname === "/api/intake/status") return intakeRoute(req, res, opts, pathname);

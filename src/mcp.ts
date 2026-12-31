@@ -27,6 +27,7 @@ import { sideLimit } from "./sides.ts";
 import { toneRules, type ToneRules } from "./draft/tone.ts";
 import { askForOthers, forOthers, namesUnnamedClient, publicOnly, scrubText, seenLimit, unnamedClients, withoutWords, type OthersAnswer, type OthersAsk } from "./for-others.ts";
 import { isOwnerToken, namesOn, notAllowed, noteAsked, whoAsks, type Neighbour, type Read } from "./neighbours.ts";
+import { AUTO_LEVELS, lookAuto } from "./auto-accept.ts";
 import { forModel, type SideOf } from "./model/for-model.ts";
 import { open, prove, status, statusWithin } from "./twin.ts";
 import { ChangeSchema, suggest } from "./record.ts";
@@ -177,6 +178,12 @@ export function buildServer(home: string, sideId?: number, opts: ServerOptions =
     "twin_hardly_shown",
     { description: `${HARDLY_SHOWN} ${PRIVATE}`, inputSchema: {}, annotations },
     () => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? hardlyShownFor(home, nameless(home)) : answer((db, side) => hardlyShown(db, readHardlyShown(home), side ? { side } : {}))),
+  );
+  // Read-only preview of automatic acceptance (rt-27). Agents over MCP can look and never set, run, undo, or rate.
+  server.registerTool(
+    "twin_auto_look",
+    { description: `Preview what automatic acceptance would take in at a level (careful or wide), storing nothing. ${PRIVATE}`, inputSchema: { level: z.enum(AUTO_LEVELS).optional() }, annotations },
+    ({ level }) => (namesOn(home) && !isOwnerToken(home, opts.ownerToken) ? asText({ error: "Only the owner's own programs may inspect automatic acceptance" }) : answer((db) => lookAuto(db, level))),
   );
   return server;
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 
+import { AUTO_LEVELS, autoLessons, type AutoLevel, lookAuto, runAuto, setAuto, undoAuto } from "./auto-accept.ts";
 import { LEFT_OUT, makeBackup, restoreBackup, unfinishedRestores } from "./backup.ts";
 import { compareScores, doorAnswer, readCases, runCheck, type Scores } from "./check.ts";
 import { demoHome, makeDemo } from "./demo.ts";
@@ -263,7 +264,7 @@ async function update(home: string, action = "check"): Promise<unknown> {
 }
 
 async function main(): Promise<unknown> {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, backup: { type: "string" }, gigradar: { type: "string" }, "gigradar-never-asked": { type: "boolean" }, hourly: { type: "boolean" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" }, look: { type: "boolean" }, max: { type: "string" }, share: { type: "boolean" }, copies: { type: "string", multiple: true }, corrections: { type: "string", multiple: true }, keep: { type: "string", multiple: true }, "leave-out": { type: "string", multiple: true }, "leave-out-file": { type: "string" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean", short: "h" }, backup: { type: "string" }, gigradar: { type: "string" }, "gigradar-never-asked": { type: "boolean" }, hourly: { type: "boolean" }, background: { type: "boolean" }, side: { type: "string" }, "for-others": { type: "boolean" }, "reads-only": { type: "boolean" }, as: { type: "string" }, db: { type: "string" }, owner: { type: "string", multiple: true }, kind: { type: "string" }, label: { type: "string" }, reason: { type: "string" }, home: { type: "string" }, mode: { type: "string" }, "token-file": { type: "string" }, cases: { type: "string" }, save: { type: "boolean" }, to: { type: "string" }, replace: { type: "boolean" }, solid: { type: "boolean" }, yes: { type: "boolean" }, look: { type: "boolean" }, max: { type: "string" }, share: { type: "boolean" }, copies: { type: "string", multiple: true }, corrections: { type: "string", multiple: true }, keep: { type: "string", multiple: true }, "leave-out": { type: "string", multiple: true }, "leave-out-file": { type: "string" }, level: { type: "string" }, line: { type: "string" }, round: { type: "string" }, all: { type: "boolean" } } });
   const [command, ...rest] = positionals;
   if (values.help) return usageFor(command);
   if (command === "demo") {
@@ -345,6 +346,26 @@ async function main(): Promise<unknown> {
     // Said first, done only with --yes: forgetting cannot be undone.
     if (!values.yes) return { goes: whatGoes(home, rest[0]), forgotten: false, toForget: `sosia forget ${rest[0]} --yes` };
     return { goes: forget(home, rest[0]), forgotten: true };
+  }
+  if (command === "auto") {
+    const sub = rest[0];
+    const level = values.level !== undefined ? (values.level as AutoLevel) : undefined;
+    if (level !== undefined && !(AUTO_LEVELS as readonly string[]).includes(level)) throw new Error("Level must be careful or wide.");
+    if (sub === "look") {
+      const db = openTwin(home);
+      try { return lookAuto(db, level); } finally { db.close(); }
+    }
+    if (sub === "on") return setAuto(home, { enabled: true, ...(level ? { level } : {}) });
+    if (sub === "off") return setAuto(home, { enabled: false });
+    if (sub === "run") return runAuto(home, { ...(level ? { level } : {}) });
+    if (sub === "undo") {
+      if (values.all) return undoAuto(home, { all: true });
+      if (values.round) return undoAuto(home, { round: Number(values.round) });
+      if (values.line) return undoAuto(home, { line: Number(values.line) });
+      throw new Error("Specify --line <id>, --round <id>, or --all.");
+    }
+    if (sub === "lessons") return autoLessons(home);
+    throw new Error("Usage: sosia auto look|on|off|run|undo|lessons [--level careful|wide]");
   }
   if (command === "public") return publicCopy(home, rest, values.to);
   if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false, values.backup, values.gigradar, values["gigradar-never-asked"]);
