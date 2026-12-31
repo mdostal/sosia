@@ -265,6 +265,10 @@ LinkedIn gives its members a zip of their data. `src/material/linkedin.ts` opens
 
 One file that cannot be read fails by its own name and leaves the others. A mirror refuses before anything is opened. The window uses `GET` and `PUT /api/intake` and `POST /api/intake/sync` (202, a job started) with `GET /api/intake/status` for progress and the final report.
 
+### Notes from other programs *(built, rt-20)*
+
+`src/material/notes.ts`. A memory program beside Sosia (such as Mnemosyne) keeps Markdown notes about the owner. One walker (`walkNotes`) handles both listing and reading: it compares folders by device and inode (never path spelling), skips symlinks, hidden names, non-Markdown files, and the twin's own folder, opens files with `O_NOFOLLOW`, and leaves zero trace of any folder marked never read. Listing (`POST /api/notes/list`) returns only opaque IDs, titles and dates without storing anything. Reading (`POST /api/notes/read`) walks again, accepts only IDs the walk hands out, refuses mirrors upfront, checks every note before writing in one transaction (returning 409 on forgotten notes), keeps each ticked note as a document with its chosen program origin (`piece_origin`), and suggests only what is new. Corrections (`Corrects:` / `Correction:` or frontmatter `corrects:`) emit `denies` evidence anchored at the correction line so they stand beside the piece they correct without taking either away.
+
 ### Local sound and video (rt-17)
 
 `src/material/sound-worker.ts` owns the local processes, a single in-process queue, and a separate `.sound.lock` shared by app and CLI. A second reader waits. Dead PID locks are recovered. Startup and forget clean dead-process `.decode-<pid>-*` folders. The worker stops children with TERM, then KILL after two seconds, and joins them before close. Startup intake does not use the app's device/desktop mutation chain. While a recording is read, a restore over the twin is refused (the app ends its own reading first). Forgetting something else goes on beside this app's own reading, which asks again what is forgotten before it writes; the recording being read, or a reading by another process, makes it wait.
