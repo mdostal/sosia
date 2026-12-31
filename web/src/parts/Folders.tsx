@@ -2,15 +2,16 @@
 // owner names folders to read and folders never to open; "Read now" takes what
 // is new in them. A refused folder wins, even inside a named one, and links are
 // never followed. Recordings still wait for the owner's voice to be named.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 
-import { ApiError, get, send, type FolderKind, type IntakeLists, type SyncReport } from "../api.ts";
+import { ApiError, get, send, type FolderKind, type IntakeLists, type SyncReport, type IntakeStatus } from "../api.ts";
 import { Mark } from "./Marks.tsx";
 import { heldSays } from "./Turns.tsx";
 
 const KINDS: Array<{ as: FolderKind; says: string }> = [
   { as: "any", says: "Anything in it" },
   { as: "recordings", says: "Recordings" },
+  { as: "archive", says: "Sound and video — keep an archive copy" },
   { as: "documents", says: "Documents" },
   { as: "mail", says: "Mail" },
 ];
@@ -35,12 +36,15 @@ export function reportSays(report: SyncReport): string[] {
 type Lists = { state: "loading" } | { state: "failed" } | { state: "ready"; lists: IntakeLists };
 
 export function Folders({ onRead, ended }: { onRead: () => void; ended: (error: unknown) => boolean }) {
+  const handlers = useRef({ onRead, ended });
+  handlers.current = { onRead, ended };
   const [lists, setLists] = useState<Lists>({ state: "loading" });
   const [folder, setFolder] = useState("");
   const [kind, setKind] = useState<FolderKind>("any");
   const [refuse, setRefuse] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  const [current, setCurrent] = useState<string | null>(null);
   const [report, setReport] = useState<SyncReport | null>(null);
 
   useEffect(() => {
@@ -64,17 +68,39 @@ export function Folders({ onRead, ended }: { onRead: () => void; ended: (error: 
     [ended],
   );
 
+  const showStatus = useCallback((status: IntakeStatus) => {
+    setReading(status.running);
+    setCurrent(status.file ? `Writing out ${status.file} at ${Math.floor(status.at / 60)}:${String(status.at % 60).padStart(2, "0")}…` : null);
+    if (status.error) setProblem(status.error);
+    if (status.report) setReport(status.report);
+  }, []);
+
+  useEffect(() => {
+    if (lists.state !== "ready" || !lists.lists.folders.length) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const status = await get<IntakeStatus>("/api/intake/status");
+        if (!live) return;
+        showStatus(status);
+        if (status.running) timer = setTimeout(() => void poll(), 750);
+        else if (reading && status.report) handlers.current.onRead();
+      } catch (error) {
+        if (live && !handlers.current.ended(error)) { setReading(false); setProblem("Sosia could not check the reading progress."); }
+      }
+    };
+    void poll();
+    return () => { live = false; clearTimeout(timer); };
+  }, [reading, showStatus, lists]);
+
   const read = async () => {
-    setReading(true);
-    setProblem(null);
-    setReport(null);
+    setProblem(null); setReport(null);
     try {
-      setReport(await send<SyncReport>("POST", "/api/intake/sync"));
-      onRead();
+      showStatus(await send<IntakeStatus>("POST", "/api/intake/sync"));
     } catch (error) {
-      if (!ended(error)) setProblem(said(error, "Sosia could not read the folders."));
-    } finally {
       setReading(false);
+      if (!ended(error)) setProblem(said(error, "Sosia could not read the folders."));
     }
   };
 
@@ -170,7 +196,7 @@ export function Folders({ onRead, ended }: { onRead: () => void; ended: (error: 
       <button type="button" className="btn mo-press" disabled={reading || folders.length === 0} onClick={() => void read()}>
         Read now
       </button>
-      {reading && <p role="status">Reading the folders…</p>}
+      {reading && <p role="status">{current ?? "Reading the folders…"}</p>}
       {problem && <p role="alert">{problem}</p>}
       {report && (
         <div className="read-report" role="status">

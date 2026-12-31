@@ -11,6 +11,7 @@ import { demoHome, makeDemo } from "./demo.ts";
 import { forget, whatGoes } from "./forget.ts";
 import { openTwin, twinDbPath, twinHome } from "./home.ts";
 import { importGigradar, importGigradarHourly } from "./import-gigradar.ts";
+import { readGigradarFeed } from "./material/gigradar-profile.ts";
 import { addFolder, allowFolder, FOLDER_KINDS, type FolderKind, readIntake, refuseFolder, removeFolder, syncIntake } from "./intake.ts";
 import { addRepository, notMe, readRepositories, removeRepository, sayMe, syncRepositories } from "./repositories.ts";
 import { addWriting, dropBoilerplate, KINDS, listWriting, openWriting, ownerSays, recheck, writingStatus, type WritingInput } from "./writing.ts";
@@ -24,6 +25,7 @@ import { twinFormat, upgradeTwin } from "./upgrade.ts";
 import { installedVersion, look, readUpdateKey, setUpdates, updatesOn } from "./app/update.ts";
 
 const USAGE = `sosia import gigradar --db <gigs.db> --owner "<name>" [--owner "<other spelling>"]
+sosia feed <folder>   reads a GigRadar export (gigradar export --for-sosia) and empties the folder; nothing in it is confirmed
 sosia find <words> [--kind fact|evidence|recording]   by words, and by meaning when the instance is set
 sosia meaning use <address> [--token-file <file>]   search by meaning through Sosia's own Mnemosyne instance on this computer
 sosia meaning off | sync | status | layers   layers prints the layer file to install the instance with
@@ -48,7 +50,7 @@ sosia public write <print> [--to <file>]   writes the copy you said yes to, its 
 sosia public name | offers | reach <words>   what the copy says about you: your name, what you offer, how to reach you
 sosia writing say <own|held> [--kind <kind>] [--reason <reason>]   records the owner's decision
 sosia intake list | sync   the folders new material is read from, and the ones never read; sync takes what is new in them
-sosia intake add <folder> [--kind any|recordings|documents|mail] | remove <folder>   names a folder to read, or stops reading it
+sosia intake add <folder> [--kind any|recordings|archive|documents|mail] | remove <folder>   names a folder to read, or stops reading it
 sosia intake refuse <folder> | allow <folder>   a folder never read, nor anything under it, whatever else is named
 sosia repo list | sync   the repositories the owner's commits are read from; sync suggests the skills their newest commits show
 sosia repo add <folder> [--label <name>] | remove <folder>   names a repository on this computer, and what the twin calls it
@@ -173,7 +175,17 @@ async function check(home: string, casesFile: string | undefined, save: boolean)
 /** The folders new material lands from (so-09). */
 async function intake(home: string, action: string | undefined, folder: string | undefined, kind: string | undefined): Promise<unknown> {
   if (action === "list") return readIntake(home);
-  if (action === "sync") return syncIntake(home);
+  if (action === "sync") {
+    const controller = new AbortController();
+    const interrupt = () => { process.exitCode = 130; controller.abort(); };
+    const terminate = () => { process.exitCode = 143; controller.abort(); };
+    process.on("SIGINT", interrupt);
+    process.on("SIGTERM", terminate);
+    try { return await syncIntake(home, { signal: controller.signal, retryFailures: true }); }
+    catch (error) { if (!controller.signal.aborted) throw error; }
+    finally { process.off("SIGINT", interrupt); process.off("SIGTERM", terminate); }
+    return;
+  }
   if (!folder) throw new Error(USAGE);
   const whole = path.resolve(folder);
   if (action === "add") {
@@ -279,6 +291,7 @@ async function main(): Promise<unknown> {
     return done ? { upgraded: true, ...done } : { upgraded: false, format: twinFormat(home) };
   }
   if (command === "import" && rest[0] === "gigradar" && values.db) return (values.hourly ? importGigradarHourly : importGigradar)({ source: values.db, home, ownerNames: values.owner ?? [] });
+  if (command === "feed" && rest[0]) return readGigradarFeed(home, path.resolve(rest[0]));
   const reads: Record<string, (db: ReturnType<typeof openTwin>) => unknown> = {
     find: (db) => {
       const { kind } = values;

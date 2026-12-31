@@ -27,7 +27,7 @@ import {
   setPublicAbout,
   sourceSeen,
 } from "./choices.ts";
-import { scrubText, unnamedClients } from "./for-others.ts";
+import { scrubText, seenLimit, unnamedClients } from "./for-others.ts";
 import { originOf } from "./held.ts";
 import { getMeta, openTwin } from "./home.ts";
 import { takeLock } from "./lock.ts";
@@ -313,10 +313,12 @@ function contentOf(db: DatabaseSync, choices: DatabaseSync): { content: Content;
   const byLink = new Map(found.map((piece) => [piece.link, piece]));
 
   // Then the skills a public piece backs; their proof counts only public pieces.
+  const visible = seenLimit(db, choices);
   const skills: PublicSkill[] = [];
   const nodes = db.prepare(`SELECT id, kind, name FROM career_nodes WHERE invalidated_at IS NULL AND kind IN (${SKILL_KINDS.map(() => "?").join(", ")}) ORDER BY name, id`).all(...SKILL_KINDS) as Array<{ id: number; kind: string; name: string }>;
   for (const node of nodes) {
     const link = `sosia:fact/${node.id}`;
+    if (visible(link) === "private") continue;
     const r = prove(db, node.name);
     if (r.answer !== "proven" && r.answer !== "not proven yet") continue;
     if (r.link !== link) continue;

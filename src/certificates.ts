@@ -10,6 +10,7 @@ export interface CertificateIdentity {
   to?: string;
 }
 const words = (value: string): string => value.normalize("NFKC").toLowerCase().replace(/_/g, " ").replace(/\b(?:certificate|certification|certified)\b/g, "certification").match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
+export const certificateNameKey = words;
 const number = (value: string): string => value.normalize("NFKC").trim().toLowerCase();
 const dateCompatible = (a?: string, b?: string): boolean => !a || !b || a.startsWith(b) || b.startsWith(a);
 export function sameCertificate(a: CertificateIdentity, b: CertificateIdentity): boolean {

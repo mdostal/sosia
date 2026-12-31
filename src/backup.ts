@@ -23,13 +23,14 @@ import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 import { TAILNET_NODE_DIR } from "./app/tailnet-node.ts";
 import { DEVICES_FILE } from "./app/devices.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyErrorAsync, isBusy, OPENING_SEEN, TWIN_FORMAT, twinDbPath } from "./home.ts";
-import { SEEN_FILE } from "./intake.ts";
+import { SEEN_FILE } from "./intake-constants.ts";
 import { BusyError, LOCK_FILE, lockHolder, takeLock } from "./lock.ts";
 import { KEYED, MODEL_FILE, readModel } from "./model/config.ts";
 import { voiceFileProblem, voicePath } from "./voice/store.ts";
 import { copyWithoutOwnerToken, makeNewOwnerToken, NeighbourError, neighboursPath } from "./neighbours.ts";
 
 import { cleanupBackupLeftovers, pinned, unlinked } from "./backup-leftovers.ts";
+import { assertSoundIdle, cleanSoundScratch } from "./material/sound-worker.ts";
 
 export const BACKUP_APPLICATION_ID = 0x534f5342; // "SOSB"
 export const BACKUP_FORMAT = 1;
@@ -46,6 +47,7 @@ export const LEFT_OUT: ReadonlyArray<{ what: string; why: string }> = [
   { what: LOCK_FILE, why: "it says what runs on this computer right now" },
   { what: `${BACKUPS_DIR}/`, why: "a backup does not carry the backups before it" },
   { what: "meaning-sent.json", why: "what this computer's Mnemosyne instance was sent; the next sync rebuilds it" },
+  { what: "speech.bin, tools/ and local transcription work", why: "the model, tools, sound lock and unfinished work belong to this computer" },
   { what: SEEN_FILE, why: "which files in this computer's folders were read already; on another computer the next sync reads them again and adds nothing twice" },
   { what: "opening-seen", why: "it says the opening film was played on this computer; a restore keeps the one already here" },
   { what: `${TAILNET_NODE_DIR}/`, why: "private Tailscale identity and keys belong to this computer and never travel in a backup" },
@@ -70,6 +72,8 @@ const REBUILT = [/-(journal|wal|shm)$/, /\.(new|tmp)$/, /\.(part|making|upgradin
 
 /** Whether a path in the folder (with / between its parts) stays out of a backup. */
 export function isLeftOut(rel: string): boolean {
+  if (rel === "tools" || rel.startsWith("tools/") || rel.startsWith(".sound.lock")) return true;
+  if (/^(speech\.bin$|\.(pending-sound|speech|decode)-)/.test(rel)) return true;
   if (TOP_LEFT_OUT.has(rel.split("/")[0]!)) return true;
   const base = rel.split("/").pop()!;
   return REBUILT.some((pattern) => pattern.test(base));
@@ -348,7 +352,17 @@ async function makeBackupLocked(input: BackupInput, verify?: (report: BackupRepo
     }
     fsyncFile(part);
     checkFolder();
-    renameLocked(part, path.join(folder, path.basename(target)));
+    // Verified callers recheck the chosen path too. Preserve its spelling when
+    // it contains no redirect (apart from the fixed macOS system aliases).
+    checkParent?.();
+    let publishTo = path.join(folder, path.basename(target));
+    if (checkParent) {
+      try {
+        unlinked(path.dirname(target));
+        if (fs.realpathSync(path.dirname(target)) === folder) publishTo = target;
+      } catch { /* A linked home still publishes in the pinned real folder. */ }
+    }
+    renameLocked(part, publishTo);
     fsyncDir(folder);
     return { file: target, files, skipped, kept: KEPT };
   } finally {
@@ -437,6 +451,8 @@ export async function restoreBackup(input: {
   const base = path.basename(home);
   const staging = path.join(parent, `.${base}.restoring-${rand()}`);
   try {
+    // A recording being read would end up in the restored twin, and its half-written words beside it.
+    assertSoundIdle(home);
     const db = openBackup(path.resolve(input.file));
     if (fs.existsSync(twinDbPath(home)) && !input.replace) {
       db.close();
@@ -525,7 +541,9 @@ export async function restoreBackup(input: {
     }
 
     // The swap: what was there goes aside, what was unpacked comes in. Undone as far as it got if a step fails.
-    const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR && name !== OPENING_SEEN && name !== "automatic-backup.json");
+    assertSoundIdle(home);
+    cleanSoundScratch(home);
+    const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR && name !== OPENING_SEEN && name !== "automatic-backup.json" && name !== "speech.bin" && name !== "tools");
     let aside: string | null = null;
     const movedAside: string[] = [];
     const movedIn: string[] = [];
@@ -639,12 +657,25 @@ export async function makeVerifiedBackupLocked(input: BackupInput): Promise<Back
     const target = path.resolve(input.to ?? path.join(home, BACKUPS_DIR, `sosia-${(input.now ?? new Date()).toISOString().replaceAll(":", "-")}-${randomUUID()}${BACKUP_SUFFIX}`));
     // The twin itself may lie below a link; its own folder is judged from where it really is.
     const realHome = fs.realpathSync(home);
-    const within = (from: string) => {
-      const relative = path.relative(from, target);
+    const within = (from: string, to = target) => {
+      const relative = path.relative(from, to);
       return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative) ? relative : null;
     };
     const relative = within(home) ?? within(realHome);
-    if (relative !== null && relative.split(path.sep)[0] !== BACKUPS_DIR) {
+    // A home reached through a user link and a target reached through /tmp
+    // can spell the same physical folder differently. Compare real ancestry
+    // before allowing a supposedly external destination, including new parents.
+    let ancestor = path.dirname(target);
+    const missing: string[] = [];
+    while (!fs.existsSync(ancestor)) {
+      missing.unshift(path.basename(ancestor));
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
+    }
+    const physicalTarget = path.join(fs.realpathSync(ancestor), ...missing, path.basename(target));
+    const contained = relative ?? within(realHome, physicalTarget);
+    if (contained !== null && contained.split(path.sep)[0] !== BACKUPS_DIR) {
       throw new Error("The switch backup destination must be in backups or outside the twin folder");
     }
     const parent = path.dirname(relative === null ? target : path.join(realHome, relative));

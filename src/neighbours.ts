@@ -18,7 +18,7 @@ export const NEIGHBOURS_FORMAT = 1;
  * What a neighbour may do: the four doors, whether public words may be quoted or only described, and
  * whether it may suggest test results (so-13). A suggestion waits for the owner; no neighbour can say yes.
  */
-export const READS = ["find", "open", "prove", "status", "words", "suggest", "draft"] as const;
+export const READS = ["find", "open", "prove", "status", "words", "suggest", "draft", "skills"] as const;
 export type Read = (typeof READS)[number];
 
 /** A choice the owner cannot make as asked, or a file Sosia cannot use. Its message is for the owner. */
@@ -164,6 +164,8 @@ export function addNeighbour(db: DatabaseSync, input: { name: string; reads: rea
  */
 export function changeNeighbour(db: DatabaseSync, id: number, change: { name?: string; reads?: readonly string[]; on?: boolean; side?: number | null; newToken?: boolean }): { neighbour: Neighbour; token?: string } | null {
   if (!getNeighbour(db, id)) return null;
+  if (change.reads !== undefined || change.on !== undefined || change.side !== undefined || change.newToken)
+    db.prepare("DELETE FROM settings WHERE key LIKE ?").run(`skills:${id}:%`);
   if (change.name !== undefined) {
     const name = cleanName(change.name);
     if (db.prepare("SELECT 1 FROM neighbours WHERE name = ? AND id <> ?").get(name, id)) throw new NeighbourError(`There is a neighbour called ${name} already.`);
@@ -184,7 +186,19 @@ export function changeNeighbour(db: DatabaseSync, id: number, change: { name?: s
   return { neighbour: getNeighbour(db, id)!, ...(token && { token }) };
 }
 
+/** Forgetting: the marks of earlier skill lists hold links, so all of them go, freed pages too. The next call starts over. */
+export function dropSkillMarks(home: string): void {
+  if (!fs.existsSync(neighboursPath(home))) return;
+  const db = openNeighbours(home);
+  try {
+    db.exec("PRAGMA secure_delete = ON; DELETE FROM settings WHERE key LIKE 'skills:%'; VACUUM");
+  } finally {
+    db.close();
+  }
+}
+
 export function removeNeighbour(db: DatabaseSync, id: number): boolean {
+  db.prepare("DELETE FROM settings WHERE key LIKE ?").run(`skills:${id}:%`);
   // SQLite can reuse this row id. Detach the grant before that can happen.
   db.prepare("UPDATE settings SET value = json_remove(value, '$.neighbour') WHERE key LIKE 'pair:%' AND json_extract(value, '$.neighbour') = ?").run(id);
   db.exec("DELETE FROM settings WHERE key LIKE 'pair:%' AND json_extract(value, '$.held') IS NULL AND json_extract(value, '$.neighbour') IS NULL");
@@ -224,6 +238,7 @@ export function ownerToken(home: string): string | null {
 export function copyWithoutOwnerToken(from: string, to: string): void {
   const db = new DatabaseSync(from);
   try {
+    db.exec("DELETE FROM settings WHERE key LIKE 'skills:%'");
     db.exec("DELETE FROM settings WHERE key = 'owner_token'");
     // The other app issued this bearer to this install only.
     db.exec("UPDATE settings SET value = json_remove(value, '$.held') WHERE key LIKE 'pair:%'");
@@ -292,6 +307,7 @@ const READ_WORDS: Record<Read, string> = {
   words: "quote words",
   suggest: "suggest test results",
   draft: "ask for reply drafts",
+  skills: "load skills",
 };
 
 /** Checks a name and its token. A wrong token answers as an unknown name: it does not tell that the name is there. */

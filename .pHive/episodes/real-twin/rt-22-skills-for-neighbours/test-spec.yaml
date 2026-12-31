@@ -1,0 +1,6 @@
+step_id: test-spec
+status: completed
+timestamp: "2026-12-31"
+artifacts:
+  - src/__tests__/skills.test.ts
+  - .pHive/test-artifacts/real-twin/rt-22-skills-for-neighbours/test-spec.md
