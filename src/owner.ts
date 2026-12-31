@@ -535,7 +535,7 @@ function waitsAs(row: SuggestionRow, holds: Holds): Waits {
 export function waitingSaid(db: DatabaseSync): Waits[] {
   if (!hasTable(db, "suggestions")) return [];
   const holds = sourceHolds(db);
-  return (db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' ORDER BY id").all() as unknown as SuggestionRow[]).map((row) => waitsAs(row, holds)).filter((one) => !one.held);
+  return (db.prepare(`SELECT * FROM suggestions WHERE ${WAITING_NOT_TIED} ORDER BY id`).all() as unknown as SuggestionRow[]).map((row) => waitsAs(row, holds)).filter((one) => !one.held);
 }
 
 /** The words of a fact, without its employer and start. A certificate's giver and number stay part of it; a tie names both ends. */

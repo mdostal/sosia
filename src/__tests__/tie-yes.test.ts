@@ -19,17 +19,21 @@ import {
   ChangeSchema,
   DecisionError,
   EditedChangeSchema,
+  fingerprint,
   holdRecording,
   listSuggestions,
   nameSpeaker,
   releaseRecording,
+  sourcesOf,
   suggest,
   takeBack,
   write,
   type SuggestionRow,
 } from "../record.ts";
+import { apply as applyForget, plan as planForget } from "../forget-twin.ts";
+import { listNotesFolder, readTickedNotes } from "../material/notes.ts";
 import { waitingGroups } from "../review.ts";
-import { factIdentities } from "../suggestion-identity.ts";
+import { factIdentities, sameSuggestionIdentity } from "../suggestion-identity.ts";
 import { endOnFile, liveEdge, TieSchema, type Tie } from "../ties.ts";
 import { find } from "../twin.ts";
 
@@ -583,5 +587,302 @@ describe("owner yes and exact take back", () => {
 
     // Tie's undo has no nodeId, so taking back the earlier fact yes is NOT blocked by the later tie yes!
     expect(() => takeBack(home, factSugId)).not.toThrow();
+  });
+
+  it("restores marked evidence (owner_confirmed) on a pre-existing proposed edge verbatim on take back", () => {
+    const { roleId, skillId } = makeCareer();
+    const doc = addDocument(home, { name: "marlo-resume.txt", text: RESUME_TEXT }, { now: T0 });
+    const passage = "- Built fare schedules and ferry logs with Ledgerline.";
+    const { edgeId, evId } = write(home, (db) => {
+      const edge = linkCareerNodes({ fromId: roleId, toId: skillId, relation: "uses_skill", confirmationState: "proposed" }, { db, now: T0 });
+      const ev = addCareerEvidence({ edgeId: edge.id }, { sourceKind: "document", source: `${doc.link}#line=4`, passage, ownerConfirmed: false }, { db, now: T0 });
+      return { edgeId: edge.id, evId: ev.id };
+    });
+
+    expect(suggest(home, { source: `${doc.link}#line=4`, change: TIE_2009, passage, place: "line 4" }, { now: T0 })).toBe("added");
+    const tieId = read((db) => listSuggestions(db, "waiting")[0]!.id);
+    const beforeYes = dumpAllTables();
+
+    accept(home, [tieId], { now: T1 });
+    const afterYes = dumpAllTables();
+    const markedEv = afterYes.career_evidence!.find((e) => e.id === evId)!;
+    expect(markedEv.owner_confirmed).toBe(1);
+    const sugRow = afterYes.suggestions!.find((s) => s.id === tieId)!;
+    const undo = JSON.parse(String(sugRow.undo));
+    expect(undo.edge.id).toBe(edgeId);
+    expect(undo.edge.marked).toContainEqual(expect.objectContaining({ id: evId, owner_confirmed: 0 }));
+
+    takeBack(home, tieId);
+    expect(dumpAllTables()).toStrictEqual(beforeYes);
+  });
+
+  it("takes back an auto-accepted tie (by = 'auto') verbatim", () => {
+    const { roleId, skillId } = makeCareer();
+    const doc = addDocument(home, { name: "marlo-resume.txt", text: RESUME_TEXT }, { now: T0 });
+    const passage = "- Built fare schedules and ferry logs with Ledgerline.";
+    expect(suggest(home, { source: `${doc.link}#line=4`, change: TIE_2009, passage, place: "line 4", program: "gigradar" }, { now: T0 })).toBe("added");
+    const tieId = read((db) => listSuggestions(db, "waiting")[0]!.id);
+    const beforeAuto = dumpAllTables();
+
+    write(home, (db) => {
+      const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(tieId) as SuggestionRow;
+      acceptTie(db, row, TIE_2009, T1, "auto");
+    });
+
+    const afterAuto = dumpAllTables();
+    const usesEdges = afterAuto.career_edges!.filter((e) => e.relation === "uses_skill" && e.from_id === roleId && e.to_id === skillId);
+    expect(usesEdges).toHaveLength(1);
+    expect(usesEdges[0]!.confirmation_state).toBe("proposed");
+    const sugRow = afterAuto.suggestions!.find((s) => s.id === tieId)!;
+    expect(sugRow.state).toBe("yes");
+    expect(sugRow.accepted_by).toBe("auto");
+    // No owner evidence row on auto accept
+    const edgeEv = afterAuto.career_evidence!.filter((e) => e.target === `edge:${usesEdges[0]!.id}`);
+    expect(edgeEv).toHaveLength(1);
+    expect(edgeEv[0]!.owner_confirmed).toBe(0);
+
+    takeBack(home, tieId);
+    expect(dumpAllTables()).toStrictEqual(beforeAuto);
+  });
+});
+
+describe("review regressions: GigRadar coexistence, D82 fuller-claim updates, notes & forget", () => {
+  it("keeps a GigRadar tie and a GigRadar fact for the same skill independent in both orders", () => {
+    makeCareer();
+    const doc = addDocument(home, { name: "marlo-resume.txt", text: RESUME_TEXT }, { now: T0 });
+    const passage = "- Built fare schedules and ferry logs with Ledgerline.";
+    const fact = { do: "fact" as const, kind: "skill" as const, name: "Ledgerline" };
+
+    // Order 1: GigRadar tie first, then GigRadar fact
+    expect(suggest(home, { source: `${doc.link}#line=4`, change: TIE_2009, passage, place: "line 4", program: "gigradar" }, { now: T0 })).toBe("added");
+    expect(suggest(home, { source: `${doc.link}#line=4`, change: fact, passage, place: "line 4", program: "gigradar" }, { now: T0 })).toBe("added");
+
+    read((db) => {
+      const facts = factIdentities(db);
+      expect(sameSuggestionIdentity(fact, TIE_2009, facts)).toBe(false);
+      expect(sameSuggestionIdentity(TIE_2009, fact, facts)).toBe(false);
+      expect(sameSuggestionIdentity(TIE_2009, TIE_2009, facts)).toBe(false);
+
+      const waiting = listSuggestions(db, "waiting");
+      expect(waiting).toHaveLength(2);
+      const tieRow = db.prepare("SELECT * FROM suggestions WHERE json_extract(what, '$.do') = 'tie'").get() as SuggestionRow;
+      expect(sourcesOf(tieRow)).toHaveLength(1);
+      expect(sourcesOf(tieRow)[0]!.change).toStrictEqual(TIE_2009);
+
+      expect(countWaiting(db)).toBe(1);
+      const shown = listWaiting(db).items;
+      expect(shown).toHaveLength(1);
+      expect(shown[0]!.change).toStrictEqual(fact);
+      expect(waitingGroups(db)).toHaveLength(1);
+    });
+
+    // Order 2 (fresh doc, different skill): GigRadar fact first, then GigRadar tie
+    const doc2 = addDocument(
+      home,
+      {
+        name: "marlo-notes-2.txt",
+        text: "Systems developer, Gullwing Ferries (2009 - 2012)\n- Built dispatch charts with Brasscompass.",
+      },
+      { now: T0 },
+    );
+    const fact2 = { do: "fact" as const, kind: "skill" as const, name: "Brasscompass" };
+    const tie2 = TieSchema.parse({
+      do: "tie",
+      kind: "skill",
+      name: "Brasscompass",
+      to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009" },
+    });
+    expect(suggest(home, { source: `${doc2.link}#line=2`, change: fact2, passage: "- Built dispatch charts with Brasscompass.", program: "gigradar" }, { now: T0 })).toBe("added");
+    expect(suggest(home, { source: `${doc2.link}#line=2`, change: tie2, passage: "- Built dispatch charts with Brasscompass.", program: "gigradar" }, { now: T0 })).toBe("added");
+
+    read((db) => {
+      expect(listSuggestions(db, "waiting")).toHaveLength(4);
+      expect(countWaiting(db)).toBe(2);
+    });
+  });
+
+  it("updates from_source, passage, place, sources, and fingerprint on D82 fuller-claim upgrade (un-tagged and program-tagged)", () => {
+    makeCareer({ from: "2009", secondStay: "2014" });
+
+    // 1. Un-tagged: undated tie on line 4 (2009 bullet) upgraded by 2014 tie on line 7 (2014 bullet)
+    const doc1 = addDocument(home, { name: "two-stays-1.txt", text: TWO_STAYS_RESUME }, { now: T0 });
+    expect(
+      suggest(home, { source: `${doc1.link}#line=4`, change: TIE_NO_START, passage: "- Built fare schedules with Ledgerline.", place: "line 4" }, { now: T0 }),
+    ).toBe("added");
+    expect(
+      suggest(home, { source: `${doc1.link}#line=7`, change: TIE_2014, passage: "- Rebuilt berth dispatch in Ledgerline.", place: "line 7" }, { now: T0 }),
+    ).toBe("seen");
+
+    read((db) => {
+      const row = db.prepare("SELECT * FROM suggestions WHERE from_source LIKE ?").get(`${doc1.link}#%`) as SuggestionRow;
+      expect(JSON.parse(row.what)).toStrictEqual(TIE_2014);
+      expect(row.from_source).toBe(`${doc1.link}#line=7`);
+      expect(row.passage).toBe("- Rebuilt berth dispatch in Ledgerline.");
+      expect(row.place).toBe("line 7");
+      expect(row.sources).toBe("[]");
+      expect(sourcesOf(row)).toStrictEqual([
+        { source: `${doc1.link}#line=7`, passage: "- Rebuilt berth dispatch in Ledgerline.", place: "line 7", change: TIE_2014 },
+      ]);
+      expect(row.fingerprint).toBe(fingerprint({ source: `${doc1.link}#line=7`, change: TIE_2014 }));
+    });
+
+    // 2. Program-tagged ("gigradar"): sources[0] and fingerprint stay synced with the upgraded fuller claim
+    const doc2 = addDocument(home, { name: "two-stays-2.txt", text: `${TWO_STAYS_RESUME}\n- Verified manifest logs.` }, { now: T0 });
+    expect(
+      suggest(home, { source: `${doc2.link}#line=4`, change: TIE_NO_START, passage: "- Built fare schedules with Ledgerline.", place: "line 4", program: "gigradar" }, { now: T0 }),
+    ).toBe("added");
+    expect(
+      suggest(home, { source: `${doc2.link}#line=7`, change: TIE_2014, passage: "- Rebuilt berth dispatch in Ledgerline.", place: "line 7", program: "gigradar" }, { now: T0 }),
+    ).toBe("seen");
+
+    read((db) => {
+      const row = db.prepare("SELECT * FROM suggestions WHERE from_source LIKE ?").get(`${doc2.link}#%`) as SuggestionRow;
+      expect(JSON.parse(row.what)).toStrictEqual(TIE_2014);
+      expect(row.from_source).toBe(`${doc2.link}#line=7`);
+      expect(row.passage).toBe("- Rebuilt berth dispatch in Ledgerline.");
+      expect(row.place).toBe("line 7");
+      const stored = JSON.parse(row.sources ?? "[]");
+      expect(stored).toStrictEqual([
+        { source: `${doc2.link}#line=7`, passage: "- Rebuilt berth dispatch in Ledgerline.", place: "line 7", change: TIE_2014, program: "gigradar" },
+      ]);
+      expect(sourcesOf(row)[0]!.change).toStrictEqual(TIE_2014);
+      expect(row.fingerprint).toBe(fingerprint({ source: `${doc2.link}#line=7`, change: TIE_2014, program: "gigradar" }));
+    });
+
+    // 3. Cross-program: existing "gigradar" waiting tie upgraded by un-tagged call keeps stored "gigradar" program in fingerprint & sources
+    const doc3 = addDocument(home, { name: "resume-cross-1.txt", text: `${RESUME_TEXT}\n- Checked ferry schedules.` }, { now: T0 });
+    expect(
+      suggest(home, { source: `${doc3.link}#line=4`, change: TIE_NO_START, passage: "- Built fare schedules and ferry logs with Ledgerline.", place: "line 4", program: "gigradar" }, { now: T0 }),
+    ).toBe("added");
+    expect(
+      suggest(home, { source: `${doc3.link}#line=5`, change: TIE_2009, passage: "- Maintained timetable exports in Ledgerline.", place: "line 5" }, { now: T0 }),
+    ).toBe("seen");
+
+    read((db) => {
+      const row = db.prepare("SELECT * FROM suggestions WHERE from_source LIKE ?").get(`${doc3.link}#%`) as SuggestionRow;
+      expect(JSON.parse(row.what)).toStrictEqual(TIE_2009);
+      expect(row.from_source).toBe(`${doc3.link}#line=5`);
+      expect(row.passage).toBe("- Maintained timetable exports in Ledgerline.");
+      expect(row.place).toBe("line 5");
+      expect(sourcesOf(row)).toStrictEqual([
+        { source: `${doc3.link}#line=5`, passage: "- Maintained timetable exports in Ledgerline.", place: "line 5", change: TIE_2009, program: "gigradar" },
+      ]);
+      expect(row.fingerprint).toBe(fingerprint({ source: `${doc3.link}#line=5`, change: TIE_2009, program: "gigradar" }));
+    });
+
+    // 4. Cross-program reverse: existing un-tagged waiting tie upgraded by "gigradar" call keeps un-tagged fingerprint
+    const doc4 = addDocument(home, { name: "resume-cross-2.txt", text: `${RESUME_TEXT}\n- Audited dock manifests.` }, { now: T0 });
+    expect(
+      suggest(home, { source: `${doc4.link}#line=4`, change: TIE_NO_START, passage: "- Built fare schedules and ferry logs with Ledgerline.", place: "line 4" }, { now: T0 }),
+    ).toBe("added");
+    expect(
+      suggest(home, { source: `${doc4.link}#line=5`, change: TIE_2009, passage: "- Maintained timetable exports in Ledgerline.", place: "line 5", program: "gigradar" }, { now: T0 }),
+    ).toBe("seen");
+
+    read((db) => {
+      const row = db.prepare("SELECT * FROM suggestions WHERE from_source LIKE ?").get(`${doc4.link}#%`) as SuggestionRow;
+      expect(JSON.parse(row.what)).toStrictEqual(TIE_2009);
+      expect(row.from_source).toBe(`${doc4.link}#line=5`);
+      expect(row.passage).toBe("- Maintained timetable exports in Ledgerline.");
+      expect(row.place).toBe("line 5");
+      expect(row.sources).toBe("[]");
+      expect(row.fingerprint).toBe(fingerprint({ source: `${doc4.link}#line=5`, change: TIE_2009 }));
+    });
+
+    // 5. Mutual merge: neither bullet strictly subsumes the other -> keeps both source entries without misattribution
+    const certDoc = addDocument(
+      home,
+      {
+        name: "cert-merge.txt",
+        text: [
+          "Harbour Systems Certificate",
+          "- Earned Harbour Systems Certificate from Tidewater Board using Ledgerline.",
+          "- Credential HS-44 for Harbour Systems Certificate covered Ledgerline.",
+        ].join("\n"),
+      },
+      { now: T0 },
+    );
+    const certIssuer = TieSchema.parse({
+      do: "tie",
+      kind: "skill",
+      name: "Ledgerline",
+      to: { kind: "certification", name: "Harbour Systems Certificate", issuer: "Tidewater Board" },
+    });
+    const certCred = TieSchema.parse({
+      do: "tie",
+      kind: "skill",
+      name: "Ledgerline",
+      to: { kind: "certification", name: "Harbour Systems Certificate", credentialId: "HS-44" },
+    });
+    expect(
+      suggest(home, { source: `${certDoc.link}#line=2`, change: certIssuer, passage: "- Earned Harbour Systems Certificate from Tidewater Board using Ledgerline.", place: "line 2" }, { now: T0 }),
+    ).toBe("added");
+    expect(
+      suggest(home, { source: `${certDoc.link}#line=3`, change: certCred, passage: "- Credential HS-44 for Harbour Systems Certificate covered Ledgerline.", place: "line 3" }, { now: T0 }),
+    ).toBe("seen");
+
+    read((db) => {
+      const row = db.prepare("SELECT * FROM suggestions WHERE from_source LIKE ?").get(`${certDoc.link}#%`) as SuggestionRow;
+      expect(JSON.parse(row.what)).toStrictEqual({
+        do: "tie",
+        kind: "skill",
+        name: "Ledgerline",
+        to: { kind: "certification", name: "Harbour Systems Certificate", issuer: "Tidewater Board", credentialId: "HS-44" },
+      });
+      const entries = sourcesOf(row);
+      expect(entries).toHaveLength(2);
+      expect(entries[0]).toMatchObject({ source: `${certDoc.link}#line=2`, change: certIssuer });
+      expect(entries[1]).toMatchObject({ source: `${certDoc.link}#line=3`, change: certCred });
+    });
+  });
+
+  it("does not let a waiting skill tie act as an untyped correction target in readTickedNotes", () => {
+    makeCareer();
+    const doc = addDocument(
+      home,
+      { name: "tie-only-skill.txt", text: "Systems developer, Gullwing Ferries (2009 - 2012)\n- Built dispatch logs with Anchorloom." },
+      { now: T0 },
+    );
+    const tieOnly = TieSchema.parse({
+      do: "tie",
+      kind: "skill",
+      name: "Anchorloom",
+      to: { kind: "role", name: "Systems developer", employer: "Gullwing Ferries", from: "2009" },
+    });
+    expect(suggest(home, { source: `${doc.link}#line=2`, change: tieOnly, passage: "- Built dispatch logs with Anchorloom." }, { now: T0 })).toBe("added");
+
+    const notesDir = path.join(root, "notes");
+    fs.mkdirSync(notesDir);
+    fs.writeFileSync(path.join(notesDir, "fix.md"), "Correction: Anchorloom\n");
+    const listed = listNotesFolder(home, notesDir);
+    const res = readTickedNotes(home, { folder: notesDir, notes: listed.notes.map((n) => n.id) }, { now: T1 });
+    expect(res.suggested).toBe(0);
+    expect(res.skipped).toHaveLength(1);
+    expect(res.skipped[0]!.reason).toContain("Could not tell");
+  });
+
+  it("removes piece_origin for sosia:edge/<id> when forgetting the sole source of an accepted program-tagged tie", () => {
+    makeCareer();
+    const doc = addDocument(home, { name: "marlo-resume.txt", text: RESUME_TEXT }, { now: T0 });
+    const passage = "- Built fare schedules and ferry logs with Ledgerline.";
+    expect(suggest(home, { source: `${doc.link}#line=4`, change: TIE_2009, passage, program: "gigradar" }, { now: T0 })).toBe("added");
+    const tieId = read((db) => listSuggestions(db, "waiting")[0]!.id);
+    const accepted = accept(home, [tieId], { now: T1 });
+    const link = accepted[0]!.link;
+    expect(link).toMatch(/^sosia:edge\/\d+$/);
+
+    read((db) => {
+      expect(db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(link)).toEqual({ program: "gigradar" });
+    });
+
+    write(home, (db) => {
+      const docRow = db.prepare("SELECT hash FROM documents WHERE id = ?").get(doc.id) as { hash: string };
+      const p = planForget(db, new Set([docRow.hash]));
+      applyForget(db, p);
+    });
+
+    read((db) => {
+      expect(db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(link)).toBeUndefined();
+    });
   });
 });

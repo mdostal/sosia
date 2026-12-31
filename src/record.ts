@@ -211,7 +211,7 @@ export function suggestionBatch(db: DatabaseSync) {
   }
   const refusals=refusalIndex(db);
   const waves=new Map<string,SuggestionRow[]>();
-  for(const row of db.prepare("SELECT s.* FROM suggestions s WHERE EXISTS (SELECT 1 FROM piece_origin p WHERE p.piece='sosia:suggestion/' || s.id AND p.program='gigradar') OR s.from_source LIKE 'gigradar:%' OR EXISTS (SELECT 1 FROM json_each(s.sources) WHERE json_extract(value,'$.program')='gigradar')").all() as SuggestionRow[]) {
+  for(const row of db.prepare("SELECT s.* FROM suggestions s WHERE COALESCE(json_extract(s.what, '$.do'), '') <> 'tie' AND (EXISTS (SELECT 1 FROM piece_origin p WHERE p.piece='sosia:suggestion/' || s.id AND p.program='gigradar') OR s.from_source LIKE 'gigradar:%' OR EXISTS (SELECT 1 FROM json_each(s.sources) WHERE json_extract(value,'$.program')='gigradar'))").all() as SuggestionRow[]) {
     const key=suggestionBucket(KeptChangeSchema.parse(JSON.parse(row.what)),refusals.facts), list=waves.get(key)??[]; list.push(row); waves.set(key,list);
   }
   return { certificates, waves, refusals };
@@ -429,6 +429,14 @@ function tieEndsNamed(db: DatabaseSync, source: string, passage: string, tie: Ti
 const fullerDate = (a: string | undefined, b: string | undefined): string | undefined =>
   !a ? b : !b ? a : b.length > a.length ? b : a;
 
+/** Whether `fuller` carries every optional detail of `sparser` at equal or greater precision (both already match by `sameTie`). */
+const subsumesTie = (fuller: Tie, sparser: Tie): boolean =>
+  (!sparser.employer || Boolean(fuller.employer)) &&
+  (!sparser.to.employer || Boolean(fuller.to.employer)) &&
+  (!sparser.to.from || (fuller.to.from !== undefined && fuller.to.from.length >= sparser.to.from.length)) &&
+  (!sparser.to.issuer || Boolean(fuller.to.issuer)) &&
+  (!sparser.to.credentialId || Boolean(fuller.to.credentialId));
+
 /** Keeps every detail either version of the same tie states (D82: fuller claim wins on a waiting row). */
 function fullerTie(kept: Tie, incoming: Tie): Tie {
   const from = fullerDate(kept.to.from, incoming.to.from);
@@ -484,10 +492,53 @@ function suggestTie(
       const kept = KeptChangeSchema.parse(JSON.parse(row.what)) as Tie;
       const merged = fullerTie(kept, tie);
       if (JSON.stringify(merged) !== JSON.stringify(kept)) {
-        const nextPrint = fingerprint({ source: row.from_source, change: merged, ...(s.program ? { program: s.program } : {}) });
+        const storedSources = JSON.parse(row.sources ?? "[]") as SuggestionSource[];
+        const storedProgram =
+          (db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined)?.program ??
+          storedSources.find((entry) => entry.program)?.program ??
+          programOf(row.from_source);
+        const strictlySubsumes = subsumesTie(tie, kept) && !subsumesTie(kept, tie);
+        const nextWhat = strictlySubsumes ? tie : merged;
+        let nextSource = row.from_source;
+        let nextPassage = row.passage;
+        let nextPlace = row.place;
+        let nextSources = row.sources ?? "[]";
+        if (strictlySubsumes) {
+          nextSource = source;
+          nextPassage = passage;
+          nextPlace = s.place ?? null;
+          nextSources = storedProgram
+            ? JSON.stringify([{ source: nextSource, passage: nextPassage, place: nextPlace, change: nextWhat, program: storedProgram }])
+            : "[]";
+        } else if (source === row.from_source && passage === row.passage) {
+          nextPlace = row.place ?? s.place ?? null;
+          if (storedSources.length > 0) {
+            const entries = storedSources.map((entry) =>
+              entry.source === source && entry.passage === passage ? { ...entry, place: entry.place ?? nextPlace, change: nextWhat } : entry,
+            );
+            nextSources = JSON.stringify(entries);
+          }
+        } else {
+          const entries: SuggestionSource[] = storedSources.length
+            ? storedSources.map((entry) => ({ ...entry }))
+            : [{ source: row.from_source, passage: row.passage, place: row.place, change: kept }];
+          const existing = entries.find((entry) => entry.source === source && entry.passage === passage);
+          if (existing) {
+            existing.change = existing.change?.do === "tie" ? fullerTie(existing.change, tie) : tie;
+            existing.place = existing.place ?? s.place ?? null;
+          } else {
+            entries.push({ source, passage, place: s.place ?? null, change: tie, ...(s.program ? { program: s.program } : {}) });
+          }
+          nextSources = JSON.stringify(entries);
+        }
+        const nextPrint = fingerprint({ source: nextSource, change: nextWhat, ...(storedProgram ? { program: storedProgram } : {}) });
         const taken = db.prepare("SELECT 1 FROM suggestions WHERE fingerprint = ? AND id <> ?").get(nextPrint, row.id);
-        db.prepare("UPDATE suggestions SET what = ?, fingerprint = ? WHERE id = ?").run(
-          JSON.stringify(merged),
+        db.prepare("UPDATE suggestions SET from_source = ?, what = ?, passage = ?, place = ?, sources = ?, fingerprint = ? WHERE id = ?").run(
+          nextSource,
+          JSON.stringify(nextWhat),
+          nextPassage,
+          nextPlace,
+          nextSources,
           taken ? row.fingerprint : nextPrint,
           row.id,
         );

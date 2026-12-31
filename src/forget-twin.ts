@@ -201,7 +201,7 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
 
 /** The links a plan takes out of the index and out of anything that points at them. */
 export function goneLinks(p: Plan): string[] {
-  return [...p.links, ...[...p.evidence].map((id) => `sosia:evidence/${id}`), ...p.nodesGone.map((node) => `sosia:fact/${node.id}`), ...p.suggestions.map((id) => `sosia:suggestion/${id}`)];
+  return [...p.links, ...[...p.evidence].map((id) => `sosia:evidence/${id}`), ...p.nodesGone.map((node) => `sosia:fact/${node.id}`), ...p.edgesGone.map((id) => `sosia:edge/${id}`), ...p.suggestions.map((id) => `sosia:suggestion/${id}`)];
 }
 
 /** A fact that stays, with nothing of the owner's left behind it, is no longer confirmed: the yes goes with its source. True before the plan is applied and after. */

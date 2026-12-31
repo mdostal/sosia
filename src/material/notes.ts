@@ -608,6 +608,7 @@ function resolveUntypedCorrection(name: string, candidates: readonly Change[], f
   };
   for (const { row, identity } of facts.entries) if (!row.invalidated_at && row.kind !== "certification") look(row.kind, identity.key, identity.employer);
   for (const change of candidates) {
+    if (change.do === "tie") continue;
     if (change.kind === "certification") {
       if (sameSuggestionIdentity({ do: "evidence", kind: change.kind, name, stance: "denies" }, change, facts)) found.set(change.kind, name);
     } else if (change.do === "fact" || !SCOPED.has(change.kind)) {
@@ -682,7 +683,7 @@ export function readTickedNotes(
 
     // What an untyped correction can be about, beside the facts on file.
     const candidates: Change[] = activeCertificates(db).map(({ name }) => ({ do: "fact", kind: "certification", name }));
-    for (const s of listSuggestions(db, "waiting")) candidates.push(s.change);
+    for (const s of listSuggestions(db, "waiting")) if (s.change.do !== "tie") candidates.push(s.change);
     for (const entry of valid) {
       for (const item of entry.parsed.items) candidates.push(item.change);
     }
