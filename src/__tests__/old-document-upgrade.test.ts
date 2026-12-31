@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { makeDemo } from "../demo.ts";
-import { openTwin, twinDbPath } from "../home.ts";
+import { openTwin, twinDbPath, TWIN_FORMAT } from "../home.ts";
 import { addText } from "../record.ts";
 import { open } from "../twin.ts";
 import { upgradeTwin } from "../upgrade.ts";
@@ -25,7 +25,7 @@ it.each([5, 6])("upgrades format-%i documents and suggestions through their sepa
     } finally { old.close(); }
     const upgraded = upgradeTwin(home);
     expect(upgraded?.from).toBe(format);
-    expect(upgraded!.to).toBe(7);
+    expect(upgraded!.to).toBe(TWIN_FORMAT);
     const db = openTwin(home);
     try {
       expect(db.prepare("SELECT read_note FROM documents WHERE id = ?").get(added.id)).toEqual({read_note: format === 6 ? "pictures only" : null});

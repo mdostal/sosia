@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, afterEach, expect, it } from 'vitest';
 import { makeDemo } from '../demo.ts';
-import { openTwin, twinDbPath } from '../home.ts';
+import { openTwin, twinDbPath, TWIN_FORMAT } from '../home.ts';
 import { upsertCareerNode, listCareerNodes } from '../graph/index.ts';
 import { accept, suggest, listSuggestions, takeBack, changeKey, type Change } from '../record.ts';
 import { certificateKey } from '../certificates.ts';
@@ -71,7 +71,7 @@ it('upgrades format 5 without losing pending certificate sources',()=>{
  const db=new DatabaseSync(twinDbPath(home)); db.exec("ALTER TABLE suggestions DROP COLUMN sources; PRAGMA user_version=5");db.close();
  add('one'); add('two',{issuer:'Ember Guild'});
  expect(waiting()[0]?.sources).toHaveLength(2);
- expect(read(db=>db.prepare('PRAGMA user_version').get())).toEqual({user_version:7});
+ expect(read(db=>db.prepare('PRAGMA user_version').get())).toEqual({user_version:TWIN_FORMAT});
 });
 it('forgetting a secondary document removes the whole pending question',async()=>{
  const {addText,suggestFromLines}=await import('../record.ts');
