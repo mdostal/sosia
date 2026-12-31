@@ -81,7 +81,7 @@ The question is "Which one is less like you?", and the two buttons say "Keep ver
 
 ### 10. On a phone the timeline is a very long page that repeats itself
 Timeline, list view, 390, both themes. Ariadne and layout.
-Years take 4,975 px, 5.9 screens. The longest state Ariadne reached is 10,390 px with 1,669 words, over its limit of 1,500 (`heavy-screen`). An open role comes back under every year: "Workshop manager from May 2012; the end is not on file" is repeated from 2025 down to 2012.
+Years take 4,975 px, 5.9 screens. The longest state Ariadne reached has 1,669 words, over its limit of 1,500 (`heavy-screen`). An open role comes back under every year: "Workshop manager from May 2012; the end is not on file" is repeated from 2025 down to 2012.
 
 [phone list](pictures/timeline-390-light.webp)
 
@@ -111,7 +111,7 @@ The highest complexity score of the screens in this audit: 38.1 at 1440 and 38.2
 ## What is good, and should stay so
 - **Contrast:** no failure was found, see below.
 - **No sideways scrolling** of the page on any screen measured.
-- **Steps:** the timeline, the cards, Record and Settings are each 1 step from Home. No dead ends.
+- **Steps:** at 1440 the timeline, the cards, Record and Settings are each 1 step from Home. At 390 what sits under More takes one more; from the cards, Ariadne counted 3 to Settings. No dead ends.
 - **Less motion:** nothing was running on any screen after it had settled, with or without it. With it, the hand of cards lies flat instead of tilted; the other six screens look exactly the same.
 
 ## Contrast numbers
@@ -153,6 +153,8 @@ Ariadne 0.3.1 at `a30376e`, its `origin/dev`: the checkout on this computer was 
 The twin measured here owns its records. The owner's is still a copy of GigRadar's and shows a notice above the timeline, which is not in these pictures.
 
 ## Run it again
+`look.ts` writes PNG files; the pictures here were turned into WebP afterwards. `record-roles-1440-light.webp` was taken by hand. The states are capped in the three `*.config.json` files (22, 20 and 16), below `KIT_STATES`.
+
 ```sh
 npm run build:web
 export KIT=<ariadne-ui-overhaul>/kit KIT_SCRATCH=<scratch> ARIADNE_REPO=<ariadne> TMPDIR=<scratch>/tmp KIT_STATES=60
