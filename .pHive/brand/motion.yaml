@@ -486,7 +486,7 @@ moments:
     easing: "linear for the bar, else fade"
     less_motion: "The same, 120 ms"
     why: "It takes hours. A bar that runs by itself would promise a time nobody knows, and the end is a receipt, not a party."
-    build: "One progress element, named by the words above it. No waiting mark beside it: the paper's name says what is being done. Stop and Go on are never inside what fades, since they take the focus. A list or the pages of a website open as in row-open; a failure is error. The line on Home does not move (career-reading)."
+    build: "One progress element, named by the words above it. No waiting mark beside it: the paper's name says what is being done. Stop, Go on and the title are never inside what fades, since they take the focus. With another number of papers (one held, pages taken) the bar is at its new place at once. What is the same stays the same element, so nothing fades twice. A list or the pages of a website open as in row-open; a failure is error. The line on Home does not move (career-reading)."
 
 never_moves:
   - "Text somebody is reading"
