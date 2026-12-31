@@ -123,3 +123,15 @@ The architect's review (`career-architect-review.md`) and the designer's (`caree
 - **D68 (U1) GigRadar's own record never loses by a pass.** What `piece_origin` names as from the program `gigradar` keeps today's treatment in every reader, also when a pass agrees with it: it stays in resumes, neighbours' answers and years. The pass only adds its sources and the mark "taken in automatically" beside "from GigRadar", and undoing it takes away just that. Test: a switched made-up twin, every reader's answers before and after a pass; nothing is lost, and only the marks are new.
 - **D69** Papers already in a twin are looked at for D48 once, at the first start after the update, before any reading may begin; until then `toRead` gives none of them out.
 - **D70** The Notes of round 3 are taken over as written there. "Not tied to any work" asks a project only for its employer.
+
+## Planner's answers after the architect's review of the delivery plan (31 December)
+
+`career-architect-plan-review.md` is taken over: its changes 1 to 13 hold. In particular:
+
+- **D71 Format 10 freezes tables and claim shapes** (its part 1): `piece_copy`, `paper_holds`, `held_evidence.source`, `undone` with its press, `question_answers` with `later`, the indexes; the tie's far end may carry `issuer` and `credentialId`; a certificate's version stays in its name and "Which version?" renames it. Slice 2's joining may need format 11.
+- **D72 rt-27 is two pull requests:** *27a* `accepted_by`, the three tables, the step from 8 to 9, forget; right after release (a). *27b* the engine, routes and command, shut (D57); any time before rt-66. Rating and lessons go to rt-86.
+- **D73 The doors after (b).** rt-52 and rt-53 leave the line to (b) and stand before rt-66, because before a pass runs no taken-in edge exists. rt-51 puts `edgeShown` into every reader before (b). This changes D43's step 3 and nothing the owner sees.
+- **D74 (b) goes out without** rt-05 and rt-59 (the mark's version comes with rt-58), with the small part of rt-39 and with "held or not" on the opened paper only. rt-05, rt-59, rt-52 and rt-53 follow in (c) or (d).
+- **D75 The website's list** (rt-69, rt-70), the typed certificate and the interview answers and own turns of rt-72 do not hold up (d); they go out when ready. Before the owner's test the planner takes the few pages of the owner's site one by one, so that O7 holds.
+- **D76 Splits and joins** as its part 5; new ids take a letter (rt-40a, rt-40b, rt-46a, rt-46b, rt-54a, rt-54b, rt-64a, rt-64b, rt-28a, rt-28b). rt-28b opens the passes.
+- **D77 One small story first** for `src/app/routes/` and `web/src/api/` (rt-101). File queues as its part 4.
