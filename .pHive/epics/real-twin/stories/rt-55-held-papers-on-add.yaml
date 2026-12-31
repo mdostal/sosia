@@ -42,6 +42,8 @@ description: |-
   Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
 
   Side by side: not marked parallel: Add.tsx, SourcePanel.tsx and server.ts are shared with rt-49 and rt-50. Waits for rt-54a, rt-32 and rt-101. The sentence with ties needs rt-58; if it is not on dev, show the first sentence only and say so in the pull request.
+
+  Since the plan: "Show it to me" on a held paper needs a route of its own that only the owner at this computer may ask; a paired device, a neighbour and a model get nothing. GET /api/papers/held answers in the drawn order: not sure, about someone else, health or legal or tax, held by you. Each line of Added lately carries its paper's hold (D94, .pHive/design/career-hold/brief.md section 6).
 acceptance_criteria:
 - Given the made-up paper "timetable-notes.txt" on Add, when "Hold this paper" is pressed, then its line says held with the reason "you held it", "Read it for me" is gone and the focus is on "Let it go".
 - Given 40 held made-up papers, when Add is opened, then the count says 40 and ten are listed with a way to the next ten.

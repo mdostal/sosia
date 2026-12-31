@@ -7,6 +7,7 @@ complexity: medium
 methodology: tdd
 repo: sosia
 depends_on:
+- rt-106-held-interview-not-in-training
 - rt-98-replies-in-own-voice
 - rt-99-forget-turns-voice-off
 description: |-

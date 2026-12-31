@@ -41,6 +41,8 @@ description: |-
   Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
 
   Side by side: not marked parallel: it waits for every other story of the release.
+
+  Since the plan: docs/neighbours.md, the install steps, the local name and the connect steps are checked against this release; a change is written on PANT-4914 and told to Kuebiko before the release (D93). LAST_VERSION names the version that goes out for formats 9 and 10 (D90).
 acceptance_criteria:
 - Given the small made-up career and the fixed answer, when marlo-resume.txt is read, then "Ledgerline" has an outline "?" bar in 2009-2012 and one in 2012-2016, at 1440 and 390.
 - Given that paper held, then the bars from it are gone.
