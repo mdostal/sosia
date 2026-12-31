@@ -11,9 +11,11 @@ import { makeOwnTwin } from "../first-run.ts";
 import { addSound } from "../material/sound.ts";
 import { speechTools } from "../material/sound-worker.ts";
 import {
+  cleanSpeechSetupScratch,
   DEFAULT_SPEECH_MANIFEST,
   speechSetupStatus,
   startSpeechSetup,
+  stopSpeechSetup,
   waitForSpeechSetup,
   type SpeechManifest,
 } from "../material/speech-setup.ts";
@@ -256,6 +258,133 @@ describe("speech-setup (PANT-4741)", () => {
     expect(result.error).toMatch(/connection|download|reach/i);
     expect(result.error).toMatch(/nothing was kept/i);
     expect(fs.existsSync(path.join(home, "tools", "speech.bin"))).toBe(false);
+    expect(fs.readdirSync(home).some((name) => name.startsWith("tools.making-"))).toBe(false);
+  });
+
+  it("refuses to install when a smoke check fails in staging", async () => {
+    const home = makeTempHome();
+    const brokenBin = Buffer.from("#!/usr/bin/env node\nprocess.exit(1);\n");
+    const { url } = await startStaticServer({ "/whisper-cli": brokenBin });
+
+    const key = `${process.platform}-${process.arch}`;
+    const manifest: SpeechManifest = {
+      platforms: {
+        [key]: [
+          {
+            id: "whisper",
+            name: "whisper.cpp (broken)",
+            url: `${url}/whisper-cli`,
+            source: "127.0.0.1",
+            sizeBytes: brokenBin.length,
+            licence: "MIT",
+            sha256: sha256(brokenBin),
+            format: "file",
+            target: "whisper-cli",
+            executable: true,
+            smoke: [{ bin: "whisper-cli", args: ["--help"] }],
+          },
+        ],
+      },
+    };
+
+    startSpeechSetup(home, { manifest });
+    const result = await waitForSpeechSetup(home);
+    expect(result.error).toMatch(/did not start/i);
+    expect(result.error).toMatch(/nothing was kept/i);
+    expect(fs.existsSync(path.join(home, "tools", "whisper-cli"))).toBe(false);
+  });
+
+  it("aborts downloads that exceed the pinned size or stall", async () => {
+    const home = makeTempHome();
+    const { url } = await startStaticServer({
+      "/too-big": Buffer.alloc(200, 1),
+      "/stall": (_req, res) => {
+        res.writeHead(200, { "content-length": "100" });
+        res.write("a");
+        // Never ends
+      },
+    });
+    const key = `${process.platform}-${process.arch}`;
+
+    const bigManifest: SpeechManifest = {
+      platforms: {
+        [key]: [
+          {
+            id: "model",
+            name: "Oversized model",
+            url: `${url}/too-big`,
+            source: "127.0.0.1",
+            sizeBytes: 50,
+            licence: "MIT",
+            sha256: "2".repeat(64),
+            format: "file",
+            target: "speech.bin",
+          },
+        ],
+      },
+    };
+    startSpeechSetup(home, { manifest: bigManifest });
+    const bigResult = await waitForSpeechSetup(home);
+    expect(bigResult.error).toMatch(/larger than expected/i);
+    expect(fs.existsSync(path.join(home, "tools", "speech.bin"))).toBe(false);
+
+    const stallManifest: SpeechManifest = {
+      platforms: {
+        [key]: [
+          {
+            id: "model",
+            name: "Stalling model",
+            url: `${url}/stall`,
+            source: "127.0.0.1",
+            sizeBytes: 100,
+            licence: "MIT",
+            sha256: "3".repeat(64),
+            format: "file",
+            target: "speech.bin",
+          },
+        ],
+      },
+    };
+    startSpeechSetup(home, { manifest: stallManifest, stallTimeoutMs: 120 });
+    const stallResult = await waitForSpeechSetup(home);
+    expect(stallResult.error).toMatch(/stalled/i);
+    expect(fs.existsSync(path.join(home, "tools", "speech.bin"))).toBe(false);
+  });
+
+  it("stops and joins an in-flight setup and cleans dead-pid staging folders", async () => {
+    const home = makeTempHome();
+    const deadStaging = path.join(home, "tools.making-99999999-abcd");
+    fs.mkdirSync(deadStaging, { recursive: true });
+    expect(cleanSpeechSetupScratch(home)).toContain("tools.making-99999999-abcd");
+    expect(fs.existsSync(deadStaging)).toBe(false);
+
+    const { url } = await startStaticServer({
+      "/hang": (_req, res) => {
+        res.writeHead(200, { "content-length": "100" });
+        res.write("x");
+      },
+    });
+    const key = `${process.platform}-${process.arch}`;
+    const manifest: SpeechManifest = {
+      platforms: {
+        [key]: [
+          {
+            id: "model",
+            name: "Hanging model",
+            url: `${url}/hang`,
+            source: "127.0.0.1",
+            sizeBytes: 100,
+            licence: "MIT",
+            sha256: "4".repeat(64),
+            format: "file",
+            target: "speech.bin",
+          },
+        ],
+      },
+    };
+    startSpeechSetup(home, { manifest });
+    await stopSpeechSetup(home);
+    expect(speechSetupStatus(home, { manifest }).running).toBe(false);
     expect(fs.readdirSync(home).some((name) => name.startsWith("tools.making-"))).toBe(false);
   });
 });

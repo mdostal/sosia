@@ -42,7 +42,7 @@ import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSche
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
 import { stopSound } from "../material/sound-worker.ts";
-import { speechSetupStatus, startSpeechSetup } from "../material/speech-setup.ts";
+import { speechSetupStatus, startSpeechSetup, stopSpeechSetup } from "../material/speech-setup.ts";
 import { FOLDER_KINDS, readIntake, saveIntake, startIntakeRead, intakeStatus, finishIntakeRead, stopIntakeRead } from "../intake.ts";
 import { hardlyShown, HardlyShownError, markableDocuments, markPublic, readHardlyShown, refuseWord, sayNamedOtherwise, suggestWord } from "../hardly-shown.ts";
 import { MAX_FILE_BYTES, ReadError } from "../material/read.ts";
@@ -2429,6 +2429,7 @@ export async function startServer(opts: ServerOptions): Promise<AppServer> {
       const closed = new Promise<void>((resolve) => server.close(() => resolve()));
       server.closeAllConnections();
       await stopSound(opts.home, stopReading.signal);
+      await stopSpeechSetup(opts.home);
       await finishIntakeRead(opts.home);
       await mutations;
       await opts.tailnetNode?.stop();

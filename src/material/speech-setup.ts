@@ -1,9 +1,11 @@
 // One-click setup for local speech transcription tools (story rt-24, PANT-4741).
-// Downloads pinned, CPU-only whisper.cpp, a small GGML speech model, and LGPL
-// FFmpeg (where available) into the twin's tools/ folder (which backups leave out).
+// Downloads pinned, CPU-only whisper.cpp (with its shared libraries), a small
+// multilingual GGML speech model (ggml-small.bin), and LGPL FFmpeg (where
+// available) into the twin's tools/ folder (which backups leave out).
 // Nothing is ever downloaded without the owner's click. Every download is
-// verified against its pinned SHA-256 before anything is moved into tools/;
-// a wrong checksum or broken connection leaves nothing half-made behind.
+// bounded by its pinned size and a 60s stall limit, verified against its pinned
+// SHA-256, and smoke-tested in staging before anything is moved into tools/;
+// any failure leaves nothing half-made behind.
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -15,11 +17,26 @@ export type SpeechItemId = "whisper" | "model" | "ffmpeg";
 export type SpeechArchiveFormat = "file" | "tar.gz" | "tar.xz" | "zip";
 
 export interface SpeechExtractRule {
-  /** Base filename to match inside the archive (e.g. "whisper-cli", "ffmpeg"). */
+  /** Base filename to match inside the archive (e.g. "ffmpeg", "ffprobe"). */
   match: string;
-  /** Filename to write inside tools/. */
+  /** Relative path to write inside tools/ (e.g. "ffmpeg"). */
   target: string;
   executable?: boolean;
+}
+
+export interface SpeechBundleRule {
+  /** Subdirectory inside tools/ to place the executable and its shared libraries (e.g. "whisper"). */
+  subdir: string;
+  /** Required executable filename inside the bundle (e.g. "whisper-cli"). */
+  required: string;
+  /** Predicate for filenames to keep (executable + shared libs/DLLs; leaves out tests and unrelated tools). */
+  keep: (name: string) => boolean;
+}
+
+export interface SpeechSmokeCheck {
+  /** Relative path inside staging outDir / tools/ (e.g. "whisper/whisper-cli", "ffmpeg"). */
+  bin: string;
+  args: string[];
 }
 
 export interface SpeechManifestEntry {
@@ -34,8 +51,12 @@ export interface SpeechManifestEntry {
   /** For format === "file": target filename inside tools/. */
   target?: string;
   executable?: boolean;
-  /** For archive formats: files to extract into tools/. */
+  /** For archive formats: individual files to extract into tools/. */
   extract?: SpeechExtractRule[];
+  /** For archive formats: keep an executable together with its shared libraries and symlinks in a subdir. */
+  bundle?: SpeechBundleRule;
+  /** Programs to run once in staging before moving anything into tools/. */
+  smoke?: SpeechSmokeCheck[];
 }
 
 export interface SpeechManifest {
@@ -70,21 +91,27 @@ export interface SpeechSetupStatus {
 }
 
 export class SpeechSetupError extends Error {
-  readonly code: "checksum" | "network" | "extract" | "unsupported" | "busy";
+  readonly code: "checksum" | "network" | "extract" | "verify" | "unsupported" | "busy";
   constructor(code: SpeechSetupError["code"], message: string) {
     super(message);
     this.code = code;
   }
 }
 
-const GGML_TINY_MODEL: SpeechManifestEntry = {
+const keepWhisperLinux = (name: string): boolean =>
+  name === "whisper-cli" || /^lib(whisper|ggml[^/]*)\.so(\.\d+)*$/.test(name);
+
+const keepWhisperWin = (name: string): boolean =>
+  /^whisper-cli\.exe$/i.test(name) || /\.dll$/i.test(name);
+
+const GGML_SMALL_MODEL: SpeechManifestEntry = {
   id: "model",
-  name: "Whisper tiny speech model (ggml-tiny.bin)",
-  url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
+  name: "Whisper small speech model (ggml-small.bin)",
+  url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
   source: "huggingface.co/ggerganov/whisper.cpp",
-  sizeBytes: 77691713,
+  sizeBytes: 487601967,
   licence: "MIT",
-  sha256: "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+  sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
   format: "file",
   target: "speech.bin",
   executable: false,
@@ -92,7 +119,8 @@ const GGML_TINY_MODEL: SpeechManifestEntry = {
 
 /**
  * Default pinned releases (CPU-only, no NVIDIA, no CUDA).
- * FFmpeg uses LGPL-2.1+ static builds where available; macOS uses plain steps.
+ * FFmpeg is pinned to an end-of-month LGPL-2.1+ static build (kept long-term by BtbN/FFmpeg-Builds).
+ * macOS uses plain Homebrew steps for FFmpeg and whisper.cpp.
  */
 export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
   platforms: {
@@ -106,21 +134,26 @@ export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
         licence: "MIT",
         sha256: "a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd",
         format: "tar.gz",
-        extract: [{ match: "whisper-cli", target: "whisper-cli", executable: true }],
+        bundle: { subdir: "whisper", required: "whisper-cli", keep: keepWhisperLinux },
+        smoke: [{ bin: "whisper/whisper-cli", args: ["--help"] }],
       },
-      GGML_TINY_MODEL,
+      GGML_SMALL_MODEL,
       {
         id: "ffmpeg",
         name: "FFmpeg (LGPL static build, Linux x64)",
-        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-N-131207-gda8c815cd5-linux64-lgpl.tar.xz",
+        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-N-129410-g7deb6639f9-linux64-lgpl.tar.xz",
         source: "github.com/FFmpeg-Builds/FFmpeg-Builds",
-        sizeBytes: 59637424,
+        sizeBytes: 59016164,
         licence: "LGPL-2.1+",
-        sha256: "b024b47b43278a461f17012cc539702bd69ecc597001033ecb839f05ea3eafed",
+        sha256: "0b657db17dd40917b19e8cf79a5c8808f15f1d9c21150d731df4fd9bb6ecba8b",
         format: "tar.xz",
         extract: [
           { match: "ffmpeg", target: "ffmpeg", executable: true },
           { match: "ffprobe", target: "ffprobe", executable: true },
+        ],
+        smoke: [
+          { bin: "ffmpeg", args: ["-version"] },
+          { bin: "ffprobe", args: ["-version"] },
         ],
       },
     ],
@@ -134,26 +167,31 @@ export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
         licence: "MIT",
         sha256: "da2e86ac058e1db0281167355428665b82c0d92e4506d186a3894bec55ceefef",
         format: "tar.gz",
-        extract: [{ match: "whisper-cli", target: "whisper-cli", executable: true }],
+        bundle: { subdir: "whisper", required: "whisper-cli", keep: keepWhisperLinux },
+        smoke: [{ bin: "whisper/whisper-cli", args: ["--help"] }],
       },
-      GGML_TINY_MODEL,
+      GGML_SMALL_MODEL,
       {
         id: "ffmpeg",
         name: "FFmpeg (LGPL static build, Linux ARM64)",
-        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-N-131207-gda8c815cd5-linuxarm64-lgpl.tar.xz",
+        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-N-129410-g7deb6639f9-linuxarm64-lgpl.tar.xz",
         source: "github.com/FFmpeg-Builds/FFmpeg-Builds",
-        sizeBytes: 51078188,
+        sizeBytes: 50838712,
         licence: "LGPL-2.1+",
-        sha256: "9b671d3cad4fd35a0b543c2a142581a6f6044f69aa7b5d9711f9ef8056f75304",
+        sha256: "ec1a54062d3a9e0b7ac4ce8955292ad555a7b279b3c4ceb576784339630de9b3",
         format: "tar.xz",
         extract: [
           { match: "ffmpeg", target: "ffmpeg", executable: true },
           { match: "ffprobe", target: "ffprobe", executable: true },
         ],
+        smoke: [
+          { bin: "ffmpeg", args: ["-version"] },
+          { bin: "ffprobe", args: ["-version"] },
+        ],
       },
     ],
-    "darwin-arm64": [GGML_TINY_MODEL],
-    "darwin-x64": [GGML_TINY_MODEL],
+    "darwin-arm64": [GGML_SMALL_MODEL],
+    "darwin-x64": [GGML_SMALL_MODEL],
     "win32-x64": [
       {
         id: "whisper",
@@ -164,21 +202,26 @@ export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
         licence: "MIT",
         sha256: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
         format: "zip",
-        extract: [{ match: "whisper-cli.exe", target: "whisper-cli.exe", executable: true }],
+        bundle: { subdir: "whisper", required: "whisper-cli.exe", keep: keepWhisperWin },
+        smoke: [{ bin: "whisper/whisper-cli.exe", args: ["--help"] }],
       },
-      GGML_TINY_MODEL,
+      GGML_SMALL_MODEL,
       {
         id: "ffmpeg",
         name: "FFmpeg (LGPL static build, Windows x64)",
-        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-N-131207-gda8c815cd5-win64-lgpl.zip",
+        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-N-129410-g7deb6639f9-win64-lgpl.zip",
         source: "github.com/FFmpeg-Builds/FFmpeg-Builds",
-        sizeBytes: 181121921,
+        sizeBytes: 179511176,
         licence: "LGPL-2.1+",
-        sha256: "b397dbe4b7cdbb4437a45cb8ec0ed2b8c0acd5da17d0bdc055085aca0baa2a27",
+        sha256: "b63089a6e0f4f5d15f5e7f84b230277dedbe1d5db23f0ab0b21200589ce58237",
         format: "zip",
         extract: [
           { match: "ffmpeg.exe", target: "ffmpeg.exe", executable: true },
           { match: "ffprobe.exe", target: "ffprobe.exe", executable: true },
+        ],
+        smoke: [
+          { bin: "ffmpeg.exe", args: ["-version"] },
+          { bin: "ffprobe.exe", args: ["-version"] },
         ],
       },
     ],
@@ -192,21 +235,26 @@ export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
         licence: "MIT",
         sha256: "4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd",
         format: "zip",
-        extract: [{ match: "whisper-cli.exe", target: "whisper-cli.exe", executable: true }],
+        bundle: { subdir: "whisper", required: "whisper-cli.exe", keep: keepWhisperWin },
+        smoke: [{ bin: "whisper/whisper-cli.exe", args: ["--help"] }],
       },
-      GGML_TINY_MODEL,
+      GGML_SMALL_MODEL,
       {
         id: "ffmpeg",
         name: "FFmpeg (LGPL static build, Windows ARM64)",
-        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/ffmpeg-N-131207-gda8c815cd5-winarm64-lgpl.zip",
+        url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-N-129410-g7deb6639f9-winarm64-lgpl.zip",
         source: "github.com/FFmpeg-Builds/FFmpeg-Builds",
-        sizeBytes: 127161647,
+        sizeBytes: 126895775,
         licence: "LGPL-2.1+",
-        sha256: "f101b017f03e159454dd735accb67a4b703c3ad89a208d2e28fb25185de2374a",
+        sha256: "7dd0f81049fa503032bf023df39bf994c803db22c0ac94d6818f6124d99ca557",
         format: "zip",
         extract: [
           { match: "ffmpeg.exe", target: "ffmpeg.exe", executable: true },
           { match: "ffprobe.exe", target: "ffprobe.exe", executable: true },
+        ],
+        smoke: [
+          { bin: "ffmpeg.exe", args: ["-version"] },
+          { bin: "ffprobe.exe", args: ["-version"] },
         ],
       },
     ],
@@ -217,19 +265,11 @@ export const DEFAULT_SPEECH_MANIFEST: SpeechManifest = {
   },
 };
 
-function resolveManifest(override?: SpeechManifest): SpeechManifest {
-  if (override) return override;
-  const fromEnv = process.env.SOSIA_SPEECH_MANIFEST;
-  if (fromEnv && fs.existsSync(fromEnv)) {
-    return JSON.parse(fs.readFileSync(fromEnv, "utf8")) as SpeechManifest;
-  }
-  return DEFAULT_SPEECH_MANIFEST;
-}
-
 function hasExecutable(home: string, name: string, platform: string = process.platform): boolean {
   const names = platform === "win32" ? [name + ".exe", name] : [name];
   const dirs = [
     path.join(home, "tools"),
+    path.join(home, "tools", "whisper"),
     ...(process.env.PATH ?? "").split(path.delimiter).filter(Boolean),
     "/opt/homebrew/bin",
     "/usr/local/bin",
@@ -261,10 +301,31 @@ function isItemInstalled(home: string, id: SpeechItemId, platform: string = proc
   return hasModel(home);
 }
 
+const alivePid = (pid: number): boolean => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+};
+
+/** Removes leftover `tools.making-<pid>-*` staging folders left by a crashed setup. */
+export function cleanSpeechSetupScratch(home: string): string[] {
+  if (!fs.existsSync(home)) return [];
+  const removed: string[] = [];
+  for (const name of fs.readdirSync(home)) {
+    const match = /^tools\.making-(\d+)-/.exec(name);
+    if (match && !alivePid(Number(match[1]))) {
+      fs.rmSync(path.join(home, name), { recursive: true, force: true });
+      removed.push(name);
+    }
+  }
+  return removed;
+}
+
 interface SetupState {
   running: boolean;
   stage: string | null;
   error: string | null;
+  controller?: AbortController;
   promise?: Promise<SpeechSetupStatus>;
 }
 
@@ -285,6 +346,8 @@ export interface SpeechSetupOptions {
   arch?: string;
   manifest?: SpeechManifest;
   signal?: AbortSignal;
+  /** Stall timeout in milliseconds (default 60_000). */
+  stallTimeoutMs?: number;
 }
 
 /**
@@ -295,7 +358,7 @@ export function speechSetupStatus(home: string, opts: SpeechSetupOptions = {}): 
   const platform = opts.platform ?? process.platform;
   const arch = opts.arch ?? process.arch;
   const key = `${platform}-${arch}`;
-  const manifest = resolveManifest(opts.manifest);
+  const manifest = opts.manifest ?? DEFAULT_SPEECH_MANIFEST;
   const entries = manifest.platforms[key] ?? [];
   const state = stateFor(home);
 
@@ -356,41 +419,88 @@ function allowedUrl(raw: string): URL {
   return url;
 }
 
-async function downloadAndVerify(entry: SpeechManifestEntry, dest: string, signal?: AbortSignal): Promise<void> {
+async function downloadAndVerify(
+  entry: SpeechManifestEntry,
+  dest: string,
+  signal: AbortSignal,
+  stallTimeoutMs = 60_000,
+): Promise<void> {
   const url = allowedUrl(entry.url);
-  let response: Response;
-  try {
-    response = await fetch(url, { signal, redirect: "follow" });
-  } catch {
-    throw new SpeechSetupError("network", `Could not reach ${entry.source}. Check your connection and try again. Nothing was kept.`);
-  }
-  if (!response.ok || !response.body) {
-    throw new SpeechSetupError("network", `Download failed from ${entry.source} (status ${response.status}). Nothing was kept.`);
-  }
+  const dlController = new AbortController();
+  const onParentAbort = () => dlController.abort(signal.reason);
+  if (signal.aborted) dlController.abort(signal.reason);
+  signal.addEventListener("abort", onParentAbort, { once: true });
 
-  const hash = createHash("sha256");
-  const out = fs.createWriteStream(dest, { flags: "wx", mode: 0o600 });
-  try {
-    const body = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
-    body.on("data", (chunk: Buffer) => hash.update(chunk));
-    await pipeline(body, out, { signal });
-  } catch {
-    throw new SpeechSetupError("network", `The connection broke while downloading ${entry.name}. Nothing was kept.`);
-  }
+  let failReason: SpeechSetupError | null = null;
+  let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  const resetStall = () => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      failReason = new SpeechSetupError("network", `The download for ${entry.name} stalled. Nothing was kept.`);
+      dlController.abort();
+    }, stallTimeoutMs);
+  };
 
-  const actual = hash.digest("hex").toLowerCase();
-  if (actual !== entry.sha256.toLowerCase()) {
-    throw new SpeechSetupError("checksum", `The download for ${entry.name} did not match its expected checksum. Nothing was kept.`);
+  try {
+    resetStall();
+    let response: Response;
+    try {
+      response = await fetch(url, { signal: dlController.signal, redirect: "follow" });
+    } catch {
+      if (failReason) throw failReason;
+      throw new SpeechSetupError("network", `Could not reach ${entry.source}. Check your connection and try again. Nothing was kept.`);
+    }
+    if (!response.ok || !response.body) {
+      throw new SpeechSetupError("network", `Download failed from ${entry.source} (status ${response.status}). Nothing was kept.`);
+    }
+    const contentLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(contentLength) && contentLength > entry.sizeBytes) {
+      throw new SpeechSetupError("network", `The download for ${entry.name} was larger than expected. Nothing was kept.`);
+    }
+
+    const hash = createHash("sha256");
+    const out = fs.createWriteStream(dest, { flags: "wx", mode: 0o600 });
+    let received = 0;
+    try {
+      const body = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
+      body.on("data", (chunk: Buffer) => {
+        resetStall();
+        received += chunk.length;
+        if (received > entry.sizeBytes) {
+          failReason = new SpeechSetupError("network", `The download for ${entry.name} was larger than expected. Nothing was kept.`);
+          dlController.abort();
+          return;
+        }
+        hash.update(chunk);
+      });
+      await pipeline(body, out, { signal: dlController.signal });
+    } catch {
+      if (failReason) throw failReason;
+      throw new SpeechSetupError("network", `The connection broke while downloading ${entry.name}. Nothing was kept.`);
+    }
+
+    const actual = hash.digest("hex").toLowerCase();
+    if (actual !== entry.sha256.toLowerCase()) {
+      throw new SpeechSetupError("checksum", `The download for ${entry.name} did not match its expected checksum. Nothing was kept.`);
+    }
+  } finally {
+    if (stallTimer) clearTimeout(stallTimer);
+    signal.removeEventListener("abort", onParentAbort);
   }
 }
 
-function runCommand(cmd: string, args: string[], cwd: string): Promise<void> {
+function runCommand(cmd: string, args: string[], cwd: string, timeoutMs = 60_000): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
+    const timer = setTimeout(() => {
+      try { child.kill("SIGKILL"); } catch {}
+      reject(new Error(`${cmd} timed out`));
+    }, timeoutMs);
     child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4096) stderr += chunk.toString(); });
-    child.on("error", (err) => reject(err));
+    child.on("error", (err) => { clearTimeout(timer); reject(err); });
     child.on("close", (code) => {
+      clearTimeout(timer);
       if (code === 0) resolve();
       else reject(new Error(stderr.trim() || `${cmd} exited with code ${code}`));
     });
@@ -411,6 +521,47 @@ function findRegularFile(root: string, baseName: string): string | null {
   return null;
 }
 
+/**
+ * Walks `extractDir` and copies every file or relative same-directory symlink
+ * matching `bundle.keep(name)` into `outDir/<bundle.subdir>/`.
+ */
+function collectBundle(extractDir: string, outDir: string, bundle: SpeechBundleRule): void {
+  const destDir = path.join(outDir, bundle.subdir);
+  fs.mkdirSync(destDir, { recursive: true, mode: 0o700 });
+  let foundRequired = false;
+
+  const stack = [extractDir];
+  while (stack.length) {
+    const dir = stack.pop()!;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+        continue;
+      }
+      if (!bundle.keep(entry.name)) continue;
+
+      const dest = path.join(destDir, entry.name);
+      if (entry.isSymbolicLink()) {
+        const linkTarget = fs.readlinkSync(full);
+        // Only allow plain same-directory relative symlinks (e.g. libwhisper.so.1 -> libwhisper.so.1.7.6)
+        if (path.isAbsolute(linkTarget) || linkTarget.includes("/") || linkTarget.includes("\\") || linkTarget === ".." || linkTarget === ".") {
+          continue;
+        }
+        if (!fs.existsSync(dest)) fs.symlinkSync(linkTarget, dest);
+      } else if (entry.isFile()) {
+        fs.copyFileSync(full, dest);
+        fs.chmodSync(dest, entry.name === bundle.required || entry.name.endsWith(".so") || /\.so\.\d+/.test(entry.name) ? 0o755 : 0o644);
+        if (entry.name === bundle.required) foundRequired = true;
+      }
+    }
+  }
+
+  if (!foundRequired) {
+    throw new SpeechSetupError("extract", `Expected ${bundle.required} inside the archive, but it was not there. Nothing was kept.`);
+  }
+}
+
 async function unpackEntry(entry: SpeechManifestEntry, downloaded: string, unpackDir: string, outDir: string): Promise<void> {
   if (entry.format === "file") {
     const target = entry.target ?? path.basename(entry.url);
@@ -427,7 +578,15 @@ async function unpackEntry(entry: SpeechManifestEntry, downloaded: string, unpac
     if (entry.format === "tar.gz") {
       await runCommand("tar", ["-xzf", downloaded, "-C", extractDir], extractDir);
     } else if (entry.format === "tar.xz") {
-      await runCommand("tar", ["-xJf", downloaded, "-C", extractDir], extractDir);
+      try {
+        await runCommand("tar", ["-xJf", downloaded, "-C", extractDir], extractDir);
+      } catch {
+        await runCommand(
+          "python3",
+          ["-c", "import sys, tarfile; tarfile.open(sys.argv[1], 'r:xz').extractall(sys.argv[2])", downloaded, extractDir],
+          extractDir,
+        );
+      }
     } else if (entry.format === "zip") {
       if (process.platform === "win32") {
         await runCommand("tar", ["-xf", downloaded, "-C", extractDir], extractDir);
@@ -439,20 +598,36 @@ async function unpackEntry(entry: SpeechManifestEntry, downloaded: string, unpac
     throw new SpeechSetupError("extract", `Could not unpack ${entry.name}. Nothing was kept.`);
   }
 
+  if (entry.bundle) {
+    collectBundle(extractDir, outDir, entry.bundle);
+  }
+
   for (const rule of entry.extract ?? []) {
     const found = findRegularFile(extractDir, rule.match);
     if (!found) {
       throw new SpeechSetupError("extract", `Expected ${rule.match} inside ${entry.name}, but it was not there. Nothing was kept.`);
     }
     const dest = path.join(outDir, rule.target);
+    fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
     fs.copyFileSync(found, dest);
     fs.chmodSync(dest, rule.executable ? 0o755 : 0o600);
   }
 }
 
+async function smokeTestEntry(entry: SpeechManifestEntry, outDir: string): Promise<void> {
+  for (const check of entry.smoke ?? []) {
+    const bin = path.join(outDir, check.bin);
+    try {
+      await runCommand(bin, check.args, path.dirname(bin), 15_000);
+    } catch {
+      throw new SpeechSetupError("verify", `${entry.name} did not start on this computer. Nothing was kept.`);
+    }
+  }
+}
+
 /**
- * Starts downloading, verifying, and installing the missing speech tools into
- * `home/tools/`. Only called on the owner's explicit click.
+ * Starts downloading, verifying, smoke-testing, and installing the missing
+ * speech tools into `home/tools/`. Only called on the owner's explicit click.
  */
 export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): SpeechSetupStatus {
   const state = stateFor(home);
@@ -468,7 +643,7 @@ export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): S
   const platform = opts.platform ?? process.platform;
   const arch = opts.arch ?? process.arch;
   const key = `${platform}-${arch}`;
-  const manifest = resolveManifest(opts.manifest);
+  const manifest = opts.manifest ?? DEFAULT_SPEECH_MANIFEST;
   const entries = (manifest.platforms[key] ?? []).filter((entry) => !isItemInstalled(home, entry.id, platform));
 
   if (!entries.length) {
@@ -477,9 +652,15 @@ export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): S
     return speechSetupStatus(home, opts);
   }
 
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort(opts.signal?.reason);
+  if (opts.signal?.aborted) controller.abort(opts.signal.reason);
+  opts.signal?.addEventListener("abort", onExternalAbort, { once: true });
+
   state.running = true;
   state.error = null;
   state.stage = "Starting setup…";
+  state.controller = controller;
 
   const run = (async (): Promise<SpeechSetupStatus> => {
     const staging = path.join(home, `tools.making-${process.pid}-${randomBytes(4).toString("hex")}`);
@@ -490,12 +671,17 @@ export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): S
       fs.mkdirSync(unpackDir, { recursive: true, mode: 0o700 });
 
       for (const entry of entries) {
+        if (controller.signal.aborted) throw new SpeechSetupError("network", "Setup was stopped. Nothing was kept.");
         state.stage = `Downloading ${entry.name}…`;
         const downloaded = path.join(staging, `${entry.id}.download`);
-        await downloadAndVerify(entry, downloaded, opts.signal);
+        await downloadAndVerify(entry, downloaded, controller.signal, opts.stallTimeoutMs);
         state.stage = `Unpacking ${entry.name}…`;
         await unpackEntry(entry, downloaded, unpackDir, outDir);
+        state.stage = `Checking ${entry.name}…`;
+        await smokeTestEntry(entry, outDir);
       }
+
+      if (controller.signal.aborted) throw new SpeechSetupError("network", "Setup was stopped. Nothing was kept.");
 
       state.stage = "Installing into tools/…";
       const toolsDir = path.join(home, "tools");
@@ -503,6 +689,7 @@ export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): S
       for (const name of fs.readdirSync(outDir)) {
         const src = path.join(outDir, name);
         const dest = path.join(toolsDir, name);
+        fs.rmSync(dest, { recursive: true, force: true });
         fs.renameSync(src, dest);
       }
       state.stage = null;
@@ -513,8 +700,10 @@ export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): S
         : "Setup could not finish. Nothing was kept.";
       state.stage = null;
     } finally {
+      opts.signal?.removeEventListener("abort", onExternalAbort);
       fs.rmSync(staging, { recursive: true, force: true });
       state.running = false;
+      state.controller = undefined;
       state.promise = undefined;
     }
     return speechSetupStatus(home, opts);
@@ -524,7 +713,19 @@ export function startSpeechSetup(home: string, opts: SpeechSetupOptions = {}): S
   return speechSetupStatus(home, opts);
 }
 
-/** Awaits any in-flight setup for `home` (useful in tests and shutdown). */
+/** Stops and joins any running speech setup (for app close, restore, or tests). */
+export async function stopSpeechSetup(home?: string): Promise<void> {
+  const target = home ? path.resolve(home) : null;
+  const waiting: Promise<unknown>[] = [];
+  for (const [key, state] of states) {
+    if (target && key !== target) continue;
+    state.controller?.abort();
+    if (state.promise) waiting.push(state.promise);
+  }
+  await Promise.allSettled(waiting);
+}
+
+/** Awaits any in-flight setup for `home` (useful in tests). */
 export async function waitForSpeechSetup(home: string): Promise<SpeechSetupStatus> {
   const state = stateFor(home);
   if (state.promise) return state.promise;

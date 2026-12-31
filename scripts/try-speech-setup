@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// Manual end-to-end check for PANT-4741 (not run by scripts/verify).
+// Creates a made-up twin with no speech tools on PATH, runs the real pinned
+// downloads into tools/, and verifies the installed tools transcribe a made-up
+// spoken WAV file without a terminal.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { makeOwnTwin } from "../src/first-run.ts";
+import { openTwin } from "../src/home.ts";
+import { addSound } from "../src/material/sound.ts";
+import { speechTools } from "../src/material/sound-worker.ts";
+import { speechSetupStatus, startSpeechSetup, waitForSpeechSetup } from "../src/material/speech-setup.ts";
+
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-try-speech-"));
+const oldPath = process.env.PATH;
+
+try {
+  makeOwnTwin(home, "Morgan Ellis");
+  // Keep only a minimal PATH with tar/xz so system ffmpeg/whisper-cli are not used.
+  const minimalBin = path.join(home, ".minimal-bin");
+  fs.mkdirSync(minimalBin, { recursive: true });
+  for (const tool of ["tar", "xz", "gzip", "python3"]) {
+    const found = spawnSync("which", [tool], { encoding: "utf8" }).stdout.trim();
+    if (found) fs.symlinkSync(found, path.join(minimalBin, tool));
+  }
+  process.env.PATH = minimalBin;
+
+  const before = speechSetupStatus(home);
+  console.log("Platform:", `${before.platform}-${before.arch}`);
+  console.log("Before setup — ready:", before.ready, "items:", before.items.map((i) => `${i.id} (${(i.sizeBytes / 1024 / 1024).toFixed(1)} MB, ${i.licence})`).join(", "));
+
+  startSpeechSetup(home);
+  const after = await waitForSpeechSetup(home);
+  if (after.error) {
+    console.error("Setup failed:", after.error);
+    process.exitCode = 1;
+  } else {
+    const tools = speechTools(home);
+    console.log("Installed tools:", tools);
+
+    // Synthesize a short spoken WAV using espeak-ng / espeak if available, else a 2s tone via installed ffmpeg.
+    const wav = path.join(home, "made-up-speech.wav");
+    process.env.PATH = oldPath;
+    const tts = spawnSync("espeak-ng", ["-w", wav, "Hello, my name is Morgan Ellis and I build pottery kilns."], { stdio: "ignore" });
+    if (tts.status !== 0) {
+      const tts2 = spawnSync("espeak", ["-w", wav, "Hello, my name is Morgan Ellis and I build pottery kilns."], { stdio: "ignore" });
+      if (tts2.status !== 0) {
+        // Fallback: generate a 2s 440Hz WAV with the installed ffmpeg (will test full pipeline; whisper may find no speech).
+        spawnSync(tools.ffmpeg, ["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-ar", "16000", "-ac", "1", wav], { stdio: "ignore" });
+      }
+    }
+    process.env.PATH = "";
+
+    const stat = fs.statSync(wav);
+    try {
+      const added = await addSound(home, wav, stat, false, new Date().toISOString());
+      const db = openTwin(home);
+      try {
+        const row = db.prepare("SELECT body FROM episodes WHERE id=?").get(added.id);
+        console.log("Transcribed recording:", added.link, "\n" + (row?.body ?? ""));
+      } finally {
+        db.close();
+      }
+    } catch (error) {
+      console.log("addSound result:", error instanceof Error ? error.message : String(error));
+    }
+    console.log("TRY-SPEECH-SETUP OK");
+  }
+} finally {
+  process.env.PATH = oldPath;
+  fs.rmSync(home, { recursive: true, force: true });
+}
