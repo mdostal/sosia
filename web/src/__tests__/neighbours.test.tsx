@@ -33,6 +33,30 @@ describe("neighbours", () => {
     expect(JSON.parse(await navigator.clipboard.readText()).url).toBe("http://127.0.0.1:4312/mcp");
   });
 
+  it("copies the command that starts Sosia on this computer (PANT-4750)", async () => {
+    const user = userEvent.setup();
+    fakeServer({
+      "/api/neighbours": { body: { names: false, neighbours: [] } },
+      "/api/neighbours/mcp": { body: { local: "http://127.0.0.1:4312/mcp", tailnet: null, command: { command: "/made-up/Sosia.AppImage", env: { SOSIA_HOME: "/made-up/twin" } } } },
+    });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    const how = await screen.findByRole("region", { name: "How to connect one" });
+    await within(how).findByText(/Sosia\.AppImage/);
+    await user.click(within(how).getByRole("button", { name: "Copy the command" }));
+    expect(JSON.parse(await navigator.clipboard.readText())).toEqual({ command: "/made-up/Sosia.AppImage", args: ["mcp", "--as", "its name"], env: { SOSIA_HOME: "/made-up/twin", SOSIA_TOKEN: "its token" } });
+    expect(within(how).getByText("Copied.")).toBeTruthy();
+    expect(within(how).queryByText(/Open Sosia there/)).toBeNull();
+  });
+
+  it("on another device, says where the full command is", async () => {
+    fakeServer({
+      "/api/neighbours": { body: { names: false, neighbours: [] } },
+      "/api/neighbours/mcp": { body: { local: "http://127.0.0.1:4312/mcp", tailnet: null, command: null } },
+    });
+    render(<Neighbours onSessionEnded={() => {}} />);
+    expect(await screen.findByText(/Open Sosia there to see its full command/)).toBeTruthy();
+  });
+
   it("lives at #/neighbours", () => {
     expect(readRoute("#/neighbours")).toEqual({ screen: "neighbours" });
   });

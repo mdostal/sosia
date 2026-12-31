@@ -18,6 +18,10 @@
 //! For scripts/package's smoke test, `--no-window` starts the server without any display and
 //! prints `SOSIA_DESKTOP_CHILD <pid>`, then `SOSIA_DESKTOP_URL <address>#<code>`, and
 //! `SOSIA_DESKTOP_STOPPED` after the server stopped.
+//!
+//! Another program asks the twin with `sosia-desktop mcp --as NAME` (or the AppImage itself): the
+//! same `sosia mcp` a checkout has, on the caller's own stdin and stdout, whether the window is
+//! open or not. A download has no `sosia` command, so this is its door.
 
 pub mod integration;
 
@@ -326,6 +330,30 @@ fn start(server: &Mutex<Option<Child>>, entry: &Path, log_dir: Option<PathBuf>, 
 fn take_and_stop(server: &Mutex<Option<Child>>) {
     if let Some(mut child) = server.lock().ok().and_then(|mut guard| guard.take()) {
         stop_server(&mut child);
+    }
+}
+
+/// `sosia mcp` with the Node and the code in this package. On Unix this process becomes it, so the
+/// caller's pipes and signals reach it directly; it ends when the caller closes its input.
+pub fn run_mcp(args: impl Iterator<Item = std::ffi::OsString>) -> Result<i32, String> {
+    let node = node_program();
+    let mut command = Command::new(&node);
+    integration::outside(&mut command);
+    command.arg(server_entry(None)?).args(args);
+    let failed = |e: std::io::Error| format!("cannot start Sosia with {} (set SOSIA_NODE to a Node 24): {e}", node.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(failed(command.exec()))
+    }
+    #[cfg(not(unix))]
+    {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW for bundled Node
+        }
+        command.status().map(|status| status.code().unwrap_or(1)).map_err(failed)
     }
 }
 

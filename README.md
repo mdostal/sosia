@@ -313,6 +313,8 @@ Other programs, such as GigRadar, Cardea or Suada, can ask your twin what you le
 SOSIA_TOKEN=<its token> sosia mcp --as "Its name"
 ```
 
+With a download there is no `sosia` command: the app's own file takes its place, and Neighbours shows the full command to copy.
+
 A neighbour switched off, or asking for what it may not, gets nothing and is told why. It only ever sees what others may see (**Who may see it**). Turn on **Every program gives a name** and a program that gives none gets only public pieces.
 
 This is not a wall. A program you run on this computer can read `twin.db` itself, as it can any of your files. The switch and the limits keep a program that asks through Sosia to its part.

@@ -139,6 +139,30 @@ const alive = (pid) => {
   }
 };
 
+/** Asks the packaged program as another program does, on its stdin and stdout. Returns what went wrong, or null. */
+async function asksTheTwin(program, env) {
+  const asked = spawn(program, ["mcp"], { env, stdio: ["pipe", "pipe", "pipe"] });
+  let said = "";
+  let wrong = "";
+  asked.stdout.on("data", (chunk) => {
+    said += chunk;
+    if (said.includes("\n")) asked.stdin.end();
+  });
+  asked.stderr.on("data", (chunk) => (wrong += chunk));
+  asked.stdin.on("error", () => {});
+  asked.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "smoke", version: "1" } } }) + "\n");
+  const code = await new Promise((resolve) => {
+    const timer = setTimeout(() => asked.kill("SIGKILL"), 30_000);
+    asked.on("error", (error) => resolve(error.message));
+    asked.on("exit", (exit) => { clearTimeout(timer); resolve(exit); });
+  });
+  const lines = said.split("\n").filter(Boolean);
+  try {
+    if (code === 0 && lines.length === 1 && JSON.parse(lines[0]).result.serverInfo) return null;
+  } catch {}
+  return `ended ${code}, said ${lines.length} lines\n${wrong.split("\n").slice(-10).join("\n")}`;
+}
+
 /** Starts the packaged program without a window or Node on PATH, opens first run, kills the shell. */
 async function smoke(program) {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-smoke-"));
@@ -178,12 +202,14 @@ async function smoke(program) {
   const key = traded.status === 200 ? JSON.parse(traded.body).key : null;
   const status = key ? await get(new URL("api/status", url), { authorization: `Bearer ${key}` }) : null;
   const first = page.status === 200 && page.body.includes("<script") && status?.status === 200 && JSON.parse(status.body).twin === null;
+  const door = await asksTheTwin(program, { ...env, ...appdir });
   shell.kill("SIGKILL");
   await new Promise((resolve) => setTimeout(resolve, 1000));
   const left = child && alive(child);
   if (left) process.kill(child, "SIGKILL");
   fs.rmSync(sandbox, { recursive: true, force: true });
   if (!first) fail(`first run did not open (start ${traded.status}, status ${status?.status ?? "-"})`);
+  if (door) fail(`\`mcp\` did not answer another program: ${door}`);
   if (left) fail("the server was still there a second after the shell was killed");
   console.log("smoke: first run opens with no Node on PATH; the server is gone a second after the shell");
 }

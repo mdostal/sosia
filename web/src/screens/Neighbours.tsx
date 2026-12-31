@@ -25,6 +25,9 @@ export const READS: Array<{ read: NeighbourRead; label: string; says: string }> 
 ];
 
 type Change = (doing: () => Promise<unknown>, done: string) => Promise<boolean>;
+/** How a program on this computer starts Sosia; null when the window is on another device, or it could not be read. */
+type Start = { command: string; env: Record<string, string> } | null;
+type Addresses = { local: string; tailnet: string | null; command?: Start };
 type Shown = { name: string; token: string };
 
 const isView = (answer: unknown): answer is NeighboursView => !!answer && typeof answer === "object" && "neighbours" in answer && "names" in answer;
@@ -112,6 +115,12 @@ export function Neighbours({ onSessionEnded }: { onSessionEnded: () => void }) {
 }
 
 function Ready({ view, change, shown, sides }: { view: NeighboursView; change: Change; shown: Shown | null; sides: Side[] }) {
+  const [addresses, setAddresses] = useState<Addresses | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    get<Addresses>("/api/neighbours/mcp").then(setAddresses).catch(() => setFailed(true));
+  }, []);
+  const start = addresses?.command ?? null;
   return (
     <>
       <section aria-labelledby="neighbours-names" className="mo-appear">
@@ -130,8 +139,8 @@ function Ready({ view, change, shown, sides }: { view: NeighboursView; change: C
         </button>
       </section>
 
-      {shown && <TokenOnce shown={shown} />}
-      <NetworkSetup />
+      {shown && <TokenOnce shown={shown} start={start} />}
+      <NetworkSetup addresses={addresses} failed={failed} />
 
       <section aria-labelledby="neighbours-list">
         <h2 id="neighbours-list">Your neighbours</h2>
@@ -149,28 +158,53 @@ function Ready({ view, change, shown, sides }: { view: NeighboursView; change: C
         <ol>
           <li>Add the program above and copy its token. Sosia shows it once.</li>
           <li>
-            In that program, add an MCP server that runs <code>sosia mcp --as &quot;its name&quot;</code>.
+            In that program, add an MCP server that starts with the command below. Put in the name you gave it here.
           </li>
           <li>
             Give it the token in the setting <code>SOSIA_TOKEN</code>, never on the command line.
           </li>
         </ol>
-        <pre className="outside">
-          <code>{`{ "command": "sosia", "args": ["mcp", "--as", "its name"], "env": { "SOSIA_TOKEN": "its token" } }`}</code>
-        </pre>
+        <CopyStart start={start} name="its name" token="its token" label="Copy the command" />
+        {addresses && !start && <small className="soft">This is for a program on the computer Sosia runs on. Open Sosia there to see its full command.</small>}
         <small className="soft">A program switched off, or asking for what you have not let it, gets nothing and is told why.</small>
       </section>
     </>
   );
 }
 
-function NetworkSetup() {
-  const [addresses, setAddresses] = useState<{ local: string; tailnet: string | null } | null>(null);
+/** The setup for a program on this computer, with the file that starts Sosia here, and a button that copies it. */
+function CopyStart({ start, name, token, label }: { start: Start; name: string; token: string; label: string }) {
+  const [said, setSaid] = useState("");
+  const text = JSON.stringify({ command: start?.command ?? "sosia", args: ["mcp", "--as", name], env: { ...start?.env, SOSIA_TOKEN: token } }, null, 2);
+  return (
+    <>
+      <pre className="outside">
+        <code>{text}</code>
+      </pre>
+      <button
+        type="button"
+        className="btn mo-press"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(text);
+            setSaid("Copied.");
+          } catch {
+            setSaid("Copy did not work here. Select and copy the setup above.");
+          }
+        }}
+      >
+        {label}
+      </button>
+      <p aria-live="polite" className="soft">
+        {said}
+      </p>
+    </>
+  );
+}
+
+function NetworkSetup({ addresses, failed }: { addresses: Addresses | null; failed: boolean }) {
   const [message, setMessage] = useState("");
   const [useLocal, setUseLocal] = useState(false);
-  useEffect(() => {
-    get<{ local: string; tailnet: string | null }>("/api/neighbours/mcp").then(setAddresses).catch(() => setMessage("Could not read the MCP address. Reopen Neighbours to try again."));
-  }, []);
   const { local: here, tailnet } = addresses ?? { local: null, tailnet: null };
   const address = useLocal ? here : (tailnet ?? here);
   const setups = address ? [
@@ -198,12 +232,12 @@ function NetworkSetup() {
           catch { setMessage("Copy did not work here. Select and copy the setup above."); }
         }}>Copy the set-up for {name}</button>
       </div>)}
-      <p role="status">{message}</p>
+      <p role="status">{message || (failed ? "Could not read the MCP address. Reopen Neighbours to try again." : "")}</p>
     </section>
   );
 }
 
-function TokenOnce({ shown }: { shown: Shown }) {
+function TokenOnce({ shown, start }: { shown: Shown; start: Start }) {
   return (
     <section aria-labelledby="neighbours-token" className="pick mo-appear">
       <h2 id="neighbours-token">{shown.name}&apos;s token</h2>
@@ -211,9 +245,7 @@ function TokenOnce({ shown }: { shown: Shown }) {
       <pre className="outside">
         <code>{shown.token}</code>
       </pre>
-      <pre className="outside">
-        <code>{`{ "command": "sosia", "args": ["mcp", "--as", ${JSON.stringify(shown.name)}], "env": { "SOSIA_TOKEN": ${JSON.stringify(shown.token)} } }`}</code>
-      </pre>
+      <CopyStart start={start} name={shown.name} token={shown.token} label={`Copy the set-up for ${shown.name}`} />
     </section>
   );
 }
