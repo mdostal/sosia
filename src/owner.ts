@@ -8,7 +8,7 @@ import { careerNodeKey, computeFreshness, getCareerNode, type CareerEvidence, ty
 import { evidenceHold, originOf, recordingHold, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { CHECKED_SOURCES } from "./index-recordings.ts";
-import { ChangeSchema, DOCUMENT, type Change } from "./record.ts";
+import { KeptChangeSchema, DOCUMENT, type Change } from "./record.ts";
 import { holdReason, isOwner, parseTranscript, type Turn } from "./recordings.ts";
 import { clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
@@ -368,7 +368,7 @@ function sourceNameOf(db: DatabaseSync, source: string | null): string | null {
 }
 const denies = (change: Change): boolean => change.do === "evidence" && change.stance === "denies";
 const wording = (change: Change): string =>
-  change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "test" ? `${change.name}, at ${change.level} level: passed ${change.test}` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
+  change.do === "facet" ? `${change.name}, ${change.facet}` : change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "test" ? `${change.name}, at ${change.level} level: passed ${change.test}` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
 
 /**
  * How many rows listWaiting has in all, for the window's count (PANT-4039). Kept out of
@@ -411,10 +411,10 @@ export function listWaiting(db: DatabaseSync, opts: Paging = {}): Page<WaitingRo
     }>;
     const waiting = (db.prepare("SELECT id, from_source, what, passage FROM suggestions WHERE state = 'waiting'").all() as Array<{ id: number; from_source: string; what: string; passage: string }>).map((row) => ({
       ...row,
-      change: ChangeSchema.parse(JSON.parse(row.what)),
+      change: KeptChangeSchema.parse(JSON.parse(row.what)),
     }));
     for (const row of rows) {
-      const change = ChangeSchema.parse(JSON.parse(row.what));
+      const change = KeptChangeSchema.parse(JSON.parse(row.what));
       const recording = RECORDING_SOURCE.exec(row.from_source);
       const held = recording ? heldOf(Number(recording[1])).held : null;
       const key = careerNodeKey(change.kind, change.name);

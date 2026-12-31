@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  GAP_VALUE,
   type GraphSnapshot,
   type SnapshotNode,
   conflictProbe,
@@ -186,6 +187,27 @@ describe("rankGapProbes", () => {
     const probes = rankGapProbes(snap, { profile: "staff_exec", nodeIds: [ledger.id, router.id], facets: ["outcomes"], now: NOW });
     const metric = (id: number) => probes.find((p) => p.nodeId === id && p.gap === "missing_metric")!.value;
     expect(metric(router.id)).toBeGreaterThan(metric(ledger.id));
+  });
+
+  it("scores each gap as its value times what is unknown, and a lead probe 2 more", () => {
+    const snap = empty();
+    const [textiles, music] = [node("domain", "Textiles"), node("domain", "Music")];
+    const dated = node("project", "Shed plan", { attributes: { dateVariants: ["2010-2012", "2011-2014"] } });
+    const crossed = node("project", "Loom board", { summary: "Plans a warp." });
+    const stale = node("skill", "Tablet weaving", { fluencyTier: "rusty", lastPracticedAt: "2009-01" });
+    snap.nodes.push(textiles, music, dated, crossed, stale);
+    snap.edges.push(edge(crossed, textiles, "in_domain"));
+    const rank = (leadProbe?: "transfer") => rankGapProbes(snap, { profile: "mid_career", nodeIds: [dated.id, crossed.id, stale.id], facets: [], now: NOW, ...(leadProbe ? { leadProbe } : {}) });
+    const probes = rank();
+    for (const probe of probes) expect(probe.value).toBeCloseTo(GAP_VALUE[probe.gap] * (1 - knowledgeState(snap, probe.nodeId)), 2);
+    const order = [...new Set(probes.map((probe) => probe.gap))];
+    expect(order[0]).toBe("ambiguous_claim");
+    expect(order[1]).toBe("missing_metric");
+    expect(order.slice(2, 4).sort()).toEqual(["stale_skill", "unlinked_transfer"]);
+    expect(order[4]).toBe("unconfirmed");
+    expect(GAP_VALUE.missing_facet).toBeLessThan(GAP_VALUE.unconfirmed);
+    const value = (all: typeof probes, id: number) => all.find((probe) => probe.nodeId === id && probe.probe === "transfer")!.value;
+    expect(value(rank("transfer"), crossed.id)).toBeCloseTo(value(probes, crossed.id) + 2, 2);
   });
 
   it("wording follows the depth", () => {

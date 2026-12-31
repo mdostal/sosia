@@ -358,9 +358,12 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                           </button>
                         </>
                       )}
-                      <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="c" onClick={() => setEditing(row.id)}>
-                        <Said word="Change it first" of={name} /> <Key k="c" />
-                      </button>
+                      {/* An answer from an interview is the owner's own words already: there is nothing to reword. */}
+                      {row.change?.do !== "facet" && (
+                        <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="c" onClick={() => setEditing(row.id)}>
+                          <Said word="Change it first" of={name} /> <Key k="c" />
+                        </button>
+                      )}
                     </div>
                   )}
                   {canDecide && !done && editing === row.id && row.change && (

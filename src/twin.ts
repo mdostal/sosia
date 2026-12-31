@@ -22,7 +22,7 @@ import {
   type FluencyTier,
 } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
+import { evidenceHold, facetsShown, originOf, recordingHold, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
 import { ownerYes, type OwnerYes } from "./yes.ts";
 
@@ -136,6 +136,7 @@ export function open(db: DatabaseSync, link: string) {
     const fact = {
       ...detail,
       evidence: shown(db, detail.evidence),
+      facets: facetsShown(db, id, detail.facets),
       versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence) })),
       edges: detail.edges.map((edge) => ({ ...edge, other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence) })),
     };

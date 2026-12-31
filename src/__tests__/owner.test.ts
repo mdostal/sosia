@@ -233,13 +233,13 @@ describe("every recording source", () => {
        VALUES (?, ?, ?, ?, '[]', ?, '{}', 'x', '2026-01-01', '2026-01-01')`,
     );
     add.run("cardea", "call-1", "2026-02-01T10:00:00Z", "Call about a kiln", "# Call\n\n## Transcript\n\n- [0:04] **Juno Pell:** I fire the kiln on Tuesdays.\n- [0:09] **Caller:** Thanks.\n");
-    add.run("interview", "int-1", "2026-02-02T10:00:00Z", "Clinic visit", "# Visit\n\n## Transcript\n\n- **Juno Pell:** The surgeon called back.\n");
+    add.run("memo", "int-1", "2026-02-02T10:00:00Z", "Clinic visit", "# Visit\n\n## Transcript\n\n- **Juno Pell:** The surgeon called back.\n");
     add.run("notes", "n-1", "2026-02-03T10:00:00Z", "Loose note", "Just a note without a transcript.");
     writer.close();
     const db = openTwin(home);
     try {
       const rows = listRecordings(db).items;
-      expect(rows.map((row) => row.source)).toEqual(["cardea", "interview", "notes"]);
+      expect(rows.map((row) => row.source)).toEqual(["cardea", "memo", "notes"]);
       expect(rows.map((row) => row.held)).toEqual([null, "may be private", "no transcript"]);
       expect(rows[0]).toMatchObject({ title: "Call about a kiln", turns: 2, ownTurns: 1 });
       expect(JSON.stringify(rows.slice(1))).not.toMatch(/Clinic|surgeon|Loose/);

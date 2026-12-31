@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { CAREER_EVIDENCE_KINDS } from "./graph/schema.ts";
 import { holdEvidence } from "./held.ts";
-import { assertTwin, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { assertTwin, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { indexFacts } from "./import-gigradar.ts";
 import { takeLock } from "./lock.ts";
 import { find, open, prove, status } from "./twin.ts";
@@ -55,6 +55,10 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
     db.exec("ALTER TABLE career_evidence_format_4 RENAME TO career_evidence");
     for (const sql of extras) db.exec(sql);
     if (counter) db.prepare("INSERT OR REPLACE INTO sqlite_sequence (name, seq) VALUES ('career_evidence', ?)").run(Math.max(Number(counter.seq), Number((db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM career_evidence").get() as { n: number }).n)));
+  },
+  // 5 (so-24): where a career interview stands. Starts empty.
+  4: (db) => {
+    db.exec(INTERVIEW_TABLES);
   },
 };
 

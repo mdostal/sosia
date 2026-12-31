@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
+import { withoutWords } from "./facet-words.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
 
@@ -148,6 +149,21 @@ export function apply(db: DatabaseSync, p: Plan): void {
     ifTable("held_evidence", "DELETE FROM held_evidence WHERE evidence_id = ?", id);
     ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE evidence_id = ?", id);
   }
+  // Words on a facet can come from several answers: only the ones from this source go, and the rest stays under its own source.
+  if (p.suggestions.length && hasTable(db, "career_facets")) {
+    const yes = db.prepare("SELECT undo FROM suggestions WHERE id = ? AND state = 'yes' AND undo IS NOT NULL");
+    for (const id of [...p.suggestions].reverse()) {
+      const row = yes.get(id) as { undo: string } | undefined;
+      const undo = row && (JSON.parse(row.undo) as { nodeId: number; change?: { do: string; facet?: string; value?: string }; facet?: { had: { source: string } | null } });
+      if (!undo?.facet || undo.change?.do !== "facet") continue;
+      const at = db.prepare("SELECT value, source FROM career_facets WHERE node_id = ? AND facet = ?").get(undo.nodeId, undo.change.facet!) as { value: string | null; source: string } | undefined;
+      if (!at) continue;
+      const left = withoutWords(at.value, undo.change.value!);
+      const gone = (source: string): boolean => p.links.some((link) => startsWith(source, link));
+      if (left === null) run("DELETE FROM career_facets WHERE node_id = ? AND facet = ?", undo.nodeId, undo.change.facet!);
+      else run("UPDATE career_facets SET value = ?, source = ? WHERE node_id = ? AND facet = ?", left, !gone(at.source) ? at.source : undo.facet.had && !gone(undo.facet.had.source) ? undo.facet.had.source : `sosia:fact/${undo.nodeId}`, undo.nodeId, undo.change.facet!);
+    }
+  }
   for (const id of p.suggestions) {
     ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE suggestion_id = ?", id);
     run("DELETE FROM suggestions WHERE id = ?", id);
@@ -167,6 +183,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
   for (const episode of p.episodes) {
     ifTable("passages", "DELETE FROM passages WHERE recording_id = ?", episode.id);
     ifTable("held_recordings", "DELETE FROM held_recordings WHERE recording_id = ?", episode.id);
+    ifTable("interviews", "DELETE FROM interviews WHERE recording_id = ?", episode.id);
     if (hasTable(db, "consolidation_proposals") && hasColumn(db, "consolidation_proposals", "episode_id")) run("DELETE FROM consolidation_proposals WHERE episode_id = ?", episode.id);
     run("DELETE FROM episodes WHERE id = ?", episode.id);
   }

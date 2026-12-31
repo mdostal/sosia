@@ -14,8 +14,8 @@ import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). */
-export const TWIN_FORMAT = 4;
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). */
+export const TWIN_FORMAT = 5;
 
 /**
  * What others suggest and the owner decides (story so-06), as format 3 adds
@@ -35,6 +35,18 @@ export const SUGGESTION_TABLES = `
   CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, file TEXT, text TEXT NOT NULL, added_at TEXT NOT NULL);
   -- Evidence the owner chose against when two sources disagreed. It still opens; it no longer counts.
   CREATE TABLE IF NOT EXISTS evidence_set_aside (evidence_id INTEGER PRIMARY KEY, suggestion_id INTEGER NOT NULL, at TEXT NOT NULL);
+`;
+
+/**
+ * Where a career interview stands (story so-24), as format 5 adds it. What was
+ * said is a recording (episodes, source "interview"); this keeps what a pause
+ * must keep. progress is JSON, written only by src/interview/session.ts.
+ */
+export const INTERVIEW_TABLES = `
+  CREATE TABLE IF NOT EXISTS interviews (
+    recording_id INTEGER PRIMARY KEY, depth TEXT NOT NULL CHECK (depth IN ('early_career', 'mid_career', 'staff_exec')),
+    state TEXT NOT NULL CHECK (state IN ('going', 'paused', 'done')), progress TEXT NOT NULL, started_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
 `;
 
 /**
@@ -119,6 +131,7 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
       CREATE VIRTUAL TABLE find_index USING fts5 (text, link UNINDEXED, kind UNINDEXED, tokenize = 'porter unicode61 remove_diacritics 2');
     `);
     db.exec(SUGGESTION_TABLES);
+    db.exec(INTERVIEW_TABLES);
     for (const sql of Object.values(RECORDING_TABLES)) db.exec(sql);
     setMeta(db, "mode", mode);
     opts.midway?.(db);

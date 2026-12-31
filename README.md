@@ -214,7 +214,7 @@ node src/cli.ts switch back                          # within two weeks: names e
 node src/cli.ts switch back --yes                    # keeps that aside and puts the copy back; GigRadar owns again
 ```
 
-The switch happens only when every count and link matches, GigRadar asked Sosia for facts for at least two weeks, and no difference that matters turned up in the last two. For now it also waits while GigRadar holds career interviews: they move once the interview runs in Sosia. After two weeks there is no way back.
+The switch happens only when every count and link matches, GigRadar asked Sosia for facts for at least two weeks, and no difference that matters turned up in the last two. For now it also waits while GigRadar holds career interviews: moving them is not built yet. After two weeks there is no way back.
 
 ### Backing up and moving
 

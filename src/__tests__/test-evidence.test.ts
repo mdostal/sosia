@@ -105,8 +105,7 @@ function formatThree(home: string): void {
 }
 
 describe("format 4", () => {
-  it("is this format, with a step from 3", () => {
-    expect(TWIN_FORMAT).toBe(4);
+  it("came with a step from 3", () => {
     expect(UPGRADE_STEPS[3]).toBeTypeOf("function");
   });
 
@@ -122,7 +121,7 @@ describe("format 4", () => {
       }
     };
     const before = evidence(twinDbPath(home));
-    expect(upgradeTwin(home, { now: new Date(NOW) })).toMatchObject({ from: 3, to: 4 });
+    expect(upgradeTwin(home, { now: new Date(NOW) })).toMatchObject({ from: 3, to: TWIN_FORMAT });
     expect(evidence(twinDbPath(home))).toEqual(before);
 
     suggest(home, PASSED, { now: NOW });

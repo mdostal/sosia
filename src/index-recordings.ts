@@ -11,10 +11,11 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { holdEvidence } from "./held.ts";
+import { INTERVIEW, takenBackIn } from "./interview/kept.ts";
 import { holdReason, isOwner, looksPrivate, parseTranscript, type Turn } from "./recordings.ts";
 
 /** The sources whose recordings are checked here and have their turns stored. */
-export const CHECKED_SOURCES = ["circleback", "transcript"] as const;
+export const CHECKED_SOURCES = ["circleback", "transcript", INTERVIEW] as const;
 export const CHECKED_SQL = `source IN (${CHECKED_SOURCES.map((source) => `'${source}'`).join(", ")})`;
 
 /** Held because the owner said so. */
@@ -62,6 +63,7 @@ export const looksPrivateIn = (title: string, turns: readonly Turn[]): boolean =
 
 interface RecordingRow {
   id: number;
+  source: string;
   title: string;
   body: string;
   metadata: string | null;
@@ -72,12 +74,19 @@ function indexOne(db: DatabaseSync, recording: RecordingRow, ownerNames: readonl
   const turns = parseTranscript(recording.body);
   const choices = choicesOf(recording.metadata);
   const names = [...ownerNames, ...(choices.ownerSpeakers ?? [])];
-  const held = reasonFor(recording.title, turns, ownerNames, choices);
+  // An answer the owner took back stays in the transcript, so no link shifts, and is nowhere else: it holds nothing and is found nowhere.
+  const takenBack = recording.source === INTERVIEW ? takenBackIn(db, recording.id) : new Set<number>();
+  const live = turns.filter((_, seq) => !takenBack.has(seq));
+  // An interview is the owner's own from its first question: there is no voice to name.
+  const held = recording.source === INTERVIEW
+    ? (choices.heldByOwner ? HELD_BY_OWNER : !choices.notPrivate && looksPrivateIn(recording.title, live) ? "may be private" : null)
+    : reasonFor(recording.title, turns, ownerNames, choices);
   if (held) db.prepare("INSERT INTO held_recordings (recording_id, reason) VALUES (?, ?)").run(recording.id, held);
   const passage = db.prepare("INSERT INTO passages (recording_id, seq, at_seconds, speaker, text, own) VALUES (?, ?, ?, ?, ?, ?)");
   const index = db.prepare("INSERT INTO find_index (text, link, kind) VALUES (?, ?, 'recording')");
   let own = 0;
   turns.forEach((turn, seq) => {
+    if (takenBack.has(seq)) return;
     const mine = isOwner(turn.speaker, names);
     passage.run(recording.id, seq, turn.atSeconds, turn.speaker, turn.text, mine ? 1 : 0);
     if (!mine || held) return;
@@ -92,7 +101,7 @@ export function indexRecordings(db: DatabaseSync, ownerNames: readonly string[])
   const held: Record<string, number> = {};
   let searchable = 0;
   let ownPassages = 0;
-  for (const recording of db.prepare(`SELECT id, title, body, metadata FROM episodes WHERE ${CHECKED_SQL} ORDER BY id`).all() as unknown as RecordingRow[]) {
+  for (const recording of db.prepare(`SELECT id, source, title, body, metadata FROM episodes WHERE ${CHECKED_SQL} ORDER BY id`).all() as unknown as RecordingRow[]) {
     const result = indexOne(db, recording, ownerNames);
     if (result.held) held[result.held] = (held[result.held] ?? 0) + 1;
     else searchable += 1;
@@ -106,7 +115,7 @@ export function indexRecordings(db: DatabaseSync, ownerNames: readonly string[])
  * mind about it, and then which evidence it holds back. Runs inside a write.
  */
 export function reindexRecording(db: DatabaseSync, id: number, ownerNames: readonly string[]): { held: string | null; searchable: number } {
-  const recording = db.prepare(`SELECT id, title, body, metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as RecordingRow | undefined;
+  const recording = db.prepare(`SELECT id, source, title, body, metadata FROM episodes WHERE id = ? AND ${CHECKED_SQL}`).get(id) as RecordingRow | undefined;
   if (!recording) throw new Error(`No recording ${id}`);
   db.prepare("DELETE FROM passages WHERE recording_id = ?").run(id);
   db.prepare("DELETE FROM held_recordings WHERE recording_id = ?").run(id);
