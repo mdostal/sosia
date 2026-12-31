@@ -101,11 +101,26 @@ export function HowYouSound({ onSessionEnded }: { onSessionEnded: () => void }) 
     };
   }, [loadEarlier, trouble]);
 
+  // A key or a press since the screen opened: the owner is somewhere, maybe in the menu, and stays there.
+  const moved = useRef(false);
+  useEffect(() => {
+    const move = () => {
+      moved.current = true;
+    };
+    window.addEventListener("keydown", move, true);
+    window.addEventListener("pointerdown", move, true);
+    return () => {
+      window.removeEventListener("keydown", move, true);
+      window.removeEventListener("pointerdown", move, true);
+    };
+  }, []);
+
   // The screen opens on the card (or the end of the round), so the keys work at once.
   const opened = useRef(false);
   useEffect(() => {
     if (opened.current || !round) return;
     opened.current = true;
+    if (moved.current) return;
     (document.getElementById("vc-card") ?? document.getElementById("vc-end-h"))?.focus({ preventScroll: true });
   }, [round]);
 
