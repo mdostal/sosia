@@ -17,8 +17,30 @@ export { originOf, recordingHold, type Origin } from "./recording-hold.ts";
 /** A quote shorter than this says too little to tell where it came from. */
 const QUOTE_MIN = 24;
 const ITS_RECORDING = "its recording is held";
+const ORIGINAL_GONE = "its original cannot be found";
+const EVIDENCE_LINK = /^sosia:evidence\/(\d+)$/;
 
 const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
+
+/** The original evidence link a copy came from, following `piece_copy` once; unchanged when there is no row or no table. */
+export function originalOf(db: DatabaseSync, link: string): string {
+  const match = EVIDENCE_LINK.exec(link.trim());
+  if (!match || !hasTable(db, "piece_copy")) return link;
+  const row = db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?").get(Number(match[1])) as { original_id: number } | undefined;
+  return row ? `sosia:evidence/${Number(row.original_id)}` : link;
+}
+
+/** Evidence ids set aside by the owner's yes, together with every copy of them. */
+export function evidenceSetAside(db: DatabaseSync): Set<number> {
+  if (!hasTable(db, "evidence_set_aside")) return new Set();
+  const aside = new Set((db.prepare("SELECT evidence_id FROM evidence_set_aside").all() as Array<{ evidence_id: number }>).map((row) => Number(row.evidence_id)));
+  if (aside.size && hasTable(db, "piece_copy")) {
+    for (const row of db.prepare("SELECT copy_id FROM piece_copy WHERE original_id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...aside])) as Array<{ copy_id: number }>) {
+      aside.add(Number(row.copy_id));
+    }
+  }
+  return aside;
+}
 
 /** Words only, padded, so a quote matches whole words whatever the punctuation. */
 const squeeze = (text: string): string => ` ${keyTokens(foldText(text)).join(" ")} `;
@@ -46,17 +68,56 @@ function heldTurns(db: DatabaseSync): Array<{ id: number; text: string }> {
 export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number {
   if (only && !only.length) return 0;
   const holds = sourceHolds(db), turns = heldTurns(db);
-  const insert = db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason) VALUES (?, ?, ?)");
-  let count = 0;
-  for (const row of db.prepare(`SELECT id, source, passage FROM career_evidence${only ? " WHERE id IN (SELECT value FROM json_each(?))" : ""}`).iterate(...(only ? [JSON.stringify(only)] : [])) as Iterable<{ id: number; source: string; passage: string }>) {
-    const own = holds(row.source);
-    let hold: [number | null, string] | null = own === null ? null : own === GONE ? [null, GONE] : [episodeIdOf(db, row.source), ITS_RECORDING];
-    if (!hold) {
-      const passage = squeeze(row.passage);
-      const quoted = turns.find((turn) => passage.includes(turn.text) || (passage.length >= QUOTE_MIN && turn.text.includes(passage)));
-      if (quoted) hold = [quoted.id, "it quotes a held recording"];
+  const hasCopy = hasTable(db, "piece_copy");
+  let ids: number[] | undefined;
+  if (only) {
+    const set = new Set(only.map(Number));
+    if (hasCopy) {
+      for (const row of db.prepare("SELECT copy_id FROM piece_copy WHERE original_id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...set])) as Array<{ copy_id: number }>) {
+        set.add(Number(row.copy_id));
+      }
     }
-    if (hold) count += Number(insert.run(row.id, hold[0], hold[1]).changes);
+    ids = [...set];
+  }
+  const hasSource = (db.prepare("PRAGMA table_info(held_evidence)").all() as Array<{ name: string }>).some((c) => c.name === "source");
+  const insert = hasSource
+    ? db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason, source) VALUES (?, ?, ?, ?)")
+    : db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason) VALUES (?, ?, ?)");
+  const copyOf = hasCopy ? db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?") : null;
+  const evidenceRow = hasCopy ? db.prepare("SELECT id, source, passage FROM career_evidence WHERE id = ?") : null;
+  const storedHold = hasCopy
+    ? db.prepare(hasSource ? "SELECT recording_id, reason, source FROM held_evidence WHERE evidence_id = ?" : "SELECT recording_id, reason, NULL AS source FROM held_evidence WHERE evidence_id = ?")
+    : null;
+  const ownHold = (row: { source: string; passage: string }): [number | null, string, string | null] | null => {
+    const own = holds(row.source);
+    if (own !== null) return own === GONE ? [null, GONE, null] : [episodeIdOf(db, row.source), ITS_RECORDING, null];
+    const passage = squeeze(row.passage);
+    const quoted = turns.find((turn) => passage.includes(turn.text) || (passage.length >= QUOTE_MIN && turn.text.includes(passage)));
+    return quoted ? [quoted.id, "it quotes a held recording", null] : null;
+  };
+  let count = 0;
+  for (const row of db.prepare(`SELECT id, source, passage FROM career_evidence${ids ? " WHERE id IN (SELECT value FROM json_each(?))" : ""}`).iterate(...(ids ? [JSON.stringify(ids)] : [])) as Iterable<{ id: number; source: string; passage: string }>) {
+    let hold: [number | null, string, string | null] | null = null;
+    const mapped = copyOf?.get(row.id) as { original_id: number } | undefined;
+    if (mapped && Number(mapped.original_id) !== Number(row.id)) {
+      const original = evidenceRow!.get(Number(mapped.original_id)) as { id: number; source: string; passage: string } | undefined;
+      if (!original) hold = [null, ORIGINAL_GONE, null];
+      else {
+        hold = ownHold(original);
+        if (!hold) {
+          const prev = storedHold!.get(Number(mapped.original_id)) as { recording_id: number | null; reason: string; source: string | null } | undefined;
+          if (prev) {
+            if (prev.source) {
+              if (holds(prev.source) !== null) hold = [prev.recording_id, prev.reason, prev.source];
+            } else if (prev.recording_id === null ? prev.reason !== GONE && prev.reason !== ORIGINAL_GONE : holds(`sosia:recording/${prev.recording_id}`) !== null) {
+              hold = [prev.recording_id, prev.reason, null];
+            }
+          }
+        }
+      }
+    }
+    if (!hold) hold = ownHold(row);
+    if (hold) count += Number((hasSource ? insert.run(row.id, hold[0], hold[1], hold[2]) : insert.run(row.id, hold[0], hold[1])).changes);
   }
   return count;
 }
@@ -78,15 +139,27 @@ export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)):
     }
     return map;
   };
-  return ({ id, source }) => {
+  const copyOf = hasTable(db, "piece_copy") ? db.prepare("SELECT original_id FROM piece_copy WHERE copy_id = ?") : null;
+  const evidenceRow = copyOf ? db.prepare("SELECT id, source FROM career_evidence WHERE id = ?") : null;
+  const check = ({ id, source }: Piece): string | null => {
     const own = holds(source);
     if (own !== null) return own === GONE ? GONE : ITS_RECORDING;
     const row = (stored ??= load()).get(Number(id));
     // A twin on its way up from format 1 has no source yet.
     if (row?.source) return holds(row.source) === null ? null : row.reason;
     // What was stored about its own source is answered above, as it is now. A quote waits as long as what it quotes.
-    if (!row || (row.recording_id === null ? row.reason === GONE : holds(`sosia:recording/${row.recording_id}`) === null)) return null;
+    if (!row || (row.recording_id === null ? row.reason === GONE || row.reason === ORIGINAL_GONE : holds(`sosia:recording/${row.recording_id}`) === null)) return null;
     return row.reason;
+  };
+  return (item) => {
+    const mapped = copyOf?.get(item.id) as { original_id: number } | undefined;
+    if (mapped && Number(mapped.original_id) !== Number(item.id)) {
+      const original = evidenceRow!.get(Number(mapped.original_id)) as Piece | undefined;
+      if (!original) return ORIGINAL_GONE;
+      const held = check(original);
+      if (held !== null) return held;
+    }
+    return check(item);
   };
 }
 
@@ -113,9 +186,7 @@ export const reasonShown = (reason: string | null, evidence: readonly Piece[], h
 /** Puts evidence in the index, or takes it out: it is found when it is not held, not of a withdrawn fact, and (for edge targets) not on a held/denied edge or set aside. */
 export function indexEvidence(db: DatabaseSync): void {
   const held = heldEvidence(db);
-  const aside = hasTable(db, "evidence_set_aside")
-    ? new Set((db.prepare("SELECT evidence_id AS id FROM evidence_set_aside").all() as Array<{ id: number }>).map((row) => Number(row.id)))
-    : new Set<number>();
+  const aside = evidenceSetAside(db);
   const shows = edgesShown(db, "owner");
   const wanted = new Set<number>();
   for (const row of db.prepare("SELECT id, target FROM career_evidence e WHERE NOT EXISTS (SELECT 1 FROM career_nodes n WHERE e.target = 'node:' || n.id AND n.invalidated_at IS NOT NULL)").all() as Array<{ id: number; target: string }>) {

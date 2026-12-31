@@ -80,6 +80,7 @@ export const PLACES: Array<[string, (db: DatabaseSync) => string]> = [
   // The door, and what a model, a draft or the answer check gets through it.
   place("find", (db) => ASKED.map((words) => find(db, words, { limit: 50 }).map(({ title, text }) => ({ title, text })))),
   place("open", (db) => links(db).map((link) => open(db, link))),
+  place("copied evidence", (db) => (db.prepare("SELECT copy_id AS id FROM piece_copy ORDER BY copy_id").all() as Array<{ id: number }>).map(({ id }) => open(db, `sosia:evidence/${id}`))),
   place("prove", (db) => prove(db, "Glazing")),
   place("named", (db) => named(db, "A potter for Glazing")),
   place("resumeFacts", (db) => resumeFacts(db, "A potter for Glazing")),
@@ -209,11 +210,12 @@ function readFrom(home: string, source: string, recording: number): void {
     const potter = upsertCareerNode({ kind: "role", name: "Potter" }, on);
     const glazing = upsertCareerNode({ kind: "skill", name: "Glazing", fluencyTier: "proficient", confirmationState: "owner_confirmed" }, on);
     const ceramics = upsertCareerNode({ kind: "domain", name: "Ceramics" }, on);
-    const atKilns = linkCareerNodes({ fromId: potter.id, toId: kilns.id, relation: "role_at" }, on);
+    const roleAt = linkCareerNodes({ fromId: potter.id, toId: kilns.id, relation: "role_at" }, on);
     linkCareerNodes({ fromId: potter.id, toId: glazing.id, relation: "uses_skill" }, on);
     const potterEv = addCareerEvidence({ nodeId: potter.id }, from, on);
-    const atKilnsCopy = addCareerEvidence({ edgeId: atKilns.id }, from, on);
-    db.prepare("INSERT OR IGNORE INTO piece_copy (copy_id, original_id) VALUES (?, ?)").run(atKilnsCopy.id, potterEv.id);
+    // A copy on the employer edge, pointing to a free document with a short passage: only piece_copy ties it to the held original.
+    const copied = addCareerEvidence({ edgeId: roleAt.id }, { sourceKind: "document", source: `${cv}#line=1`, passage: `Copy ${MARKER}` }, on);
+    db.prepare("INSERT INTO piece_copy (copy_id, original_id) VALUES (?, ?)").run(copied.id, potterEv.id);
     addCareerEvidence({ nodeId: glazing.id }, { ...from, ownerConfirmed: true }, on);
     addCareerEvidence({ versionId: upsertSkillVersion({ skillId: glazing.id, version: "cone 6" }, on).id }, from, on);
     const carries = linkCareerNodes({ fromId: glazing.id, toId: ceramics.id, relation: "cross_knowledge", rationale: `The ${MARKER} recipe is chemistry` }, on);
@@ -238,7 +240,7 @@ function readFrom(home: string, source: string, recording: number): void {
 
     holdEvidence(db);
     const index = db.prepare("INSERT INTO find_index (text, link, kind) VALUES (?, ?, ?)");
-    for (const row of db.prepare("SELECT id, passage FROM career_evidence WHERE source IN (?, 'letter')").all(source) as Array<{ id: number; passage: string }>) index.run(row.passage, `sosia:evidence/${row.id}`, "evidence");
+    for (const row of db.prepare("SELECT id, passage FROM career_evidence WHERE source IN (?, 'letter') OR id IN (SELECT copy_id FROM piece_copy)").all(source) as Array<{ id: number; passage: string }>) index.run(row.passage, `sosia:evidence/${row.id}`, "evidence");
     index.run(SAID, `sosia:recording/${recording}#turn=0`, "recording");
   });
   // Every other program may see recordings and documents, so what stays hidden stays hidden because it is held.

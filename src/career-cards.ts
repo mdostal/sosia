@@ -9,7 +9,7 @@ import { careerNodeKey } from "./graph/index.ts";
 import { datesOf, readWrittenDate } from "./graph/dates.ts";
 import { checkedDate } from "./graph/life.ts";
 import { LINKEDIN_TEXT } from "./hardly-shown.ts";
-import { type EvidenceHolds, evidenceHolds, originOf } from "./held.ts";
+import { type EvidenceHolds, evidenceHolds, evidenceSetAside, originOf } from "./held.ts";
 import { documentTextIdentity } from "./material/text-identity.ts";
 import { sourceNames } from "./owner.ts";
 import { type Holds, sourceHolds } from "./recording-hold.ts";
@@ -303,7 +303,7 @@ type Grouped = ReturnType<typeof groupLines>;
 
 /** Facts on file with their dates and what stands behind them. Held evidence, and evidence set aside, counts for nothing. */
 function filedFacts(db: DatabaseSync, facts: FactIdentities, read: Reader, holds: EvidenceHolds): (row: FactRow) => Filed {
-  const aside = new Set(hasTable(db, "evidence_set_aside") ? (db.prepare("SELECT evidence_id FROM evidence_set_aside").all() as Array<{ evidence_id: number }>).map((row) => row.evidence_id) : []);
+  const aside = evidenceSetAside(db);
   const evidence = db.prepare("SELECT id, source, source_kind, passage, stance FROM career_evidence WHERE target = ? ORDER BY id");
   return (row) => {
     const { from, to } = datesOf({ kind: row.kind, validFrom: row.valid_from, validTo: row.valid_to, attributes: JSON.parse(row.attributes) });
