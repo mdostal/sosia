@@ -5,8 +5,8 @@ html{overflow-anchor:none} /* the page is moved by hand, so that the pressed bar
 .opened{position:relative;z-index:3;background:var(--lift);border-left:4px solid var(--ink);padding:14px 18px 16px;margin:0}
 .opened .hd{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:16px}.opened .ex-head{flex:1 1 11rem}.opened .rest{margin-top:12px;padding-top:10px;border-top:1px dashed var(--edge);color:var(--soft);font-size:var(--text-xs)}
 .role small :is(.nyet,.mk){margin-left:4px}.ph .know2 .em{padding:8px 0 6px}.ph .know2 h3{font:700 1.1875rem/1.25 var(--font-heading)}.ph .know2 .skill{display:flex;align-items:center;min-height:44px;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left}
-@media(max-width:1099px){.opened{padding:12px 14px 14px;margin:2px 0 8px;scroll-margin-bottom:74px}}
-.opened{scroll-margin-top:calc(var(--years-high,30px) + 8px)} /* a page taller than the window: its title comes to stand under the fixed years, not behind them */
+@media(max-width:1099px){#page :is(button,h3){scroll-margin-bottom:74px}.opened{padding:12px 14px 14px;margin:2px 0 8px;scroll-margin-bottom:74px}}
+.opened,.opened h3{scroll-margin-top:calc(var(--years-high,30px) + 8px)} /* a page taller than the window: its title comes to stand under the fixed years, not behind them */
 </style>
 <main><div id="page"></div></main>
 <script>
@@ -147,7 +147,11 @@ document.addEventListener("keydown", (e) => {
     if (b === d) why?.show(to); else b.focus({ preventScroll: true });
   }
 });
-let was = innerWidth; addEventListener("resize", () => { if (innerWidth !== was) { was = innerWidth; draw(); } });
+let was = innerWidth, near = false;
+/** Was the focus in sight before the new width? Asked at each scroll and focus, for at the resize itself the page has already moved. */
+const look = () => { const e = document.activeElement, r = e && pageEl.contains(e) ? e.getBoundingClientRect() : null; near = !!r && r.bottom > 0 && r.top < innerHeight; };
+for (const k of ["scroll", "focusin"]) addEventListener(k, () => { if (innerWidth === was) look(); }, { passive: true });
+addEventListener("resize", () => { if (innerWidth !== was) { was = innerWidth; const held = focusPlace(), seen = near; draw(); if (held && seen) pageEl.querySelector(held)?.scrollIntoView({ block: "nearest" }); } });
 
 Promise.all(['500 17px "Alegreya"', '700 17px "Alegreya"', '400 17px "Alegreya Sans"', '700 17px "Alegreya Sans"'].map((f) => document.fonts.load(f))).then(() => {
   const press = real(ask.get("press")), at = real(ask.get("at"));

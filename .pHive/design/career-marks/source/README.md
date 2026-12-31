@@ -62,6 +62,8 @@ const still = { ...p, differ: { what: "to", values: [{ value: "2018-02", sources
 Marks.explainWords(still).when;   // "2009 to 2018, or still going, from your time at Corrigan & Vale Print"
 ```
 
+A piece that is `held`, or has the owner's `yes` or `youno`, is settled: a `differ` left on it is not shown. To ask again, give it another state. So while a year is still open the piece must not be `yes`, and the year that the owner picks is written into the piece (`from`, `to`, `at`).
+
 Kinds: `job`, `role`, `project`, `client`, `result`, `technology` (one use), `skill` (all its uses), `certificate`, `school`, `talk`. The comment above `explainWords` lists what each takes.
 
 ## The bars

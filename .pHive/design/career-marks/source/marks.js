@@ -16,14 +16,15 @@ globalThis.Marks = (() => {
     one: { word: "One source so far", shape: null }, // on the chart it is drawn as `waiting`: see drawn()
   };
   const spoken = (state) => STATES[state].spoken ?? STATES[state].word;
-  /** What the piece is in. A moment in a talk claims nothing, so it has no state. A dispute is data (`differ`), so its state follows from it. */
-  const stateOf = (p) => (p.kind === "talk" ? null : p.differ ? (p.differ.what === "use" ? "disagree" : "conflict") : p.state ?? null);
+  /** What the piece is in. A moment in a talk claims nothing, so it has no state. A dispute is data (`differ`), so its state follows from it. Held, and the owner's own yes or no, come before any dispute. */
+  const settled = (p) => ["held", "yes", "youno"].includes(p.state);
+  const stateOf = (p) => (p.kind === "talk" ? null : p.differ && !settled(p) ? (p.differ.what === "use" ? "disagree" : "conflict") : p.state ?? null);
   /** How it is drawn. One source so far has "?" on the chart, or it would look like your yes. In lists and on pages it has soft words and no mark. */
   const drawn = (p, on = "chart") => { const s = stateOf(p); return s === "one" && on === "chart" ? "waiting" : s; };
   /** Does it stand on a chart, in a list, in a sentence? What is held, or what the owner said no to, does not: at most it is counted. */
   const shown = (p) => !["held", "youno"].includes(stateOf(p));
-  /** A date that only the dispute knows is put in its place, so that nothing says "not on file" while two sources give it. */
-  const filled = (p) => (p.differ?.values && ["from", "to", "at"].includes(p.differ.what) && !p[p.differ.what] ? { ...p, [p.differ.what]: p.differ.values[0].value } : p);
+  /** A date that only the dispute knows is put in its place, so that nothing says "not on file" while two sources give it. A dispute that is settled is left out. */
+  const filled = (p) => (p.differ && settled(p) ? { ...p, differ: undefined } : p.differ?.values && ["from", "to", "at"].includes(p.differ.what) && !p[p.differ.what] ? { ...p, [p.differ.what]: p.differ.values[0].value } : p);
   const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
   // ---- 2. The shapes: 16 by 16, in currentColor, on whole pixels where they are straight.
@@ -213,11 +214,11 @@ globalThis.Marks = (() => {
    * seen: the parts of text that stand in the button already. The name begins with them and says each thing once (WCAG 2.5.3).
    */
   function explainWords(p, { on = "page", seen = [] } = {}) {
-    p = filled(p);
+    p = filled(p); if (p.uses) p = { ...p, uses: p.uses.map(filled) };
     const name = p.state === "held" ? "A held piece" : p.differ?.what === "name" ? list(p.differ.values.map((v) => v.value), "or") : p.name;
     const when = whenParts(p), parts = sureParts(p, on), st = drawn(p, on), marked = on === "chart" && st && STATES[st].shape && p.kind !== "skill" && p.kind !== "job";
     const has = (q) => seen.some((x) => x.toLowerCase().includes(q.replace(/^(earned some time in|some time in|earned|since|from|at|on) /, "").toLowerCase()));
-    const said = [...(seen.length ? seen : [name]), ...when.filter((q) => !has(q))];
+    const said = [...(seen.length ? seen : [name]), ...when.flatMap((q) => (has(q) ? [] : q.startsWith("perhaps ") && has(q.slice(8)) ? ["perhaps"] : [q]))]; // the dates are seen already: only the doubt is new
     if (seen.length && (p.kind === "certificate" || p.kind === "school")) said.push(p.kind);
     if (marked && !seen.some((x) => x.includes(STATES[st].word))) said.push(parts.find((q) => q.state).heard);
     return { name, when: upper(when.join(", ")), whenParts: when, sure: joined(parts), parts, press: pressLine(p), spoken: { name: said.join(", "), more: joined(parts.filter((q) => !(marked && q.state) && !seen.some((x) => x.toLowerCase().includes(q.text.toLowerCase()) || (q.state && STATES[q.state].shape && x.includes(STATES[q.state].word))))) } };

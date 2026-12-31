@@ -677,8 +677,8 @@ html{overflow-anchor:none} /* the page is moved by hand, so that the pressed bar
 .opened{position:relative;z-index:3;background:var(--lift);border-left:4px solid var(--ink);padding:14px 18px 16px;margin:0}
 .opened .hd{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:16px}.opened .ex-head{flex:1 1 11rem}.opened .rest{margin-top:12px;padding-top:10px;border-top:1px dashed var(--edge);color:var(--soft);font-size:var(--text-xs)}
 .role small :is(.nyet,.mk){margin-left:4px}.ph .know2 .em{padding:8px 0 6px}.ph .know2 h3{font:700 1.1875rem/1.25 var(--font-heading)}.ph .know2 .skill{display:flex;align-items:center;min-height:44px;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left}
-@media(max-width:1099px){.opened{padding:12px 14px 14px;margin:2px 0 8px;scroll-margin-bottom:74px}}
-.opened{scroll-margin-top:calc(var(--years-high,30px) + 8px)} /* a page taller than the window: its title comes to stand under the fixed years, not behind them */
+@media(max-width:1099px){#page :is(button,h3){scroll-margin-bottom:74px}.opened{padding:12px 14px 14px;margin:2px 0 8px;scroll-margin-bottom:74px}}
+.opened,.opened h3{scroll-margin-top:calc(var(--years-high,30px) + 8px)} /* a page taller than the window: its title comes to stand under the fixed years, not behind them */
 
 </style></head><body>
 <script>// ?theme=dark|light and ?motion=reduce, as in the voice-cards drawings.
@@ -711,14 +711,15 @@ globalThis.Marks = (() => {
     one: { word: "One source so far", shape: null }, // on the chart it is drawn as `waiting`: see drawn()
   };
   const spoken = (state) => STATES[state].spoken ?? STATES[state].word;
-  /** What the piece is in. A moment in a talk claims nothing, so it has no state. A dispute is data (`differ`), so its state follows from it. */
-  const stateOf = (p) => (p.kind === "talk" ? null : p.differ ? (p.differ.what === "use" ? "disagree" : "conflict") : p.state ?? null);
+  /** What the piece is in. A moment in a talk claims nothing, so it has no state. A dispute is data (`differ`), so its state follows from it. Held, and the owner's own yes or no, come before any dispute. */
+  const settled = (p) => ["held", "yes", "youno"].includes(p.state);
+  const stateOf = (p) => (p.kind === "talk" ? null : p.differ && !settled(p) ? (p.differ.what === "use" ? "disagree" : "conflict") : p.state ?? null);
   /** How it is drawn. One source so far has "?" on the chart, or it would look like your yes. In lists and on pages it has soft words and no mark. */
   const drawn = (p, on = "chart") => { const s = stateOf(p); return s === "one" && on === "chart" ? "waiting" : s; };
   /** Does it stand on a chart, in a list, in a sentence? What is held, or what the owner said no to, does not: at most it is counted. */
   const shown = (p) => !["held", "youno"].includes(stateOf(p));
-  /** A date that only the dispute knows is put in its place, so that nothing says "not on file" while two sources give it. */
-  const filled = (p) => (p.differ?.values && ["from", "to", "at"].includes(p.differ.what) && !p[p.differ.what] ? { ...p, [p.differ.what]: p.differ.values[0].value } : p);
+  /** A date that only the dispute knows is put in its place, so that nothing says "not on file" while two sources give it. A dispute that is settled is left out. */
+  const filled = (p) => (p.differ && settled(p) ? { ...p, differ: undefined } : p.differ?.values && ["from", "to", "at"].includes(p.differ.what) && !p[p.differ.what] ? { ...p, [p.differ.what]: p.differ.values[0].value } : p);
   const lower = (s) => s.charAt(0).toLowerCase() + s.slice(1);
 
   // ---- 2. The shapes: 16 by 16, in currentColor, on whole pixels where they are straight.
@@ -908,11 +909,11 @@ globalThis.Marks = (() => {
    * seen: the parts of text that stand in the button already. The name begins with them and says each thing once (WCAG 2.5.3).
    */
   function explainWords(p, { on = "page", seen = [] } = {}) {
-    p = filled(p);
+    p = filled(p); if (p.uses) p = { ...p, uses: p.uses.map(filled) };
     const name = p.state === "held" ? "A held piece" : p.differ?.what === "name" ? list(p.differ.values.map((v) => v.value), "or") : p.name;
     const when = whenParts(p), parts = sureParts(p, on), st = drawn(p, on), marked = on === "chart" && st && STATES[st].shape && p.kind !== "skill" && p.kind !== "job";
     const has = (q) => seen.some((x) => x.toLowerCase().includes(q.replace(/^(earned some time in|some time in|earned|since|from|at|on) /, "").toLowerCase()));
-    const said = [...(seen.length ? seen : [name]), ...when.filter((q) => !has(q))];
+    const said = [...(seen.length ? seen : [name]), ...when.flatMap((q) => (has(q) ? [] : q.startsWith("perhaps ") && has(q.slice(8)) ? ["perhaps"] : [q]))]; // the dates are seen already: only the doubt is new
     if (seen.length && (p.kind === "certificate" || p.kind === "school")) said.push(p.kind);
     if (marked && !seen.some((x) => x.includes(STATES[st].word))) said.push(parts.find((q) => q.state).heard);
     return { name, when: upper(when.join(", ")), whenParts: when, sure: joined(parts), parts, press: pressLine(p), spoken: { name: said.join(", "), more: joined(parts.filter((q) => !(marked && q.state) && !seen.some((x) => x.toLowerCase().includes(q.text.toLowerCase()) || (q.state && STATES[q.state].shape && x.includes(STATES[q.state].word))))) } };
@@ -1096,7 +1097,7 @@ globalThis.Bars = (() => {
 
   /** The bars of a job (or its roles) that a use took its years from: those that share its years, without one that lies inside another. */
   function covering(roles, u, now) {
-    const span = (r) => { const q = range(filled(r), now); return [q.a, q.b ?? q.a]; }, [a, b] = span(u), hit = roles.filter((r) => { const [c, d] = span(r); return c < b && d > a; });
+    const span = (r) => { const q = range(filled(r), now); return [q.a, q.b ?? q.a + 1 / 12]; }, [a, b] = span(u), hit = roles.filter((r) => { const [c, d] = span(r); return c < b && d > a; });
     const top = hit.filter((r) => !hit.some((q) => q !== r && span(q)[0] <= span(r)[0] && span(q)[1] >= span(r)[1] && (span(q)[1] - span(q)[0] > span(r)[1] - span(r)[0]))), whole = u.project ? top.filter((r) => span(r)[0] <= a && span(r)[1] >= b) : [];
     return whole.length ? whole.slice(0, 1) : top;
   }
@@ -1128,13 +1129,16 @@ globalThis.Bars = (() => {
   const statesIn = (skills, on) => [...new Set(skills.flatMap((s) => s.uses).filter(shown).map((u) => drawn(u, on)))];
   /** The heading with its counts, and the key right under it: the same at every width. on: "chart" or "page" (the list). */
   function heading(skills, { on = "chart", title = "What you worked with" } = {}) {
-    const uses = skills.flatMap((s) => s.uses), bars = drawable(uses), shapes = on === "chart" ? `<ul class="mk-key bars-key" aria-label="What the bars mean">${bars.some((u) => u.project) ? '<li><i class="thin"></i><span>Dates of a project</span></li>' : ""}${bars.some((u) => !u.project) ? '<li><i class="from-job"></i><span>Years of the job it was used in</span></li>' : ""}</ul>` : "";
+    const uses = skills.flatMap((s) => s.uses), bars = drawable(uses), shapes = on === "chart" && bars.length ? `<ul class="mk-key bars-key" aria-label="What the bars mean">${bars.some((u) => u.project) ? '<li><i class="thin"></i><span>Dates of a project</span></li>' : ""}${bars.some((u) => !u.project) ? '<li><i class="from-job"></i><span>Years of the job it was used in</span></li>' : ""}</ul>` : "";
     return `<div class="know-head"><h2><span>${esc(title)}</span></h2><p>${partsHtml(counts(uses, { on }).map((q) => ({ text: q.text })))}</p>${key(statesIn(skills, on))}${shapes}</div>`;
   }
   /** The skills that have a row. One whose every use is held or denied has none, or its name would give it away; a talk about it is a reason of its own. */
   const rows = (skills) => skills.filter((s) => !s.uses.length || s.talks || s.uses.some(shown));
-  /** The whole group on a chart. scale: { x, now, rem } */
-  const group = (skills, scale, options) => `<section class="know">${heading(skills, options)}<ul>${rows(skills).map((s) => row(s, scale)).join("")}</ul></section>`;
+  /** The whole group on a chart; only the heading when all there is to say is how many are held, and nothing when there is not even that. scale: { x, now, rem } */
+  const group = (skills, scale, options) => {
+    const list = rows(skills).map((s) => row(s, scale)).join("");
+    return list || counts(skills.flatMap((s) => s.uses)).length ? `<section class="know">${heading(skills, options)}${list && `<ul>${list}</ul>`}</section>` : "";
+  };
 
   /** The thin line of a phone: a picture of the years; the words stand beside it. from, now: the ends of the line, in years. */
   function strip(uses, { from, now }) {
@@ -1433,7 +1437,11 @@ document.addEventListener("keydown", (e) => {
     if (b === d) why?.show(to); else b.focus({ preventScroll: true });
   }
 });
-let was = innerWidth; addEventListener("resize", () => { if (innerWidth !== was) { was = innerWidth; draw(); } });
+let was = innerWidth, near = false;
+/** Was the focus in sight before the new width? Asked at each scroll and focus, for at the resize itself the page has already moved. */
+const look = () => { const e = document.activeElement, r = e && pageEl.contains(e) ? e.getBoundingClientRect() : null; near = !!r && r.bottom > 0 && r.top < innerHeight; };
+for (const k of ["scroll", "focusin"]) addEventListener(k, () => { if (innerWidth === was) look(); }, { passive: true });
+addEventListener("resize", () => { if (innerWidth !== was) { was = innerWidth; const held = focusPlace(), seen = near; draw(); if (held && seen) pageEl.querySelector(held)?.scrollIntoView({ block: "nearest" }); } });
 
 Promise.all(['500 17px "Alegreya"', '700 17px "Alegreya"', '400 17px "Alegreya Sans"', '700 17px "Alegreya Sans"'].map((f) => document.fonts.load(f))).then(() => {
   const press = real(ask.get("press")), at = real(ask.get("at"));

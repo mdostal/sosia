@@ -1,6 +1,6 @@
 # How sure, and why: the marks and the explanation box
 
-Brief A of the career plan (`.pHive/epics/real-twin/docs/career-ui-review.md`, parts 2, 3 and 5). One rendition, now `v2`. Status: version 2, after the design review (`.pHive/audits/design-review/2026-12-31T120308/report.md`).
+Brief A of the career plan (`.pHive/epics/real-twin/docs/career-ui-review.md`, parts 2, 3 and 5). One rendition, now `v2`. Status: version 2, **approved** by the design review in its fourth pass (`.pHive/audits/design-review/2026-12-31T124417/report.md`; the first is `2026-12-31T120308`).
 
 It is a set of components, not a screen. The look is that of the approved drawing (`.pHive/design/real-twin/`), which is unchanged. Everybody and everything in it is made up.
 
@@ -36,6 +36,10 @@ It is a set of components, not a screen. The look is that of the approved drawin
 | the box lay on the next bar of the same skill | it keeps off the skill's name and its other bars while there is room | N5 |
 | a long page hid its title behind the fixed years | the title stands under them | N6 |
 | focus lost on a new width; "From at"; "some time in Oct"; marks that touch at 200 %; a pill missing in the brand file | mended | N7 to N11 |
+
+**The third pass** (`.pHive/audits/design-review/2026-12-31T124057/report.md`) found N2 still open for a held use that also has a dispute, and five smaller things. Now held, and the owner's own yes or no, come before any dispute left on a piece (P1, P2). A job without an end on file is outlined too (P3), a spoken name says disputed dates once (P4), the focus is in sight after a new width (P5), and no heading stands over an empty list (P6).
+
+**The fourth pass approved it,** with two cosmetic points about the focus after a new window width. Both were mended after it, with a check for each; no reviewer has seen those two.
 
 ## Where this differs from the plan's review
 
@@ -197,7 +201,7 @@ From the tokens, and read again from the drawn page: the same numbers.
 
 ## Checks
 
-163 checks, all good, in about 20 seconds. The pictures; 320, 1100 and 1280 wide; text at 200 %; zoom at 200 %; wide text spacing; forced colours; grey; axe-core; the examples in `source/README.md`. In the browser, 80 of them: mouse, keys and touch, and 417 boxes in four window sizes, none outside its window, over its bar or over its job. From Press tools straight down to Orderbase comes the box of Orderbase, and a press there opens Orderbase. The same along the row, from one bar of a skill to its other bar, at 1100, 1440 and 1920. Disputes of every kind, and skills with held and denied uses, are checked in words and bars.
+168 checks, all good, in about 20 seconds. The pictures; 320, 1100 and 1280 wide; text at 200 %; zoom at 200 %; wide text spacing; forced colours; grey; axe-core; the examples in `source/README.md`. In the browser, 85 of them: mouse, keys and touch, and 417 boxes in four window sizes, none outside its window, over its bar or over its job. From Press tools straight down to Orderbase comes the box of Orderbase, and a press there opens Orderbase. The same along the row, from one bar of a skill to its other bar, at 1100, 1440 and 1920. Disputes of every kind, and skills with held and denied uses, are checked in words and bars.
 
 On a very busy computer the test's own mouse sometimes stops for longer than 120 ms on a bar, and then a box comes, as it should. So the sweep counts only runs without such a stop.
 
@@ -248,4 +252,4 @@ The owner approved the look and gave a standing yes for what the drawing lacks (
 | 1. Which rendition | `v2`, the only one that stands; it replaces `v1` | the design review asked for changes within the same design, not for another layout |
 | 1. Held alone | a short dashed pill, lying | a dashed square is too near to the half square |
 | 1. "Your yes" in Record, for what was taken in | "Not yet" in soft words, then the pill "Taken in" | an automatic acceptance is not the owner's yes |
-| 2. The brief | signed off, then sent to the design review | it answers parts 2, 3 and 5; what is open is listed above |
+| 2. The brief | signed off, then sent to the design review, which approved it in its fourth pass | it answers parts 2, 3 and 5; what is open is listed above |

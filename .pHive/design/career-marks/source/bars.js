@@ -26,7 +26,7 @@ globalThis.Bars = (() => {
 
   /** The bars of a job (or its roles) that a use took its years from: those that share its years, without one that lies inside another. */
   function covering(roles, u, now) {
-    const span = (r) => { const q = range(filled(r), now); return [q.a, q.b ?? q.a]; }, [a, b] = span(u), hit = roles.filter((r) => { const [c, d] = span(r); return c < b && d > a; });
+    const span = (r) => { const q = range(filled(r), now); return [q.a, q.b ?? q.a + 1 / 12]; }, [a, b] = span(u), hit = roles.filter((r) => { const [c, d] = span(r); return c < b && d > a; });
     const top = hit.filter((r) => !hit.some((q) => q !== r && span(q)[0] <= span(r)[0] && span(q)[1] >= span(r)[1] && (span(q)[1] - span(q)[0] > span(r)[1] - span(r)[0]))), whole = u.project ? top.filter((r) => span(r)[0] <= a && span(r)[1] >= b) : [];
     return whole.length ? whole.slice(0, 1) : top;
   }
@@ -58,13 +58,16 @@ globalThis.Bars = (() => {
   const statesIn = (skills, on) => [...new Set(skills.flatMap((s) => s.uses).filter(shown).map((u) => drawn(u, on)))];
   /** The heading with its counts, and the key right under it: the same at every width. on: "chart" or "page" (the list). */
   function heading(skills, { on = "chart", title = "What you worked with" } = {}) {
-    const uses = skills.flatMap((s) => s.uses), bars = drawable(uses), shapes = on === "chart" ? `<ul class="mk-key bars-key" aria-label="What the bars mean">${bars.some((u) => u.project) ? '<li><i class="thin"></i><span>Dates of a project</span></li>' : ""}${bars.some((u) => !u.project) ? '<li><i class="from-job"></i><span>Years of the job it was used in</span></li>' : ""}</ul>` : "";
+    const uses = skills.flatMap((s) => s.uses), bars = drawable(uses), shapes = on === "chart" && bars.length ? `<ul class="mk-key bars-key" aria-label="What the bars mean">${bars.some((u) => u.project) ? '<li><i class="thin"></i><span>Dates of a project</span></li>' : ""}${bars.some((u) => !u.project) ? '<li><i class="from-job"></i><span>Years of the job it was used in</span></li>' : ""}</ul>` : "";
     return `<div class="know-head"><h2><span>${esc(title)}</span></h2><p>${partsHtml(counts(uses, { on }).map((q) => ({ text: q.text })))}</p>${key(statesIn(skills, on))}${shapes}</div>`;
   }
   /** The skills that have a row. One whose every use is held or denied has none, or its name would give it away; a talk about it is a reason of its own. */
   const rows = (skills) => skills.filter((s) => !s.uses.length || s.talks || s.uses.some(shown));
-  /** The whole group on a chart. scale: { x, now, rem } */
-  const group = (skills, scale, options) => `<section class="know">${heading(skills, options)}<ul>${rows(skills).map((s) => row(s, scale)).join("")}</ul></section>`;
+  /** The whole group on a chart; only the heading when all there is to say is how many are held, and nothing when there is not even that. scale: { x, now, rem } */
+  const group = (skills, scale, options) => {
+    const list = rows(skills).map((s) => row(s, scale)).join("");
+    return list || counts(skills.flatMap((s) => s.uses)).length ? `<section class="know">${heading(skills, options)}${list && `<ul>${list}</ul>`}</section>` : "";
+  };
 
   /** The thin line of a phone: a picture of the years; the words stand beside it. from, now: the ends of the line, in years. */
   function strip(uses, { from, now }) {

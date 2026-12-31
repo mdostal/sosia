@@ -180,7 +180,7 @@ designs:
   surface_kind: component
   status: drawn
   created_at: "2026-12-31T11:53:34-06:00"
-  note: brief A of the career plan. The marks for how sure, the explanation box and years-from, as pieces for briefs B to F. Version 2 answers both passes of the design review. Frame0 is not installed, so there is no .f0 file; the drawings are HTML
+  note: brief A of the career plan. The marks for how sure, the explanation box and years-from, as pieces for briefs B to F. Version 2 is approved by the design review. Frame0 is not installed, so there is no .f0 file; the drawings are HTML
   brief: .pHive/design/career-marks/brief.md
   brief_path: .pHive/design/career-marks/brief.md
   pieces: .pHive/design/career-marks/source/README.md
@@ -188,7 +188,7 @@ designs:
   motion: [explain, years-from, row-open]
   rendition: v2
   selected_rendition: 2
-  review: .pHive/audits/design-review/2026-12-31T123200/report.md
+  review: .pHive/audits/design-review/2026-12-31T124417/report.md
   source: standalone
   constraints_bundle_path: .pHive/design/career-marks/constraints.md
   constraint_doc_path: .pHive/design/career-marks/accessibility-constraints.md
