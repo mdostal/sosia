@@ -141,7 +141,7 @@ sosia repo list
 
 ### Your public copy and your website
 
-**Settings → Who may see it** marks a source private, may be described, or public. **Make a public copy** (or `sosia public`) shows what would go in, what stays out and what changed, and writes `public.db` only after your yes. Only skills and facts you said yes to can go in. Sosia sends it nowhere. A small site can read it, so visitors to your website can ask your twin about your work; their questions it could not answer wait for you under **From your website** in Waiting. What leaves, and how to set up the site, is in [docs/public.md](docs/public.md).
+**Settings → Who may see it** marks a source private, may be described, or public. **Make a public copy** (or `sosia public`) shows what would go in, what stays out and what changed, and writes `public.db` only after your yes. A skill or fact goes in only when you said yes to it. Sosia sends it nowhere. A small site can read it, so visitors to your website can ask your twin about your work; their questions it could not answer wait for you under **From your website** in Waiting. What leaves, and how to set up the site, is in [docs/public.md](docs/public.md).
 
 ### What waits for you
 
