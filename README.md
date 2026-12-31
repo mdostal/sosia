@@ -148,6 +148,13 @@ sosia intake sync
 sosia intake list
 ```
 
+**First load (`sosia load`).** Load a set of folders at once: `--look` shows counts by type, doubles, and what would be left out without storing anything; running without `--look` loads them through the same readers (`addFile`, LinkedIn), saves progress in `intake-seen.json` so a stopped run continues without duplicates, and never confirms any fact. Use `--leave-out <name|folder>` or `--leave-out-file <file>` to keep files and folders out (they are never opened); mail, transcripts and health papers are left out by default. Loose LinkedIn `.csv` files (`Positions.csv`, `Skills.csv`, `Education.csv`, `Publications.csv`, `Certifications.csv`) in one folder are read as one export; `--copies <folder>` skips plain-text copies whose name matches an original in the same load; `--share` prints counts only, with no names.
+
+```sh
+sosia load /path/to/Documents --look
+sosia load /path/to/Documents --copies /path/to/TextCopies --leave-out-file leave-out.txt --share
+```
+
 **Sound and video.** **Read now** starts a local job and shows the recording and minute being written out. Missing software is listed together, with this computer's setup steps and the exact twin folder. Sosia checks the twin's `tools/` folder, the app's command search path, `/opt/homebrew/bin` and `/usr/local/bin`.
 
 - On **Add**, click **Set up writing out recordings**. Nothing is downloaded until you click. Every download is pinned by address, size and SHA-256, and its licence is named on that screen. The files stay in the twin's `tools/` folder and backups leave them out.
