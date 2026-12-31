@@ -99,3 +99,17 @@ it('D: clearing legacy certificate dates does not fall back to imported written 
   const opened=read(db=>openSource(db,`sosia:fact/${n.id}`));
   expect(opened && 'fact' in opened && opened.fact ? opened.fact.node.validTo : 'missing').toBeNull();
 });
+it('B: refusing a test leaves a different exam available, and a facet refusal leaves the fact available', () => {
+  const exam: Change={do:'test',kind:'skill',name:'Kiln craft',level:'expert',test:'First exam'};
+  offer(exam,'exam-source'); refuse(home,[waiting()[0]!.id]);
+  expect(offer(exam,'other-source')).toBe('seen');
+  expect(offer({...exam,test:'Second exam'},'exam-source')).toBe('added');
+  write(home,db=>db.prepare("INSERT INTO suggestions (from_source,what,passage,fingerprint,made_at,state,decided_at) VALUES (?,?,?,?,?,'no',?)").run('old-interview',JSON.stringify({do:'facet',kind:'skill',name:'Glazing',facet:'summary',value:'Wrong words'}),'Wrong words','legacy-facet','2020','2020'));
+  expect(offer(fact('Glazing'))).toBe('added');
+});
+it('B: resolving a dispute does not make the rejected denial a blanket refusal', () => {
+  offer({do:'evidence',kind:'skill',name:'Glazing',stance:'affirms'},'affirm');
+  offer({do:'evidence',kind:'skill',name:'Glazing',stance:'denies'},'deny');
+  const [yes,no]=waiting(); accept(home,[yes!.id],{refuse:[no!.id]});
+  expect(offer({do:'level',kind:'skill',name:'Glazing',level:'expert'})).toBe('added');
+});
