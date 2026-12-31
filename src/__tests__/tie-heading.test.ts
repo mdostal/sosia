@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { PART_CHARS, partsOf } from "../material/suggest.ts";
 import { endsNamed, HEADING_REACH, headingAbove, headingInto, SECTION_TITLES } from "../tie-heading.ts";
 import type { Tie } from "../ties.ts";
+import { TIE_PAPERS, type TiePaper } from "./tie-heading-papers.ts";
 
 type Far = Tie["to"];
 const GULLWING: Far = { kind: "employer", name: "Gullwing Ferries" };
@@ -299,6 +300,38 @@ describe("what looks like the same job and is not", () => {
     expect(anywhere(paper, SYSTEMS)).toBe(true);
   });
 
+  it.each(["Contractor", "Freelancer", "Consultant", "Independent Consultant", "Intern", "Founder", "Owner", "Alder Partner"])("starts a new job with a heading word on its own: %s", (line) => {
+    for (const paper of [
+      `${upper}${line}${lower}`, `${upper}${line}\n${lower}`, `${upper.trimEnd()}\n${line}${lower}`,
+      `## Moorhen Press\n\n### Lead developer (2016 - 2020)\n- Mended the print queue\n\n## ${line}\n\n### Systems developer (2012 - 2016)\n- Moved the timetables to Ledgerline`,
+    ]) {
+      expect(anywhere(paper, MOORHEN), paper).toBe(false);
+      const lines = paper.split("\n");
+      expect(endsNamed(lines, lines.length, lines.length, tie(MOORHEN), [line]), paper).toBe(false);
+    }
+  });
+
+  it("does not take a title in a running header for a title, and keeps it at the job", () => {
+    const { text } = TIE_PAPERS.find((one) => one.name === "a headline that comes back on page two")!;
+    expect(on(text, "timetables", SYSTEMS)).toBe(true);
+    expect(on(text, "timetables", { kind: "role", name: "Systems developer" })).toBe(true);
+    const levels = TIE_PAPERS.find((one) => one.name === "levels with a number after a dash")!.text;
+    expect(on(levels, "timetables", { kind: "role", name: "Software Engineer - 1", employer: "Gullwing Ferries" })).toBe(true);
+    expect(on(levels, "timetables", { kind: "role", name: "Software Engineer - 2", employer: "Moorhen Press" })).toBe(false);
+  });
+
+  it.each(["Project", "Phase", "Client", "Contract"])("does not pass over numbered headings: %s", (word) => {
+    for (const mark of [" - ", " | ", " "]) {
+      const paper = `${upper}${word}${mark}1\n- Built a side tool in Ledgerline\n\n${word}${mark}2\n- Built another tool`;
+      expect(anywhere(paper, MOORHEN), paper).toBe(false);
+    }
+  });
+
+  it.each(["2\n", "- 2 -\n", "Page 2 of 3\n", "Papers of M. Q. - Page 2 of 3\n", "\f\nHarbour papers - 2\n"])("passes over a page mark: %j", (mark) => {
+    const last = mark.replace("2", "3");
+    expect(anywhere(`Systems developer, Gullwing Ferries, 2009 - 2012\n- Kept the log\n${mark}- Moved the timetables to Ledgerline\n${last}- Answered the phone`, GULLWING)).toBe(true);
+  });
+
   it.each([
     ["clients, over empty lines", "Clients\n\nGullwing Ferries\n\nSystems developer, 2009 - 2011\n- Kept the books in Ledgerline"],
     ["clients, a row of them", "Our clients\n\nTern Council\n\nGullwing Ferries\n\nSystems developer, 2009 - 2011\n- Kept the books in Ledgerline"],
@@ -404,6 +437,17 @@ describe("whether a name is named", () => {
     timed(() => partsOf(lines.join("\n"), PART_CHARS, headingInto));
   });
 
+  it("folds the known names once, not on every line", () => {
+    const others = Array.from({ length: 30 }, (_, i) => `Tern Council ${i}`);
+    const make: Array<(i: number) => string> = [(i) => `Completed migration batch ${i} for sector 1/2`, (i) => `and then the ${i}th boat came in with its papers wet and its bell broken`, (i) => `Kept the made-up table number ${i} by hand`, (i) => (i % 40 ? `- Kept table ${i} by hand` : `Clerk, Heron ${i}, 2005 - 2008`)];
+    for (const one of make) {
+      const lines = Array.from({ length: 5_000 }, (_, i) => one(i));
+      const start = performance.now();
+      endsNamed(lines, 1, 5_000, tie(GULLWING), others);
+      expect(performance.now() - start, lines[1]).toBeLessThan(3_000);
+    }
+  });
+
   it("reads a changed paper anew", () => {
     const lines = ["Gullwing Ferries", "Kept the timetables in Ledgerline."];
     expect(endsNamed(lines, 2, 2, tie(GULLWING))).toBe(true);
@@ -465,6 +509,70 @@ describe("usual layouts of a resume", () => {
     // Whatever the layout, never at the job that did not use it.
     expect(anywhere(paper, MOORHEN)).toBe(false);
     expect(anywhere(paper, SENIOR)).toBe(false);
+  });
+});
+
+describe("the bar: what the rule keeps, loses and gets wrong", () => {
+  // The layouts above, with a second product at the second job.
+  const layouts: TiePaper[] = LAYOUTS.map(({ name, paper }) => {
+    const second = paper.includes("Mended the print queue");
+    return { name, text: paper.replace("Mended the print queue", "Mended the print queue in Brinework"), used: { Ledgerline: "Gullwing Ferries", ...(second && { Brinework: "Moorhen Press" }) }, also: ["Moorhen Press"] };
+  });
+  const papers = [...TIE_PAPERS, ...layouts];
+
+  /** Every product of a paper asked for at every employer of it, with any passage. */
+  function count(told: boolean): { kept: string[]; lost: string[]; wrong: string[] } {
+    const found = { kept: [] as string[], lost: [] as string[], wrong: [] as string[] };
+    for (const { name, text, used, also = [] } of papers) {
+      const lines = text.split("\n");
+      const employers = [...new Set([...Object.values(used).filter((one) => one !== null), ...also])];
+      for (const [product, where] of Object.entries(used)) {
+        expect(text, name).toContain(product);
+        for (const employer of employers) {
+          expect(text.toLowerCase(), name).toContain(employer.toLowerCase());
+          const ask = tie({ kind: "employer", name: employer }, product);
+          const yes = lines.some((_, from) => lines.slice(from).some((__, more) => endsNamed(lines, from + 1, from + 1 + more, ask, told ? employers : [])));
+          if (yes) (where === employer ? found.kept : found.wrong).push(`${name}: ${product} at ${employer}`);
+          else if (where === employer) found.lost.push(`${name}: ${product}`);
+        }
+      }
+    }
+    return found;
+  }
+
+  /** The wrong yeses named in docs/ARCHITECTURE.md. */
+  const KNOWN_WRONG: string[] = [
+    "known: another place in small letters: Ledgerline at Gullwing Ferries",
+    "known: columns joined without a gap: Ledgerline at Gullwing Ferries",
+    "known: a firm below another job's years: Ledgerline at Moorhen Press",
+    "known: a firm with nothing, above another: Ledgerline at Gullwing Ferries",
+  ];
+  /** The ties the rule may lose. */
+  const MAY_LOSE: string[] = [
+    "a town under each title's years: Ledgerline",
+    "a title above the firm, four lines: Ledgerline",
+    "a title above the firm, four lines: Brinework",
+    "a web table, one cell on each line: Ledgerline",
+    "a name in the middle that is no running line: Ledgerline",
+    "a label under the last job only: Ledgerline",
+  ];
+
+  it("has at least forty papers, each with its own name", () => {
+    expect(papers.length).toBeGreaterThanOrEqual(40);
+    expect(new Set(papers.map((paper) => paper.name)).size).toBe(papers.length);
+  });
+
+  it("gives no product to a wrong employer but the four known, and loses only what is listed", () => {
+    const { kept, lost, wrong } = count(false);
+    expect(wrong.filter((one) => !KNOWN_WRONG.includes(one))).toEqual([]);
+    expect(lost.filter((one) => !MAY_LOSE.includes(one))).toEqual([]);
+    expect([kept.length, lost.length, wrong.length]).toEqual([0, 0, 0]);
+  });
+
+  it("keeps as many when it is told every employer, and gets fewer wrong", () => {
+    const [alone, told] = [count(false), count(true)];
+    expect([told.kept.length, told.lost, told.wrong]).toEqual([0, [], []]);
+    expect(alone.wrong).toEqual(expect.arrayContaining(told.wrong));
   });
 });
 
