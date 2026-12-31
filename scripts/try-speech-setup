@@ -43,8 +43,9 @@ try {
     console.log("Installed tools:", tools);
     // Homebrew's folders are always looked in, and what is already there is not downloaded: that would prove nothing.
     const others = Object.values(tools).filter((file) => !file.startsWith(path.join(home, "tools") + path.sep));
-    if (others.length) throw new Error(`These are not the downloaded ones: ${others.join(", ")}. On a Mac with Homebrew, hide it:
-  sandbox-exec -p '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew"))' node scripts/try-speech-setup`);
+    if (others.length) throw new Error(`These are not the downloaded ones: ${others.join(", ")}. On a Mac with Homebrew, hide it; \`say\` is silent in there, so make the file first:
+  say -o said.wav --file-format=WAVE --data-format=LEI16@22050 "${SPOKEN}"
+  sandbox-exec -p '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew"))' node scripts/try-speech-setup said.wav`);
 
     // A spoken file from the command line, or one that espeak-ng or a Mac says. A tone would prove nothing.
     const wav = path.join(home, "made-up-speech.wav");
