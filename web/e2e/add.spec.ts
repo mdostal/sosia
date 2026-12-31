@@ -12,7 +12,7 @@ async function openAdd(page: Page) {
 test("a file and a pasted transcript are added; Speaker 1 waits until the owner says that is them", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await openAdd(page);
-  await page.getByLabel("Files to add").setInputFiles([
+  await page.getByLabel("Choose files").setInputFiles([
     { name: "kiln-notes.txt", mimeType: "text/plain", buffer: Buffer.from("I fire wood kilns.\nI teach glaze mixing.\n") },
     { name: "empty.txt", mimeType: "text/plain", buffer: Buffer.from("") },
   ]);
@@ -44,7 +44,7 @@ for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await openWindow(page, await serve("demo"));
     await openAdd(page);
-    await page.getByLabel("Files to add").setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("One line.\nAnother line.\n") }]);
+    await page.getByLabel("Choose files").setInputFiles([{ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("One line.\nAnother line.\n") }]);
     await expect(page.getByRole("list", { name: "Files sent" })).toContainText("2 lines read");
     await page.getByRole("list", { name: "Added lately" }).getByRole("button", { name: "Read and mark" }).click();
     await page.getByRole("checkbox", { name: "Line 1" }).check();

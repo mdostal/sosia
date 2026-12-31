@@ -1,0 +1,2791 @@
+{
+  "measuredAt": "2026-12-30T07:18:39.384Z",
+  "animations": [
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-appear",
+      "plays": true,
+      "ms": 160,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "page-change, answer-stream, error",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-meet",
+      "plays": true,
+      "ms": 520,
+      "delay": 0,
+      "iterations": 1,
+      "px": 48,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "work-join, waiting-yes, add-drop, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-meet-first",
+      "plays": true,
+      "ms": 900,
+      "delay": 0,
+      "iterations": 1,
+      "px": 84,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-tick",
+      "plays": true,
+      "ms": 420,
+      "delay": 286.00000000000006,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "waiting-yes, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-pop",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.6,
+        1.15
+      ],
+      "moment": "timeline-pick, first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-claim-drawn",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-note",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 12,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-source",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 28,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-exact",
+      "plays": true,
+      "ms": 420,
+      "delay": 180,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-closer",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.74,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-further",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1.26
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-pin",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-map-picked",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.95,
+        1.04
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-map-line",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-turn",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "theme-switch",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-wait",
+      "plays": true,
+      "ms": 160,
+      "delay": 240,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "cls": "mo-wait-twin",
+      "plays": true,
+      "ms": 2600,
+      "delay": 240,
+      "iterations": null,
+      "px": 5,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-appear",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "page-change, answer-stream, error",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-meet",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "work-join, waiting-yes, add-drop, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-meet-first",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-tick",
+      "plays": true,
+      "ms": 120,
+      "delay": 66,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "waiting-yes, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-pop",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick, first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-claim-drawn",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-note",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-source",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-exact",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-closer",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-further",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-pin",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-map-picked",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-map-line",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-turn",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "theme-switch",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-wait",
+      "plays": true,
+      "ms": 120,
+      "delay": 240,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "cls": "mo-wait-twin",
+      "plays": false,
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-appear",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "page-change, answer-stream, error",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-meet",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "work-join, waiting-yes, add-drop, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-meet-first",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-tick",
+      "plays": true,
+      "ms": 120,
+      "delay": 66,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "waiting-yes, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-pop",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick, first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-claim-drawn",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-note",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-source",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-exact",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-closer",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-further",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-pin",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-map-picked",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-map-line",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-turn",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "theme-switch",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-wait",
+      "plays": true,
+      "ms": 120,
+      "delay": 240,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "cls": "mo-wait-twin",
+      "plays": false,
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-appear",
+      "plays": true,
+      "ms": 160,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "page-change, answer-stream, error",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-meet",
+      "plays": true,
+      "ms": 520,
+      "delay": 0,
+      "iterations": 1,
+      "px": 48,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "work-join, waiting-yes, add-drop, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-meet-first",
+      "plays": true,
+      "ms": 900,
+      "delay": 0,
+      "iterations": 1,
+      "px": 84,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-tick",
+      "plays": true,
+      "ms": 420,
+      "delay": 286.00000000000006,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "waiting-yes, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-pop",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.6,
+        1.15
+      ],
+      "moment": "timeline-pick, first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-claim-drawn",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-note",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 12,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-source",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 28,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-exact",
+      "plays": true,
+      "ms": 420,
+      "delay": 180,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-closer",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.74,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-further",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1.26
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-pin",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-map-picked",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.95,
+        1.04
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-map-line",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-turn",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "theme-switch",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-wait",
+      "plays": true,
+      "ms": 160,
+      "delay": 240,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "cls": "mo-wait-twin",
+      "plays": true,
+      "ms": 2600,
+      "delay": 240,
+      "iterations": null,
+      "px": 5,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-appear",
+      "plays": true,
+      "ms": 160,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "page-change, answer-stream, error",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-meet",
+      "plays": true,
+      "ms": 520,
+      "delay": 0,
+      "iterations": 1,
+      "px": 35.2,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "work-join, waiting-yes, add-drop, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-meet-first",
+      "plays": true,
+      "ms": 900,
+      "delay": 0,
+      "iterations": 1,
+      "px": 50.8,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-tick",
+      "plays": true,
+      "ms": 420,
+      "delay": 286.00000000000006,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "waiting-yes, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-pop",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.6,
+        1.15
+      ],
+      "moment": "timeline-pick, first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-claim-drawn",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-note",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 12,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-source",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 28,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-exact",
+      "plays": true,
+      "ms": 420,
+      "delay": 180,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-closer",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.74,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-further",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1.26
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-pin",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-map-picked",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.95,
+        1.04
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-map-line",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-turn",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "theme-switch",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-wait",
+      "plays": true,
+      "ms": 160,
+      "delay": 240,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "cls": "mo-wait-twin",
+      "plays": true,
+      "ms": 2600,
+      "delay": 240,
+      "iterations": null,
+      "px": 5,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-appear",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "page-change, answer-stream, error",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-meet",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "work-join, waiting-yes, add-drop, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-meet-first",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-tick",
+      "plays": true,
+      "ms": 120,
+      "delay": 66,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "waiting-yes, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-pop",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick, first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-claim-drawn",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-note",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-source",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-exact",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-closer",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-further",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-pin",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-map-picked",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-map-line",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-turn",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "theme-switch",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-wait",
+      "plays": true,
+      "ms": 120,
+      "delay": 240,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "cls": "mo-wait-twin",
+      "plays": false,
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-appear",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "page-change, answer-stream, error",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-meet",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "work-join, waiting-yes, add-drop, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-meet-first",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-tick",
+      "plays": true,
+      "ms": 120,
+      "delay": 66,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "waiting-yes, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-pop",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick, first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-claim-drawn",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-note",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-source",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-exact",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-closer",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-further",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-pin",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-map-picked",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-map-line",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-turn",
+      "plays": true,
+      "ms": 120,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "theme-switch",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-wait",
+      "plays": true,
+      "ms": 120,
+      "delay": 240,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "cls": "mo-wait-twin",
+      "plays": false,
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-appear",
+      "plays": true,
+      "ms": 160,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "page-change, answer-stream, error",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-meet",
+      "plays": true,
+      "ms": 520,
+      "delay": 0,
+      "iterations": 1,
+      "px": 35.2,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "work-join, waiting-yes, add-drop, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-meet-first",
+      "plays": true,
+      "ms": 900,
+      "delay": 0,
+      "iterations": 1,
+      "px": 50.8,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-tick",
+      "plays": true,
+      "ms": 420,
+      "delay": 286.00000000000006,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "waiting-yes, round-end",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-pop",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.6,
+        1.15
+      ],
+      "moment": "timeline-pick, first-run",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-claim-drawn",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-note",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 12,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "answer-checked",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-source",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 28,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-exact",
+      "plays": true,
+      "ms": 420,
+      "delay": 180,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "source-open",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-closer",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.74,
+        1
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-further",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1.26
+      ],
+      "moment": "timeline-zoom",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-pin",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "timeline-pick",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-map-picked",
+      "plays": true,
+      "ms": 420,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        0.95,
+        1.04
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-map-line",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "map-focus",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-turn",
+      "plays": true,
+      "ms": 600,
+      "delay": 0,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "theme-switch",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-wait",
+      "plays": true,
+      "ms": 160,
+      "delay": 240,
+      "iterations": 1,
+      "px": 0,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "cls": "mo-wait-twin",
+      "plays": true,
+      "ms": 2600,
+      "delay": 240,
+      "iterations": null,
+      "px": 5,
+      "scale": [
+        1,
+        1
+      ],
+      "moment": "model-wait",
+      "ok": true,
+      "why": ""
+    }
+  ],
+  "tokens": [
+    {
+      "width": 1440,
+      "mode": "full",
+      "token": "--mo-touch",
+      "value": "80ms",
+      "moment": "controls (a press)",
+      "want": "80ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "token": "--mo-quick",
+      "value": ".16s",
+      "moment": "claim-link, controls, add-drop while held, card-throw next card",
+      "want": "160ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "token": "--mo-open",
+      "value": ".42s",
+      "moment": "card-back, card-later, card-swap",
+      "want": "420ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "token": "--mo-press",
+      "value": ".97",
+      "moment": "controls (a press)",
+      "want": "0.97",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "token": "--mo-tilt",
+      "value": "6deg",
+      "moment": "card-throw",
+      "want": "6deg",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "token": "--mo-step",
+      "value": "min(80px, 12vw)",
+      "moment": "card-throw (the next card)",
+      "want": "min(80px, 12vw)",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full",
+      "token": "--mo-settle",
+      "value": "4px",
+      "moment": "card-back",
+      "want": "4px",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "token": "--mo-touch",
+      "value": "0s",
+      "moment": "controls (a press)",
+      "want": "0ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "token": "--mo-quick",
+      "value": ".12s",
+      "moment": "claim-link, controls, add-drop while held, card-throw next card",
+      "want": "120ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "token": "--mo-open",
+      "value": ".12s",
+      "moment": "card-back, card-later, card-swap",
+      "want": "120ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "token": "--mo-press",
+      "value": "1",
+      "moment": "controls (a press)",
+      "want": "1",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "token": "--mo-tilt",
+      "value": "0deg",
+      "moment": "card-throw",
+      "want": "0deg",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "token": "--mo-step",
+      "value": "0px",
+      "moment": "card-throw (the next card)",
+      "want": "0px",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "computer-asks-less",
+      "token": "--mo-settle",
+      "value": "0px",
+      "moment": "card-back",
+      "want": "0px",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "token": "--mo-touch",
+      "value": "0s",
+      "moment": "controls (a press)",
+      "want": "0ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "token": "--mo-quick",
+      "value": ".12s",
+      "moment": "claim-link, controls, add-drop while held, card-throw next card",
+      "want": "120ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "token": "--mo-open",
+      "value": ".12s",
+      "moment": "card-back, card-later, card-swap",
+      "want": "120ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "token": "--mo-press",
+      "value": "1",
+      "moment": "controls (a press)",
+      "want": "1",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "token": "--mo-tilt",
+      "value": "0deg",
+      "moment": "card-throw",
+      "want": "0deg",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "token": "--mo-step",
+      "value": "0px",
+      "moment": "card-throw (the next card)",
+      "want": "0px",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "switch-reduce",
+      "token": "--mo-settle",
+      "value": "0px",
+      "moment": "card-back",
+      "want": "0px",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "token": "--mo-touch",
+      "value": "80ms",
+      "moment": "controls (a press)",
+      "want": "80ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "token": "--mo-quick",
+      "value": ".16s",
+      "moment": "claim-link, controls, add-drop while held, card-throw next card",
+      "want": "160ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "token": "--mo-open",
+      "value": ".42s",
+      "moment": "card-back, card-later, card-swap",
+      "want": "420ms",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "token": "--mo-press",
+      "value": ".97",
+      "moment": "controls (a press)",
+      "want": "0.97",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "token": "--mo-tilt",
+      "value": "6deg",
+      "moment": "card-throw",
+      "want": "6deg",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "token": "--mo-step",
+      "value": "min(80px, 12vw)",
+      "moment": "card-throw (the next card)",
+      "want": "min(80px, 12vw)",
+      "ok": true
+    },
+    {
+      "width": 1440,
+      "mode": "full-overrides-computer",
+      "token": "--mo-settle",
+      "value": "4px",
+      "moment": "card-back",
+      "want": "4px",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "token": "--mo-touch",
+      "value": "80ms",
+      "moment": "controls (a press)",
+      "want": "80ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "token": "--mo-quick",
+      "value": ".16s",
+      "moment": "claim-link, controls, add-drop while held, card-throw next card",
+      "want": "160ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "token": "--mo-open",
+      "value": ".42s",
+      "moment": "card-back, card-later, card-swap",
+      "want": "420ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "token": "--mo-press",
+      "value": ".97",
+      "moment": "controls (a press)",
+      "want": "0.97",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "token": "--mo-tilt",
+      "value": "6deg",
+      "moment": "card-throw",
+      "want": "6deg",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "token": "--mo-step",
+      "value": "min(80px, 12vw)",
+      "moment": "card-throw (the next card)",
+      "want": "min(80px, 12vw)",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full",
+      "token": "--mo-settle",
+      "value": "4px",
+      "moment": "card-back",
+      "want": "4px",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "token": "--mo-touch",
+      "value": "0s",
+      "moment": "controls (a press)",
+      "want": "0ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "token": "--mo-quick",
+      "value": ".12s",
+      "moment": "claim-link, controls, add-drop while held, card-throw next card",
+      "want": "120ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "token": "--mo-open",
+      "value": ".12s",
+      "moment": "card-back, card-later, card-swap",
+      "want": "120ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "token": "--mo-press",
+      "value": "1",
+      "moment": "controls (a press)",
+      "want": "1",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "token": "--mo-tilt",
+      "value": "0deg",
+      "moment": "card-throw",
+      "want": "0deg",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "token": "--mo-step",
+      "value": "0px",
+      "moment": "card-throw (the next card)",
+      "want": "0px",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "computer-asks-less",
+      "token": "--mo-settle",
+      "value": "0px",
+      "moment": "card-back",
+      "want": "0px",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "token": "--mo-touch",
+      "value": "0s",
+      "moment": "controls (a press)",
+      "want": "0ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "token": "--mo-quick",
+      "value": ".12s",
+      "moment": "claim-link, controls, add-drop while held, card-throw next card",
+      "want": "120ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "token": "--mo-open",
+      "value": ".12s",
+      "moment": "card-back, card-later, card-swap",
+      "want": "120ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "token": "--mo-press",
+      "value": "1",
+      "moment": "controls (a press)",
+      "want": "1",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "token": "--mo-tilt",
+      "value": "0deg",
+      "moment": "card-throw",
+      "want": "0deg",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "token": "--mo-step",
+      "value": "0px",
+      "moment": "card-throw (the next card)",
+      "want": "0px",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "switch-reduce",
+      "token": "--mo-settle",
+      "value": "0px",
+      "moment": "card-back",
+      "want": "0px",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "token": "--mo-touch",
+      "value": "80ms",
+      "moment": "controls (a press)",
+      "want": "80ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "token": "--mo-quick",
+      "value": ".16s",
+      "moment": "claim-link, controls, add-drop while held, card-throw next card",
+      "want": "160ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "token": "--mo-open",
+      "value": ".42s",
+      "moment": "card-back, card-later, card-swap",
+      "want": "420ms",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "token": "--mo-press",
+      "value": ".97",
+      "moment": "controls (a press)",
+      "want": "0.97",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "token": "--mo-tilt",
+      "value": "6deg",
+      "moment": "card-throw",
+      "want": "6deg",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "token": "--mo-step",
+      "value": "min(80px, 12vw)",
+      "moment": "card-throw (the next card)",
+      "want": "min(80px, 12vw)",
+      "ok": true
+    },
+    {
+      "width": 390,
+      "mode": "full-overrides-computer",
+      "token": "--mo-settle",
+      "value": "4px",
+      "moment": "card-back",
+      "want": "4px",
+      "ok": true
+    }
+  ]
+}

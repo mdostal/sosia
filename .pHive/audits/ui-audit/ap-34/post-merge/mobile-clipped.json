@@ -1,0 +1,47 @@
+{
+ "viewport": "mobile",
+ "states": 88,
+ "clippedRegions": 3,
+ "cutOffText": 0,
+ "regions": [
+  {
+   "state": "feb74e1d830be0be",
+   "box": {
+    "x": 0,
+    "y": 2313,
+    "width": 390,
+    "height": 782
+   },
+   "axis": "y",
+   "truncation": "none",
+   "hasTitle": false,
+   "inScroller": true
+  },
+  {
+   "state": "9f2bfee501861a52",
+   "box": {
+    "x": 16,
+    "y": 320,
+    "width": 358,
+    "height": 387
+   },
+   "axis": "x",
+   "truncation": "none",
+   "hasTitle": false,
+   "inScroller": true
+  },
+  {
+   "state": "17a4e88cf6893a16",
+   "box": {
+    "x": 56,
+    "y": 1695,
+    "width": 318,
+    "height": 448
+   },
+   "axis": "y",
+   "truncation": "none",
+   "hasTitle": false,
+   "inScroller": true
+  }
+ ]
+}

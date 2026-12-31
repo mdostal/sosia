@@ -1,7 +1,7 @@
 // Story ap-29: strong, but hardly shown. Two lists, read from the twin and never written to it:
 // - skills that meet the rule for strong (isStrong) and that a public source on file does not name;
 // - words that come up in at least WORD_SOURCES_MIN of the owner's own sources and are not on file.
-// "Shown" means named in a LinkedIn export, in a document the owner marks as a resume or a website, or in
+// "Shown" means named in the newest LinkedIn export, in a document the owner marks as a resume or a website, or in
 // evidence of kind linkedin or site. With none of those on file it cannot know, and says so: unknown is never "no".
 // A frequent word only becomes a suggestion (record.ts) when the owner asks for one, and a fact only on their yes.
 // The owner's choices here (which documents are public, which skills are named in other words, which words
@@ -122,21 +122,36 @@ interface PublicSource {
 const hasTable = (db: DatabaseSync, name: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
 const ownerOf = (target: string, skill: number | null): number | null => (target.startsWith("node:") ? Number(target.slice(5)) : skill);
 
-/** The public sources on file: LinkedIn exports, documents the owner marked, and linkedin or site evidence that is not held. */
+/**
+ * The public sources on file: the newest LinkedIn export, documents the owner marked, and linkedin or site
+ * evidence that is not held. An older export is what the profile said then, not a second place to be shown.
+ */
 function publicSources(db: DatabaseSync, choices: HardlyShownChoices): PublicSource[] {
   const found: PublicSource[] = [];
   const byDocument = new Map<number, PublicSource>();
+  const olderExports = new Set<number>();
+  let newest: { id: number; source: PublicSource } | undefined;
   if (hasTable(db, "documents")) {
-    for (const row of db.prepare("SELECT id, name, hash, text FROM documents ORDER BY id").all() as Array<{ id: number; name: string; hash: string; text: string }>) {
+    for (const row of db.prepare("SELECT id, name, hash, text, added_at FROM documents ORDER BY added_at, id").all() as Array<{ id: number; name: string; hash: string; text: string; added_at: string }>) {
       if (row.hash.startsWith("commit:")) continue;
       const link = `sosia:document/${row.id}`;
       const kind: PublicKind | undefined = LINKEDIN_TEXT.test(row.text) ? "linkedin" : choices.public[link];
       if (!kind) continue;
       const source = { link, kind, name: row.name, nodes: new Set<number>(), text: row.text };
-      found.push(source);
       byDocument.set(row.id, source);
+      if (kind === "linkedin") {
+        // Oldest first: each export takes the place of the one before.
+        if (newest) {
+          olderExports.add(newest.id);
+          byDocument.delete(newest.id);
+          found.splice(found.indexOf(newest.source), 1);
+        }
+        newest = { id: row.id, source };
+      }
+      found.push(source);
     }
   }
+  const newestWords = newest ? keyTokens(foldText(newest.source.text)) : [];
   const held = hasTable(db, "held_evidence") ? "AND e.id NOT IN (SELECT evidence_id FROM held_evidence)" : "";
   const rows = db
     .prepare(
@@ -153,6 +168,12 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices): PublicSou
     const inDocument = doc ? byDocument.get(Number(doc[1])) : undefined;
     if (inDocument) {
       if (owner !== null) inDocument.nodes.add(owner);
+      continue;
+    }
+    if (doc && olderExports.has(Number(doc[1]))) {
+      // A newer export does not suggest the same row again, so its evidence stays with the older one:
+      // it counts while the row's words still stand in the newest, and is no source of its own.
+      if (owner !== null && names(newestWords, keyTokens(foldText(row.passage)))) newest!.source.nodes.add(owner);
       continue;
     }
     if (row.source_kind !== "linkedin" && row.source_kind !== "site") continue;

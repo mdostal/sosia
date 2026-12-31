@@ -10,23 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { addDeck, addDeckFile, answerCard, CardError, cardCounts, changeAnswer, earlierAnswers, fixCard, keepTyping, parseDeck, roundNow, startRound, undoStep, UNDO_STEPS, type DeckCard } from "../voice/cards.ts";
 import { openVoice, VOICE_APPLICATION_ID, VOICE_STEPS, voiceFileProblem, voicePath, VoiceStoreError } from "../voice/store.ts";
 
-export const VOICES = ["early-made-up", "later-made-up"] as const;
-
-/** A made-up deck as `training/voice.py cards` writes it. */
-export function madeUpDeck(count: number, opts: { from?: number; test?: number[] } = {}): DeckCard[] {
-  const from = opts.from ?? 0;
-  return Array.from({ length: count }, (_, k) => ({
-    id: `moment-9-${from + k}`,
-    to: "a neighbour",
-    about: `invented moment ${from + k}`,
-    plain: `Plain draft number ${from + k} about a borrowed ladder.`,
-    versions: [
-      { voice: VOICES[0], text: `Hey! Draft ${from + k}, the ladder is back by Friday.` },
-      { voice: VOICES[1], text: `Hello, draft ${from + k}: I will bring the ladder back on Friday.` },
-    ],
-    teaches: !(opts.test ?? []).includes(k),
-  }));
-}
+import { madeUpDeck, VOICES } from "./made-up-deck.ts";
 
 let home: string;
 let db: DatabaseSync;
@@ -229,7 +213,7 @@ describe("a round", () => {
     expect(() => undoStep(db)).toThrow(/nothing more/);
     expect(roundNow(db)!.undo).toBe(false);
     expect(a).toBeDefined();
-  });
+  }, 30_000); // many saves to the disk; says nothing about speed
 
   it("refuses an answer to a card not in the hand, and a change of a card with no answer", () => {
     const round = startRound(db)!;

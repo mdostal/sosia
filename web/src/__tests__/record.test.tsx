@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
-import { readRoute } from "../route.ts";
+import { readRoute, recordHref } from "../route.ts";
 import { Record } from "../screens/Record.tsx";
 import { Recording } from "../screens/Recording.tsx";
 import { Waiting } from "../screens/Waiting.tsx";
@@ -221,13 +221,24 @@ describe("the address", () => {
   it("names a screen, a link to open and a turn", () => {
     expect(readRoute("")).toEqual({ screen: "home" });
     expect(readRoute("#/")).toEqual({ screen: "home" });
-    expect(readRoute("#/record")).toEqual({ screen: "record", open: null });
+    const none = { view: null, sort: null, only: null };
+    expect(readRoute("#/record")).toEqual({ screen: "record", open: null, ...none });
     expect(
       readRoute(
         `#/record?open=${encodeURIComponent("sosia:recording/2#turn=1")}`,
       ),
-    ).toEqual({ screen: "record", open: "sosia:recording/2#turn=1" });
+    ).toEqual({ screen: "record", open: "sosia:recording/2#turn=1", ...none });
+    expect(readRoute(recordHref({ view: "roles", sort: "-proof", only: "not-yet" }))).toEqual({
+      screen: "record",
+      open: null,
+      view: "roles",
+      sort: "-proof",
+      only: "not-yet",
+    });
+    expect(recordHref({})).toBe("#/record");
     expect(readRoute("#/waiting")).toEqual({ screen: "waiting" });
+    expect(readRoute("#/talk")).toEqual({ screen: "talk", ask: null });
+    expect(readRoute(`#/talk?ask=${encodeURIComponent("What & why?")}`)).toEqual({ screen: "talk", ask: "What & why?" });
     expect(readRoute("#/recording/4?turn=3")).toEqual({
       screen: "recording",
       id: 4,
@@ -291,6 +302,51 @@ describe("the record", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("complementary", { name: "Source" })).toBeNull();
     expect(document.activeElement).toBe(button);
+  });
+
+  it("says a disputed skill is disputed, in words, in its row and in its panel (PANT-4038)", async () => {
+    const disputed = fact(5, "Frame brazing", {
+      proof: 3,
+      proofMeans: "there is something to show",
+      answer: "disputed",
+      confirmed: true,
+      confirmation: "confirmed",
+      fresh: fresh(null),
+    });
+    fakeServer(
+      opens({
+        "/api/facts": (url) => page(url.searchParams.get("kind") === "skill" ? [...SKILLS, disputed] : []),
+        "/api/open": (url) => ({
+          body: {
+            link: url.searchParams.get("link"),
+            withdrawn: false,
+            answer: "disputed",
+            fact: {
+              node: { id: 5, kind: "skill", name: "Frame brazing", summary: null },
+              evidence: [
+                { id: 21, sourceKind: "repo", source: "frame-notes", passage: "Brazed six frames.", stance: null, createdAt: "2026-10-01" },
+                { id: 22, sourceKind: "answer", source: "interview", passage: "I never brazed a frame.", stance: "denies", createdAt: "2026-10-02" },
+              ],
+            },
+          },
+        }),
+      }),
+    );
+    render(<Record open={null} onSessionEnded={() => {}} />);
+    const table = await screen.findByRole("table", { name: "Skills" });
+    const cells = (name: string) =>
+      within(within(table).getByRole("button", { name }).closest("tr")!)
+        .getAllByRole("cell")
+        .map((c) => c.textContent);
+    expect(cells("Frame brazing")[1]).toBe("Something to show Disputed");
+    // Only the disputed row carries the word.
+    expect(cells("Wheel truing")[1]).toBe("Something to show");
+    await userEvent.click(within(table).getByRole("button", { name: "Frame brazing" }));
+    const panel = await screen.findByRole("complementary", { name: "Source" });
+    expect(await within(panel).findByText("Disputed")).toBeTruthy();
+    expect(within(panel).getByText(/These sources disagree/)).toBeTruthy();
+    const from = [...panel.querySelectorAll(".passages p")].map((p) => p.textContent);
+    expect(from).toEqual(["repo: frame-notes", "answer: interview · says it is not so"]);
   });
 
   it("opens the link the address names", async () => {
@@ -578,10 +634,19 @@ describe("a recording", () => {
 });
 
 describe("what waits", () => {
-  it("lists facts and proposals from an import that wait, with no buttons to decide them", async () => {
+  const waitingList = () => within(screen.getByRole("list", { name: "Waiting for your yes" }));
+  /** The page's polite line: what became of the item, and how many are left. */
+  const said = () => document.querySelector(".waiting-page > [role=status]")?.textContent;
+  /** The words a button shows, without its key badge (that is aria-hidden). */
+  const shown = (button: HTMLElement) => {
+    const copy = button.cloneNode(true) as HTMLElement;
+    for (const hidden of copy.querySelectorAll("[aria-hidden]")) hidden.remove();
+    return copy.textContent!.trim();
+  };
+  it("lists facts and proposals from an import that wait; proposals have no buttons to decide them", async () => {
     fakeServer(
       opens({
-        "/api/facts": page([SKILLS[1]]),
+        "/api/facts": page([]),
         "/api/waiting": page([
           proposal(1, "Laser cutting", { from: "sosia:recording/2" }),
           proposal(2, null, {
@@ -595,21 +660,61 @@ describe("what waits", () => {
     expect(
       await screen.findByRole("heading", {
         level: 1,
-        name: "3 things wait for your yes",
+        name: "2 things wait for your yes",
       }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("heading", { level: 2, name: "Saddle stitching" }),
     ).toBeTruthy();
     expect(
       screen.getByRole("heading", { level: 2, name: "Laser cutting" }),
     ).toBeTruthy();
     expect(document.body.textContent).toMatch(/may be private/);
     expect(
-      screen.getAllByText(/Nothing is true until you say so/).length,
+      screen.getAllByText(/Nothing here is true until you say so/).length,
     ).toBeGreaterThan(0);
     for (const word of [/^yes$/i, /^no$/i, /change it/i, /^later$/i])
       expect(screen.queryByRole("button", { name: word })).toBeNull();
+  });
+
+  it("says yes and no to facts that wait, one at a time, and the keyboard goes on to the next (PANT-4410)", async () => {
+    const { calls } = fakeServer(
+      opens({
+        "/api/facts": page([SKILLS[1], fact(4, "Rim taping")]),
+        "/api/waiting": page([]),
+        "/api/facts/yes": { body: { id: 2, state: "yes", fact: "sosia:fact/2" } },
+        "/api/facts/no": { body: { id: 4, state: "no" } },
+      }),
+    );
+    render(<Waiting onSessionEnded={() => {}} />);
+    expect(await screen.findByRole("heading", { level: 1, name: "2 things wait for your yes" })).toBeTruthy();
+    const first = screen.getByRole("listitem", { name: "Saddle stitching" });
+    const second = screen.getByRole("listitem", { name: "Rim taping" });
+    expect(within(first).getByRole("button", { name: "Where it comes from, Saddle stitching" })).toBeTruthy();
+    await userEvent.click(within(first).getByRole("button", { name: "Yes, Saddle stitching" }));
+    expect(await within(first).findByText(/on your record now/)).toBeTruthy();
+    expect(within(first).getByRole("link", { name: "See it on the record" }).getAttribute("href")).toBe("#/record?open=sosia%3Afact%2F2");
+    expect(JSON.parse(String(calls.find((call) => call.url.pathname === "/api/facts/yes")?.init.body))).toEqual({ id: 2 });
+    expect(document.activeElement).toBe(within(second).getByRole("button", { name: "Yes, Rim taping" }));
+    expect(screen.getByRole("heading", { level: 1, name: "One thing waits for your yes" })).toBeTruthy();
+    expect(said()).toBe("Yes, Saddle stitching. It is on your record now. One thing waits for your yes.");
+    await userEvent.keyboard("{Tab}{Enter}");
+    expect(await within(second).findByText(/will not come back/)).toBeTruthy();
+    expect(said()).toBe("No, Rim taping. It is off your record and will not come back. Nothing waits for your yes.");
+    expect(JSON.parse(String(calls.find((call) => call.url.pathname === "/api/facts/no")?.init.body))).toEqual({ id: 4 });
+    expect(within(second).queryByRole("button")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Nothing waits for your yes" })).toBeTruthy();
+  });
+
+  it("on a mirror a fact that waits has no Yes or No, and still opens its source", async () => {
+    fakeServer(
+      opens({
+        "/api/status": { body: { twin: { ...STATUS, mode: "mirror" } } },
+        "/api/facts": page([SKILLS[1]]),
+        "/api/waiting": page([]),
+      }),
+    );
+    render(<Waiting onSessionEnded={() => {}} />);
+    const card = await screen.findByRole("listitem", { name: "Saddle stitching" });
+    for (const word of [/^yes\b/i, /^no\b/i]) expect(within(card).queryByRole("button", { name: word })).toBeNull();
+    expect(within(card).getByRole("button", { name: "Where it comes from, Saddle stitching" })).toBeTruthy();
   });
 
   it("puts a suggestion beside its words and opens its source", async () => {
@@ -625,12 +730,68 @@ describe("what waits", () => {
     const card = await screen.findByRole("listitem", { name: "Wheel truing" });
     expect(within(card).getByText(/Trued forty wheels/)).toBeTruthy();
     expect(
-      within(card).getByText(/Nothing is true until you say so/),
-    ).toBeTruthy();
+      screen.getAllByText(/Nothing here is true until you say so/),
+    ).toHaveLength(1);
     await userEvent.click(
-      within(card).getByRole("button", { name: "Where it comes from" }),
+      within(card).getByRole("button", { name: "Where it comes from, Wheel truing" }),
     );
     expect(await within(await screen.findByRole("complementary", { name: "Source" })).findByText("Trued forty wheels for the club.")).toBeTruthy();
+  });
+
+  it("names the item on every button, so a list of buttons tells them apart", async () => {
+    fakeServer(
+      opens({
+        "/api/facts": page([SKILLS[1]]),
+        "/api/waiting": page([
+          suggestion(5, "Wheel truing", { from: "sosia:evidence/7" }),
+          suggestion(6, "Rim taping", { from: "sosia:evidence/8" }),
+        ]),
+      }),
+    );
+    render(<Waiting onSessionEnded={() => {}} />);
+    await screen.findByRole("heading", { level: 1, name: "3 things wait for your yes" });
+    const buttons = waitingList().getAllByRole("button");
+    // What a screen reader hears: the aria-label, or the words it is not hidden from.
+    const heard = (button: HTMLElement) => button.getAttribute("aria-label") ?? shown(button);
+    expect(buttons.map(heard)).toEqual([
+      "Where it comes from, Wheel truing",
+      "Yes, Wheel truing",
+      "No, Wheel truing",
+      "Change it first, Wheel truing",
+      "Where it comes from, Rim taping",
+      "Yes, Rim taping",
+      "No, Rim taping",
+      "Change it first, Rim taping",
+      "Yes, Saddle stitching",
+      "No, Saddle stitching",
+      "Where it comes from, Saddle stitching",
+    ]);
+    // Each name starts with the words on the button (label in name).
+    for (const button of buttons) {
+      const copy = button.cloneNode(true) as HTMLElement;
+      for (const unseen of copy.querySelectorAll("kbd, .visually-hidden")) unseen.remove();
+      expect(heard(button).startsWith(copy.textContent!.trim())).toBe(true);
+    }
+  });
+
+  it("names a document source by its file and line, and that name opens it", async () => {
+    const { calls } = fakeServer(
+      opens({
+        "/api/facts": page([]),
+        "/api/waiting": page([
+          suggestion(5, "Wheel truing", { from: "sosia:document/3#line=1", fromName: "workshop-notes.txt, line 1", place: "line 1" }),
+        ]),
+      }),
+    );
+    render(<Waiting onSessionEnded={() => {}} />);
+    const card = await screen.findByRole("listitem", { name: "Wheel truing" });
+    expect(card.textContent).toMatch(/From workshop-notes\.txt, line 1/);
+    expect(card.textContent).not.toMatch(/sosia:document/);
+    expect(within(card).queryByRole("button", { name: /^Where it comes from/ })).toBeNull();
+    // The name starts with the words shown, then says which item it is the source of.
+    await userEvent.click(within(card).getByRole("button", { name: "workshop-notes.txt, line 1, where Wheel truing comes from" }));
+    await screen.findByRole("complementary", { name: "Source" });
+    expect(calls.some((c) => c.url.pathname === "/api/open" && c.url.searchParams.get("link") === "sosia:document/3#line=1")).toBe(true);
   });
 
   it("says yes to one suggestion, shows it on the record, and takes it back", async () => {
@@ -673,7 +834,7 @@ describe("what waits", () => {
     );
     expect(JSON.parse(String(accept?.init.body))).toEqual({ id: 5 });
     await userEvent.click(
-      within(card).getByRole("button", { name: "Take it back" }),
+      within(card).getByRole("button", { name: "Take it back, Wheel truing" }),
     );
     expect(
       await within(card).findByRole("button", { name: /^Yes/ }),
@@ -702,7 +863,7 @@ describe("what waits", () => {
       level: 1,
       name: "3 things wait for your yes",
     });
-    expect(screen.getAllByRole("button", { name: /^Yes$/ })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: /^Yes, / })).toHaveLength(3);
     for (const button of screen.getAllByRole("button"))
       expect(button.textContent).not.toMatch(/\ball\b|every|by talking/i);
   });
@@ -728,7 +889,7 @@ describe("what waits", () => {
     );
     render(<Waiting onSessionEnded={() => {}} />);
     await userEvent.click(
-      await screen.findByRole("button", { name: "Change it first" }),
+      await screen.findByRole("button", { name: "Change it first, Wheel truing, at advanced level" }),
     );
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "Level" }),
@@ -737,7 +898,7 @@ describe("what waits", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Yes, as changed" }),
     );
-    expect(await screen.findByText(/on your record now/)).toBeTruthy();
+    expect(await waitingList().findByText(/on your record now/)).toBeTruthy();
     const accept = calls.find(
       (call) => call.url.pathname === "/api/suggestions/accept",
     );
@@ -784,25 +945,25 @@ describe("what waits", () => {
     );
     render(<Waiting onSessionEnded={() => {}} />);
     const sides = await screen.findByRole("group", {
-      name: "Two sources disagree",
+      name: "Two sources disagree: Not Wheel truing",
     });
     expect(within(sides).getByText(/Never trued a wheel/)).toBeTruthy();
     expect(within(sides).getByText(/Trued forty wheels/)).toBeTruthy();
     expect(
-      within(sides).getAllByRole("button", { name: "This one is right" }),
-    ).toHaveLength(2);
+      within(sides).getAllByRole("button", { name: /^This one is right/ }).map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["This one is right: says no, this suggestion, Not Wheel truing", "This one is right: says yes, on file, Not Wheel truing"]);
     await userEvent.click(
-      within(sides).getAllByRole("button", { name: "This one is right" })[1]!,
+      within(sides).getAllByRole("button", { name: /^This one is right/ })[1]!,
     );
-    expect(await screen.findByText(/What was on file stands/)).toBeTruthy();
+    expect(await waitingList().findByText(/What was on file stands/)).toBeTruthy();
     expect(
       calls.some((call) => call.url.pathname === "/api/suggestions/refuse"),
     ).toBe(true);
     expect(
-      within(sides).queryByRole("button", { name: "This one is right" }),
+      within(sides).queryByRole("button", { name: /^This one is right/ }),
     ).toBeNull();
     await userEvent.click(
-      within(sides).getByRole("button", { name: "Where it comes from" }),
+      within(sides).getByRole("button", { name: "Where it comes from, Not Wheel truing, says yes, on file" }),
     );
     expect(await within(await screen.findByRole("complementary", { name: "Source" })).findByText("Trued forty wheels for the club.")).toBeTruthy();
   });
@@ -848,7 +1009,7 @@ describe("what waits", () => {
     });
     const yesOf = (name: string) =>
       within(screen.getByRole("listitem", { name })).getByRole("button", {
-        name: /^Yes$/,
+        name: `Yes, ${name}`,
       });
     yesOf("Wheel truing").focus();
     await userEvent.keyboard("{Enter}");
@@ -857,12 +1018,15 @@ describe("what waits", () => {
       name: "2 things wait for your yes",
     });
     expect(document.activeElement).toBe(yesOf("Rim taping"));
+    // One polite line says what became of it and how many are left.
+    expect(said()).toBe("Yes, Wheel truing. It is on your record now. 2 things wait for your yes.");
     await userEvent.tab();
     await userEvent.keyboard("{Enter}");
     await screen.findByRole("heading", {
       level: 1,
       name: "One thing waits for your yes",
     });
+    expect(said()).toBe("No, Rim taping. It will not be suggested again. One thing waits for your yes.");
     expect(document.activeElement).toBe(yesOf("Spoke lacing"));
     await userEvent.keyboard("{Enter}");
     expect(
@@ -886,11 +1050,11 @@ describe("what waits", () => {
       }),
     );
     render(<Waiting onSessionEnded={() => {}} />);
-    await userEvent.click(await screen.findByRole("button", { name: /^Yes$/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Yes, Wheel truing" }));
     expect((await screen.findByRole("alert")).textContent).toMatch(
       /Nothing was changed/,
     );
-    expect(screen.getByRole("button", { name: /^Yes$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Yes, Wheel truing" })).toBeTruthy();
   });
 
   it("says when nothing waits", async () => {
@@ -902,6 +1066,159 @@ describe("what waits", () => {
         name: "Nothing waits for your yes",
       }),
     ).toBeTruthy();
+  });
+});
+
+describe("the record's tables (PANT-4405)", () => {
+  const names = (table: HTMLElement) =>
+    within(table)
+      .getAllByRole("rowheader")
+      .map((h) => h.textContent);
+  const skills = () => screen.findByRole("table", { name: "Skills" });
+
+  it("sorts by level, most first, then the other way; a level not set stays last", async () => {
+    fakeServer(opens());
+    history.replaceState(null, "", "/#/record");
+    render(<App />);
+    let table = await skills();
+    await userEvent.click(within(table).getByRole("button", { name: "Level" }));
+    expect(location.hash).toBe("#/record?sort=-level");
+    table = await skills();
+    expect(within(table).getByRole("columnheader", { name: /Level/ }).getAttribute("aria-sort")).toBe("descending");
+    // Wheel truing is advanced; the other two have no level, which is not on file, never least.
+    expect(names(table)).toEqual(["Wheel truing", "Saddle stitching", "Enamel badges"]);
+    await userEvent.click(within(table).getByRole("button", { name: "Level" }));
+    expect(location.hash).toBe("#/record?sort=level");
+    table = await skills();
+    expect(within(table).getByRole("columnheader", { name: /Level/ }).getAttribute("aria-sort")).toBe("ascending");
+    expect(names(table)[2]).toBe("Enamel badges");
+    expect(names(table)[0]).toBe("Wheel truing");
+  });
+
+  it("sorts by proof, last used and the owner's yes", async () => {
+    fakeServer(opens());
+    const at = (sort: string) => {
+      history.replaceState(null, "", `/${recordHref({ sort })}`);
+      return render(<App />);
+    };
+    let view = at("-proof");
+    expect(names(await skills())).toEqual(["Wheel truing", "Enamel badges", "Saddle stitching"]);
+    view.unmount();
+    view = at("proof");
+    expect(names(await skills())).toEqual(["Saddle stitching", "Enamel badges", "Wheel truing"]);
+    view.unmount();
+    // Saddle stitching was never used on file: last, whichever way.
+    view = at("used");
+    expect(names(await skills())).toEqual(["Enamel badges", "Wheel truing", "Saddle stitching"]);
+    view.unmount();
+    view = at("-yes");
+    expect(names(await skills())).toEqual(["Wheel truing", "Saddle stitching", "Enamel badges"]);
+    view.unmount();
+  });
+
+  it("shows only what has no yes yet, and keeps it in the address", async () => {
+    fakeServer(opens());
+    history.replaceState(null, "", "/#/record");
+    render(<App />);
+    await skills();
+    const only = screen.getByRole("button", { name: "Only not yet" });
+    expect(only.getAttribute("aria-pressed")).toBe("false");
+    await userEvent.click(only);
+    expect(location.hash).toBe("#/record?only=not-yet");
+    expect(names(await skills())).toEqual(["Saddle stitching"]);
+    expect(screen.getByRole("button", { name: "Only not yet" }).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(screen.getByRole("button", { name: "Only not yet" }));
+    expect(location.hash).toBe("#/record");
+    expect(names(await skills())).toHaveLength(3);
+  });
+
+  it("opens on the view, sort and filter the address names, as after a reload", async () => {
+    const roles = [
+      fact(11, "Shop lead", { kind: "role", proof: 2, proofMeans: "you said it", answer: "not proven yet", fresh: fresh(null) }),
+      fact(12, "Courier", { kind: "role", proof: 3, proofMeans: "there is something to show", answer: "proven", confirmed: true, fresh: fresh(null) }),
+      fact(13, "Mechanic", { kind: "role", proof: 3, proofMeans: "there is something to show", answer: "not proven yet", fresh: fresh(null) }),
+    ];
+    const { calls } = fakeServer(
+      opens({
+        "/api/facts": (url) =>
+          url.searchParams.get("kind") !== "role"
+            ? page([])
+            : url.searchParams.get("after")
+              ? page(roles.slice(2))
+              : page(roles.slice(0, 2), "12"),
+      }),
+    );
+    history.replaceState(null, "", `/${recordHref({ view: "roles", sort: "-proof", only: "not-yet" })}`);
+    render(<App />);
+    const table = await screen.findByRole("table", { name: "Roles" });
+    expect(screen.getByRole("button", { name: "Roles" }).getAttribute("aria-pressed")).toBe("true");
+    // Every page is read before a sort or a filter, so they cover the whole list.
+    expect(names(table)).toEqual(["Mechanic", "Shop lead"]);
+    expect(
+      calls.filter((c) => c.url.pathname === "/api/facts" && c.url.searchParams.get("kind") === "role").map((c) => c.url.searchParams.get("after")),
+    ).toEqual([null, "12"]);
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    // Another view starts plain.
+    await userEvent.click(screen.getByRole("button", { name: "Skills" }));
+    expect(location.hash).toBe("#/record");
+  });
+
+  it("browses employers, and every other kind of fact, without a search (PANT-4042)", async () => {
+    const shop = fact(21, "Bramble Frames", { kind: "employer", proof: 1, proofMeans: "on a profile or in a document", answer: "not proven yet", fresh: fresh(null) });
+    const course = fact(22, "Frame building course", { kind: "education", proof: 0, proofMeans: "only mentioned", answer: "not proven yet", fresh: fresh(null) });
+    const way = fact(23, "Lean shop floor", { kind: "methodology", proof: 2, proofMeans: "you said it", answer: "not proven yet", fresh: fresh(null) });
+    const { calls } = fakeServer(
+      opens({
+        "/api/facts": (url) => {
+          const kind = url.searchParams.get("kind") ?? "";
+          if (kind === "employer") return page([shop]);
+          if (kind.includes(",")) return page([course, way]);
+          if (!url.searchParams.has("kind")) return page([shop, course, way]);
+          return page(kind === "skill" ? SKILLS : []);
+        },
+      }),
+    );
+    history.replaceState(null, "", `/${recordHref({})}`);
+    render(<App />);
+    await skills();
+    await userEvent.click(screen.getByRole("button", { name: "Employers" }));
+    expect(names(await screen.findByRole("table", { name: "Employers" }))).toEqual(["Bramble Frames"]);
+    expect(location.hash).toBe("#/record?view=employers");
+    await userEvent.click(screen.getByRole("button", { name: "Other" }));
+    const other = await screen.findByRole("table", { name: "Other facts" });
+    expect(names(other)).toEqual(["Frame building course", "Lean shop floor"]);
+    expect(within(other).getByText("Education")).toBeTruthy();
+    expect(within(other).getByText("Way of working")).toBeTruthy();
+    // Other asks for every kind no tab of its own shows, in one list.
+    const asked = calls.filter((c) => c.url.pathname === "/api/facts" && c.url.searchParams.get("kind")?.includes(",")).map((c) => c.url.searchParams.get("kind")!.split(","));
+    expect(asked[0]).not.toContain("skill");
+    expect(asked[0]).not.toContain("employer");
+    expect(asked[0]).toContain("client");
+    expect(asked[0]).toContain("certification");
+    // All facts is every kind at once: what Home's count of facts counts (PANT-4401).
+    await userEvent.click(screen.getByRole("button", { name: "All facts" }));
+    const every = await screen.findByRole("table", { name: "All facts" });
+    expect(names(every)).toEqual(["Bramble Frames", "Frame building course", "Lean shop floor"]);
+    expect(location.hash).toBe("#/record?view=facts");
+  });
+
+  it("says when nothing waits for a yes, and the filter can be turned off", async () => {
+    fakeServer(opens({ "/api/facts": page([SKILLS[0]]) }));
+    history.replaceState(null, "", `/${recordHref({ only: "not-yet" })}`);
+    render(<App />);
+    expect(await screen.findByText("Nothing here waits for your yes.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Only not yet" }));
+    expect(names(await skills())).toEqual(["Wheel truing"]);
+  });
+
+  it("keeps the view and sort when an opened record closes", async () => {
+    fakeServer(opens());
+    history.replaceState(null, "", `/${recordHref({ sort: "-level" })}`);
+    render(<App />);
+    await userEvent.click(within(await skills()).getByRole("button", { name: "Wheel truing" }));
+    await screen.findByRole("complementary", { name: "Source" });
+    await userEvent.keyboard("{Escape}");
+    expect(location.hash).toBe("#/record?sort=-level");
   });
 });
 

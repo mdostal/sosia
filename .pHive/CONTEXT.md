@@ -19,10 +19,11 @@ Sosia is a digital twin of one person that can prove what it says. This page onl
 - **Fresh** — how recently a skill was used, or unknown.
 - **Confirmed** — the owner said yes to it.
 - **Unknown** — not on file. It never means "no"; the answer is "let me check".
-- **Recording** — a transcribed conversation. Only the owner's own words in it are searchable.
-- **Turn / passage** — one spoken piece of a recording. "Turn" in links, `passages` in the database.
+- **Recording** — a transcribed conversation, or a career interview typed in Sosia. Only the owner's own words in it are searchable.
+- **Turn / passage** — one piece of a recording, spoken, or typed in an interview. "Turn" in links, `passages` in the database.
 - **Held** — kept out of search or training until the owner decides.
-- **Suggest** — planned: another program offers a fact and the owner says yes or no.
+- **Suggest** — a program, a model or an answer in an interview offers something for the record, and it waits for the owner's yes or no.
+- **Facet** — one side of a thing on the record, in the owner's words: its outcomes, its scale, the owner's role in it.
 - **Writing states** — `own`, `ask`, `held`, `left out`: whether a piece of the owner's writing may train the voice model.
 - **Voice** — one trained add-on (a small model trained on the owner's words); it replaces "personal model". It gives voice, never facts. The 0 to 1 number in `src/check.ts` is the **voice score**.
 - **Recipe** — which writing a voice learns from: years, kinds, sources.

@@ -18,18 +18,23 @@ import { z } from "zod";
 import { unfinishedRestores } from "./backup.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
-import { addCareerEvidence, careerNodeKey, upsertCareerNode, type CareerEvidence, type FluencyTier } from "./graph/index.ts";
-import { CAREER_NODE_KINDS } from "./graph/schema.ts";
+import { joinWords, withoutWords } from "./facet-words.ts";
+import { addCareerEvidence, careerNodeKey, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type FluencyTier } from "./graph/index.ts";
+import { CAREER_FACETS, CAREER_NODE_KINDS } from "./graph/schema.ts";
+import { holdEvidence } from "./held.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
 import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } from "./index-recordings.ts";
+import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock } from "./lock.ts";
 import { readFile, ReadError, type Read } from "./material/read.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import type { Level } from "./twin.ts";
+import { sayYes } from "./yes.ts";
 
 const kind = z.enum(CAREER_NODE_KINDS);
 const name = z.string().trim().min(1);
 const level = z.enum(["entry", "intermediate", "advanced", "expert"]);
+/** What a document, a program or a model may suggest. */
 export const ChangeSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("fact"), kind, name, summary: z.string().trim().min(1).optional(), from: z.string().optional(), to: z.string().optional() }).strict(),
   z.object({ do: z.literal("level"), kind, name, level }).strict(),
@@ -37,7 +42,12 @@ export const ChangeSchema = z.discriminatedUnion("do", [
   // A passed test (so-13): the level it shows, and the test's name. The suggestion's source is the test result's address.
   z.object({ do: z.literal("test"), kind, name, level, test: z.string().trim().min(1).max(200) }).strict(),
 ]);
-export type Change = z.infer<typeof ChangeSchema>;
+/** What a suggestion can hold: those, and the owner's own words on one facet of a thing, from an answer in an interview (so-24). Only src/interview/session.ts makes these. */
+export const KeptChangeSchema = z.discriminatedUnion("do", [
+  ...ChangeSchema.options,
+  z.object({ do: z.literal("facet"), kind, name, facet: z.enum(CAREER_FACETS), value: z.string().trim().min(1).max(20_000) }).strict(),
+]);
+export type Change = z.infer<typeof KeptChangeSchema>;
 
 export interface NewSuggestion {
   /** Where it was read: `sosia:document/<id>`, a link, or a recording's link. */
@@ -82,17 +92,25 @@ export class DecisionError extends Error {
 
 /**
  * What makes two suggestions the same: the source, what is to change, the
- * fact's key and, for a level or a piece of evidence, its value. The passage
+ * fact's key and, for a level, a piece of evidence or a facet, its value. The passage
  * is left out, so the same thing said in other words is the same suggestion.
  */
 export function fingerprint(s: Pick<NewSuggestion, "source" | "change">): string {
   const c = s.change;
-  const value = c.do === "level" || c.do === "test" ? c.level : c.do === "evidence" ? c.stance : null;
+  const value = c.do === "level" || c.do === "test" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null;
   return createHash("sha256").update(JSON.stringify([s.source.trim(), c.do, c.kind, careerNodeKey(c.kind, c.name), value])).digest("hex");
 }
 
 /** A document, or one line of it (1 is the first). */
 export const DOCUMENT = /^sosia:document\/(\d+)(?:#line=(\d+))?$/;
+/** One turn of a recording. */
+const RECORDING_TURN = /^sosia:recording\/(\d+)#turn=(\d+)$/;
+/** Whether a link is a turn of an interview Sosia led: the owner's own typed words. */
+function interviewTurn(db: DatabaseSync, source: string): { recording: number; turn: number } | null {
+  const match = RECORDING_TURN.exec(source.trim());
+  if (!match || !db.prepare("SELECT 1 FROM episodes WHERE id = ? AND source = ?").get(Number(match[1]), INTERVIEW)) return null;
+  return { recording: Number(match[1]), turn: Number(match[2]) };
+}
 /** Words only; spaces and line breaks do not count. */
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
 
@@ -102,7 +120,7 @@ const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
  * restore, backup or import that runs makes it wait: the caller gets a
  * BusyError and nothing was written.
  */
-function write<T>(home: string, work: (db: DatabaseSync) => T): T {
+export function write<T>(home: string, work: (db: DatabaseSync) => T): T {
   const stopped = (): void => {
     const left = unfinishedRestores(home);
     if (left.length) throw new Error(`A restore was stopped before it finished; nothing was written. ${left[0]!.say}`);
@@ -156,40 +174,58 @@ export function addDocument(home: string, input: { name: string; text: string; f
  * from a document that does not hold its passage word for word.
  */
 export function suggest(home: string, s: NewSuggestion, opts: { now?: string } = {}): "added" | "seen" | "refused" {
-  const change = ChangeSchema.parse(s.change);
-  const passage = s.passage.trim();
-  if (!passage || !s.source.trim()) return "refused";
-  const print = fingerprint({ source: s.source, change });
+  // Checked before the twin is opened, so a change that is no change is an error whatever the twin is.
+  const change = KeptChangeSchema.parse(s.change);
   try {
-    return write(home, (db) => {
-      const doc = DOCUMENT.exec(s.source.trim());
-      const commit = COMMIT.exec(s.source.trim());
-      if (commit) {
-        const row = db.prepare("SELECT text FROM documents WHERE hash = ?").get(commitKey(commit[1]!)) as { text: string } | undefined;
-        if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
-        if (commit[2] && (Number(commit[2]) < 1 || Number(commit[2]) > row.text.split("\n").length)) return "refused";
-      }
-      if (doc) {
-        const row = db.prepare("SELECT text FROM documents WHERE id = ?").get(Number(doc[1])) as { text: string } | undefined;
-        if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
-        if (doc[2] && (Number(doc[2]) < 1 || Number(doc[2]) > row.text.split("\n").length)) return "refused";
-      }
-      const added = db
-        .prepare("INSERT INTO suggestions (from_source, what, passage, place, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint) DO NOTHING")
-        .run(s.source.trim(), JSON.stringify(change), passage, s.place ?? null, print, opts.now ?? new Date().toISOString());
-      return Number(added.changes) ? "added" : "seen";
-    });
+    return write(home, (db) => suggestIn(db, { ...s, change }, opts));
   } catch (error) {
     if (error instanceof MirrorError) return "refused";
     throw error;
   }
 }
 
+/** suggest(), inside a write that is running. */
+export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: string } = {}): "added" | "seen" | "refused" {
+  const change = KeptChangeSchema.parse(s.change);
+  const passage = s.passage.trim();
+  if (!passage || !s.source.trim()) return "refused";
+  const print = fingerprint({ source: s.source, change });
+  if (change.do === "facet" && !interviewTurn(db, s.source)) return "refused";
+  const turn = RECORDING_TURN.exec(s.source.trim());
+  if (turn) {
+    // A turn quoted as a source is the owner's, says it, and is not held. A turn taken back is no passage any more.
+    const row = db.prepare("SELECT text FROM passages WHERE recording_id = ? AND seq = ? AND own = 1 AND recording_id NOT IN (SELECT recording_id FROM held_recordings)").get(Number(turn[1]), Number(turn[2])) as { text: string } | undefined;
+    if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
+  }
+  const doc = DOCUMENT.exec(s.source.trim());
+  const commit = COMMIT.exec(s.source.trim());
+  if (commit) {
+    const row = db.prepare("SELECT text FROM documents WHERE hash = ?").get(commitKey(commit[1]!)) as { text: string } | undefined;
+    if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
+    if (commit[2] && (Number(commit[2]) < 1 || Number(commit[2]) > row.text.split("\n").length)) return "refused";
+  }
+  if (doc) {
+    const row = db.prepare("SELECT text FROM documents WHERE id = ?").get(Number(doc[1])) as { text: string } | undefined;
+    if (!row || !squeeze(row.text).includes(squeeze(passage))) return "refused";
+    if (doc[2] && (Number(doc[2]) < 1 || Number(doc[2]) > row.text.split("\n").length)) return "refused";
+  }
+  const added = db
+    .prepare("INSERT INTO suggestions (from_source, what, passage, place, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint) DO NOTHING")
+    .run(s.source.trim(), JSON.stringify(change), passage, s.place ?? null, print, opts.now ?? new Date().toISOString());
+  return Number(added.changes) ? "added" : "seen";
+}
+
+/** Takes away what still waits from one turn: nothing was decided, so it is no refusal and may be suggested again. The ones with a yes are given back. */
+export function withdraw(db: DatabaseSync, source: string): { withdrawn: number; yes: number[] } {
+  const withdrawn = Number(db.prepare("DELETE FROM suggestions WHERE from_source = ? AND state = 'waiting'").run(source).changes);
+  return { withdrawn, yes: (db.prepare("SELECT id FROM suggestions WHERE from_source = ? AND state = 'yes' ORDER BY id").all(source) as Array<{ id: number }>).map((row) => Number(row.id)) };
+}
+
 type SuggestionRow = { id: number; from_source: string; what: string; passage: string; place: string | null; fingerprint: string; state: SuggestionState; undo: string | null; made_at: string; decided_at: string | null };
 const toSuggestion = (row: SuggestionRow): Suggestion => ({
   id: row.id,
   source: row.from_source,
-  change: ChangeSchema.parse(JSON.parse(row.what)),
+  change: KeptChangeSchema.parse(JSON.parse(row.what)),
   passage: row.passage,
   place: row.place,
   fingerprint: row.fingerprint,
@@ -230,6 +266,8 @@ interface Undo {
   /** What the yes set aside. */
   setAside: number[];
   change: Change;
+  /** A yes to words on a facet: how the facet stood before, without its words. What the yes added is in `change`. */
+  facet?: { had: Pick<CareerFacetValue, "status" | "source" | "updatedAt"> | null };
 }
 
 const one = (db: DatabaseSync, sql: string, ...args: Array<string | number | null>): Row | null => {
@@ -250,6 +288,8 @@ function sourceKindOf(db: DatabaseSync, target: string, source: string): CareerE
   if (DOCUMENT.test(source)) return "document";
   // A commit is something to show (proof 3).
   if (COMMIT.test(source)) return "repo";
+  // The owner typed it, in answer to a question.
+  if (interviewTurn(db, source)) return "owner";
   const known = db.prepare("SELECT source_kind FROM career_evidence WHERE target = ? AND source = ? ORDER BY id LIMIT 1").get(target, source) as { source_kind: CareerEvidence["sourceKind"] } | undefined;
   return known?.source_kind ?? "document";
 }
@@ -278,10 +318,42 @@ const said = (change: Change): string => {
       return `${change.name}: ${change.stance === "denies" ? "no" : "yes"}`;
     case "fact":
       return change.name;
+    case "facet":
+      return `${change.name}, ${change.facet}`;
   }
 };
 
-function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string): { id: number; link: string } {
+/**
+ * The owner's yes to their own words on one facet: the words go after what is
+ * on file, and count as the owner's evidence. It does not confirm the thing
+ * itself: they said words about one side of it, not that all of it is right.
+ */
+function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Change, { do: "facet" }>, now: string): { id: number; link: string } {
+  const node = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL", change.kind, careerNodeKey(change.kind, change.name));
+  if (!node) throw new DecisionError("not_found", `${change.name} is not in the record any more`);
+  const nodeId = Number(node.id);
+  const before = listCareerFacets(nodeId, { db }).find((facet) => facet.facet === change.facet) ?? null;
+  const had = new Set(many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id)));
+  saveCareerFacet({ nodeId, facet: change.facet, status: "answered", value: joinWords(before?.value, change.value), source: row.from_source }, { db, now });
+  addCareerEvidence({ nodeId }, { sourceKind: "owner", source: row.from_source, passage: row.passage }, { db, now });
+  const after = many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id));
+  // A yes given while the recording is held (a page opened before) shows none of its words.
+  holdEvidence(db, after.filter((id) => !had.has(id)));
+  reindex(db, nodeId, after);
+  const undo: Undo = { seq: nextSeq(db), nodeId, node, yes: null, added: after.filter((id) => !had.has(id)), marked: [], setAside: [], change, facet: { had: before && { status: before.status, source: before.source, updatedAt: before.updatedAt } } };
+  db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ? WHERE id = ?").run(now, JSON.stringify(undo), row.id);
+  return { id: row.id, link: `sosia:fact/${nodeId}` };
+}
+
+const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
+
+function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string): { id: number; link: string } {
+  const kept = KeptChangeSchema.parse(JSON.parse(row.what));
+  if (kept.do === "facet" || change.do === "facet") {
+    // The owner's own words have no other wording than the one they typed.
+    if (kept.do !== "facet" || JSON.stringify(kept) !== JSON.stringify(change)) throw new DecisionError("decided", `Suggestion ${row.id} is the owner's own words, so they are kept as said`);
+    return acceptFacet(db, row, kept, now);
+  }
   const key = careerNodeKey(change.kind, change.name);
   const before = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ?", change.kind, key);
   const target = before ? `node:${Number(before.id)}` : null;
@@ -304,7 +376,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const on = { nodeId: node.id };
   const nodeTarget = `node:${node.id}`;
   addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, row.from_source), source: row.from_source, passage: row.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
-  addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.`, stance: denies ? "denies" : "affirms" }, { db, now });
+  addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
   db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
     .run(node.id, now, (db.prepare("SELECT fluency_tier FROM career_nodes WHERE id = ?").get(node.id) as { fluency_tier: string | null }).fluency_tier);
 
@@ -316,9 +388,11 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   for (const id of against) aside.run(id, row.id, now);
 
   const after = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(nodeTarget) as Array<{ id: number }>).map((item) => item.id);
+  const already = new Set(evidenceBefore.map((item) => Number(item.id)));
+  holdEvidence(db, after.filter((item) => !already.has(Number(item))));
   reindex(db, node.id, after);
 
-  const seq = Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
+  const seq = nextSeq(db);
   const had = new Map(evidenceBefore.map((item) => [Number(item.id), item]));
   const added = after.filter((item) => !had.has(item));
   const afterRows = new Map((many(db, "SELECT id, owner_confirmed, stance FROM career_evidence WHERE target = ?", nodeTarget) as unknown as Marked[]).map((item) => [Number(item.id), item]));
@@ -351,8 +425,49 @@ export function accept(home: string, ids: readonly number[], opts: { change?: Ch
     }
     return ids.map((id) => {
       const row = waitingRow(db, id);
-      return acceptOne(db, row, override ?? ChangeSchema.parse(JSON.parse(row.what)), now);
+      return acceptOne(db, row, override ?? KeptChangeSchema.parse(JSON.parse(row.what)), now);
     });
+  });
+}
+
+/** One yes in decide(): a suggestion, and the owner's own wording of it when they changed it. */
+export interface Decision {
+  id: number;
+  change?: Change;
+}
+
+/** What the owner's answer may hold, as evidence, at most. */
+export const SAID_MAX = 4000;
+
+/**
+ * Many yeses and nos in one transaction (story so-05): all are written, or
+ * none. `said` is the owner's answer in their own words; each yes keeps it as
+ * the owner's evidence. A change of wording stays on the same fact: same kind,
+ * same name. A suggestion cannot get a yes and a no at once, and none is
+ * decided twice.
+ */
+export function decide(home: string, input: { yes: readonly Decision[]; no?: readonly number[]; said?: string; now?: string }): { yes: Array<{ id: number; link: string }>; no: number[] } {
+  const no = [...(input.no ?? [])];
+  const yesIds = input.yes.map((item) => item.id);
+  if (new Set([...yesIds, ...no]).size !== yesIds.length + no.length) throw new Error("A suggestion cannot get a yes and a no at once");
+  const said = input.said?.trim().slice(0, SAID_MAX) || undefined;
+  const now = input.now ?? new Date().toISOString();
+  const changes = input.yes.map((item) => (item.change ? ChangeSchema.parse(item.change) : null));
+  return write(home, (db) => {
+    for (const id of no) {
+      waitingRow(db, id);
+      db.prepare("UPDATE suggestions SET state = 'no', decided_at = ? WHERE id = ?").run(now, id);
+    }
+    const yes = input.yes.map((item, i) => {
+      const row = waitingRow(db, item.id);
+      const own = KeptChangeSchema.parse(JSON.parse(row.what));
+      const change = changes[i];
+      if (change && (change.kind !== own.kind || careerNodeKey(change.kind, change.name) !== careerNodeKey(own.kind, own.name))) {
+        throw new Error(`A change of wording must stay on the same fact (suggestion ${item.id})`);
+      }
+      return acceptOne(db, row, change ?? own, now, said);
+    });
+    return { yes, no };
   });
 }
 
@@ -364,6 +479,46 @@ export function refuse(home: string, ids: readonly number[], opts: { now?: strin
       waitingRow(db, id);
       db.prepare("UPDATE suggestions SET state = 'no', decided_at = ? WHERE id = ?").run(now, id);
     }
+  });
+}
+
+/** A fact that waits for the owner: there, not withdrawn, and without their yes. */
+function waitingFact(db: DatabaseSync, nodeId: number): { id: number; name: string } {
+  const node = db.prepare("SELECT id, name, confirmation_state, invalidated_at FROM career_nodes WHERE id = ?").get(nodeId) as { id: number; name: string; confirmation_state: string; invalidated_at: string | null } | undefined;
+  if (!node) throw new DecisionError("not_found", `No fact ${nodeId}`);
+  if (node.invalidated_at) throw new DecisionError("decided", `Fact ${nodeId} was said no to already`);
+  if (node.confirmation_state === "owner_confirmed") throw new DecisionError("decided", `Fact ${nodeId} has the owner's yes already`);
+  return { id: Number(node.id), name: node.name };
+}
+
+/**
+ * The owner's yes to a fact that waits (one a document or an import put in
+ * the record without their yes). It covers the fact as it stands: its level
+ * and the evidence attached. "The owner said it" is added with the date.
+ */
+export function sayYesToFact(home: string, nodeId: number, opts: { now?: string } = {}): { link: string } {
+  const now = opts.now ?? new Date().toISOString();
+  return write(home, (db) => {
+    const node = waitingFact(db, nodeId);
+    sayYes(db, node.id, { now });
+    addCareerEvidence({ nodeId: node.id }, { sourceKind: "owner", source: `sosia:fact/${node.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${node.name}.`, stance: "affirms" }, { db, now });
+    reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
+    return { link: `sosia:fact/${node.id}` };
+  });
+}
+
+/**
+ * The owner's no to a fact that waits. The fact is withdrawn, not removed:
+ * its row and evidence stay, it leaves the index and every answer, and an
+ * import that finds it again never brings it back (the graph never clears a
+ * withdrawal; only the owner's yes to a suggestion does).
+ */
+export function sayNoToFact(home: string, nodeId: number, opts: { now?: string } = {}): void {
+  const now = opts.now ?? new Date().toISOString();
+  write(home, (db) => {
+    const node = waitingFact(db, nodeId);
+    invalidateCareerNode(node.id, {}, { db, now });
+    reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
   });
 }
 
@@ -391,8 +546,26 @@ export function takeBack(home: string, id: number): void {
     db.prepare("DELETE FROM evidence_set_aside WHERE suggestion_id = ?").run(id);
     const drop = db.prepare("DELETE FROM career_evidence WHERE id = ? AND target = ?");
     for (const evidenceId of added) drop.run(evidenceId, target);
+    const unhold = db.prepare("DELETE FROM held_evidence WHERE evidence_id = ?");
+    for (const evidenceId of added) unhold.run(evidenceId);
     const unmark = db.prepare("UPDATE career_evidence SET owner_confirmed = ?, stance = ? WHERE id = ? AND target = ?");
     for (const item of marked) unmark.run(item.owner_confirmed, item.stance, item.id, target);
+    if (undo.facet && undo.change.do === "facet") {
+      // Only this answer's words go; what was there before, and a yes said to the thing itself since, stay.
+      const { facet, value } = undo.change;
+      const onFile = listCareerFacets(undo.nodeId, { db }).find((item) => item.facet === facet) ?? null;
+      const left = withoutWords(onFile?.value ?? null, value);
+      const { had } = undo.facet;
+      const base = { nodeId: undo.nodeId, facet };
+      if (onFile && left !== null) {
+        // Words are left: what stood before the yes, or what was written since.
+        const stood = had?.status === "answered" ? had : { status: "answered" as const, source: onFile.source === row.from_source ? `sosia:fact/${undo.nodeId}` : onFile.source, updatedAt: onFile.updatedAt };
+        restoreCareerFacet(undo.nodeId, facet, { ...base, ...stood, value: left }, { db });
+      } else restoreCareerFacet(undo.nodeId, facet, had?.status === "skipped" ? { ...base, ...had, value: null } : null, { db });
+      reindex(db, undo.nodeId, now);
+      waitAgain(db, row);
+      return;
+    }
     db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(undo.nodeId);
     if (undo.yes) putBack(db, "owner_yes", undo.yes);
     if (undo.node) {
@@ -403,8 +576,16 @@ export function takeBack(home: string, id: number): void {
       db.prepare("DELETE FROM career_nodes WHERE id = ?").run(undo.nodeId);
     }
     reindex(db, undo.nodeId, now);
-    db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?").run(id);
+    waitAgain(db, row);
   });
+}
+
+/** A yes taken back waits again, unless it came from an answer the owner took back meanwhile: then it goes. */
+function waitAgain(db: DatabaseSync, row: SuggestionRow): void {
+  const turn = interviewTurn(db, row.from_source);
+  const gone = turn && !db.prepare("SELECT 1 FROM passages WHERE recording_id = ? AND seq = ?").get(turn.recording, turn.turn);
+  if (gone) db.prepare("DELETE FROM suggestions WHERE id = ?").run(row.id);
+  else db.prepare("UPDATE suggestions SET state = 'waiting', decided_at = NULL, undo = NULL WHERE id = ?").run(row.id);
 }
 
 // ---- Material the owner adds (story ap-09) ----

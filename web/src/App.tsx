@@ -2,8 +2,9 @@
 // A window without a key says so and takes the code the terminal shows.
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { get, getKey, start, takeCodeFromAddress } from "./api.ts";
+import { ApiError, get, getKey, send, start, takeCodeFromAddress, type Page } from "./api.ts";
 import { applyMotionChoice } from "./motion.ts";
+import { applyTheme, type Theme } from "./theme.ts";
 import { Busy } from "./parts/Busy.tsx";
 import { CodeForm } from "./parts/CodeForm.tsx";
 import { Frame, type NavId } from "./parts/Frame.tsx";
@@ -24,7 +25,10 @@ import { WhoMaySee } from "./screens/WhoMaySee.tsx";
 import { Timeline } from "./screens/Timeline.tsx";
 import { Waiting } from "./screens/Waiting.tsx";
 
-type Phase = "starting" | "ready" | "ended";
+/** ended: a key stopped working. code_needed: no key and no code. code_used: the code in the address was refused. */
+type Phase = "starting" | "ready" | "ended" | "code_needed" | "code_used";
+/** As many as the Waiting screen reads of each list. */
+const WAITING_LIMIT = 100;
 
 export function App() {
   const [phase, setPhase] = useState<Phase>("starting");
@@ -33,15 +37,34 @@ export function App() {
   const route = useRoute();
 
   useEffect(() => {
+    if (phase !== "ready") return;
+    const present = () => {
+      if (document.visibilityState === "visible") void send("POST", "/api/update", { present: true }).catch(() => {});
+    };
+    present();
+    const timer = window.setInterval(present, 30_000);
+    document.addEventListener("visibilitychange", present);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", present); };
+  }, [phase]);
+
+  useEffect(() => {
     applyMotionChoice();
     if (begun.current) return;
     begun.current = true;
     const code = takeCodeFromAddress();
-    if (!code) return setPhase(getKey() ? "ready" : "ended");
+    if (!code) return setPhase(getKey() ? "ready" : "code_needed");
     start(code)
       .then(() => setPhase("ready"))
-      .catch(() => setPhase(getKey() ? "ready" : "ended"));
+      .catch((failure) => setPhase(getKey() ? "ready" : failure instanceof ApiError ? "code_used" : "code_needed"));
   }, []);
+
+  // Light or dark as chosen in Settings, kept in the twin's folder; until it is read, the computer's.
+  useEffect(() => {
+    if (phase !== "ready") return;
+    get<{ theme: Theme }>("/api/theme")
+      .then(({ theme }) => applyTheme(theme))
+      .catch(() => undefined);
+  }, [phase]);
 
   // The menu offers How you sound only when there are cards: a round dealt, or cards waiting.
   const [voice, setVoice] = useState(false);
@@ -50,6 +73,25 @@ export function App() {
     let live = true;
     get<{ round: unknown; waiting: number }>("/api/voice/round")
       .then((r) => live && setVoice(r.round !== null || r.waiting > 0))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [phase, round, route.screen]);
+
+  // More carries the count of what waits for the owner's yes, as the Waiting screen counts it: facts and
+  // suggestions, read again on every screen. A full page of either shows as "100+".
+  const [waiting, setWaiting] = useState({ n: 0, more: false });
+  useEffect(() => {
+    if (phase !== "ready") return;
+    let live = true;
+    // With no twin yet (first run, a restore under way) there is nothing to count, and nothing is asked.
+    get<{ twin: unknown }>("/api/status")
+      .then(async ({ twin }) => {
+        if (!twin) return live && setWaiting({ n: 0, more: false });
+        const [facts, suggestions] = await Promise.all([get<Page<unknown>>("/api/facts", { waiting: 1, limit: WAITING_LIMIT }), get<Page<unknown>>("/api/waiting", { limit: WAITING_LIMIT })]);
+        if (live) setWaiting({ n: facts.items.length + suggestions.items.length, more: facts.next !== null || suggestions.next !== null });
+      })
       .catch(() => undefined);
     return () => {
       live = false;
@@ -68,7 +110,7 @@ export function App() {
   }, [started]);
 
   return (
-    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"}>
+    <Frame current={phase === "ready" ? navOf(route) : null} voice={voice || route.screen === "voice"} waiting={waiting.n} waitingMore={waiting.more}>
       {phase === "starting" && (
         <>
           <h1>Your twin</h1>
@@ -77,10 +119,10 @@ export function App() {
       )}
       {phase === "ready" && <Busy key={`busy-${round}`} onLeft={changed} />}
       {phase === "ready" && <Screen key={round} route={route} onSessionEnded={ended} onChanged={changed} />}
-      {phase === "ended" && (
+      {(phase === "ended" || phase === "code_needed" || phase === "code_used") && (
         <>
           <h1>Your twin</h1>
-          <State kind="session_ended">
+          <State kind={phase === "ended" ? "session_ended" : phase}>
             <CodeForm onStarted={started} />
           </State>
         </>
@@ -92,8 +134,8 @@ export function App() {
 const navOf = (route: Route): NavId => (route.screen === "recording" ? "record" : route.screen === "sides" || route.screen === "seen" || route.screen === "public" || route.screen === "neighbours" ? "settings" : route.screen);
 
 function Screen({ route, onSessionEnded, onChanged }: { route: Route; onSessionEnded: () => void; onChanged: () => void }) {
-  if (route.screen === "record") return <Record open={route.open} onSessionEnded={onSessionEnded} />;
-  if (route.screen === "talk") return <Chat onSessionEnded={onSessionEnded} />;
+  if (route.screen === "record") return <Record open={route.open} view={route.view} sort={route.sort} only={route.only} onSessionEnded={onSessionEnded} />;
+  if (route.screen === "talk") return <Chat ask={route.ask} onSessionEnded={onSessionEnded} />;
   if (route.screen === "map") return <SkillMap onSessionEnded={onSessionEnded} />;
   if (route.screen === "add") return <Add onSessionEnded={onSessionEnded} />;
   if (route.screen === "waiting") return <Waiting onSessionEnded={onSessionEnded} />;

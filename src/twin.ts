@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import {
   backsDirectly,
+  CAREER_NODE_KINDS,
   careerNodeKey,
   getCareerNode,
   getCareerNodeDetail,
@@ -21,7 +22,7 @@ import {
   type FluencyTier,
 } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
-import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
+import { evidenceHold, facetsShown, originOf, recordingHold, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
 import { ownerYes, type OwnerYes } from "./yes.ts";
 
@@ -34,6 +35,8 @@ export interface Hit {
   date: string | null;
   /** fact: how far it is confirmed. evidence: where it came from. recording: always "said, not confirmed". */
   standing: string;
+  /** A fact the owner denied. */
+  denied?: true;
 }
 
 const clip = (text: string, max = 400): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
@@ -58,7 +61,7 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | n
   if (kind === "fact") {
     const node = getCareerNode(id, { db });
     if (node?.invalidatedAt) return null;
-    return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState };
+    return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState, ...(node.confirmationState !== "owner_confirmed" && standing(db, node).answer === "denied by the owner" ? { denied: true as const } : {}) };
   }
   if (evidenceHold(db, id) !== null) return null;
   const row = db.prepare("SELECT source_kind, source, passage, created_at FROM career_evidence WHERE id = ?").get(id) as { source_kind: string; source: string; passage: string; created_at: string } | undefined;
@@ -73,11 +76,19 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | n
  */
 const RANKED_AT_MOST = 4000;
 
+/** Facts are found by their own words, never by what they are, so a search for nothing but a kind ("employer", "roles") lists the facts of that kind. */
+const kindsOf = (words: readonly string[]): CareerNodeKind[] => {
+  const kinds = words.map((word) => CAREER_NODE_KINDS.find((kind) => word === kind || word === `${kind}s`));
+  return kinds.every((kind) => kind !== undefined) ? [...new Set(kinds)] : [];
+};
+
 /** Every word first; when nothing holds them all, any of them. */
 export function find(db: DatabaseSync, query: string, opts: { limit?: number; kind?: FindKind } = {}): Hit[] {
-  const words = [...new Set(keyTokens(foldText(query)))].map((word) => `"${word.replaceAll('"', "")}"`);
+  const tokens = [...new Set(keyTokens(foldText(query)))];
+  const words = tokens.map((word) => `"${word.replaceAll('"', "")}"`);
   if (!words.length) return [];
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 10), 1), 50);
+  const kinds = opts.kind === undefined || opts.kind === "fact" ? kindsOf(tokens) : [];
   const kind = opts.kind ? [opts.kind] : [];
   const count = db.prepare("SELECT count(*) AS n FROM find_index WHERE find_index MATCH ?");
   const ranked = db.prepare(`SELECT link, kind FROM find_index WHERE find_index MATCH ? ${opts.kind ? "AND kind = ?" : ""} ORDER BY rank LIMIT ?`);
@@ -88,7 +99,13 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   };
   let rows = run(words.join(" AND "));
   if (!rows.length && words.length > 1) rows = run(words.join(" OR "));
-  return rows.map((row) => readHit(db, row.link, row.kind)).filter((hit) => hit !== null);
+  const hits = rows.map((row) => readHit(db, row.link, row.kind)).filter((hit) => hit !== null);
+  if (!kinds.length) return hits;
+  // What still goes on first, then the newest.
+  const listed = db.prepare(`SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY valid_to IS NOT NULL, valid_from DESC, id LIMIT ?`).all(...kinds, limit) as Array<{ id: number }>;
+  const facts = listed.map((row) => readHit(db, `sosia:fact/${row.id}`, "fact")).filter((hit) => hit !== null);
+  const seen = new Set(facts.map((hit) => hit.link));
+  return [...facts, ...hits.filter((hit) => !seen.has(hit.link))].slice(0, limit);
 }
 
 const LINK = /^sosia:(fact|evidence|recording|document)\/(\d+)(?:#(turn|t|line)=(\d+))?$/;
@@ -119,10 +136,12 @@ export function open(db: DatabaseSync, link: string) {
     const fact = {
       ...detail,
       evidence: shown(db, detail.evidence),
+      facets: facetsShown(db, id, detail.facets),
       versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence) })),
-      edges: detail.edges.map((edge) => ({ ...edge, evidence: shown(db, edge.evidence) })),
+      edges: detail.edges.map((edge) => ({ ...edge, other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence) })),
     };
-    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, fact };
+    // The same answer prove() gives, so the window can say a disputed fact is disputed.
+    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, fact };
   }
   if (kind === "evidence") {
     const row = db.prepare("SELECT * FROM career_evidence WHERE id = ?").get(id) as { source: string; source_kind: CareerEvidence["sourceKind"] } | undefined;
@@ -140,6 +159,8 @@ export function open(db: DatabaseSync, link: string) {
   let seq = 0;
   if (unit === "turn") seq = Number(place);
   else if (unit === "t") seq = (db.prepare("SELECT max(seq) AS seq FROM passages WHERE recording_id = ? AND at_seconds <= ?").get(id, Number(place)) as { seq: number | null }).seq ?? 0;
+  // The first turn that is there: an interview can begin with one the owner took back.
+  else seq = Number((db.prepare("SELECT min(seq) AS seq FROM passages WHERE recording_id = ?").get(id) as { seq: number | null }).seq ?? 0);
   const turns = db.prepare(`${PASSAGE} WHERE p.recording_id = ? AND p.seq BETWEEN ? AND ? ORDER BY p.seq`).all(id, seq - 2, seq + 2) as unknown as PassageRow[];
   if (!turns.some((turn) => turn.seq === seq)) return null;
   return { ...base, held: null, turns: turns.map((turn) => ({ link: `sosia:recording/${id}#turn=${turn.seq}`, at: turn.at_seconds === null ? null : clock(turn.at_seconds), speaker: turn.speaker, owner: turn.own === 1, here: turn.seq === seq, text: turn.text })) };
@@ -256,6 +277,16 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
     result.set(node.id, standingFrom(standingOf(db, node, { attached: own, all: own.filter((item) => !held.has(item.id)), yes: yeses.get(node.id) ?? null, aside })));
   }
   return result;
+}
+
+/**
+ * Current facts without the owner's yes that the owner denied. The owner has
+ * answered those with a no, so they wait for no yes (PANT-4037): Record says
+ * "Denied by you", and Waiting and Home's count leave them out.
+ */
+export function deniedFacts(db: DatabaseSync): Set<number> {
+  const open = listCareerNodes({}, { db }).filter((node) => !node.invalidatedAt && node.confirmationState !== "owner_confirmed");
+  return new Set([...standings(db, open)].filter(([, stands]) => stands.answer === "denied by the owner").map(([id]) => id));
 }
 
 /**
@@ -414,6 +445,8 @@ export function status(db: DatabaseSync) {
     skillsWithLevel: count("SELECT count(*) AS n FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL AND fluency_tier IS NOT NULL AND fluency_tier <> 'rusty'"),
     facts: count("SELECT count(*) AS n FROM career_nodes WHERE invalidated_at IS NULL"),
     factsConfirmed: count("SELECT count(*) AS n FROM career_nodes WHERE invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'"),
+    /** Current facts the owner denied: answered, so they wait for no yes. */
+    factsDenied: deniedFacts(db).size,
     evidence: count("SELECT count(*) AS n FROM career_evidence"),
     ownPassages: count("SELECT count(*) AS n FROM find_index WHERE kind = 'recording'"),
     heldEvidence: count("SELECT count(*) AS n FROM held_evidence"),

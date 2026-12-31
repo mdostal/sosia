@@ -13,17 +13,19 @@ import { DatabaseSync } from "node:sqlite";
 
 import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup.ts";
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
-import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
+import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
+import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock } from "./lock.ts";
-import { type CopyState, shrinkCopy } from "./public-copy.ts";
+import { copiesHolding, type CopyState, shrinkCopy } from "./public-copy.ts";
 import { recordingPrint } from "./recordings.ts";
-import { SOSIA_CHAT, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
+import { SOSIA_CHAT, SOSIA_INTERVIEW, WRITING_APPLICATION_ID, writingPrint } from "./writing.ts";
 
 export { ForgottenError, forgottenIn, keepForgottenOut, recordingPrint };
 
-export type SourceKind = "document" | "recording" | "writing";
+export type SourceKind = "document" | "recording" | "writing" | "draft";
 const LINK = /^sosia:(document|recording|writing)\/(\d+)$/;
+const DRAFT_LINK = /^sosia:draft\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
 /** A link that does not name a source, or a source that is not here. */
 export class ForgetError extends Error {
@@ -52,18 +54,20 @@ export interface WhatGoes {
   backups: number;
   /** What is out of reach and stays as it is. */
   outOfReach: string;
-  /** Public copies outside the folder that held it: they must be replaced. The copy in the folder is made again without it. */
+  /** Public copies outside the folder that hold it: they must be replaced. Said before the yes and after. The copy in the folder is made again without it. */
   publicCopies?: CopyState[];
 }
 
 const OUT_OF_REACH =
-  "Backups written outside this folder, and copies a restore set aside beside it, are not changed. A model already trained on it keeps what it learned until it is trained again.";
+  "Backups written outside this folder, copies a restore set aside beside it, and exported training datasets are not changed. A model already trained on it keeps what it learned until it is trained again.";
 
 
-function parse(link: string): { kind: SourceKind; id: number } {
+function parse(link: string): { kind: "document" | "recording" | "writing"; id: number } | { kind: "draft"; id: string } {
+  const draft = DRAFT_LINK.exec(link.trim());
+  if (draft) return { kind: "draft", id: draft[1]!.toLowerCase() };
   const match = LINK.exec(link.trim());
-  if (!match) throw new ForgetError("not_a_source", "Forget takes a document, a recording or a piece of writing: sosia:document/<n>, sosia:recording/<n> or sosia:writing/<n>");
-  return { kind: match[1] as SourceKind, id: Number(match[2]) };
+  if (!match) throw new ForgetError("not_a_source", "Forget takes a document, a recording or a piece of writing: sosia:document/<n>, sosia:recording/<n> or sosia:writing/<n>; a draft pair uses sosia:draft/<uuid>");
+  return { kind: match[1] as "document" | "recording" | "writing", id: Number(match[2]) };
 }
 
 // ---------------------------------------------------------------- the twin
@@ -72,6 +76,8 @@ interface Source {
   /** Prints kept in choices.db, so the source stays out. */
   prints: string[];
   name: string;
+  /** An interview's own id: its answers are in the training set under it. */
+  interview?: string;
 }
 
 /** The source as the live twin has it, and the prints it is known by. */
@@ -83,7 +89,7 @@ function sourceIn(db: DatabaseSync, kind: "document" | "recording", id: number):
   }
   const row = db.prepare("SELECT * FROM episodes WHERE id = ?").get(id) as { title: string; source: string; external_id: string; content_hash?: string | null; file_path?: string | null } | undefined;
   if (!row) throw new ForgetError("not_found", `No recording ${id}`);
-  return { name: row.title, prints: [recordingPrint(row.source, row.external_id), row.content_hash ?? null, fileHash(row.file_path)].filter((p): p is string => Boolean(p)) };
+  return { name: row.title, ...(row.source === INTERVIEW ? { interview: row.external_id } : {}), prints: [recordingPrint(row.source, row.external_id), row.content_hash ?? null, fileHash(row.file_path)].filter((p): p is string => Boolean(p)) };
 }
 
 /** What a scrub of one twin-shaped file takes out. */
@@ -137,19 +143,40 @@ function dropChats(file: string, links: readonly string[]): string[] {
   }
 }
 
+/** Shared halves connect pairs: erase and tombstone the entire connected set. */
+function connectedPairPrints(db: DatabaseSync, prints: readonly string[]): string[] {
+  const all = new Set(prints);
+  if (!hasTable(db, "draft_pairs")) return [...all];
+  const rows = db.prepare("SELECT fingerprint, draft_fingerprint FROM draft_pairs").all() as Array<{ fingerprint: string; draft_fingerprint: string }>;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const row of rows) {
+      if (!all.has(row.fingerprint) && !all.has(row.draft_fingerprint)) continue;
+      for (const print of [row.fingerprint, row.draft_fingerprint]) if (!all.has(print)) { all.add(print); changed = true; }
+    }
+  }
+  return [...all];
+}
+
 /** Takes pieces out of the training set: by print, or the turns of a deleted chat. Prints are kept, so they are never taken back. */
-function dropWritingIn(file: string, prints: readonly string[], chatIds: readonly string[], remember: boolean, at: string): number {
+function dropWritingIn(file: string, prints: readonly string[], chatIds: readonly string[], interviews: readonly string[], remember: boolean, at: string): number {
   if (!fs.existsSync(file)) return 0;
   const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
   try {
     if (pragma(db, "application_id") !== WRITING_APPLICATION_ID || !hasTable(db, "pieces")) return 0;
     db.exec("PRAGMA secure_delete = ON; BEGIN IMMEDIATE");
+    const connected = connectedPairPrints(db, prints);
     let dropped = 0;
-    for (const print of prints) dropped += Number(db.prepare("DELETE FROM pieces WHERE fingerprint = ?").run(print).changes);
-    for (const id of chatIds) dropped += Number(db.prepare("DELETE FROM pieces WHERE source = ? AND substr(external_id, 1, ?) = ?").run(SOSIA_CHAT, id.length + 1, `${id}/`).changes);
+    for (const print of connected) {
+      if (hasTable(db, "draft_pairs")) dropped += Number(db.prepare("DELETE FROM draft_pairs WHERE fingerprint = ? OR draft_fingerprint = ?").run(print, print).changes);
+      dropped += Number(db.prepare("DELETE FROM pieces WHERE fingerprint = ?").run(print).changes);
+    }
+    const threads = [...chatIds.map((id) => [SOSIA_CHAT, id] as const), ...interviews.map((id) => [SOSIA_INTERVIEW, id] as const)];
+    for (const [source, id] of threads) dropped += Number(db.prepare("DELETE FROM pieces WHERE source = ? AND substr(external_id, 1, ?) = ?").run(source, id.length + 1, `${id}/`).changes);
     if (remember) {
       db.exec("CREATE TABLE IF NOT EXISTS forgotten (fingerprint TEXT PRIMARY KEY, forgotten_at TEXT NOT NULL)");
-      for (const print of prints) db.prepare("INSERT OR IGNORE INTO forgotten (fingerprint, forgotten_at) VALUES (?, ?)").run(print, at);
+      for (const print of connected) db.prepare("INSERT OR IGNORE INTO forgotten (fingerprint, forgotten_at) VALUES (?, ?)").run(print, at);
     }
     db.exec("COMMIT");
     db.exec("VACUUM");
@@ -202,6 +229,8 @@ interface Work {
   files: string[];
   links: string[];
   chats: string[];
+  /** Interviews whose answers leave the training set. */
+  interviews: string[];
   writingPrints: string[];
 }
 
@@ -254,7 +283,7 @@ function scrubCopy(file: string, name: string, work: Work, at: string): boolean 
     }
   })();
   if (id === TWIN_APPLICATION_ID) return scrubTwinFile(file, work.prints) !== null;
-  if (id === WRITING_APPLICATION_ID) return dropWritingIn(file, work.writingPrints, work.chats, true, at) > 0;
+  if (id === WRITING_APPLICATION_ID) return dropWritingIn(file, work.writingPrints, work.chats, work.interviews, true, at) > 0;
   if (name === "chats.db") return dropChats(file, work.links).length > 0;
   if (name === "choices.db") {
     const db = new DatabaseSync(file);
@@ -280,14 +309,51 @@ function pieceIn(home: string, id: number): { name: string; fingerprint: string 
   }
 }
 
+/** Both halves of a draft pair go together, including copies in older backups. */
+function pairIn(home: string, id: string): { name: string; prints: string[] } {
+  const file = path.join(home, "writing.db");
+  const db = fs.existsSync(file) ? new DatabaseSync(file, { readOnly: true }) : null;
+  try {
+    const row = db && hasTable(db, "draft_pairs") ? db.prepare("SELECT neighbour, fingerprint, draft_fingerprint FROM draft_pairs WHERE id = ?").get(id) : undefined;
+    if (!row) throw new ForgetError("not_found", `No draft pair ${id}`);
+    return { name: `Draft pair from ${row.neighbour}`, prints: [String(row.fingerprint), String(row.draft_fingerprint)] };
+  } finally { db?.close(); }
+}
+
+/** A writing link may name the approved half of a pair. Forget its draft too. */
+function pairedPrints(home: string, fingerprint: string): string[] {
+  const db = new DatabaseSync(path.join(home, "writing.db"), { readOnly: true });
+  try {
+    return connectedPairPrints(db, [fingerprint]);
+  } finally { db.close(); }
+}
+
+/** How many answers of these interviews are in the training set. */
+function interviewPieces(home: string, ids: readonly string[]): number {
+  const file = path.join(home, "writing.db");
+  if (!ids.length || !fs.existsSync(file)) return 0;
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    if (!hasTable(db, "pieces")) return 0;
+    return ids.reduce((n, id) => n + Number((db.prepare("SELECT count(*) AS n FROM pieces WHERE source = ? AND substr(external_id, 1, ?) = ?").get(SOSIA_INTERVIEW, id.length + 1, `${id}/`) as { n: number }).n), 0);
+  } finally {
+    db.close();
+  }
+}
+
 /** Reads what forgetting a link would take, and from where. Writes nothing. */
 function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind: SourceKind } {
   const { kind, id } = parse(link);
   const canonical = `sosia:${kind}/${id}`;
   const base = { link: canonical, kind, evidence: 0, facts: { gone: [] as string[], weaker: [] as string[] }, suggestions: 0, files: 0, chats: 0, writing: 0, snapshots: 0, backups: 0, outOfReach: OUT_OF_REACH };
+  if (kind === "draft") {
+    const pair = pairIn(home, id);
+    const work: Work = { prints: new Set(), files: [], links: [canonical], chats: [], interviews: [], writingPrints: pairedPrints(home, pair.prints[0]!) };
+    return { kind, work, goes: { ...base, name: pair.name, stillIn: null, writing: 1, backups: backupsIn(home).length } };
+  }
   if (kind === "writing") {
     const piece = pieceIn(home, id);
-    const work: Work = { prints: new Set(), files: [], links: [canonical], chats: [], writingPrints: [piece.fingerprint] };
+    const work: Work = { prints: new Set(), files: [], links: [canonical], chats: [], interviews: [], writingPrints: pairedPrints(home, piece.fingerprint) };
     return { kind, work, goes: { ...base, name: piece.name, stillIn: null, writing: 1, backups: backupsIn(home).length } };
   }
   const db = openTwin(home);
@@ -308,8 +374,11 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
       }
     }
     const writingPrints = p.documents.map((row) => documentPrint(row.text)).filter(Boolean);
-    const work: Work = { prints, files: files.map((f) => `files/${path.basename(f)}`), links, chats, writingPrints };
+    const interviews = source.interview ? [source.interview] : [];
+    const work: Work = { prints, files: files.map((f) => `files/${path.basename(f)}`), links, chats, interviews, writingPrints };
     const mirror = getMeta(db, "mode") === "mirror";
+    // A fact that stays but loses the yes goes out of a public copy as well.
+    const copies = copiesHolding(home, [...links, ...losesYes(db, p).map((node) => `sosia:fact/${node.id}`)]);
     return {
       kind,
       work,
@@ -322,9 +391,10 @@ function survey(home: string, link: string): { goes: WhatGoes; work: Work; kind:
         suggestions: p.suggestions.length,
         files: files.length,
         chats: chats.length,
-        writing: chats.length + writingPrints.length,
+        writing: chats.length + writingPrints.length + interviewPieces(home, interviews),
         snapshots: snapshotsIn(home).length,
         backups: backupsIn(home).length,
+        ...(copies.length ? { publicCopies: copies } : {}),
       },
     };
   } finally {
@@ -354,7 +424,7 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
     return busyAsBusyError(home, () => {
       const { goes, work, kind } = survey(home, link);
       // The prints first: if anything below stops half way, the source still never comes back.
-      if (kind !== "writing") {
+      if (kind !== "writing" && kind !== "draft") {
         const choices = openChoices(home);
         try {
           addForgotten(choices, kind, work.prints, at);
@@ -373,7 +443,7 @@ export function forget(home: string, link: string, opts: { now?: string } = {}):
       }
       const chats = dropChats(path.join(home, "chats.db"), work.links);
       work.chats = [...new Set([...work.chats, ...chats])];
-      dropWritingIn(path.join(home, "writing.db"), work.writingPrints, work.chats, true, at);
+      dropWritingIn(path.join(home, "writing.db"), work.writingPrints, work.chats, work.interviews, true, at);
       if (fs.existsSync(choicesPath(home))) {
         const choices = openChoices(home);
         try {

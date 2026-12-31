@@ -183,6 +183,21 @@ moments:
     build: >-
       The card stays where it is with Undo until the page is left; the list never closes up under the pointer. Focus goes to the
       receipt, never to the next Yes, so pressing Enter twice cannot say yes twice. After No: words appear, no half.
+  - id: suggestion-arrives
+    name: "A suggestion from an answer"
+    trigger: "Reading the owner's answer in Questions gives a suggestion"
+    moves: "Its words appear under the answer, in their place. No half, no tick, nothing slides. The answer above stays still (mo-still)"
+    class: mo-appear
+    properties: [opacity]
+    duration: quick
+    easing: fade
+    less_motion: "The words appear in 120 ms"
+    why: >-
+      A suggestion is not yet true, so it must not look accepted. It appears as words appear after a No. It is not drawn as
+      the owner's words, since a model may have made it.
+    build: >-
+      Not waiting-yes and never mo-meet: those mean the owner said yes. Its passage is marked in the source colour. Saying yes
+      to it on the question screen is waiting-yes, unchanged; only then does the twin's half meet the owner's.
   - id: add-drop
     name: "A file dropped in Add"
     trigger: "A file is held over the box; then let go"
@@ -335,6 +350,7 @@ moments:
     less_motion: "Fades in place; the back card lies straight, still 28 px aside"
     why: "Both versions start on the same line, so the eye can compare."
     build: "Deck.tsx, element.animate"
+    other_ways: "vt-06: on Both on one card and One card yes or no there is no back card; the words change in place with a quick fade (Deck appear()), the same with less motion. A sideways throw there answers (card-throw) instead of swapping."
   - id: round-end
     name: "The end of a round"
     trigger: "The fifth answer"

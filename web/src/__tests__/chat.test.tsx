@@ -19,7 +19,7 @@ type Line = Record<string, unknown>;
  * A made-up server: /api/model and /api/open answer at once; /api/chat
  * streams the lines a test pushes, one ChatEvent per line, until it ends.
  */
-function server(model: unknown = MODEL, kept: KeptChat[] = [], sides: Array<{ id: number; name: string; tone: string }> = []) {
+function server(model: unknown = MODEL, kept: KeptChat[] = [], sides: Array<{ id: number; name: string; tone: string }> = [], state: () => unknown = () => ({ chosen: true, running: true })) {
   const chats = [...kept];
   const calls: Array<{ url: URL; init: RequestInit }> = [];
   let push: (line: Line) => void = () => {};
@@ -28,6 +28,7 @@ function server(model: unknown = MODEL, kept: KeptChat[] = [], sides: Array<{ id
     const url = new URL(String(input), "http://127.0.0.1:4000/");
     calls.push({ url, init });
     if (url.pathname === "/api/model") return Response.json(model);
+    if (url.pathname === "/api/model/state") return Response.json(state());
     if (url.pathname === "/api/sides") return Response.json({ sides, sources: [], waiting: 0, waitingPieces: [], pieces: [], again: [] });
     if (url.pathname === "/api/open") return Response.json({ ...OPENED, link: url.searchParams.get("link") });
     if (url.pathname === "/api/chats") return Response.json({ items: chats.map(({ turns, ...rest }) => ({ ...rest, turns: turns.length })), next: null });
@@ -72,6 +73,29 @@ const GOOD = "They brazed a tandem frame in one weekend (sosia:evidence/4).";
 const BAD = "They are faster than most builders.";
 
 describe("talk to the twin", () => {
+  it("says in one line that answers wait while the chosen model is not running, and not once it runs (PANT-4402)", async () => {
+    let running = false;
+    const { calls } = server(MODEL, [], [], () => ({ chosen: true, running }));
+    render(<Chat onSessionEnded={() => {}} />);
+    const line = await screen.findByText("Your model is not running, so answers wait.", { exact: false });
+    expect(within(line).getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("#/settings");
+    // The Ask button stays: nothing is hidden.
+    expect(screen.getByRole("button", { name: "Ask" })).toBeTruthy();
+    // It never asks the model a question to know.
+    expect(calls.some((c) => c.url.pathname === "/api/model/try" || c.url.pathname === "/api/chat")).toBe(false);
+    running = true;
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await vi.waitFor(() => expect(screen.queryByText("Your model is not running", { exact: false })).toBeNull());
+  });
+
+  it("says nothing about running when the server cannot tell (PANT-4402)", async () => {
+    server(MODEL, [], [], () => ({ chosen: true, running: null }));
+    render(<Chat onSessionEnded={() => {}} />);
+    await screen.findByRole("textbox", { name: "Ask your twin" });
+    await act(async () => {});
+    expect(screen.queryByText("Your model is not running", { exact: false })).toBeNull();
+  });
+
   it("opens each claim's source beside the answer with one click (chat.steps_to_a_source = 1)", async () => {
     const s = server();
     render(<Chat onSessionEnded={() => {}} />);
@@ -353,12 +377,32 @@ describe("kept chats (ap-18)", () => {
     await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
     expect(await screen.findByRole("heading", { name: "What did I braze?" })).toBeTruthy();
     expect(await screen.findByRole("button", { name: /They brazed a tandem frame/ })).toBeTruthy();
-    // The current setting says nothing about who answered an earlier question.
+    // A chat kept by an older Sosia did not keep who answered, and the current setting says nothing about it.
     expect(screen.queryByText(/^Answered by /)).toBeNull();
     expect(screen.getByText("1 passage from your twin was sent to the model.")).toBeTruthy();
     await ask("And when?");
     const body = JSON.parse(String(s.calls.find((call) => call.url.pathname === "/api/chat")!.init.body));
     expect(body).toEqual({ id: KEPT.id, text: "And when?" });
+  });
+
+  it("shows who answered a kept chat and where it went, as when it was new (PANT-4063)", async () => {
+    const answered: KeptChat = { ...KEPT, turns: [KEPT.turns[0]!, { ...KEPT.turns[1]!, answeredBy: "made-up-plan-model", sentTo: { to: "Heimdall", online: true, model: "auto" } }] };
+    server(MODEL, [answered]);
+    render(<Chat onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("region", { name: "Your chats" });
+    await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
+    expect(await screen.findByText("Answered by made-up-plan-model.")).toBeTruthy();
+    expect(screen.getByText("1 passage from your twin was sent to Heimdall.")).toBeTruthy();
+  });
+
+  it("says a kept answer from this computer stayed here", async () => {
+    const here: KeptChat = { ...KEPT, turns: [KEPT.turns[0]!, { ...KEPT.turns[1]!, sentTo: { to: "this computer", online: false, model: "made-up-llm" } }] };
+    server(MODEL, [here]);
+    render(<Chat onSessionEnded={() => {}} />);
+    const list = await screen.findByRole("region", { name: "Your chats" });
+    await userEvent.click(within(list).getByRole("button", { name: "Go on: What did I braze?" }));
+    expect(await screen.findByText("1 passage from your twin was sent to made-up-llm on this computer.")).toBeTruthy();
+    expect(screen.queryByText(/^Answered by /)).toBeNull();
   });
 
   it("goes on with a kept chat in its own side, whatever side was picked before", async () => {
@@ -437,5 +481,22 @@ describe("a draft in a kept chat (ap-12 with ap-18)", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Check it" }));
     await screen.findByRole("list", { name: "What does not fit" });
     expect(s.checks[0]).toEqual({ text: DRAFT, side: 2 });
+  });
+});
+
+describe("a question from Home", () => {
+  it("is put in the box and not sent", async () => {
+    const { calls } = server();
+    render(<Chat ask="What am I best at, and what shows it?" onSessionEnded={() => {}} />);
+    const box = (await screen.findByLabelText("Ask your twin")) as HTMLInputElement;
+    expect(box.value).toBe("What am I best at, and what shows it?");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.some((c) => c.url.pathname === "/api/chat")).toBe(false);
+  });
+
+  it("with no model yet, says the question needs one", async () => {
+    server(NO_MODEL);
+    render(<Chat ask="What am I best at, and what shows it?" onSessionEnded={() => {}} />);
+    expect(await screen.findByText("To ask “What am I best at, and what shows it?”, your twin needs a model first.")).toBeTruthy();
   });
 });

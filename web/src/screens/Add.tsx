@@ -3,7 +3,7 @@
 // and leaves the others. A document waits for the owner to mark its lines; a
 // transcript may be held until the owner names their voice or releases it.
 // Nothing here makes a fact: marked lines become a suggestion that waits for a yes.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedRecording, type OpenedDocument, type ReadByModel } from "../api.ts";
 import { Folders } from "../parts/Folders.tsx";
@@ -39,7 +39,6 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [list, setList] = useState<List>({ state: "loading" });
   const [pasting, setPasting] = useState(false);
   const [over, setOver] = useState(false);
-  const picker = useRef<HTMLInputElement>(null);
 
   const ended = useCallback(
     (error: unknown) => {
@@ -97,23 +96,24 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
           <h2>Drop files here</h2>
           <p>Papers, notes, documents, transcripts, a LinkedIn export. PDF, Word, text, or LinkedIn's zip.</p>
         </div>
-        <button type="button" className="btn mo-press" onClick={() => picker.current?.click()}>
-          Choose files
-        </button>
-        <input
-          ref={picker}
-          className="visually-hidden"
-          type="file"
-          multiple
-          accept=".pdf,.docx,.txt,.md,.vtt,.srt,.zip,application/pdf,text/plain,application/zip"
-          aria-label="Files to add"
-          tabIndex={-1}
-          onChange={(event) => {
-            const files = [...(event.target.files ?? [])];
-            event.target.value = "";
-            void take(files);
-          }}
-        />
+        {/* The browser's own input takes the keyboard and the screen reader; the label is what shows. */}
+        <span className="file-pick">
+          <input
+            id="add-files"
+            className="visually-hidden"
+            type="file"
+            multiple
+            accept=".pdf,.docx,.txt,.md,.vtt,.srt,.zip,application/pdf,text/plain,application/zip"
+            onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              event.target.value = "";
+              void take(files);
+            }}
+          />
+          <label htmlFor="add-files" className="btn mo-press">
+            Choose files
+          </label>
+        </span>
       </div>
 
       {sent.length > 0 && (

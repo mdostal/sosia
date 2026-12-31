@@ -1,6 +1,7 @@
 // Where a twin lives and how its database is opened. A twin's database
 // carries its own SQLite application id. Anything else (a job database, a
 // stranger's file) is refused before a single table is created in it.
+import { privateFolder } from "./private-folder.ts";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,8 +14,8 @@ import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). */
-export const TWIN_FORMAT = 4;
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). */
+export const TWIN_FORMAT = 5;
 
 /**
  * What others suggest and the owner decides (story so-06), as format 3 adds
@@ -37,6 +38,18 @@ export const SUGGESTION_TABLES = `
 `;
 
 /**
+ * Where a career interview stands (story so-24), as format 5 adds it. What was
+ * said is a recording (episodes, source "interview"); this keeps what a pause
+ * must keep. progress is JSON, written only by src/interview/session.ts.
+ */
+export const INTERVIEW_TABLES = `
+  CREATE TABLE IF NOT EXISTS interviews (
+    recording_id INTEGER PRIMARY KEY, depth TEXT NOT NULL CHECK (depth IN ('early_career', 'mid_career', 'staff_exec')),
+    state TEXT NOT NULL CHECK (state IN ('going', 'paused', 'done')), progress TEXT NOT NULL, started_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  );
+`;
+
+/**
  * - mirror: a copy of what another program still owns. Import replaces it; nothing may be written to it.
  * - own: this twin is the original. Import refuses to touch it.
  */
@@ -50,6 +63,8 @@ export function twinHome(env: NodeJS.ProcessEnv = process.env): string {
 export const twinDbPath = (home: string): string => path.join(home, "twin.db");
 /** Says the opening film was played on this computer (first-run.ts). Kept in the folder, as the window's own storage changes with its port. */
 export const OPENING_SEEN = "opening-seen";
+/** Light or dark, when the owner chose one in Settings (theme.ts). Kept in the folder for the same reason. */
+export const THEME_FILE = "theme";
 
 const pragma = (db: DatabaseSync, name: string): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0]);
 
@@ -90,7 +105,7 @@ export const RECORDING_TABLES: Readonly<Record<string, string>> = {
  */
 export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: DatabaseSync) => void } = {}): DatabaseSync {
   if (fs.existsSync(file)) throw new Error(`${file} already exists`);
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  privateFolder(path.dirname(file));
   const making = `${file}.making-${process.pid}-${randomBytes(4).toString("hex")}`;
   fs.closeSync(fs.openSync(making, "wx", 0o600));
   let db: DatabaseSync | null = null;
@@ -116,6 +131,7 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
       CREATE VIRTUAL TABLE find_index USING fts5 (text, link UNINDEXED, kind UNINDEXED, tokenize = 'porter unicode61 remove_diacritics 2');
     `);
     db.exec(SUGGESTION_TABLES);
+    db.exec(INTERVIEW_TABLES);
     for (const sql of Object.values(RECORDING_TABLES)) db.exec(sql);
     setMeta(db, "mode", mode);
     opts.midway?.(db);
@@ -159,6 +175,7 @@ export function busyAsBusyError<T>(home: string, work: () => T): T {
 export function openTwin(home: string): DatabaseSync {
   const file = twinDbPath(home);
   if (!fs.existsSync(file)) throw new Error(`No twin in ${home}. Make one in the window (sosia app), or bring one in: sosia import gigradar --db <gigs.db> --owner "<name>"`);
+  if (process.platform === "win32") privateFolder(home);
   return busyAsBusyError(home, () => openTwinFile(home, file));
 }
 

@@ -4,8 +4,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  GAP_VALUE,
   type GraphSnapshot,
   type SnapshotNode,
+  conflictProbe,
   detectCareerDepth,
   knowledgeState,
   parseVoiceTranscript,
@@ -155,8 +157,8 @@ describe("rankGapProbes", () => {
     const router = snap.nodes.find((n) => n.name === "Route Optimizer")!;
     router.attributes.dateVariants = ["2010-2012", "2011-2014"];
     const probes = rankGapProbes(snap, { profile: "staff_exec", nodeIds: [router.id], facets: ["outcomes"], now: NOW });
-    expect(probes[0]).toMatchObject({ gap: "ambiguous_claim", probe: "ambiguity", facet: null });
-    expect(probes[0]!.text).toMatch(/2010-2012 vs 2011-2014/);
+    expect(probes[0]).toMatchObject({ gap: "ambiguous_claim", probe: "ambiguity", facet: "dates", choices: ["2010-2012", "2011-2014"] });
+    expect(probes[0]!.text).toMatch(/2010-2012 or 2011-2014/);
   });
 
   it("asks a freshness confirmation for a stale skill, not for a current one", () => {
@@ -187,6 +189,27 @@ describe("rankGapProbes", () => {
     expect(metric(router.id)).toBeGreaterThan(metric(ledger.id));
   });
 
+  it("scores each gap as its value times what is unknown, and a lead probe 2 more", () => {
+    const snap = empty();
+    const [textiles, music] = [node("domain", "Textiles"), node("domain", "Music")];
+    const dated = node("project", "Shed plan", { attributes: { dateVariants: ["2010-2012", "2011-2014"] } });
+    const crossed = node("project", "Loom board", { summary: "Plans a warp." });
+    const stale = node("skill", "Tablet weaving", { fluencyTier: "rusty", lastPracticedAt: "2009-01" });
+    snap.nodes.push(textiles, music, dated, crossed, stale);
+    snap.edges.push(edge(crossed, textiles, "in_domain"));
+    const rank = (leadProbe?: "transfer") => rankGapProbes(snap, { profile: "mid_career", nodeIds: [dated.id, crossed.id, stale.id], facets: [], now: NOW, ...(leadProbe ? { leadProbe } : {}) });
+    const probes = rank();
+    for (const probe of probes) expect(probe.value).toBeCloseTo(GAP_VALUE[probe.gap] * (1 - knowledgeState(snap, probe.nodeId)), 2);
+    const order = [...new Set(probes.map((probe) => probe.gap))];
+    expect(order[0]).toBe("ambiguous_claim");
+    expect(order[1]).toBe("missing_metric");
+    expect(order.slice(2, 4).sort()).toEqual(["stale_skill", "unlinked_transfer"]);
+    expect(order[4]).toBe("unconfirmed");
+    expect(GAP_VALUE.missing_facet).toBeLessThan(GAP_VALUE.unconfirmed);
+    const value = (all: typeof probes, id: number) => all.find((probe) => probe.nodeId === id && probe.probe === "transfer")!.value;
+    expect(value(rank("transfer"), crossed.id)).toBeCloseTo(value(probes, crossed.id) + 2, 2);
+  });
+
   it("wording follows the depth", () => {
     const snap = student();
     const capstone = snap.nodes.find((n) => n.name === "Campus Rideshare App")!;
@@ -214,5 +237,57 @@ describe("parseVoiceTranscript", () => {
 
   it("leaves a control word inside an answer alone", () => {
     expect(parseVoiceTranscript("I had to keep going after the outage for two days").control).toBeNull();
+  });
+});
+
+describe("conflictProbe", () => {
+  const evidence = (target: string, extra: Partial<GraphSnapshot["evidence"][number]>): GraphSnapshot["evidence"][number] => ({
+    target,
+    sourceKind: "document",
+    passage: "",
+    ownerConfirmed: false,
+    stance: null,
+    ...extra,
+  });
+
+  it("offers the distinct dated readings as choices on the dates facet", () => {
+    const yard = node("project", "Harbour Crane Scheduler", { attributes: { dateVariants: ["2018-2019", "2018-2019", "2017-2020", "2016"] } });
+    expect(conflictProbe(yard, [])).toEqual({
+      text: "Your sources disagree on the dates for Harbour Crane Scheduler: 2018-2019 or 2017-2020 or 2016. Which is right?",
+      choices: ["2018-2019", "2017-2020", "2016"],
+      facet: "dates",
+    });
+  });
+
+  it("does not ask about dates the owner already answered", () => {
+    const yard = node("project", "Harbour Crane Scheduler", { attributes: { dateVariants: ["2018", "2019"] } });
+    expect(conflictProbe(yard, [], [{ nodeId: yard.id, facet: "dates", status: "answered", value: "2018" }])).toBeNull();
+    const snap = empty();
+    snap.nodes.push(yard);
+    snap.facets.push({ nodeId: yard.id, facet: "dates", status: "answered", value: "2018" });
+    expect(rankGapProbes(snap, { profile: "mid_career", nodeIds: [yard.id], facets: [], now: NOW }).some((p) => p.gap === "ambiguous_claim")).toBe(false);
+  });
+
+  it("does not count the same reading twice as a conflict", () => {
+    const yard = node("project", "Harbour Crane Scheduler", { attributes: { dateVariants: ["2018", "2018"] } });
+    expect(conflictProbe(yard, [])).toBeNull();
+  });
+
+  it("offers a source and a doubting answer as the two choices, with no facet", () => {
+    const tool = node("skill", "Fortran");
+    const items = [
+      evidence(`node:${tool.id}`, { sourceKind: "document", passage: "Fortran solvers for tidal models" }),
+      evidence(`node:${tool.id}`, { sourceKind: "answer", passage: "I only read Fortran, never wrote it.", stance: "denies" }),
+    ];
+    expect(conflictProbe(tool, items)).toMatchObject({ choices: ["Fortran solvers for tidal models", "I only read Fortran, never wrote it."], facet: null });
+  });
+
+  it("does not count a staged interview proposal as the owner doubting a source", () => {
+    const tool = node("skill", "Fortran");
+    const items = [
+      evidence(`node:${tool.id}`, { sourceKind: "document", passage: "Fortran solvers for tidal models" }),
+      evidence(`node:${tool.id}`, { sourceKind: "answer", passage: "outcomes: tidal models", stance: "unclear", proposal: true }),
+    ];
+    expect(conflictProbe(tool, items)).toBeNull();
   });
 });

@@ -1,0 +1,89 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { createTwin, twinDbPath } from "../home.ts";
+import { installed } from "../app/installed.ts";
+import { Session } from "../app/launch.ts";
+import { startServer } from "../app/server.ts";
+
+const roots: string[] = [];
+afterEach(() => { for (const dir of roots.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "installed-"));
+  roots.push(root);
+  const home = path.join(root, "empty");
+  const other = path.join(root, "another folder");
+  fs.mkdirSync(other);
+  const env = { HOME: root, SOSIA_CONFIG: path.join(root, "config"), SOSIA_EXEC: "/usr/bin/sosia-desktop", SOSIA_TRAY: "1", APPIMAGE: path.join(root, "My 100% App.AppImage"), APPDIR: root };
+  return { home, other, env, root };
+}
+
+it("opens the chosen twin now and on restart without changing its files or reusing the old key", async () => {
+  const { home, other, env, root } = fixture();
+  createTwin(twinDbPath(other), "own").close();
+  const bytes = fs.readFileSync(twinDbPath(other));
+  for (const first of [true, false]) {
+    const session = new Session();
+    const desktop = installed(env, "linux", async () => other);
+    const server = await startServer({ home, desktop, session, demoHome: path.join(root, "demo") });
+    let key = session.key;
+    const call = (route: string, method = "GET") => fetch(server.url + "api/" + route, { method, headers: { Origin: new URL(server.url).origin, Authorization: "Bearer " + key } });
+    try {
+      if (first) {
+        expect(await (await call("status")).json()).toMatchObject({ twin: null });
+        const answer = await (await call("desktop/pick", "POST")).json() as { key: string };
+        expect((await call("status")).status).toBe(401);
+        key = answer.key;
+      }
+      expect(await (await call("desktop")).json()).toMatchObject({ home: other });
+      expect(await (await call("status")).json()).toMatchObject({ twin: { mode: "own" } });
+    } finally { await server.close(); }
+    expect(fs.readdirSync(other)).toEqual(["twin.db"]);
+    expect(fs.readFileSync(twinDbPath(other)).equals(bytes)).toBe(true);
+  }
+  expect(installed({ ...env, SOSIA_HOME: home }, "linux").resolve(home, "demo")).toBe(home);
+});
+
+it("asks for the folder through the AppImage itself, or the installed program where there is none", async () => {
+  const { env, root } = fixture();
+  const asked: string[] = [];
+  const picker = async (exe: string) => { asked.push(exe); return ""; };
+  await installed(env, "linux", picker).pick(path.join(root, "demo"));
+  await installed({ ...env, APPIMAGE: undefined, APPDIR: undefined }, "linux", picker).pick(path.join(root, "demo"));
+  expect(asked).toEqual([env.APPIMAGE, env.SOSIA_EXEC]);
+});
+
+it("refuses a non-twin without writing anything", async () => {
+  const { other, env } = fixture();
+  fs.writeFileSync(twinDbPath(other), "ordinary file");
+  const desktop = installed(env, "linux", async () => other);
+  await expect(desktop.pick("demo")).rejects.toThrow(/twin/);
+  expect(fs.readdirSync(other)).toEqual(["twin.db"]);
+  expect(fs.readFileSync(twinDbPath(other), "utf8")).toBe("ordinary file");
+  expect(fs.existsSync(env.SOSIA_CONFIG)).toBe(false);
+});
+
+it("keeps login, background and AppImage integration independent and reversible", () => {
+  const { env, root } = fixture();
+  fs.writeFileSync(path.join(root, "Sosia.png"), "icon");
+  const app = installed(env, "linux");
+  expect(app.view()).toMatchObject({ login: false, background: false, menu: false });
+  app.set("menu", true);
+  app.set("background", true);
+  app.set("login", true);
+  const entry = path.join(root, ".config/autostart/sosia.desktop");
+  expect(fs.readFileSync(entry, "utf8")).toContain('My 100%% App.AppImage"');
+  app.set("login", false);
+  expect(fs.existsSync(entry)).toBe(false);
+  expect(installed(env, "linux").view()).toMatchObject({ login: false, background: true, menu: true });
+  app.set("menu", false);
+  app.set("background", false);
+  expect(fs.readdirSync(path.join(root, ".local/share/applications"))).toEqual([]);
+  expect(fs.readdirSync(env.SOSIA_CONFIG)).toEqual([]);
+  const mac = installed({ ...env, SOSIA_EXEC: "/Applications/Sosia.app/Contents/MacOS/sosia-desktop" }, "darwin");
+  expect(mac.view().menu).toBeUndefined();
+  mac.set("login", true);
+  mac.set("login", false);
+  expect(fs.readdirSync(path.join(root, "Library/LaunchAgents"))).toEqual([]);
+});

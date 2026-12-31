@@ -106,7 +106,7 @@ test("the panel takes focus when opened by keyboard and gives it back on close",
   await openWindow(page, await serve("demo"));
   await ready(page);
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
-  const row = page.getByRole("table", { name: "Skills" }).getByRole("button").first();
+  const row = page.getByRole("table", { name: "Skills" }).locator("tbody").getByRole("button").first();
   await row.focus();
   await page.keyboard.press("Enter");
   const panel = source(page);
@@ -143,14 +143,43 @@ test("in a mirror, an opened record says GigRadar owns it", async ({ page, serve
   await expect(page.getByRole("region", { name: "GigRadar owns this" })).toBeVisible();
 });
 
-test("what waits for a yes is shown, and nothing can be changed yet", async ({ page, serve }) => {
+test("what waits for a yes is shown, and each fact has its own yes and no", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await ready(page);
   await page.getByRole("link", { name: "Waiting" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/wait for your yes/);
-  await expect(page.getByRole("button", { name: /^(Yes|No|Change it|Later)$/ })).toHaveCount(0);
+  // Every fact that waits has one Yes and one No (PANT-4410), and nothing says yes to everything.
+  const facts = page.locator("[data-fact]");
+  const count = await facts.count();
+  expect(count).toBeGreaterThan(0);
+  for (let i = 0; i < count; i++) {
+    await expect(facts.nth(i).getByRole("button", { name: /^Yes, / })).toHaveCount(1);
+    await expect(facts.nth(i).getByRole("button", { name: /^No, / })).toHaveCount(1);
+  }
+  for (const text of await page.getByRole("button").allTextContents()) expect(text).not.toMatch(/\ball\b|every/i);
   await page.getByRole("button", { name: "Where it comes from" }).first().click();
   await expect(source(page)).toBeVisible();
+});
+
+test("a fact that waits is said yes to, and another no, and the record shows both", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await ready(page);
+  await page.getByRole("link", { name: "Waiting" }).click();
+  const yes = page.getByRole("listitem", { name: "TIG welding", exact: true });
+  await yes.getByRole("button", { name: "Yes, TIG welding", exact: true }).click();
+  await expect(yes).toContainText("It is on your record now.");
+  await expect(yes.getByRole("button", { name: /^(Yes|No), / })).toHaveCount(0);
+  const no = page.getByRole("listitem", { name: "Kubernetes", exact: true });
+  await no.getByRole("button", { name: "No, Kubernetes", exact: true }).click();
+  await expect(no).toContainText("It is off your record and will not come back.");
+  await expect(no.getByRole("button", { name: /^(Yes|No|Where it comes from), / })).toHaveCount(0);
+  // Both stick: after a reload, neither waits any more.
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/wait for your yes/);
+  await expect(page.getByRole("listitem", { name: "TIG welding", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("listitem", { name: "Kubernetes", exact: true })).toHaveCount(0);
+  await page.getByRole("link", { name: /Record/ }).click();
+  await expect(page.getByRole("row", { name: /TIG welding/ })).toContainText("Yes");
 });
 
 for (const path of ["#/record", "#/waiting", "#/recording/1?turn=1"]) {
@@ -162,7 +191,7 @@ for (const path of ["#/record", "#/waiting", "#/recording/1?turn=1"]) {
       await page.goto(page.url().replace(/#.*$/, "") + path);
       await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
       await expect(page.getByRole("main")).toHaveCount(1);
-      if (path === "#/record") await page.getByRole("table", { name: "Skills" }).getByRole("button").first().click();
+      if (path === "#/record") await page.getByRole("table", { name: "Skills" }).locator("tbody").getByRole("button").first().click();
       if (path === "#/waiting") await expect(page.getByRole("list", { name: "Waiting for your yes" })).toBeVisible();
       if (path.startsWith("#/recording/")) await expect(page.getByRole("list", { name: "What was said" })).toBeVisible();
       await still(page);
@@ -195,6 +224,48 @@ test("390 wide: the record's controls are 44 px high and nothing is cut off", as
   }
 });
 
+test("390 wide: Only stays on the line of its select (PANT-4405)", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openWindow(page, await serve("demo"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  const label = (await page.locator("label[for=find-kind]").boundingBox())!;
+  const select = (await page.getByLabel("Only", { exact: true }).boundingBox())!;
+  expect(Math.abs(label.y + label.height / 2 - (select.y + select.height / 2))).toBeLessThan(4);
+  expect(select.x - (label.x + label.width)).toBeLessThan(24);
+});
+
+test("a sort and the not-yet filter outlive a reload (PANT-4405)", async ({ page, serve }) => {
+  await openWindow(page, await serve("demo"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  const skills = page.getByRole("table", { name: "Skills" });
+  await skills.getByRole("button", { name: "Proof" }).click();
+  await page.getByRole("button", { name: "Only not yet" }).click();
+  await expect(page).toHaveURL(/#\/record\?sort=-proof&only=not-yet$/);
+  await page.reload();
+  await expect(skills.getByRole("columnheader", { name: /Proof/ })).toHaveAttribute("aria-sort", "descending");
+  await expect(page.getByRole("button", { name: "Only not yet" })).toHaveAttribute("aria-pressed", "true");
+  for (const yes of await skills.locator("tbody tr td:last-child").allTextContents()) expect(yes).toBe("Not yet");
+});
+
+test("1280 wide: an open source leaves the skill table's columns in view (PANT-4043)", async ({ page, serve }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openWindow(page, await serve("demo"));
+  await ready(page);
+  await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+  const skills = page.getByRole("table", { name: "Skills" });
+  await skills.locator("tbody").getByRole("button").first().click();
+  await expect(source(page)).toBeVisible();
+  await still(page);
+  const panel = (await source(page).boundingBox())!;
+  for (const name of ["Level", "Proof", "Last used", "Your yes"]) {
+    const head = (await skills.getByRole("columnheader", { name }).boundingBox())!;
+    expect(head.x + head.width, name).toBeLessThanOrEqual(panel.x);
+  }
+  expect(await page.evaluate(() => document.querySelector(".table-wrap")!.scrollWidth <= document.querySelector(".table-wrap")!.clientWidth)).toBe(true);
+});
+
 // The README's picture, from the made-up demo twin: SOSIA_PICTURES=1 npx playwright test -g "README picture".
 test("README picture of the record", async ({ page, serve }) => {
   test.skip(!process.env.SOSIA_PICTURES, "only when SOSIA_PICTURES is set");
@@ -203,7 +274,37 @@ test("README picture of the record", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await ready(page);
   await page.goto(page.url().replace(/#.*$/, "") + "#/record");
-  await page.getByRole("table", { name: "Skills" }).getByRole("button").first().click();
+  await page.getByRole("table", { name: "Skills" }).locator("tbody").getByRole("button").first().click();
   await expect(source(page).getByRole("status")).toHaveCount(0);
   await page.screenshot({ path: new URL("../../docs/pictures/record.png", import.meta.url).pathname });
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`forgetting a turn clears the panel and refreshes Record in ${scheme}`, async ({ page, serve }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openWindow(page, await serve("demo"));
+    await ready(page);
+    await page.goto(page.url().replace(/#.*$/, "") + "#/record");
+    const box = page.getByRole("searchbox", { name: "Search the twin" });
+    await box.fill("jig planner");
+    await box.press("Enter");
+    const hit = page.getByRole("button", { name: /Frame shop planning at 0:40/ });
+    await hit.press("Enter");
+    const panel = source(page);
+    await expect(panel).toContainText("every tube miter");
+    await expect(panel.getByText("Who may see it")).toBeVisible();
+    await panel.getByRole("button", { name: "Forget this source" }).press("Enter");
+    await panel.getByRole("button", { name: "Forget it" }).press("Enter");
+    await expect(panel.getByRole("status")).toContainText("is forgotten here");
+    await expect(panel.getByRole("status")).toBeFocused();
+    await expect(panel).not.toContainText("every tube miter");
+    await expect(panel.getByRole("link")).toHaveCount(0);
+    await expect(panel.getByText("Who may see it")).toHaveCount(0);
+    await expect(panel.getByRole("button")).toHaveText("Close");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
+    await expect(page.getByRole("list", { name: "Found" })).toContainText(/jig planner/i);
+    await expect(hit).toHaveCount(0);
+    await expect(page.getByText(/every tube miter/)).toHaveCount(0);
+  });
+}

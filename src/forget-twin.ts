@@ -6,7 +6,9 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 
+import { withoutWords } from "./facet-words.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
+import { ASKER, INTERVIEW } from "./interview/kept.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
 
 export const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
@@ -67,8 +69,10 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   if (!links.length || !hasTable(db, "career_evidence")) return result;
 
   // The words of the source, line by line and turn by turn, to find evidence that quotes it without naming it.
-  const wholes = [...documents.map((row) => row.text), ...episodes.map((row) => parseTranscript(row.body).map((turn) => turn.text).join("\n"))].map(squeeze);
-  const units = [...documents.flatMap((row) => row.text.split("\n")), ...episodes.flatMap((row) => parseTranscript(row.body).map((turn) => turn.text))]
+  // In an interview only the answers are its own words: a question can name what another source says.
+  const turnsOf = (row: (typeof episodes)[number]): string[] => parseTranscript(row.body).filter((turn) => row.source !== INTERVIEW || turn.speaker !== ASKER).map((turn) => turn.text);
+  const wholes = [...documents.map((row) => row.text), ...episodes.map((row) => turnsOf(row).join("\n"))].map(squeeze);
+  const units = [...documents.flatMap((row) => row.text.split("\n")), ...episodes.flatMap(turnsOf)]
     .map(squeeze)
     .filter((unit) => unit.length >= QUOTE_MIN);
   const quotes = (passage: string): boolean => {
@@ -90,6 +94,8 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
       targets.add(row.target);
     }
   }
+  // A yes said to a fact itself (PANT-4410) covered the fact as it stood: when any of its evidence goes, that yes goes too.
+  for (const row of rows) if (targets.has(row.target) && row.source === `sosia:fact/${row.target.slice("node:".length)}`) result.evidence.add(Number(row.id));
   const left = (target: string): number => rows.filter((row) => row.target === target && !result.evidence.has(Number(row.id))).length;
   const nodeName = (id: number): string | null => (db.prepare("SELECT name FROM career_nodes WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? null;
   const edges = new Set<number>();
@@ -125,6 +131,14 @@ export function goneLinks(p: Plan): string[] {
   return [...p.links, ...[...p.evidence].map((id) => `sosia:evidence/${id}`), ...p.nodesGone.map((node) => `sosia:fact/${node.id}`), ...p.suggestions.map((id) => `sosia:suggestion/${id}`)];
 }
 
+/** A fact that stays, with nothing of the owner's left behind it, is no longer confirmed: the yes goes with its source. True before the plan is applied and after. */
+export function losesYes(db: DatabaseSync, p: Plan): Plan["weaker"] {
+  if (!p.weaker.length) return [];
+  const ownerKind = hasColumn(db, "career_evidence", "owner_confirmed") ? "owner_confirmed = 1 OR source_kind = 'owner'" : "source_kind = 'owner'";
+  const own = db.prepare(`SELECT id FROM career_evidence WHERE target = ? AND (${ownerKind})`);
+  return p.weaker.filter((node) => (own.all(`node:${node.id}`) as Array<{ id: number }>).every((row) => p.evidence.has(Number(row.id))));
+}
+
 /** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */
 export function apply(db: DatabaseSync, p: Plan): void {
   const run = (sql: string, ...values: Array<string | number>): void => {
@@ -138,6 +152,21 @@ export function apply(db: DatabaseSync, p: Plan): void {
     ifTable("held_evidence", "DELETE FROM held_evidence WHERE evidence_id = ?", id);
     ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE evidence_id = ?", id);
   }
+  // Words on a facet can come from several answers: only the ones from this source go, and the rest stays under its own source.
+  if (p.suggestions.length && hasTable(db, "career_facets")) {
+    const yes = db.prepare("SELECT undo FROM suggestions WHERE id = ? AND state = 'yes' AND undo IS NOT NULL");
+    for (const id of [...p.suggestions].reverse()) {
+      const row = yes.get(id) as { undo: string } | undefined;
+      const undo = row && (JSON.parse(row.undo) as { nodeId: number; change?: { do: string; facet?: string; value?: string }; facet?: { had: { source: string } | null } });
+      if (!undo?.facet || undo.change?.do !== "facet") continue;
+      const at = db.prepare("SELECT value, source FROM career_facets WHERE node_id = ? AND facet = ?").get(undo.nodeId, undo.change.facet!) as { value: string | null; source: string } | undefined;
+      if (!at) continue;
+      const left = withoutWords(at.value, undo.change.value!);
+      const gone = (source: string): boolean => p.links.some((link) => startsWith(source, link));
+      if (left === null) run("DELETE FROM career_facets WHERE node_id = ? AND facet = ?", undo.nodeId, undo.change.facet!);
+      else run("UPDATE career_facets SET value = ?, source = ? WHERE node_id = ? AND facet = ?", left, !gone(at.source) ? at.source : undo.facet.had && !gone(undo.facet.had.source) ? undo.facet.had.source : `sosia:fact/${undo.nodeId}`, undo.nodeId, undo.change.facet!);
+    }
+  }
   for (const id of p.suggestions) {
     ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE suggestion_id = ?", id);
     run("DELETE FROM suggestions WHERE id = ?", id);
@@ -150,16 +179,14 @@ export function apply(db: DatabaseSync, p: Plan): void {
     run("UPDATE career_nodes SET supersedes_id = NULL WHERE supersedes_id = ?", node.id);
     run("DELETE FROM career_nodes WHERE id = ?", node.id);
   }
-  // A fact that stays, with nothing of the owner's left behind it, is no longer confirmed: the yes went with its source.
-  const ownerKind = hasColumn(db, "career_evidence", "owner_confirmed") ? "owner_confirmed = 1 OR source_kind = 'owner'" : "source_kind = 'owner'";
-  for (const node of p.weaker) {
-    if (db.prepare(`SELECT 1 FROM career_evidence WHERE target = ? AND (${ownerKind})`).get(`node:${node.id}`)) continue;
+  for (const node of losesYes(db, p)) {
     ifTable("owner_yes", "DELETE FROM owner_yes WHERE node_id = ?", node.id);
     if (hasColumn(db, "career_nodes", "confirmation_state")) run("UPDATE career_nodes SET confirmation_state = 'inferred' WHERE id = ? AND confirmation_state = 'owner_confirmed'", node.id);
   }
   for (const episode of p.episodes) {
     ifTable("passages", "DELETE FROM passages WHERE recording_id = ?", episode.id);
     ifTable("held_recordings", "DELETE FROM held_recordings WHERE recording_id = ?", episode.id);
+    ifTable("interviews", "DELETE FROM interviews WHERE recording_id = ?", episode.id);
     if (hasTable(db, "consolidation_proposals") && hasColumn(db, "consolidation_proposals", "episode_id")) run("DELETE FROM consolidation_proposals WHERE episode_id = ?", episode.id);
     run("DELETE FROM episodes WHERE id = ?", episode.id);
   }

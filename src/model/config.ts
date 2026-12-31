@@ -10,6 +10,8 @@ import path from "node:path";
 
 import { z } from "zod";
 
+import { KEY_NAME, letKeyGo } from "../portunus.ts";
+
 export const MODEL_FILE = "model.json";
 
 /**
@@ -39,6 +41,8 @@ export interface ModelSetting {
   /** For `address`, `ollama` and `heimdall` only. */
   address?: string;
   key?: string;
+  /** In place of a key: its name in the owner's Portunus. The value is asked for when a request goes out. */
+  keyFrom?: string;
 }
 
 /** The setting as the window sees it: never the key. */
@@ -47,6 +51,8 @@ export interface ModelView {
   model: string;
   address: string | null;
   hasKey: boolean;
+  /** The key's name in Portunus, when it comes from there. */
+  keyFrom: string | null;
   /** True when what the twin finds leaves this computer. */
   online: boolean;
   /** Who gets it: a company, a host, or "this computer". */
@@ -123,7 +129,8 @@ export function viewOf(setting: ModelSetting): ModelView {
     provider: setting.provider,
     model: setting.model,
     address: setting.address ?? null,
-    hasKey: Boolean(setting.key),
+    hasKey: Boolean(setting.key ?? setting.keyFrom),
+    keyFrom: setting.keyFrom ?? null,
     online,
     to,
     sends: online ? (setting.provider === "heimdall" ? HEIMDALL_SENDS : sendsSentence(to)) : null,
@@ -135,6 +142,7 @@ const stored = z.object({
   model: z.string().min(1).max(200),
   address: z.string().min(1).max(500).optional(),
   key: z.string().min(1).max(1000).optional(),
+  keyFrom: z.string().regex(KEY_NAME).optional(),
 });
 
 /** What the window sends to save a setting. A missing key keeps the old one only for the same provider and address. */
@@ -143,6 +151,8 @@ export const SettingInput = z.object({
   model: z.string().trim().min(1).max(200),
   address: z.string().trim().max(500).optional(),
   key: z.string().trim().max(1000).optional(),
+  /** Null: no key from Portunus any more, also for the same place. */
+  keyFrom: z.string().regex(KEY_NAME).nullable().optional(),
 });
 export type SettingInput = z.infer<typeof SettingInput>;
 
@@ -163,7 +173,21 @@ export function readModel(home: string): ModelSetting | null {
   }
   const parsed = stored.safeParse(raw);
   if (!parsed.success) throw new ModelSettingError(`${MODEL_FILE} is not a setting Sosia knows. Choose the model again.`);
-  return Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v !== undefined)) as unknown as ModelSetting;
+  const setting = Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v !== undefined)) as unknown as ModelSetting;
+  // The file may come from a backup somebody made: "on this computer" has to be true of it, too.
+  const wrong = notAllowed(setting);
+  if (wrong) throw new ModelSettingError(`${MODEL_FILE} holds a setting Sosia does not use. ${wrong} Choose the model again.`);
+  return setting;
+}
+
+/** Why a setting may not be used, or null. The same for one just chosen and for one read from the file. */
+function notAllowed({ provider, model, address }: Pick<ModelSetting, "provider" | "model" | "address">): string | null {
+  // It goes to the claude command as an argument: a name, never something that reads as a flag.
+  if (provider === "claude" && !CLAUDE_MODEL.test(model)) return "Say a model the claude command knows, like sonnet, or default for its own choice.";
+  if (!address) return provider === "address" ? "Give the address the model answers at." : null;
+  if (provider === "ollama" && !isLocal(address)) return "Ollama is looked for on this computer only. For one elsewhere, use another address.";
+  if (provider === "heimdall" && !isLocal(address)) return "Heimdall is asked on this computer only.";
+  return checkModelAddress(address);
 }
 
 /** Checks a setting and keeps it. Returns what was saved. */
@@ -171,23 +195,16 @@ export function saveModel(home: string, input: SettingInput): ModelSetting {
   const provider = input.provider;
   const model = input.model.trim();
   if (!model) throw new ModelSettingError("Say which model.");
-  // It goes to the claude command as an argument: a name, never something that reads as a flag.
-  if (provider === "claude" && !CLAUDE_MODEL.test(model)) throw new ModelSettingError("Say a model the claude command knows, like sonnet, or default for its own choice.");
   let address: string | undefined;
   if (provider === "address") {
-    if (!input.address?.trim()) throw new ModelSettingError("Give the address the model answers at.");
-    address = tidy(input.address);
+    address = input.address?.trim() ? tidy(input.address) : undefined;
   } else if (provider === "ollama") {
     address = tidy(input.address?.trim() || OLLAMA_ADDRESS);
-    if (!isLocal(address)) throw new ModelSettingError("Ollama is looked for on this computer only. For one elsewhere, use another address.");
   } else if (provider === "heimdall") {
     address = tidy(input.address?.trim() || `${HEIMDALL_ADDRESS}/v1`);
-    if (!isLocal(address)) throw new ModelSettingError("Heimdall is asked on this computer only.");
   }
-  if (address) {
-    const refused = checkModelAddress(address);
-    if (refused) throw new ModelSettingError(refused);
-  }
+  const refused = notAllowed({ provider, model, ...(address ? { address } : {}) });
+  if (refused) throw new ModelSettingError(refused);
 
   let previous: ModelSetting | null = null;
   try {
@@ -199,11 +216,15 @@ export function saveModel(home: string, input: SettingInput): ModelSetting {
   const typed = input.key?.trim() || undefined;
   // For Heimdall the "key" is the app token the owner made in Heimdall for Sosia, never a provider key.
   // Ollama and the claude command take no key. Otherwise a key is the one typed now, or the old one for the very same place.
-  const key = provider === "ollama" || provider === "claude" ? undefined : (typed ?? (same ? previous?.key : undefined));
-  if ((KEYED as readonly string[]).includes(provider) && !key) throw new ModelSettingError(`${COMPANY[provider as (typeof KEYED)[number]]} needs your own key.`);
+  const takesKey = provider !== "ollama" && provider !== "claude";
+  // One or the other: the key typed now, the name chosen now, or what was there for the very same place.
+  const keyFrom = !takesKey || typed ? undefined : (input.keyFrom ?? (same && input.keyFrom !== null ? previous?.keyFrom : undefined));
+  const key = !takesKey || keyFrom ? undefined : (typed ?? (same ? previous?.key : undefined));
+  if ((KEYED as readonly string[]).includes(provider) && !key && !keyFrom) throw new ModelSettingError(`${COMPANY[provider as (typeof KEYED)[number]]} needs your own key.`);
 
-  const setting: ModelSetting = { provider, model, ...(address ? { address } : {}), ...(key ? { key } : {}) };
+  const setting: ModelSetting = { provider, model, ...(address ? { address } : {}), ...(key ? { key } : {}), ...(keyFrom ? { keyFrom } : {}) };
   write(filePath(home), setting);
+  if (previous?.keyFrom && previous.keyFrom !== keyFrom) letKeyGo(previous.keyFrom);
   return setting;
 }
 

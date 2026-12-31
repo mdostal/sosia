@@ -2,6 +2,7 @@
 // owning them for now, so the result is a mirror: built in a new file,
 // compared row by row, and only then put in place of the previous one. The
 // source is opened read-only and read in one transaction.
+import { renameLocked } from "./private-folder.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -92,11 +93,14 @@ function replace(building: string, file: string): void {
   try {
     current.exec("BEGIN EXCLUSIVE");
     assertReplaceable(current, file);
-    fs.renameSync(building, file);
+    if (process.platform !== "win32") fs.renameSync(building, file);
   } finally {
     if (current.isTransaction) current.exec("ROLLBACK");
     current.close();
   }
+  // Windows cannot replace an open SQLite file. The folder lock still
+  // excludes a switch to owner mode after the check above.
+  if (process.platform === "win32") renameLocked(building, file);
 }
 
 export function importGigradar(input: {

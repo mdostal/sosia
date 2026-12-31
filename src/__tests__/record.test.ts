@@ -321,13 +321,13 @@ describe("a yes taken back", () => {
 });
 
 describe("the format", () => {
-  it("is 4, with the suggestions, the documents and evidence that is a test", () => {
+  it("is 5, with the suggestions, the documents, evidence that is a test and interviews", () => {
     const home = twin();
-    expect(TWIN_FORMAT).toBe(4);
+    expect(TWIN_FORMAT).toBe(5);
     const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
     try {
       const names = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name);
-      expect(names).toEqual(expect.arrayContaining(["suggestions", "documents", "evidence_set_aside"]));
+      expect(names).toEqual(expect.arrayContaining(["suggestions", "documents", "evidence_set_aside", "interviews"]));
     } finally {
       db.close();
     }
