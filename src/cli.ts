@@ -352,6 +352,7 @@ async function main(): Promise<unknown> {
   if (command === "public") return publicCopy(home, rest, values.to);
   if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false, values.backup, values.gigradar, values["gigradar-never-asked"]);
   if (command === "upgrade") {
+    if (rest.length > 1) throw new Error(usageFor("upgrade"));
     if (rest[0] === "back") {
       const report = upgradeBack(home, { yes: values.yes ?? false });
       return values.yes ? { wentBack: true, ...report } : { wentBack: false, ...report, toGoBack: "sosia upgrade back --yes" };

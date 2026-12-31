@@ -92,6 +92,13 @@ describe("what going back would lose", () => {
     expect(folder()).toEqual(before);
   });
 
+  it("goes nowhere when the command has a word too many", () => {
+    upgraded();
+    const before = folder();
+    expect(() => cli("upgrade", "back", "7", "--yes")).toThrow("sosia upgrade back");
+    expect(folder()).toEqual(before);
+  });
+
   it("counts what was added, accepted and held since", () => {
     upgraded();
     lived();

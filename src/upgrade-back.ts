@@ -110,11 +110,13 @@ function holdAlone(file: string): { db: DatabaseSync; again: () => void } {
     if (now !== version) throw inUse();
   };
   try {
+    let mode: unknown;
     try {
-      db.exec("PRAGMA journal_mode = DELETE");
+      mode = Object.values(db.prepare("PRAGMA journal_mode = DELETE").get()!)[0];
     } catch (error) {
       throw isBusy(error) ? inUse() : error;
     }
+    if (mode !== "delete") throw inUse();
     again();
     // A log that stays would be read into the old file once it has this name.
     if (fs.existsSync(`${file}-wal`)) throw inUse();
