@@ -129,6 +129,7 @@ export function goneLinks(p: Plan): string[] {
 
 /** A fact that stays, with nothing of the owner's left behind it, is no longer confirmed: the yes goes with its source. True before the plan is applied and after. */
 export function losesYes(db: DatabaseSync, p: Plan): Plan["weaker"] {
+  if (!p.weaker.length) return [];
   const ownerKind = hasColumn(db, "career_evidence", "owner_confirmed") ? "owner_confirmed = 1 OR source_kind = 'owner'" : "source_kind = 'owner'";
   const own = db.prepare(`SELECT id FROM career_evidence WHERE target = ? AND (${ownerKind})`);
   return p.weaker.filter((node) => (own.all(`node:${node.id}`) as Array<{ id: number }>).every((row) => p.evidence.has(Number(row.id))));
