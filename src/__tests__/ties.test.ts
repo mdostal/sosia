@@ -95,6 +95,13 @@ describe("the edge the two kinds give", () => {
 });
 
 describe("the key", () => {
+  it("keeps names apart that differ only in a sign", () => {
+    const names = ["C", "C++", "C#", "F#", ".NET", "NET"];
+    const ties = names.map((name) => ({ ...LEDGERLINE, name }));
+    expect(new Set(ties.map((tie) => tieKey(tie))).size).toBe(names.length);
+    ties.forEach((a, i) => { ties.forEach((b, j) => { expect(same(a, b)).toBe(i === j); }); });
+  });
+
   it("is these nine parts in this order, with \"\" for what was not said", () => {
     // Written out: it goes into fingerprints that are compared for years. A change here brings refused ties back.
     expect(tieKey(TieSchema.parse(LEDGERLINE))).toBe('["skill","ledgerline","","role","systems developer","gullwing ferries","2009-04","",""]');
