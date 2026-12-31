@@ -316,15 +316,18 @@ it.each(['role', 'project'] as const)('changing the employer of a %s moves its l
     expect(read(db => listWaiting(db)).items[0]!.existing).toMatchObject({ employer: 'Southwind' });
     expect(accept(home, [waiting()[0]!.id])[0]!.link).toBe(`sosia:fact/${id}`);
 });
-it('an employer that is not on file closes the old link and is kept as written; an emptied one is taken away', () => {
+it('an employer that is not on file closes the old link, makes a proposed employer with an edge, and an emptied one is taken away', () => {
     const { id, north } = linked(), change = { do: 'fact', kind: 'role', name: 'Potter', employer: 'Northwind', from: '2019' } as const;
     offer(change);
     const ask = waiting()[0]!.id;
     accept(home, [ask], { change: { ...change, employer: 'Eastwind' } });
-    expect(links(id)).toEqual([]);
+    const eastwind = read(db => db.prepare("SELECT id, confirmation_state FROM career_nodes WHERE kind='employer' AND name='Eastwind'").get() as { id: number; confirmation_state: string });
+    expect(eastwind).toMatchObject({ confirmation_state: 'proposed' });
+    expect(links(id)).toEqual([eastwind.id]);
     expect(read(db => employerOf(id, factIdentities(db)))).toBe('Eastwind');
     takeBack(home, ask);
     expect(links(id)).toEqual([north]);
+    expect(read(db => db.prepare("SELECT id FROM career_nodes WHERE kind='employer' AND name='Eastwind'").all())).toEqual([]);
     accept(home, [ask], { change: { ...change, employer: null } });
     expect(links(id)).toEqual([]);
     expect(read(db => employerOf(id, factIdentities(db)))).toBeNull();

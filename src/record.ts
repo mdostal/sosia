@@ -19,6 +19,7 @@ import { certificateNameKey, certificateKey, certificateCovers, sameCertificate,
 import { unfinishedRestores } from "./backup-leftovers.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
+import { takeBackEmployer, writeEmployerEdge, type EmployerEdge, type MadeEmployer } from "./employer-edges.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
 import { addCareerEvidence, careerNodeKey, checkedDate, getCareerNode, linkCareerNodes, invalidateCareerNode, listCareerFacets, restoreCareerFacet, saveCareerFacet, upsertCareerNode, type CareerEvidence, type CareerFacetValue, type CareerNodeKind, type FluencyTier, type LifeMark } from "./graph/index.ts";
 import { readWrittenDate } from "./graph/dates.ts";
@@ -586,8 +587,10 @@ interface Undo {
   added?: number[];
   /** Evidence links created by this yes; pre-existing links are left alone. */
   certificateEdges?: number[];
-  /** Links to an employer this yes closed or made, as they were; `was` is undefined for one it made. */
-  employerEdges?: Array<{ id: number; was?: string | null }>;
+  /** Links to an employer this yes closed, opened, confirmed or made, with copies in `added`; `was` is undefined when a yes made the edge. */
+  employerEdges?: EmployerEdge[];
+  /** Employer created as `proposed` when not yet on file, with this yes's copied evidence ids. */
+  madeEmployer?: MadeEmployer;
   /** Evidence that was there before and that the yes marked, as it was. No passages: a held passage must not live on here. */
   marked?: Marked[];
   /** Written before `added`: every piece of evidence before the yes, passages included. Read only to take an old yes back. */
@@ -692,8 +695,20 @@ function acceptFacet(db: DatabaseSync, row: SuggestionRow, change: Extract<Chang
 /** After the yeses of one transaction, once for all of them: what they added is held or not, and their facts are in the index. */
 function indexYeses(db: DatabaseSync, ids: readonly number[]): void {
   const undos = (db.prepare("SELECT undo FROM suggestions WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(ids)) as Array<{ undo: string }>).map((row) => JSON.parse(row.undo) as Undo);
-  holdEvidence(db, undos.flatMap((undo) => undo.added ?? []));
-  for (const nodeId of new Set(undos.map((undo) => undo.nodeId))) reindex(db, nodeId, many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id)));
+  holdEvidence(
+    db,
+    undos.flatMap((undo) => [
+      ...(undo.added ?? []),
+      ...(undo.employerEdges?.flatMap((edge) => edge.added ?? []) ?? []),
+      ...(undo.madeEmployer?.added ?? []),
+    ]),
+  );
+  const nodeIds = new Set<number>();
+  for (const undo of undos) {
+    nodeIds.add(undo.nodeId);
+    if (undo.madeEmployer) nodeIds.add(undo.madeEmployer.id);
+  }
+  for (const nodeId of nodeIds) reindex(db, nodeId, many(db, "SELECT id FROM career_evidence WHERE target = ?", `node:${nodeId}`).map((item) => Number(item.id)));
 }
 
 const nextSeq = (db: DatabaseSync): number => Number((db.prepare("SELECT COALESCE(MAX(json_extract(undo, '$.seq')), 0) + 1 AS seq FROM suggestions").get() as { seq: number }).seq);
@@ -717,18 +732,20 @@ function moveEmployer(db: DatabaseSync, id: number, change: Extract<Change, { do
   if (!none && (!wanted || facts.byId.get(id)?.some((entry) => entry.identity.employer === wanted))) return [];
   const moved: NonNullable<Undo["employerEdges"]> = [];
   // A write, on every edge there is: `shown` leaves out one that is held.
-  for (const edge of db.prepare("SELECT e.id FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('part_of', 'role_at') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND 'node:' || e.to_id = ?").all(id, shown ?? null) as Array<{ id: number }>) {
+  for (const edge of db.prepare("SELECT e.id, e.confirmation_state, e.updated_at FROM career_edges e JOIN career_nodes n ON n.id = e.to_id WHERE e.from_id = ? AND e.relation IN ('part_of', 'role_at') AND n.kind = 'employer' AND e.invalidated_at IS NULL AND 'node:' || e.to_id = ?").all(id, shown ?? null) as Array<{ id: number; confirmation_state: string; updated_at: string }>) {
     db.prepare("UPDATE career_edges SET invalidated_at = ?, updated_at = ? WHERE id = ?").run(now, now, edge.id);
-    moved.push({ id: edge.id, was: null });
+    moved.push({ id: edge.id, was: null, wasState: edge.confirmation_state, wasUpdatedAt: edge.updated_at });
   }
   db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.suggestionEmployer', '$.suggestionEmployerId') WHERE id = ?").run(id);
   const to = wanted?.startsWith("node:") ? Number(wanted.slice(5)) : null;
-  if (none || to === null || !moved.length) return moved;
+  if (none || to === null) return moved;
+  const target = db.prepare("SELECT invalidated_at FROM career_nodes WHERE id = ? AND kind = 'employer'").get(to) as { invalidated_at: string | null } | undefined;
+  if (!target || target.invalidated_at) return moved;
   const relation = change.kind === "role" ? "role_at" : "part_of";
-  const had = db.prepare("SELECT id, invalidated_at FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ?").get(id, to, relation) as { id: number; invalidated_at: string | null } | undefined;
+  const had = db.prepare("SELECT id, invalidated_at, confirmation_state, updated_at FROM career_edges WHERE from_id = ? AND to_id = ? AND relation = ?").get(id, to, relation) as { id: number; invalidated_at: string | null; confirmation_state: string; updated_at: string } | undefined;
   const edge = linkCareerNodes({ fromId: id, toId: to, relation, confirmationState: "owner_confirmed" }, { db, now });
   db.prepare("UPDATE career_edges SET invalidated_at = NULL WHERE id = ?").run(edge.id);
-  moved.push(had ? { id: edge.id, was: had.invalidated_at } : { id: edge.id });
+  moved.push(had ? { id: edge.id, was: had.invalidated_at, wasState: had.confirmation_state, wasUpdatedAt: had.updated_at } : { id: edge.id });
   return moved;
 }
 
@@ -898,6 +915,24 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
 
   const after = (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(nodeTarget) as Array<{ id: number }>).map((item) => item.id);
 
+  let madeEmployer: MadeEmployer | undefined;
+  const namedEmployer =
+    !noEmployer && SCOPED.has(change.kind)
+      ? (change.do === "fact" ? change.employer : undefined) ?? (kept.do === "fact" ? kept.employer : undefined)
+      : undefined;
+  if (namedEmployer) {
+    const edgeResult = writeEmployerEdge(db, node.id, namedEmployer, row, "owner", now, { change });
+    if (edgeResult) {
+      const existing = employerEdges.find((edge) => edge.id === edgeResult.edge.id);
+      if (existing) {
+        if (edgeResult.edge.added?.length) existing.added = edgeResult.edge.added;
+      } else {
+        employerEdges.push(edgeResult.edge);
+      }
+      if (edgeResult.madeEmployer) madeEmployer = edgeResult.madeEmployer;
+    }
+  }
+
   const seq = nextSeq(db);
   const had = new Map(evidenceBefore.map((item) => [Number(item.id), item]));
   const added = after.filter((item) => !had.has(item));
@@ -906,7 +941,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const later = afterRows.get(Number(item.id));
     return later && (later.owner_confirmed !== item.owner_confirmed || later.stance !== item.stance || later.source_kind !== item.source_kind);
   });
-  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges };
+  const undo: Undo = { seq, nodeId: node.id, node: before, yes: yesBefore, added, marked, setAside: against, change, certificateEdges, employerEdges, ...(madeEmployer ? { madeEmployer } : {}) };
   db.prepare("UPDATE suggestions SET state = 'yes', decided_at = ?, undo = ?, accepted_by = 'owner' WHERE id = ?").run(now, JSON.stringify(undo), row.id);
   return { id: row.id, link: `sosia:fact/${node.id}` };
 }
@@ -1189,10 +1224,7 @@ export function takeBack(home: string, id: number): void {
       return;
     }
     for (const edge of undo.certificateEdges ?? []) db.prepare("DELETE FROM career_edges WHERE id = ? AND to_id = ?").run(edge, undo.nodeId);
-    for (const edge of undo.employerEdges ?? []) {
-      if (edge.was === undefined) db.prepare("DELETE FROM career_edges WHERE id = ? AND from_id = ?").run(edge.id, undo.nodeId);
-      else db.prepare("UPDATE career_edges SET invalidated_at = ? WHERE id = ? AND from_id = ?").run(edge.was, edge.id, undo.nodeId);
-    }
+    takeBackEmployer(db, id, undo);
     db.prepare("DELETE FROM owner_yes WHERE node_id = ?").run(undo.nodeId);
     if (undo.yes) putBack(db, "owner_yes", undo.yes);
     if (undo.node) {

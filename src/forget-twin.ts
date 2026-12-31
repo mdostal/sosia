@@ -37,7 +37,14 @@ export interface Plan {
   episodeNames: ReadonlySet<string>;
   evidence: Set<number>;
   suggestions: number[];
-  retainedSuggestions: Array<{id:number; sources:string; nodeId:number; seq?:number}>;
+  retainedSuggestions: Array<{
+    id: number;
+    sources: string;
+    nodeId: number;
+    seq?: number;
+    employerEdges?: Array<{ id: number; was?: string | null }>;
+    madeEmployer?: { id: number; added: number[] };
+  }>;
   nodesGone: Array<{ id: number; name: string }>;
   weaker: Array<{ id: number; name: string }>;
   edgesGone: number[];
@@ -98,8 +105,25 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
       if(!gone(row.from_source) && !sources.some(s=>gone(s.source))) continue;
       const left=sources.filter(s=>!gone(s.source));
       const undo=row.undo ? JSON.parse(row.undo) : null;
-      if(row.state==='yes' && left.length && left.every(s=>s.change) && undo?.nodeId) result.retainedSuggestions.push({id:Number(row.id),sources:JSON.stringify(left),nodeId:undo.nodeId,seq:undo.seq});
-      else result.suggestions.push(Number(row.id));
+      if (row.state === "yes" && left.length && left.every((s) => s.change) && undo?.nodeId) {
+        const employerEdges = Array.isArray(undo.employerEdges)
+          ? (undo.employerEdges as Array<{ id?: unknown; was?: string | null }>)
+              .filter((e): e is { id: number; was?: string | null } => Boolean(e) && typeof e.id === "number")
+              .map((e) => ({ id: e.id, ...(e.was !== undefined ? { was: e.was } : {}) }))
+          : undefined;
+        const madeEmployer =
+          undo.madeEmployer && typeof undo.madeEmployer === "object" && typeof undo.madeEmployer.id === "number"
+            ? { id: undo.madeEmployer.id as number, added: [] as number[] }
+            : undefined;
+        result.retainedSuggestions.push({
+          id: Number(row.id),
+          sources: JSON.stringify(left),
+          nodeId: undo.nodeId,
+          seq: undo.seq,
+          ...(employerEdges?.length ? { employerEdges } : {}),
+          ...(madeEmployer ? { madeEmployer } : {}),
+        });
+      } else result.suggestions.push(Number(row.id));
     }
   }
   const ownerEvidence = new Set(result.suggestions.map((id) => `sosia:suggestion/${id}`));
@@ -162,6 +186,16 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
   } while (copiesToo());
   result.edgesGone = [...edges];
   result.versionsGone = [...versions];
+  const goneNodeIds = new Set(result.nodesGone.map((node) => node.id));
+  for (const retained of result.retainedSuggestions) {
+    if (retained.employerEdges) {
+      retained.employerEdges = retained.employerEdges.filter((edge) => !edges.has(edge.id));
+      if (!retained.employerEdges.length) delete retained.employerEdges;
+    }
+    if (retained.madeEmployer && goneNodeIds.has(retained.madeEmployer.id)) {
+      delete retained.madeEmployer;
+    }
+  }
   return result;
 }
 
@@ -290,10 +324,17 @@ export function apply(db: DatabaseSync, p: Plan): void {
       else run("UPDATE career_facets SET value = ?, source = ? WHERE node_id = ? AND facet = ?", left, !gone(at.source) ? at.source : undo.facet.had && !gone(undo.facet.had.source) ? undo.facet.had.source : `sosia:fact/${undo.nodeId}`, undo.nodeId, undo.change.facet!);
     }
   }
-  for(const row of p.retainedSuggestions) {
-    const first=JSON.parse(row.sources)[0];
-    // Keep only surviving source context, never a snapshot that could restore forgotten words.
-    run("UPDATE suggestions SET from_source=?,what=?,passage=?,place=?,sources=?,undo=? WHERE id=?",first.source,JSON.stringify(first.change),first.passage,first.place,row.sources,JSON.stringify({nodeId:row.nodeId,seq:row.seq,forgotten:true}),row.id);
+  for (const row of p.retainedSuggestions) {
+    const first = JSON.parse(row.sources)[0];
+    // Keep only surviving source context and non-word ID references, never a snapshot that could restore forgotten words.
+    const keptUndo = {
+      nodeId: row.nodeId,
+      seq: row.seq,
+      forgotten: true,
+      ...(row.employerEdges?.length ? { employerEdges: row.employerEdges } : {}),
+      ...(row.madeEmployer ? { madeEmployer: row.madeEmployer } : {}),
+    };
+    run("UPDATE suggestions SET from_source=?,what=?,passage=?,place=?,sources=?,undo=? WHERE id=?", first.source, JSON.stringify(first.change), first.passage, first.place, row.sources, JSON.stringify(keptUndo), row.id);
   }
   for (const id of p.suggestions) {
     ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE suggestion_id = ?", id);
