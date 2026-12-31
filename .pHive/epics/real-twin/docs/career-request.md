@@ -136,3 +136,15 @@ The architect's review (`career-architect-review.md`) and the designer's (`caree
 - **D76 Splits and joins** as its part 5; new ids take a letter (rt-40a, rt-40b, rt-46a, rt-46b, rt-54a, rt-54b, rt-64a, rt-64b, rt-28a, rt-28b). rt-28b opens the passes.
 - **D77 One small story first** for `src/app/routes/` and `web/src/api/` (rt-101). File queues as its part 4.
 - **D78 The outline's open decisions** take its defaults: a paper whose head names another person and none of the owner's names is held, as is anything `looksPrivate` finds or the check is unsure of; a job card over 100 lines goes in several requests, ends first; `reading.json` and `page-list.json` stay out of backups; the route and file names as the outline has them; three times the twin file as free room before an upgrade.
+
+## Planner's answers after the ui-designer's review of the outline (31 December)
+
+- **D79** `career-ui-plan-review.md` is taken over: P1 to P12 hold, and its parts 3 and 4 go into the stories word for word. In particular:
+  - *P1* rt-30 to rt-38 are stories with a release: (b) A, B, I; (c) E, F; (d) C, D; slice 2 G, H; voice J (new story). Its additions to B, C, D, F and H go into those briefs before they are given out.
+  - *P3* from (c) on, what stands on a job card or waits as a one-source line is neither a row of its own nor counted in the badge (rt-63).
+  - *P4* `Span` carries the number of distinct sources and a link to the paper, for waiting ties too (rt-48). The badge is the same before and after the upgrade (rt-41, a test).
+  - *P5, P11* at (b) the screen says that a tie cannot be answered yet (rt-50); at (c) that sentence goes and a `?` leads to its job card, which has an address (rt-18).
+  - *P7* `Page.tsx` is built once, in rt-18; rt-79 widens it.
+  - *P8* the typed certificate gets a screen story in slice 2, drawn in H; the website's list is drawn in C.
+  - *P10* held papers are listed on Add already at (b), with the reason and "Let it go" (rt-55). This widens D74.
+  - *P12* rt-05 goes out with (c).
