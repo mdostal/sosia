@@ -88,7 +88,7 @@ import {
   verifyDeviceKey,
 } from "./devices.ts";
 import { checkKey, checkPlace } from "./guard.ts";
-import type { installed } from "./installed.ts";
+import { mcpCommand, type installed } from "./installed.ts";
 import { Session } from "./launch.ts";
 import { addressFor, pickName, register, registryDir, unregister, type LocalNameEntry } from "./local-names.ts";
 import { TailnetNode, TAILNET_NODE_DIR } from "./tailnet-node.ts";
@@ -2000,7 +2000,7 @@ async function handle(
   if (remote && (pathname === "/api/devices" || pathname.startsWith("/api/devices/"))) return fail(res, 403, "forbidden", "Your devices are managed on the computer Sosia runs on.");
   if (pathname === "/api/neighbours/mcp" && req.method === "GET") {
     const tailnet = tailnetAddress(devicesConfig);
-    return json(res, 200, { local: `http://127.0.0.1:${port}/mcp`, tailnet: tailnet ? `${tailnet}/mcp` : null });
+    return json(res, 200, { local: `http://127.0.0.1:${port}/mcp`, tailnet: tailnet ? `${tailnet}/mcp` : null, command: remote ? null : mcpCommand(opts.home) });
   }
   if (pathname === "/api/devices" && req.method === "GET") {
     return json(res, 200, await devicesView(ownOpts.home, port, pairing, ownOpts.tailscale, ownOpts.tailnetNode));

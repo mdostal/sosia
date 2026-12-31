@@ -30,6 +30,16 @@ The program starts Sosia as an MCP server, with the token in `SOSIA_TOKEN`, neve
 { "command": "sosia", "args": ["mcp", "--as", "Cardea"], "env": { "SOSIA_TOKEN": "the token Sosia showed once" } }
 ```
 
+A download has no `sosia` command. There the command is the app's own file, which answers without opening a window, whether Sosia is open or not:
+
+| Download | `command` |
+|---|---|
+| AppImage | the full path of the `.AppImage` file |
+| .deb | `/usr/bin/sosia-desktop` |
+| Mac | `/Applications/Sosia.app/Contents/MacOS/sosia-desktop`, or where the app is |
+
+**Settings → Neighbours** shows the full command for that computer, ready to copy. It adds `SOSIA_HOME` when the twin is not in its usual folder.
+
 Each call is checked again: an unknown name and a wrong token get the same answer, and a program switched off, or asking for what it was not given, gets nothing and is told why.
 
 ### From another computer
