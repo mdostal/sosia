@@ -9,7 +9,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { withoutWords } from "./facet-words.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { ASKER, INTERVIEW } from "./interview/kept.ts";
+import type { Change } from "./record.ts";
 import { parseTranscript, recordingPrint } from "./recordings.ts";
+import { suggestionKey } from "./suggestion-identity.ts";
 
 export const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
 /** A kept file is named by the hash of its bytes. */
@@ -148,6 +150,34 @@ export function losesYes(db: DatabaseSync, p: Plan): Plan["weaker"] {
   return p.weaker.filter((node) => (own.all(`node:${node.id}`) as Array<{ id: number }>).every((row) => p.evidence.has(Number(row.id))));
 }
 
+/**
+ * The log of automatic acceptances (rt-27). A line goes with its fact, or with the last suggestion it was
+ * taken in from. Runs before the suggestions go.
+ */
+function forgetInLog(db: DatabaseSync, p: Plan): void {
+  if (!hasTable(db, "auto_accepts")) return;
+  const gone = JSON.stringify(p.suggestions), IN = "IN (SELECT value FROM json_each(?))";
+  const link = db.prepare("INSERT INTO auto_accept_suggestions (accept_id, suggestion_id) VALUES (?, ?)");
+  // What the owner undid is remembered by what its suggestions say: another one that says the same takes that over.
+  const said = db.prepare(`SELECT a.id, s.what FROM auto_accepts a JOIN auto_accept_suggestions l ON l.accept_id = a.id JOIN suggestions s ON s.id = l.suggestion_id
+    WHERE a.state = 'undone' AND NOT EXISTS (SELECT 1 FROM auto_accept_suggestions o WHERE o.accept_id = a.id AND o.suggestion_id NOT ${IN})`).all(gone) as Array<{ id: number; what: string }>;
+  if (said.length) {
+    const others = new Map<string, number>(), key = (what: string): string => suggestionKey(JSON.parse(what) as Change);
+    for (const row of db.prepare(`SELECT id, what FROM suggestions WHERE id NOT ${IN}`).all(gone) as Array<{ id: number; what: string }>) others.set(key(row.what), row.id);
+    for (const [accept, other] of new Map(said.flatMap((row) => { const other = others.get(key(row.what)); return other === undefined ? [] : [[row.id, other]]; }))) link.run(accept!, other!);
+  }
+  db.prepare(`DELETE FROM auto_accept_suggestions WHERE suggestion_id ${IN}`).run(gone);
+  const targets = JSON.stringify([...p.nodesGone.map((node) => `node:${node.id}`), ...p.edgesGone.map((id) => `edge:${id}`)]);
+  const lines = db.prepare(`SELECT id, target FROM auto_accepts a WHERE target ${IN} OR NOT EXISTS (SELECT 1 FROM auto_accept_suggestions l WHERE l.accept_id = a.id)`).all(targets) as Array<{ id: number; target: string }>;
+  for (const { id, target } of lines) {
+    const { made } = db.prepare("SELECT made FROM auto_accepts WHERE id = ?").get(id) as { made: number };
+    for (const table of ["auto_ratings", "auto_accept_suggestions"]) db.prepare(`DELETE FROM ${table} WHERE accept_id = ?`).run(id);
+    db.prepare("DELETE FROM auto_accepts WHERE id = ?").run(id);
+    // The next line that rests on a fact a pass made is the one that takes it away when it is undone.
+    if (made) db.prepare("UPDATE auto_accepts SET made = 1 WHERE id = (SELECT MIN(id) FROM auto_accepts WHERE target = ? AND state = 'active')").run(target);
+  }
+}
+
 /** Takes the plan out of one twin-shaped file. Runs inside the caller's transaction. */
 export function apply(db: DatabaseSync, p: Plan): void {
   const run = (sql: string, ...values: Array<string | number>): void => {
@@ -182,6 +212,7 @@ export function apply(db: DatabaseSync, p: Plan): void {
     // Keep only surviving source context, never a snapshot that could restore forgotten words.
     run("UPDATE suggestions SET from_source=?,what=?,passage=?,place=?,sources=?,undo=? WHERE id=?",first.source,JSON.stringify(first.change),first.passage,first.place,row.sources,JSON.stringify({nodeId:row.nodeId,seq:row.seq,forgotten:true}),row.id);
   }
+  forgetInLog(db, p);
   for (const id of p.suggestions) {
     ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE suggestion_id = ?", id);
     run("DELETE FROM suggestions WHERE id = ?", id);
@@ -191,8 +222,6 @@ export function apply(db: DatabaseSync, p: Plan): void {
   for (const node of p.nodesGone) {
     ifTable("career_facets", "DELETE FROM career_facets WHERE node_id = ?", node.id);
     ifTable("owner_yes", "DELETE FROM owner_yes WHERE node_id = ?", node.id);
-    ifTable("auto_ratings", "DELETE FROM auto_ratings WHERE auto_accept_id IN (SELECT id FROM auto_accepts WHERE node_id = ?)", node.id);
-    ifTable("auto_accepts", "DELETE FROM auto_accepts WHERE node_id = ?", node.id);
     run("UPDATE career_nodes SET supersedes_id = NULL WHERE supersedes_id = ?", node.id);
     run("DELETE FROM career_nodes WHERE id = ?", node.id);
   }

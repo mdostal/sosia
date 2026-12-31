@@ -14,56 +14,44 @@ import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: gathered certificate suggestion sources. 8: piece origin and backup identity (rt-11). 9: automatic acceptance log, rounds and ratings (rt-27). */
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: document reading notes (rt-15). 7: gathered certificate suggestion sources. 8: piece origin and backup identity (rt-11). 9: who accepted a suggestion, and the log of automatic acceptances (rt-27). */
 export const TWIN_FORMAT = 9;
 export const ORIGIN_TABLE = `CREATE TABLE IF NOT EXISTS piece_origin (piece TEXT PRIMARY KEY, program TEXT NOT NULL, said_yes INTEGER NOT NULL CHECK (said_yes IN (0, 1)));`;
 
 /**
- * Automatic acceptance log, rounds and ratings (story rt-27), as format 9 adds them.
- * Automatic acceptances never write owner_yes, owner_confirmed, or confirmation_state = 'owner_confirmed'.
+ * The log of automatic acceptances (story rt-27), as format 9 adds it. It holds ids only: every
+ * name is read from the record when it is shown, so a hold hides it and forgetting takes it away.
  */
 export const AUTO_TABLES = `
-  CREATE TABLE IF NOT EXISTS auto_rounds (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    started_at TEXT NOT NULL,
-    finished_at TEXT,
-    level TEXT NOT NULL CHECK (level IN ('careful', 'wide')),
-    rule_version TEXT NOT NULL,
-    accepted_count INTEGER NOT NULL DEFAULT 0,
-    status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'stopped', 'undone'))
+  -- One automatic run. accepted_count: how many lines it took in, whatever became of them. pid: the process it
+  -- runs in, so one that stopped half way can be told from one that still runs.
+  CREATE TABLE IF NOT EXISTS auto_passes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT NOT NULL, finished_at TEXT,
+    level TEXT NOT NULL CHECK (level IN ('careful', 'wide')), rule_version TEXT NOT NULL,
+    accepted_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'stopped')), pid INTEGER NOT NULL
   );
+  -- One line that was taken in. target: node:<id> or edge:<id>. made: the pass made that fact. added: ids of the
+  -- evidence it added. open_dates: "from" or "to", where its sources disagree. undone: the owner took it back.
   CREATE TABLE IF NOT EXISTS auto_accepts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    round_id INTEGER NOT NULL REFERENCES auto_rounds(id),
-    line_key TEXT NOT NULL,
-    line_kind TEXT NOT NULL,
-    line_name TEXT NOT NULL,
-    employer TEXT,
-    node_id INTEGER NOT NULL,
-    suggestion_ids TEXT NOT NULL,
-    take_back_ids TEXT NOT NULL,
-    sources_count INTEGER NOT NULL,
-    level TEXT NOT NULL CHECK (level IN ('careful', 'wide')),
-    rule_version TEXT NOT NULL,
-    accepted_at TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'undone', 'owner_yes', 'owner_no'))
+    id INTEGER PRIMARY KEY AUTOINCREMENT, pass_id INTEGER NOT NULL REFERENCES auto_passes(id), line_kind TEXT NOT NULL,
+    target TEXT NOT NULL, made INTEGER NOT NULL DEFAULT 0 CHECK (made IN (0, 1)), added TEXT NOT NULL DEFAULT '[]',
+    open_dates TEXT NOT NULL DEFAULT '[]', sources_count INTEGER NOT NULL, accepted_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'undone'))
   );
-  CREATE INDEX IF NOT EXISTS idx_auto_accepts_node ON auto_accepts(node_id, state);
-  CREATE INDEX IF NOT EXISTS idx_auto_accepts_round ON auto_accepts(round_id);
+  CREATE INDEX IF NOT EXISTS auto_accepts_target ON auto_accepts(target, state);
+  CREATE INDEX IF NOT EXISTS auto_accepts_pass ON auto_accepts(pass_id);
+  -- The suggestions of a line. A suggestion's id can be given again, so a link goes with it.
+  CREATE TABLE IF NOT EXISTS auto_accept_suggestions (
+    accept_id INTEGER NOT NULL REFERENCES auto_accepts(id) ON DELETE CASCADE,
+    suggestion_id INTEGER NOT NULL REFERENCES suggestions(id) ON DELETE CASCADE, PRIMARY KEY (accept_id, suggestion_id)
+  );
+  CREATE INDEX IF NOT EXISTS auto_accept_suggestions_of ON auto_accept_suggestions(suggestion_id);
+  -- What the owner says of a line.
   CREATE TABLE IF NOT EXISTS auto_ratings (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    auto_accept_id INTEGER NOT NULL UNIQUE REFERENCES auto_accepts(id),
-    line_key TEXT NOT NULL,
-    line_kind TEXT NOT NULL,
-    line_name TEXT NOT NULL,
-    employer TEXT,
-    sources_count INTEGER NOT NULL,
-    level TEXT NOT NULL CHECK (level IN ('careful', 'wide')),
-    rule_version TEXT NOT NULL,
+    accept_id INTEGER PRIMARY KEY REFERENCES auto_accepts(id) ON DELETE CASCADE,
     rating TEXT NOT NULL CHECK (rating IN ('right', 'wrong', 'not_sure')),
-    reason TEXT CHECK (reason IS NULL OR reason IN ('wrong_date', 'wrong_employer', 'not_me', 'doubled', 'says_too_much', 'other')),
-    rated_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    reason TEXT CHECK (reason IN ('wrong_date', 'wrong_employer', 'not_me', 'doubled', 'says_too_much', 'other')),
+    rated_at TEXT NOT NULL, updated_at TEXT NOT NULL
   );
 `;
 
@@ -76,11 +64,12 @@ export const SUGGESTION_TABLES = `
   -- A change somebody or something suggests. Nothing in it counts until the owner says yes.
   -- state: waiting, yes or no. A "no" keeps its fingerprint, so the same suggestion never comes back.
   -- undo: what the yes changed, so it can be taken back to the row.
+  -- accepted_by: whose acceptance a yes is. An automatic one is never the owner's.
   CREATE TABLE IF NOT EXISTS suggestions (
     id INTEGER PRIMARY KEY, from_source TEXT NOT NULL, what TEXT NOT NULL, passage TEXT NOT NULL, place TEXT,
     fingerprint TEXT NOT NULL UNIQUE, state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'yes', 'no')),
     undo TEXT, made_at TEXT NOT NULL, decided_at TEXT, sources TEXT NOT NULL DEFAULT '[]',
-    accepted_by TEXT CHECK (accepted_by IS NULL OR accepted_by IN ('owner', 'auto'))
+    accepted_by TEXT CHECK (accepted_by IN ('owner', 'auto'))
   );
   -- A document the owner brought, kept word for word so a passage taken from it can be checked.
   CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, file TEXT, text TEXT NOT NULL, added_at TEXT NOT NULL, read_note TEXT CHECK (read_note IS NULL OR read_note = 'pictures only'));

@@ -2,6 +2,11 @@
 // and whether the recording may be searched at all.
 import { createHash } from "node:crypto";
 
+import { INTERVIEW } from "./interview/kept.ts";
+
+/** The sources whose recordings are checked on the way in and have their turns stored (index-recordings.ts). */
+export const CHECKED_SOURCES = ["circleback", "transcript", INTERVIEW] as const;
+
 export interface Turn {
   atSeconds: number | null;
   speaker: string;

@@ -677,3 +677,64 @@ describe("second review: one question about held recordings, and separate stays"
     expect(lines("Quill Kilns", "Smith")).toMatchObject([{ sources: 3, unplaced: false }]);
   });
 });
+
+describe("third review: many ranges, and mentions with half a date", () => {
+  type When = [string | null, string | null];
+  /** Waiting suggestions put in at once, each from a source of its own; gives the dates each id was made with. */
+  const put = (db: DatabaseSync, all: readonly When[]): Map<number, string> => {
+    db.exec("DELETE FROM suggestions");
+    const add = db.prepare("INSERT INTO suggestions (from_source, what, passage, fingerprint, made_at) VALUES (?, ?, 'Potter at Quill Kilns', ?, ?)");
+    return new Map(all.map(([from, to], at) => [Number(add.run(`letter-${at}`, JSON.stringify({ do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns", ...(from ? { from } : {}), ...(to ? { to } : {}) }), `when-${at}`, NOW).lastInsertRowid), `${from}..${to}`]));
+  };
+  const said = (all: readonly When[]): void => { write(home, (db) => { put(db, all); }); };
+  /** The lines as sets of dates, so the order things were read in does not show. */
+  const placed = (db: DatabaseSync, all: readonly When[]): string[] => {
+    const when = put(db, all);
+    return careerCards(db).cards.flatMap((one) => one.lines).map((one) => `${one.unplaced ? "?" : ""}${one.ids.map((id) => when.get(id)).sort().join(" + ")}`).sort();
+  };
+  const day = (start: number, add: number): string => new Date(Date.UTC(start, 0, 1 + add)).toISOString().slice(0, 10);
+
+  it("reads 2,000 ranges that all overlap in seconds", () => {
+    said(Array.from({ length: 2000 }, (_, i): When => [day(2010, i), day(2016, i)]));
+    const start = performance.now(), found = lines("Quill Kilns", "Potter");
+    expect(performance.now() - start).toBeLessThan(4000);
+    expect(found).toHaveLength(1);
+    expect(found[0]!.ids).toHaveLength(2000);
+  }, 60_000);
+
+  it("reads 2,000 stays apart, a range over all of them and 2,000 half dates in seconds", () => {
+    said([...Array.from({ length: 2000 }, (_, i): When => [day(2000, i * 3), day(2000, i * 3 + 1)]), [day(2000, 0), day(2000, 6000)], ...Array.from({ length: 2000 }, (_, i): When => [day(2000, i * 3), null])]);
+    const start = performance.now(), found = lines("Quill Kilns", "Potter");
+    expect(performance.now() - start).toBeLessThan(8000);
+    expect(found).toHaveLength(2001);
+    expect(found.filter((one) => one.unplaced)).toHaveLength(1);
+  }, 60_000);
+
+  it("does not let one half date carry another to a stay it shares no day with", () => {
+    const stays: When[] = [["2010-01", "2012-05"], ["2012-08", "2015-01"]], march: When = ["2012-03", null], year: When = ["2012", null];
+    const want = ["2010-01..2012-05 + 2012-03..null", "2012-08..2015-01 + 2012..null"];
+    write(home, (db) => {
+      expect(placed(db, [...stays, march, year])).toEqual(want);
+      expect(placed(db, [...stays, year, march])).toEqual(want);
+    });
+  });
+
+  it("gives the same lines whatever was read first, with dates of any precision", () => {
+    let seed = 20260701;
+    const next = (below: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * below); };
+    const some = (year: number): string => { const month = String(1 + next(12)).padStart(2, "0"); return [`${year}`, `${year}-${month}`, `${year}-${month}-${String(1 + next(28)).padStart(2, "0")}`][next(3)]!; };
+    const mixed = <T>(all: readonly T[]): T[] => { const left = [...all]; return all.map(() => left.splice(next(left.length), 1)[0]!); };
+    // One transaction for all of it: only reading is tried here, not storing.
+    write(home, (db) => {
+      for (let round = 0; round < 400; round += 1) {
+        const all = Array.from({ length: 4 + next(5) }, (): When => {
+          const from = 2010 + next(6), to = from + next(3);
+          return ([[some(from), some(to)], [some(from), some(to)], [some(from), null], [some(from), null], [null, some(to)], [null, null]] as When[])[next(6)]!;
+        });
+        const first = placed(db, all);
+        expect(first.join(" + ").replaceAll("?", "").split(" + ").sort()).toEqual(all.map(([from, to]) => `${from}..${to}`).sort());
+        for (let again = 0; again < 5; again += 1) expect(placed(db, mixed(all)), JSON.stringify(all)).toEqual(first);
+      }
+    });
+  }, 60_000);
+});

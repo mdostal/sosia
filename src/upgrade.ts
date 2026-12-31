@@ -80,12 +80,12 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => Record
       return {twin_meta: 1};
     }
   },
-  // 9 (rt-27): automatic acceptance log, rounds and ratings. Existing yeses stay the owner's.
+  // 9 (rt-27): who accepted a suggestion, and the log of automatic acceptances. Every yes so far is the owner's; the log starts empty.
   8: (db) => {
-    if (!(db.prepare("PRAGMA table_info(suggestions)").all() as Array<{ name: string }>).some((column) => column.name === "accepted_by")) {
-      db.exec("ALTER TABLE suggestions ADD COLUMN accepted_by TEXT CHECK (accepted_by IS NULL OR accepted_by IN ('owner', 'auto'))");
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('suggestions') WHERE name = 'accepted_by'").get()) {
+      db.exec("ALTER TABLE suggestions ADD COLUMN accepted_by TEXT CHECK (accepted_by IN ('owner', 'auto'))");
+      db.exec("UPDATE suggestions SET accepted_by = 'owner' WHERE state = 'yes'");
     }
-    db.exec("UPDATE suggestions SET accepted_by = 'owner' WHERE state = 'yes' AND accepted_by IS NULL");
     db.exec(AUTO_TABLES);
   },
 };

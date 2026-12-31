@@ -6,78 +6,53 @@
 import type { DatabaseSync } from "node:sqlite";
 
 import { withoutWords } from "./facet-words.ts";
-import type { CareerEvidence, CareerFacetValue } from "./graph/index.ts";
+import type { CareerFacetValue } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
+import { EPISODE, episodeIdOf, GONE, type EpisodeRow, type Holds, ownerNames, recordingOf, RECORDING_SOURCE, sourceHolds } from "./recording-hold.ts";
+import { CHECKED_SOURCES } from "./recordings.ts";
 
-/** Where a piece of evidence came from, as far as can be told. */
-export type Origin =
-  | { from: "recording"; link: string }
-  | { from: "episode"; source: string }
-  | { from: "recording that cannot be found" }
-  | { from: CareerEvidence["sourceKind"] };
+export { originOf, recordingHold, type Origin } from "./recording-hold.ts";
 
-/** GigRadar names evidence it took from an episode `episode:<source>:<external id>` (consolidate.ts). */
-const EPISODE = /^episode:([^:]+):(.+)$/;
-/** What an answer in an interview, or a neighbour, took from a recording in the twin names it by its link. */
-const RECORDING = /^sosia:recording\/(\d+)(?:#|$)/;
 /** A quote shorter than this says too little to tell where it came from. */
 const QUOTE_MIN = 24;
+const ITS_RECORDING = "its recording is held";
 
-const hasColumn = (db: DatabaseSync, table: string, column: string): boolean =>
-  (db.prepare(`PRAGMA table_info("${table}")`).all() as Array<{ name: string }>).some((c) => c.name === column);
 const hasTable = (db: DatabaseSync, table: string): boolean => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
-
-/** The recording an `episode:circleback:<id>` source names, or null when it names none that is here. */
-function episodeOf(db: DatabaseSync, source: string): { source: string; id: number | null } | null {
-  const match = EPISODE.exec(source);
-  if (!match) return null;
-  const [, from, externalId] = match as unknown as [string, string, string];
-  if (!hasTable(db, "episodes") || !hasColumn(db, "episodes", "external_id")) return { source: from, id: null };
-  const row = db.prepare("SELECT id FROM episodes WHERE source = ? AND external_id = ?").get(from, externalId) as { id: number } | undefined;
-  return { source: from, id: row?.id ?? null };
-}
-
-export function originOf(db: DatabaseSync, evidence: Pick<CareerEvidence, "source" | "sourceKind">): Origin {
-  const recording = RECORDING.exec(evidence.source);
-  if (recording) {
-    const here = hasTable(db, "episodes") && db.prepare("SELECT 1 FROM episodes WHERE id = ?").get(Number(recording[1]));
-    return here ? { from: "recording", link: `sosia:recording/${recording[1]}` } : { from: "recording that cannot be found" };
-  }
-  const episode = episodeOf(db, evidence.source);
-  if (!episode) return { from: evidence.sourceKind };
-  if (episode.source !== "circleback") return { from: "episode", source: episode.source };
-  return episode.id === null ? { from: "recording that cannot be found" } : { from: "recording", link: `sosia:recording/${episode.id}` };
-}
 
 /** Words only, padded, so a quote matches whole words whatever the punctuation. */
 const squeeze = (text: string): string => ` ${keyTokens(foldText(text)).join(" ")} `;
 
+/** Every turn of every recording that waits, from every source, for finding quotes. */
+function heldTurns(db: DatabaseSync): Array<{ id: number; text: string }> {
+  const turns = db.prepare("SELECT p.recording_id AS id, p.text FROM passages p JOIN held_recordings h ON h.recording_id = p.recording_id").all() as Array<{ id: number; text: string }>;
+  if (hasTable(db, "episodes")) {
+    let names: string[] | undefined;
+    for (const row of db.prepare(`${EPISODE} WHERE source NOT IN (SELECT value FROM json_each(?))`).iterate(JSON.stringify(CHECKED_SOURCES)) as Iterable<EpisodeRow>) {
+      const recording = recordingOf(db, row, () => (names ??= ownerNames(db)));
+      if (recording.held) for (const turn of recording.turns) turns.push({ id: row.id, text: turn.text });
+    }
+  }
+  return turns.map((turn) => ({ id: turn.id, text: squeeze(turn.text) })).filter((turn) => turn.text.length >= QUOTE_MIN);
+}
+
 /**
- * Fills held_evidence from held_recordings. Run inside the import, after the
- * recordings are held. Evidence is held when its source is a held recording,
- * a recording that is not here (it may have been held, or private, before it
- * went), or when its passage quotes a held recording word for word.
+ * Fills held_evidence. Run inside the import, after the recordings are held.
+ * Evidence is held when its source waits (`sourceHolds`), or when its passage
+ * quotes a held recording word for word. Readers ask the first again on every
+ * read (`evidenceHolds`); who quotes whom is only known from here.
  * `only`: just this evidence, as a yes adds it.
  */
 export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number {
-  const held = db.prepare("SELECT recording_id FROM held_recordings").all() as Array<{ recording_id: number }>;
-  const heldIds = new Set(held.map((row) => row.recording_id));
-  const heldTurns = (db.prepare("SELECT p.recording_id, p.text FROM passages p JOIN held_recordings h ON h.recording_id = p.recording_id").all() as Array<{ recording_id: number; text: string }>)
-    .map((turn) => ({ id: turn.recording_id, text: squeeze(turn.text) }))
-    .filter((turn) => turn.text.length >= QUOTE_MIN);
+  if (only && !only.length) return 0;
+  const holds = sourceHolds(db), turns = heldTurns(db);
   const insert = db.prepare("INSERT OR IGNORE INTO held_evidence (evidence_id, recording_id, reason) VALUES (?, ?, ?)");
   let count = 0;
-  for (const row of db.prepare(`SELECT id, source, source_kind, passage FROM career_evidence${only ? " WHERE id IN (SELECT value FROM json_each(?))" : ""}`).iterate(...(only ? [JSON.stringify(only)] : [])) as Iterable<{ id: number; source: string; source_kind: CareerEvidence["sourceKind"]; passage: string }>) {
-    const origin = originOf(db, { source: row.source, sourceKind: row.source_kind });
-    let hold: [number | null, string] | null = null;
-    if (origin.from === "recording that cannot be found") hold = [null, "its recording cannot be found"];
-    else if (origin.from === "recording") {
-      const id = Number(origin.link.split("/")[1]);
-      if (heldIds.has(id)) hold = [id, "its recording is held"];
-    }
+  for (const row of db.prepare(`SELECT id, source, passage FROM career_evidence${only ? " WHERE id IN (SELECT value FROM json_each(?))" : ""}`).iterate(...(only ? [JSON.stringify(only)] : [])) as Iterable<{ id: number; source: string; passage: string }>) {
+    const own = holds(row.source);
+    let hold: [number | null, string] | null = own === null ? null : own === GONE ? [null, GONE] : [episodeIdOf(db, row.source), ITS_RECORDING];
     if (!hold) {
       const passage = squeeze(row.passage);
-      const quoted = heldTurns.find((turn) => passage.includes(turn.text) || (passage.length >= QUOTE_MIN && turn.text.includes(passage)));
+      const quoted = turns.find((turn) => passage.includes(turn.text) || (passage.length >= QUOTE_MIN && turn.text.includes(passage)));
       if (quoted) hold = [quoted.id, "it quotes a held recording"];
     }
     if (hold) count += Number(insert.run(row.id, hold[0], hold[1]).changes);
@@ -85,34 +60,65 @@ export function holdEvidence(db: DatabaseSync, only?: readonly number[]): number
   return count;
 }
 
-/** Why this evidence is held, or null when it may be shown. */
-export function evidenceHold(db: DatabaseSync, evidenceId: number): string | null {
-  return (db.prepare("SELECT reason FROM held_evidence WHERE evidence_id = ?").get(evidenceId) as { reason: string } | undefined)?.reason ?? null;
+type Piece = { id: number; source: string };
+/** Why a piece of evidence is held, or null when it may be shown. For one read or one transaction, as `sourceHolds`. */
+export type EvidenceHolds = (item: Piece) => string | null;
+export function evidenceHolds(db: DatabaseSync, holds: Holds = sourceHolds(db)): EvidenceHolds {
+  const stored = hasTable(db, "held_evidence") ? db.prepare("SELECT recording_id, reason FROM held_evidence WHERE evidence_id = ?") : null;
+  return ({ id, source }) => {
+    const own = holds(source);
+    if (own !== null) return own === GONE ? GONE : ITS_RECORDING;
+    const row = stored?.get(id) as { recording_id: number | null; reason: string } | undefined;
+    // What was stored about its own source is answered above, as it is now. A quote waits as long as what it quotes.
+    if (!row || (row.recording_id === null ? row.reason === GONE : holds(`sosia:recording/${row.recording_id}`) === null)) return null;
+    return row.reason;
+  };
 }
 
-export function recordingHold(db: DatabaseSync, recordingId: number): string | null {
-  return (db.prepare("SELECT reason FROM held_recordings WHERE recording_id = ?").get(recordingId) as { reason: string } | undefined)?.reason ?? null;
+/** Why this evidence is held, or null when it may be shown. For more than one, ask `evidenceHolds` once. */
+export function evidenceHold(db: DatabaseSync, evidenceId: number): string | null {
+  const row = db.prepare("SELECT id, source FROM career_evidence WHERE id = ?").get(evidenceId) as Piece | undefined;
+  return row ? evidenceHolds(db)(row) : null;
+}
+
+/** The ids of all evidence that is held now. */
+export function heldEvidence(db: DatabaseSync, holds: EvidenceHolds = evidenceHolds(db)): Set<number> {
+  const held = new Set<number>();
+  for (const row of db.prepare("SELECT id, source FROM career_evidence").iterate() as Iterable<Piece>) if (holds(row) !== null) held.add(Number(row.id));
+  return held;
 }
 
 /** Drops held evidence from a list. */
-export const shown = <T extends { id: number }>(db: DatabaseSync, items: readonly T[]): T[] => items.filter((item) => evidenceHold(db, item.id) === null);
+export const shown = <T extends Piece>(db: DatabaseSync, items: readonly T[], holds: EvidenceHolds = evidenceHolds(db)): T[] => items.filter((item) => holds(item) === null);
 
-/** The owner's yeses to words on this fact's facets, with the recording each came from. */
-export function facetYeses(db: DatabaseSync, nodeId: number): Array<{ id: number; recording: number; facet: string; value: string }> {
+/** Puts evidence in the index, or takes it out: it is found when it is not held and not of a withdrawn fact. */
+export function indexEvidence(db: DatabaseSync): void {
+  const held = heldEvidence(db);
+  const wanted = new Set((db.prepare("SELECT id FROM career_evidence e WHERE NOT EXISTS (SELECT 1 FROM career_nodes n WHERE e.target = 'node:' || n.id AND n.invalidated_at IS NOT NULL)").all() as Array<{ id: number }>).map((row) => Number(row.id)).filter((id) => !held.has(id)));
+  const extra: string[] = [];
+  for (const { link } of db.prepare("SELECT link FROM find_index WHERE kind = 'evidence'").all() as Array<{ link: string }>) if (!wanted.delete(Number(link.split("/")[1]))) extra.push(link);
+  // In one pass: a link has no index here, so each one on its own would read the whole table.
+  if (extra.length) db.prepare("DELETE FROM find_index WHERE link IN (SELECT value FROM json_each(?))").run(JSON.stringify(extra));
+  db.prepare("INSERT INTO find_index (text, link, kind) SELECT passage, 'sosia:evidence/' || id, 'evidence' FROM career_evidence WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id").run(JSON.stringify([...wanted]));
+}
+
+/** The owner's yeses to words on this fact's facets, with the answer each came from. */
+function facetYeses(db: DatabaseSync, nodeId: number): Array<{ source: string; facet: string; value: string }> {
   if (!hasTable(db, "suggestions")) return [];
-  const rows = db.prepare("SELECT id, from_source, undo FROM suggestions WHERE state = 'yes' AND json_extract(what, '$.do') = 'facet' AND json_extract(undo, '$.nodeId') = ? ORDER BY id").all(nodeId) as Array<{ id: number; from_source: string; undo: string }>;
+  const rows = db.prepare("SELECT from_source, undo FROM suggestions WHERE state = 'yes' AND json_extract(what, '$.do') = 'facet' AND json_extract(undo, '$.nodeId') = ? ORDER BY id").all(nodeId) as Array<{ from_source: string; undo: string }>;
   return rows.flatMap((row) => {
-    const recording = RECORDING.exec(row.from_source);
-    const { change } = JSON.parse(row.undo) as { change: { facet: string; value: string } };
-    return recording ? [{ id: Number(row.id), recording: Number(recording[1]), facet: change.facet, value: change.value }] : [];
+    const { change } = JSON.parse(row.undo) as { change?: { facet: string; value: string } };
+    return change && RECORDING_SOURCE.test(row.from_source) ? [{ source: row.from_source, facet: change.facet, value: change.value }] : [];
   });
 }
 
 /** A fact's facets without the words that came from a held interview. One with nothing left is not shown. */
-export function facetsShown(db: DatabaseSync, nodeId: number, facets: readonly CareerFacetValue[]): CareerFacetValue[] {
-  const held = facetYeses(db, nodeId).filter((yes) => recordingHold(db, yes.recording) !== null);
-  if (!held.length) return [...facets];
+export function facetsShown(db: DatabaseSync, nodeId: number, facets: readonly CareerFacetValue[], holds: Holds = sourceHolds(db)): CareerFacetValue[] {
+  if (!facets.length) return [];
+  const yeses = facetYeses(db, nodeId), held = yeses.filter((yes) => holds(yes.source) !== null);
   return facets.flatMap((facet) => {
+    // Words that came straight from a source that waits, with no yes that says which of them are its own.
+    if (holds(facet.source) !== null && !yeses.some((yes) => yes.facet === facet.facet && yes.source === facet.source)) return [];
     const value = held.filter((yes) => yes.facet === facet.facet).reduce<string | null>((left, yes) => withoutWords(left, yes.value), facet.value);
     return value === null && facet.value !== null ? [] : [{ ...facet, value }];
   });

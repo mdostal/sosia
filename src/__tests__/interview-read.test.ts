@@ -224,17 +224,18 @@ describe("format 5", () => {
 
 // What the review of #163 found, each as it was shown to fail.
 describe("a yes given while the interview is held", () => {
-  it("shows none of its words until the interview is let go, and leaves no hold behind when taken back", () => {
+  it("is not taken in until the interview is let go, and leaves no hold behind when taken back", () => {
     const home = weaver(root);
     const recording = start(home);
     say(home, "Cut latency 40 percent on the loom.");
     suggest(home, { source: turnLink(recording, 1), change: { do: "fact", kind: "skill", name: "Warping" }, passage: "Cut latency 40 percent" }, at);
     const ids = waiting(home).map((row) => row.id);
     holdRecording(home, recording);
-    accept(home, ids, at);
+    expect(() => accept(home, ids, at)).toThrow("comes from a recording that is held");
     const seen = () => read(home, (db) => find(db, "latency").length + db.prepare("SELECT id FROM career_nodes").all().filter((row) => /latency/.test(JSON.stringify(open(db, `sosia:fact/${row.id}`)))).length);
     expect(seen()).toBe(0);
     releaseRecording(home, recording);
+    accept(home, ids, at);
     expect(seen()).toBeGreaterThan(1);
     holdRecording(home, recording);
     for (const id of [...ids].reverse()) takeBack(home, id);
