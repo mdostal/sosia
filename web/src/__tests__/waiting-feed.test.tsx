@@ -55,3 +55,30 @@ it('sends the explicit record choice for an ambiguous source',async()=>{
  expect((screen.getByRole('button',{name:/^Yes, Kiln upgrade 1/}) as HTMLButtonElement).disabled).toBe(true);
  await userEvent.click(screen.getByRole('button',{name:'Yes, for Kiln at Northwind'}));expect(JSON.parse(String(calls.find(c=>c.url.pathname==='/api/suggestions/accept')!.init.body)).target).toBe(11);
 });
+it('lets the owner say that an unclear one is new, or change it first with its employer',async()=>{
+ const {employer:_none,...unscoped}=change;
+ const row={...item(),change:unscoped,matches:[{link:'sosia:fact/11',name:'Kiln',employer:'Northwind',from:null,to:null}]};
+ const routes={'/api/status':{body:{twin:{...STATUS,mode:'own'}}},'/api/facts':{body:{items:[],next:null}},'/api/waiting':{body:{items:[row],next:null}},'/api/suggestions/accept':{body:{id:1,fact:'sosia:fact/9',state:'yes',refused:[]}}};
+ const first=fakeServer(routes);
+ const {unmount}=render(<Waiting onSessionEnded={()=>{}}/>);
+ await userEvent.click(await screen.findByRole('button',{name:'No, it is a new one'}));
+ expect(JSON.parse(String(first.calls.find(c=>c.url.pathname==='/api/suggestions/accept')!.init.body))).toEqual({id:1,target:'new'});
+ unmount();
+ const second=fakeServer(routes);
+ render(<Waiting onSessionEnded={()=>{}}/>);
+ await userEvent.click(await screen.findByRole('button',{name:'Change it first, Kiln upgrade 1'}));
+ await userEvent.type(screen.getByLabelText('Employer'),'Eastwind');
+ await userEvent.click(screen.getByRole('button',{name:'Yes, as changed'}));
+ expect(JSON.parse(String(second.calls.find(c=>c.url.pathname==='/api/suggestions/accept')!.init.body)).change.employer).toBe('Eastwind');
+});
+it('picking one side of a dispute gives no answer to the same name at another employer',async()=>{
+ const side=(id:number,stance:'affirms'|'denies')=>({link:`sosia:suggestion/${id}`,suggestion:id,source:`fiction:${id}`,sourceName:null,says:`Words ${id}`,held:null,stance});
+ const denial={...item(3),change:{do:'evidence',kind:'project',name:'Kiln upgrade',stance:'denies'},against:[side(1,'affirms'),side(2,'affirms')]};
+ const north={...item(1),against:[side(3,'denies')]}, south={...item(2),change:{...change,employer:'Southwind'},against:[side(3,'denies')]};
+ const {calls}=fakeServer({'/api/status':{body:{twin:{...STATUS,mode:'own'}}},'/api/facts':{body:{items:[],next:null}},'/api/waiting':{body:{items:[denial,north,south],next:null}},'/api/suggestions/accept':{body:{id:1,fact:'sosia:fact/9',state:'yes',refused:[3]}}});
+ const {container}=render(<Waiting onSessionEnded={()=>{}}/>);await screen.findByRole('heading',{name:'Kiln upgrade 3'});
+ const buttons=[...container.querySelectorAll('li.ask')][0]!.querySelectorAll('button');
+ const pick=[...buttons].filter(b=>/right/i.test(b.textContent??''))[1]!;
+ await userEvent.click(pick);
+ expect(JSON.parse(String(calls.find(c=>c.url.pathname==='/api/suggestions/accept')!.init.body))).toEqual({id:1,refuse:[3]});
+});

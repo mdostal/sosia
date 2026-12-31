@@ -912,7 +912,7 @@ function chatsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptio
 const SuggestionId = z.number().int().positive();
 const DECISIONS = {
   // One yes at a time, and at most one other side refused with it: there is no yes to everything.
-  accept: z.object({ id: SuggestionId, target: SuggestionId.optional(), change: EditedChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional() }).strict(),
+  accept: z.object({ id: SuggestionId, target: z.union([SuggestionId, z.literal("new")]).optional(), change: EditedChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional() }).strict(),
   refuse: z.object({ id: SuggestionId }).strict(),
   "take-back": z.object({ id: SuggestionId }).strict(),
 } as const;

@@ -235,7 +235,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
     }
   }
 
-  const yes = (row: WaitingRow, opts: { change?: Change; refuse?: number[]; target?:number } = {}, from = row.id) =>
+  const yes = (row: WaitingRow, opts: { change?: Change; refuse?: number[]; target?: number | "new" } = {}, from = row.id) =>
     decide(from, async () => {
       const refuse = opts.refuse?.length ? { refuse: opts.refuse } : {};
       const done = await send<Accepted>("POST", "/api/suggestions/accept", { id: row.id, ...(opts.target===undefined?{}:{target:opts.target}), ...(opts.change ? { change: opts.change } : {}), ...refuse });
@@ -259,7 +259,8 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
   const pick = (row: WaitingRow, side: AgainstRow | null) => {
     if (side === null) return yes(row, { refuse: othersOf(row) });
     const other = side.suggestion === null ? undefined : rows.find((candidate) => candidate.id === side.suggestion);
-    if (other) return yes(other, { refuse: [row.id, ...othersOf(row).filter((id) => id !== other.id)] }, row.id);
+    // The no goes to what says the opposite of the side picked; the same name at another employer is another ask and keeps waiting.
+    if (other) return yes(other, { refuse: [...new Set([row.id, ...othersOf(other).filter((id) => sameAsk(rows.find((one) => one.id === id)?.change, row.change))])] }, row.id);
     return no(row, true);
   };
 
@@ -352,7 +353,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                     <p>On file: {row.existing.summary ?? "not on file"}. This file: {row.change.summary ?? "not on file"}.</p>
                     <p>{row.existing.confirmed === false ? "Yes confirms this file’s details shown here. Change it first to edit them." : "A yes adds the source. Change it first to edit your record."}</p>
                   </div>}
-                  {!row.held && !!row.matches?.length && <section><p>Which fact is this? More than one could match. Review both records before saying yes.</p><ul>{row.matches.map(match=><li key={match.link}><a href={openHref(match.link)}>{match.name}</a> · {match.employer ?? 'Employer unknown'} · {match.from ?? 'Start unknown'} to {match.to ?? 'end unknown'}<p>{match.summary ?? 'No summary on file'}</p><p>{match.confirmed ? 'Yes adds this source to this record.' : 'Yes confirms the proposed details shown above for this record.'}</p>{canDecide && !done && <button type="button" className="btn mo-press" disabled={busy} onClick={()=>yes(row,{target:Number(match.link.split('/')[1])})}>Yes, for {match.name} at {match.employer ?? 'unknown employer'}</button>}</li>)}</ul></section>}
+                  {!row.held && !!row.matches?.length && <section><p>{row.matches.length > 1 ? "Which fact is this? More than one could match. Review both records before saying yes." : "Is this the same one? A start date is missing on one side, so only you can say."}</p><ul>{row.matches.map(match=><li key={match.link}><a href={openHref(match.link)}>{match.name}</a> · {match.employer ?? 'Employer unknown'} · {match.from ?? 'Start unknown'} to {match.to ?? 'end unknown'}<p>{match.summary ?? 'No summary on file'}</p><p>{match.confirmed ? 'Yes adds this source to this record.' : 'Yes confirms the proposed details shown above for this record.'}</p>{canDecide && !done && <button type="button" className="btn mo-press" disabled={busy} onClick={()=>yes(row,{target:Number(match.link.split('/')[1])})}>Yes, for {match.name} at {match.employer ?? 'unknown employer'}</button>}</li>)}</ul>{canDecide && !done && <button type="button" className="btn mo-press" disabled={busy} onClick={() => yes(row, { target: "new" })}>{row.matches.length > 1 ? "None of these, it is a new one" : "No, it is a new one"}</button>}</section>}
                   {row.held && (
                     <p>
                       <Mark tone="held" /> {heldSays(row.held)} What it suggests stays hidden.
@@ -391,7 +392,7 @@ export function Waiting({ onSessionEnded }: { onSessionEnded: () => void }) {
                         </>
                       )}
                       {/* An answer from an interview is the owner's own words already: there is nothing to reword. */}
-                      {row.change?.do !== "facet" && !row.matches?.length && (
+                      {row.change?.do !== "facet" && (
                         <button type="button" className="btn mo-press" disabled={busy} aria-keyshortcuts="c" onClick={() => setEditing(row.id)}>
                           <Said word="Change it first" of={name} /> <Key k="c" />
                         </button>
@@ -581,12 +582,20 @@ function Dispute({ row, name, onOpen, onPick, busy }: { row: WaitingRow; name: s
 }
 
 /** The owner's own wording, then the yes. */
+const EMPLOYED = new Set(["role", "project", "outcome"]);
+/** Whether two asks are about the same thing as far as they say: a denial names no employer and no start. */
+function sameAsk(a: Change | null | undefined, b: Change | null | undefined): boolean {
+  if (a?.do !== "fact" || b?.do !== "fact") return true;
+  return (a.employer ?? null) === (b.employer ?? null) && (a.kind !== "role" || (a.from ?? null) === (b.from ?? null));
+}
+
 function ChangeForm({ change, existing, busy, onSave, onCancel }: { change: Change; existing?: WaitingRow["existing"]; busy: boolean; onSave: (change: Change) => void; onCancel: () => void }) {
   const [name, setName] = useState(existing?.name ?? change.name);
   const [level, setLevel] = useState<Level>(change.do === "level" || change.do === "test" ? change.level : "intermediate");
   const [summary, setSummary] = useState(existing ? existing.summary ?? "" : change.do === "fact" ? (change.summary ?? "") : "");
   const [from, setFrom] = useState(existing ? existing.from ?? "" : change.do === "fact" ? change.from ?? "" : "");
   const [to, setTo] = useState(existing ? existing.to ?? "" : change.do === "fact" ? change.to ?? "" : "");
+  const [employer, setEmployer] = useState(change.do === "fact" ? change.employer ?? "" : "");
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
 
@@ -596,8 +605,8 @@ function ChangeForm({ change, existing, busy, onSave, onCancel }: { change: Chan
     if (!named) return;
     if (change.do === "level" || change.do === "test") return onSave({ ...change, name: named, level });
     if (change.do === "fact") {
-      const { summary: _old, from: _from, to: _to, ...rest } = change;
-      return onSave({ ...rest, name: named, ...(from.trim() ? { from: from.trim() } : {}), ...(to.trim() ? { to: to.trim() } : {}), ...(summary.trim() ? { summary: summary.trim() } : {}) });
+      const { summary: _old, from: _from, to: _to, employer: _employer, ...rest } = change;
+      return onSave({ ...rest, name: named, ...(employer.trim() ? { employer: employer.trim() } : {}), ...(from.trim() ? { from: from.trim() } : {}), ...(to.trim() ? { to: to.trim() } : {}), ...(summary.trim() ? { summary: summary.trim() } : {}) });
     }
     onSave({ ...change, name: named });
   };
@@ -623,6 +632,12 @@ function ChangeForm({ change, existing, busy, onSave, onCancel }: { change: Chan
         <label>
           In a line
           <input value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={4000} />
+        </label>
+      )}
+      {change.do === "fact" && EMPLOYED.has(change.kind) && (
+        <label>
+          Employer
+          <input value={employer} onChange={(e) => setEmployer(e.target.value)} maxLength={200} />
         </label>
       )}
       {change.do === "fact" && <>

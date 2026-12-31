@@ -275,7 +275,7 @@ file evidence. Dates, if known, are valid ISO `YYYY`, `YYYY-MM` or `YYYY-MM-DD`;
 omit unknown dates and unknown `confirmed` marks. A boolean `confirmed` is only
 GigRadar's account of the owner's decision there. True, false and absent remain
 distinct in the origin text; **all suggestions wait for the owner's yes here**.
-A refused new/unconfirmed fact or withdrawn fact identity stays refused across programs and files. A no to “Another source for” an already-confirmed fact covers only the rejected claim and source, leaving other sources, levels and tests available. Refusals retain typed node targets (an edge ID never identifies a node), the claim, and each source. A refused level/test covers that level/test; a refused facet or denial covers only that exact request and source. Set-aside denial evidence does not count. A later explicit owner addition or confirmation supersedes an earlier refusal.
+A refused new/unconfirmed fact or withdrawn fact identity stays refused across programs and files. A no to “Another source for” an already-confirmed fact covers only the rejected claim and source, leaving other sources, levels and tests available. Refusals retain typed node targets (an edge ID never identifies a node), the claim, and each source. A refused level/test covers that level/test; a refused facet or denial covers only that exact request and source. Set-aside denial evidence does not count. A later explicit owner addition or confirmation supersedes an earlier refusal. A refused role without a start says nothing about one with a start, nor the other way round. When an ask could be about several facts, it stays refused only if every one of them is.
 
 The supported kinds are the graph's existing kinds: project, employer, role,
 client, skill, domain, deployment, outcome, education, coursework, concept,
@@ -330,15 +330,19 @@ different words are distinct claims. `roles[].title` becomes the name unchanged.
 
 Identity is centralized in `src/suggestion-identity.ts`: kind and normalized
 name, employer node for roles/projects/outcomes when known, and role start at
-the precision both sources share (`2019` matches `2019-03`, not `2018`). Employer
+the precision both sources share (`2019` matches `2019-03`, not `2018`). A missing
+start is unknown, not equal: a role without one and a role with one are two asks,
+and when only that keeps an ask apart from a fact on file, the owner is asked
+whether it is the same one. Employer
 `role_at` and `part_of` edges resolve to the same employer node, including its
 aliases. Legal-suffix normalization still applies. The end date is evidence,
 not identity. No employer is ever inferred or cut out of a title's words.
 Supply `employer` explicitly. A unique unscoped fact can gain employer context
 when accepted; another employer then stays separate. Ambiguous matches show
 both records in Waiting and cannot enter a bulk yes or silently merge. The owner
-can choose “Yes, for” one displayed record; the server checks that it is still a
-matching record before attaching the source.
+can choose “Yes, for” one displayed record, say that it is a new one, or change it
+first, employer included; the server checks that a chosen record still matches
+before attaching the source. Withdrawn facts are never offered as a choice.
 
 Internal keys never become display names. Explicit edits rename the same node
 and update its key; links retain the node ID. Conflicting edits are refused with
@@ -455,8 +459,9 @@ For a matched unconfirmed fact, Waiting shows both on-file and proposed values.
 Yes confirms the proposal shown, including its summary and dates. On a confirmed
 fact, Yes only adds evidence; Change it first starts from on-file name, summary
 and dates and saves the explicit edit, including cleared dates. A source denying
-the same node is shown beside the feed claim regardless of employer spelling and
-is excluded from bulk yes. Forgetting one of several grouped files removes that
+the same node is shown beside the feed claim regardless of employer spelling. A
+denial cannot name an employer or a start, so it is shown beside every fact and
+ask with that name, and all of them are excluded from bulk yes. Forgetting one of several grouped files removes that
 file's evidence; the owner's yes remains while another source or owner word
 supports it, unless that evidence itself quotes the forgotten text.
 

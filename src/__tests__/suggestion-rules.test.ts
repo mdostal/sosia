@@ -176,3 +176,92 @@ it('B3 renaming an employer keeps scoped work attached to that employer node',()
  offer({do:'fact',kind:'role',name:'Potter',employer:'Eastwind',from:'2019'},'fiction:renamed');
  expect(accept(home,[waiting()[0]!.id])[0]!.link).toBe(role.link);
 });
+const nodeOf = (link: string) => Number(link.split('/')[1]);
+const potter = (more: object = {}): Change => ({ do: 'fact', kind: 'role', name: 'Potter', employer: 'Northwind', ...more } as Change);
+const withdraw = (link: string) => write(home, db => db.prepare("UPDATE career_nodes SET invalidated_at='2030-01-01' WHERE id=?").run(nodeOf(link)));
+it('a withdrawn record is no choice, and does not refuse what may be about the one still there', () => {
+    const [north, south] = ['Northwind', 'Southwind'].map(employer => addOwnFact(home, { do: 'fact', kind: 'project', name: 'Kiln', employer }));
+    withdraw(north!.link);
+    expect(offer({ do: 'fact', kind: 'project', name: 'Kiln' })).toBe('added');
+    expect(read(db => listWaiting(db)).items[0]!.matches).toBeUndefined();
+    expect(accept(home, [waiting()[0]!.id])[0]!.link).toBe(south!.link);
+    withdraw(south!.link);
+    expect(offer({ do: 'fact', kind: 'project', name: 'Kiln' }, 'fiction:b')).toBe('seen');
+});
+it('a no to a role without a start says nothing about one with a start, nor the other way round', () => {
+    offer(potter()); refuse(home, [waiting()[0]!.id]);
+    expect(offer(potter(), 'fiction:b')).toBe('seen');
+    expect(offer(potter({ from: '2024' }), 'fiction:b')).toBe('added');
+    refuse(home, [waiting()[0]!.id]);
+    expect(offer(potter({ from: '2024-02' }), 'fiction:c')).toBe('seen');
+    offer(potter({ name: 'Glazer', from: '2019' })); refuse(home, [waiting()[0]!.id]);
+    expect(offer(potter({ name: 'Glazer' }), 'fiction:b')).toBe('added');
+});
+it('a role on file is never joined by itself when a start is missing on one side', () => {
+    const dated = addOwnFact(home, potter({ from: '2019' }) as never);
+    offer(potter());
+    const id = waiting()[0]!.id, row = read(db => listWaiting(db)).items[0]!;
+    expect(row.matches).toMatchObject([{ link: dated.link, employer: 'Northwind', from: '2019' }]);
+    expect(read(db => nextTalk(db))).toBeNull();
+    expect(() => accept(home, [id])).toThrow(/more than one fact/);
+    expect(() => accept(home, [id], { change: potter({ summary: 'Threw pots' }) })).toThrow(/more than one fact/);
+    const fresh = accept(home, [id], { target: 'new' })[0]!;
+    expect(fresh.link).not.toBe(dated.link);
+    expect(read(db => db.prepare('SELECT valid_from FROM career_nodes WHERE id=?').get(nodeOf(dated.link)))).toMatchObject({ valid_from: '2019' });
+});
+it('the feed keeps roles without a start apart from those with one, and keeps their dates', async () => {
+    for (const [i, from] of [undefined, '2019', '2022'].entries()) {
+        const dir = path.join(root, `feed-${i}`);
+        writeForSosia(dir, { files: [], roles: [{ title: 'Potter', employer: 'Northwind', ...(from ? { from } : {}), in: [], passage: `Imaginary ${i}` }], items: [] });
+        await readGigradarFeed(home, dir);
+    }
+    expect(waiting().map(row => (row.change as { from?: string }).from)).toEqual([undefined, '2019', '2022']);
+});
+it('editing a role keeps the employer its links name, so the same title elsewhere can be edited too', () => {
+    const ids = write(home, db => ['Northwind', 'Southwind'].map(employer => {
+        const e = upsertCareerNode({ kind: 'employer', name: employer }, { db });
+        const n = upsertCareerNode({ kind: 'role', name: 'Potter', identityKey: `old:${employer}`, validFrom: '2019' }, { db });
+        linkCareerNodes({ fromId: n.id, toId: e.id, relation: 'role_at' }, { db });
+        return n.id;
+    }));
+    for (const [i, employer] of ['Northwind', 'Southwind'].entries()) {
+        offer(potter({ employer, from: '2019' }), `fiction:${employer}`);
+        const { employer: _gone, ...edit } = potter({ from: '2019', summary: `At ${employer}` }) as Record<string, unknown>;
+        expect(accept(home, [waiting()[0]!.id], { change: edit as Change })[0]!.link).toBe(`sosia:fact/${ids[i]}`);
+        expect(read(db => db.prepare('SELECT key,summary FROM career_nodes WHERE id=?').get(ids[i]!))).toEqual({ key: `old:${employer}`, summary: `At ${employer}` });
+    }
+    offer(potter({ from: '2019' }), 'fiction:later');
+    expect(accept(home, [waiting()[0]!.id])[0]!.link).toBe(`sosia:fact/${ids[0]}`);
+});
+it('a denial that cannot name an employer is set beside every ask with that name', () => {
+    offer({ do: 'fact', kind: 'project', name: 'NewKiln', employer: 'Northwind' });
+    expect(read(db => nextTalk(db))?.items).toHaveLength(1);
+    offer({ do: 'evidence', kind: 'project', name: 'New-kiln', stance: 'denies' }, 'fiction:other');
+    offer({ do: 'evidence', kind: 'project', name: 'NewKiln', stance: 'denies' }, 'fiction:no');
+    const rows = read(db => listWaiting(db)).items;
+    expect(rows.find(row => row.from === 'fiction:a')!.against.map(side => side.source)).toEqual(['fiction:no']);
+    expect(rows.find(row => row.from === 'fiction:no')!.against.map(side => side.source)).toEqual(['fiction:a']);
+    expect(JSON.stringify(read(db => nextTalk(db)))).not.toContain('NewKiln');
+});
+it('a denial with more than one record on file keeps them all out of a bulk yes, and shows what they rest on', () => {
+    for (const employer of ['Northwind', 'Southwind']) addOwnFact(home, { do: 'fact', kind: 'project', name: 'Kiln', employer });
+    offer({ do: 'evidence', kind: 'project', name: 'Kiln', stance: 'denies' }, 'fiction:no');
+    offer({ do: 'fact', kind: 'project', name: 'Kiln', employer: 'Eastwind' });
+    expect(read(db => listWaiting(db)).items[0]!.against.filter(side => side.stance === 'affirms').length).toBeGreaterThanOrEqual(3);
+    expect(read(db => nextTalk(db))).toBeNull();
+});
+it('an unclear ask can be changed into another fact', () => {
+    const links = ['Northwind', 'Southwind'].map(employer => addOwnFact(home, { do: 'fact', kind: 'project', name: 'Kiln', employer }).link);
+    offer({ do: 'fact', kind: 'project', name: 'Kiln' });
+    const made = accept(home, [waiting()[0]!.id], { change: { do: 'fact', kind: 'project', name: 'Kiln', employer: 'Eastwind' } })[0]!.link;
+    expect(links).not.toContain(made);
+    offer({ do: 'fact', kind: 'project', name: 'Kiln' }, 'fiction:b');
+    expect(accept(home, [waiting()[0]!.id], { change: { do: 'fact', kind: 'project', name: 'Kiln', employer: 'Southwind' } })[0]!.link).toBe(links[1]);
+});
+it('a certificate card shows the dates its own file gives', () => {
+    addOwnFact(home, { do: 'fact', kind: 'certification', name: 'Kiln Safety', issuer: 'Guild', from: '2020-01', to: '2023-01' });
+    offer({ do: 'fact', kind: 'certification', name: 'Kiln Safety', issuer: 'Guild', from: '2020', to: '2023' });
+    expect(read(db => listWaiting(db)).items[0]).toMatchObject({ change: { from: '2020', to: '2023' }, existing: { from: '2020-01', to: '2023-01' } });
+    accept(home, [waiting()[0]!.id]);
+    expect(read(db => db.prepare("SELECT valid_from,valid_to FROM career_nodes WHERE kind='certification' AND name='Kiln Safety'").all())).toEqual([{ valid_from: '2020-01', valid_to: '2023-01' }]);
+});

@@ -94,9 +94,14 @@ const LEVEL_ORDER: readonly Level[] = ["entry", "intermediate", "advanced", "exp
  */
 export function waitingGroups(db: DatabaseSync): Group[] {
   const rows: Array<{ id: number; change: Change; from: string; passage: string }> = [];
+  // A denial cannot name an employer or a start, so every fact with that name is left to the waiting screen.
+  const disputed = new Set<string>();
+  const nameOf = (c: Change): string => JSON.stringify([c.kind, careerNodeKey(c.kind, c.name)]);
   for (let after: string | undefined, page; (page = listWaiting(db, { limit: 200, against: false, ...(after ? { after } : {}) })); ) {
     for (const item of page.items) {
-      if (item.type !== "suggestion" || item.held || item.matches?.length || !item.change) continue;
+      if (item.type !== "suggestion" || item.held || !item.change) continue;
+      if (item.change.do === "evidence" && item.change.stance === "denies") disputed.add(nameOf(item.change));
+      if (item.matches?.length) continue;
       // The owner's own words on a facet have no level to say: they get their yes beside the answer, or on Waiting.
       // Certificates need their giver, number and dates shown individually in Waiting.
       if (item.change.do === "facet" || item.change.kind === "certification") continue;
@@ -107,12 +112,10 @@ export function waitingGroups(db: DatabaseSync): Group[] {
   }
   const facts=factIdentities(db);
   const groups = new Map<string, Group>();
-  const disputed = new Set<string>();
   for (const row of rows) {
     const c = row.change;
     const asks: Asks = c.kind === "skill" || c.do === "level" || c.do === "test" ? "level" : "yes";
     const key = JSON.stringify([c.kind, changeKey(c, db, facts), asks]);
-    if (c.do === "evidence" && c.stance === "denies") disputed.add(key);
     let group = groups.get(key);
     if (!group) {
       const display = c.do === "fact" && c.employer && ["project", "outcome", "role"].includes(c.kind) ? `${c.name} (${c.employer}${c.kind === "role" && c.from ? `, ${c.from}` : ""})` : c.kind === "role" && c.do === "fact" && c.from ? `${c.name} (${c.from})` : c.name;
@@ -126,8 +129,8 @@ export function waitingGroups(db: DatabaseSync): Group[] {
     if (group.passages.length < 3) group.passages.push({ source: row.from, passage: row.passage });
   }
   return [...groups]
-    .filter(([key]) => !disputed.has(key))
     .map(([, group]) => group)
+    .filter((group) => !group.changes.some(({ change }) => disputed.has(nameOf(change))))
     .sort((a, b) => (a.asks === b.asks ? 0 : a.asks === "level" ? -1 : 1) || b.ids.length - a.ids.length || a.ids[0]! - b.ids[0]!);
 }
 

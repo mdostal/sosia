@@ -1,8 +1,8 @@
 // The only refusal policy: a typed target, its claim and its source.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Change } from './record.ts';
-import { factIdentities, matchingFact, sameSuggestionIdentity } from './suggestion-identity.ts';
-import { certificateCovers } from './certificates.ts';
+import { factIdentities, factMatches, matchingFact, normalizedDates, sameSuggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
+import { certificateCovers, type CertificateIdentity } from './certificates.ts';
 type Refusal = {
     change: Change;
     source: string;
@@ -10,12 +10,16 @@ type Refusal = {
     target: string | null;
     whole: boolean;
 };
+/** A no covers the whole fact only when nothing the owner confirmed could be meant. */
+function reach(change: Change, facts: FactIdentities): { target: string | null; whole: boolean } {
+    const node = matchingFact(change, facts);
+    return { target: node ? `node:${node.id}` : null, whole: !factMatches(change, facts).maybe.some(row => row.confirmation_state === 'owner_confirmed') };
+}
 export function recordRefusal(db: DatabaseSync, id: number, now: string): void {
     const row = db.prepare('SELECT what FROM suggestions WHERE id=?').get(id) as {
         what: string;
     };
-    const change = JSON.parse(row.what) as Change, node = matchingFact(change, factIdentities(db));
-    const refusal = { target: node ? `node:${node.id}` : null, whole: !node || node.confirmation_state !== 'owner_confirmed' };
+    const refusal = reach(JSON.parse(row.what) as Change, factIdentities(db));
     db.prepare("UPDATE suggestions SET state='no',decided_at=?,undo=? WHERE id=?").run(now, JSON.stringify({ refusal }), id);
 }
 export function refusalIndex(db: DatabaseSync) {
@@ -27,13 +31,13 @@ export function refusalIndex(db: DatabaseSync) {
         decided_at: string;
         undo: string | null;
     }>) {
-        const change = JSON.parse(row.what) as Change, node = matchingFact(change, facts), saved = row.undo ? JSON.parse(row.undo).refusal : undefined;
+        const change = JSON.parse(row.what) as Change, now = reach(change, facts), saved = row.undo ? JSON.parse(row.undo).refusal : undefined;
         const sources = JSON.parse(row.sources ?? '[]') as Array<{
             source: string;
             change?: Change;
         }>;
         for (const source of sources.length ? sources : [{ source: row.from_source, change }])
-            found.push({ change: source.change ?? change, source: source.source, at: row.decided_at, target: saved?.target ?? (node ? `node:${node.id}` : null), whole: saved?.whole ?? (!node || node.confirmation_state !== 'owner_confirmed') });
+            found.push({ change: source.change ?? change, source: source.source, at: row.decided_at, target: saved?.target ?? now.target, whole: saved?.whole ?? now.whole });
     }
     for (const { row } of facts.entries)
         if (row.invalidated_at)
@@ -49,15 +53,14 @@ export function refusalIndex(db: DatabaseSync) {
     return { facts, found };
 }
 export function refusedAcross(db: DatabaseSync, change: Change, index = refusalIndex(db), source?: string): boolean {
-    const node = matchingFact(change, index.facts);
-    return index.found.some(no => {
+    const covers = (no: Refusal, node?: FactRow): boolean => {
         if (no.target ? no.target !== `node:${node?.id}` : !sameSuggestionIdentity(no.change, change, index.facts))
             return false;
         if (node && !node.invalidated_at && node.said_at && Date.parse(node.said_at) > Date.parse(no.at))
             return false;
         const kept = no.change;
         if (kept.do === 'fact' && no.whole)
-            return kept.kind !== 'certification' || (change.do === 'fact' && certificateCovers(kept, change));
+            return kept.kind !== 'certification' || (change.do === 'fact' && certificateCovers(normalizedDates(kept) as CertificateIdentity, change));
         if (kept.do !== change.do)
             return false;
         if (kept.do === 'level' && change.do === 'level')
@@ -65,5 +68,8 @@ export function refusedAcross(db: DatabaseSync, change: Change, index = refusalI
         if (kept.do === 'test' && change.do === 'test')
             return kept.level === change.level && kept.test === change.test;
         return no.source === source && JSON.stringify(kept) === JSON.stringify(change);
-    });
+    };
+    // Every fact it could be about has to be covered: one that is still open keeps the question open.
+    const nodes = factMatches(change, index.facts, { withdrawn: true }).sure;
+    return nodes.length ? nodes.every(node => index.found.some(no => covers(no, node))) : index.found.some(no => covers(no));
 }
