@@ -1,7 +1,7 @@
 id: rt-22-skills-for-neighbours
 epic: real-twin
 title: A list of skills a neighbour can load
-status: pending
+status: in_review
 complexity: medium
 methodology: tdd
 repo: sosia

@@ -307,8 +307,12 @@ export function deniedFacts(db: DatabaseSync): Set<number> {
  * wording is left to the caller (the chat's is NOT_ON_FILE in model/for-model.ts).
  */
 export function prove(db: DatabaseSync, name: string) {
+  return proveNode(db, name, findSkill(db, name));
+}
+
+/** The same proof for an already-resolved identity, so a rename never changes an export link. */
+export function proveNode(db: DatabaseSync, name: string, node: CareerNode | null) {
   const mentions = find(db, name, { kind: "recording", limit: 5 });
-  const node = findSkill(db, name);
   if (!node) return { skill: name, answer: "unknown" as const, mentions };
   // A withdrawn fact backs nothing: it is no longer believed, so it is not known either way.
   if (node.invalidatedAt) return { skill: node.name, link: `sosia:fact/${node.id}`, answer: "withdrawn" as const, level: null, proof: 0 as Proof, proofMeans: PROOF_MEANS[0], confirmed: false, evidence: [], mentions };
