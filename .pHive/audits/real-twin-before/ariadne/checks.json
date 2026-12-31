@@ -1,0 +1,1605 @@
+[
+ {
+  "run": "hand-desktop",
+  "rule": "clipped-text",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/voice",
+  "count": 2,
+  "examples": [
+   "text cut off below at 292,149 (449x24 px)",
+   "text cut off below at 292,237 (449x24 px)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "target-size",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/neighbours",
+  "count": 1,
+  "examples": [
+   "link \"Back to settings\" 122x17 px, under 24 px"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "target-size",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/public",
+  "count": 1,
+  "examples": [
+   "link \"Back to settings\" 122x17 px, under 24 px"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "target-size",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/seen",
+  "count": 1,
+  "examples": [
+   "link \"Back to settings\" 122x17 px, under 24 px"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "target-size",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/settings",
+  "count": 12,
+  "examples": [
+   "link \"Change your sides\" 119x17 px, under 24 px",
+   "link \"Choose who may see what\" 172x17 px, under 24 px",
+   "link \"Connect other programs\" 159x17 px, under 24 px"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "target-size",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/sides",
+  "count": 1,
+  "examples": [
+   "link \"Back to settings\" 122x17 px, under 24 px"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/",
+  "count": 2,
+  "examples": [
+   "axe could not settle the contrast of 17 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/neighbours",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 11 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/public",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 11 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=evidence",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=facts",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=recordings",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/seen",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 11 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/settings",
+  "count": 3,
+  "examples": [
+   "axe could not settle the contrast of 14 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/sides",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 11 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/timeline",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 44 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 4,
+  "examples": [
+   "axe could not settle the contrast of 19 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 2,
+  "examples": [
+   "axe could not settle the contrast of 17 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-desktop",
+  "rule": "heavy-screen",
+  "class": "decisive",
+  "severity": "info",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "heavy screen (measures.json): controls 134 >= 100"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "clipped-text",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/voice",
+  "count": 4,
+  "examples": [
+   "text cut off below at 70,173 (296x10 px)",
+   "text cut off below at 70,298 (296x10 px)"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "target-size",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/seen",
+  "count": 1,
+  "examples": [
+   "link \"Back to settings\" 122x17 px, under 24 px"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "target-size",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/settings",
+  "count": 8,
+  "examples": [
+   "link \"Change your sides\" 119x17 px, under 24 px",
+   "link \"Choose who may see what\" 172x17 px, under 24 px",
+   "link \"Connect other programs\" 159x17 px, under 24 px"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "target-size",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/sides",
+  "count": 1,
+  "examples": [
+   "link \"Back to settings\" 122x17 px, under 24 px"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 7 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/seen",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 1 text element (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/settings",
+  "count": 2,
+  "examples": [
+   "axe could not settle the contrast of 4 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/sides",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 1 text element (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 7,
+  "examples": [
+   "axe could not settle the contrast of 9 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 3,
+  "examples": [
+   "axe could not settle the contrast of 7 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=evidence",
+  "count": 5,
+  "examples": [
+   "fixed button \"More , now on Record , 39 waiting for your yes\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 66% of the sm",
+   "fixed link \"Add\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 80% of the smaller visible box",
+   "fixed link \"Map\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 80% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/seen",
+  "count": 3,
+  "examples": [
+   "fixed link \"Map\" and combobox \"Who may see Documents\" overlap by 21% of the smaller visible box",
+   "fixed link \"Talk\" and combobox \"Who may see Documents\" overlap by 57% of the smaller visible box",
+   "fixed link \"Timeline\" and combobox \"Who may see Documents\" overlap by 73% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/settings",
+  "count": 5,
+  "examples": [
+   "fixed button \"More , now on Settings , 39 waiting for your yes\" and textbox \"Your key\" overlap by 55% of the smaller visible box",
+   "fixed link \"Add\" and textbox \"Your key\" overlap by 67% of the smaller visible box",
+   "fixed link \"Map\" and textbox \"Your key\" overlap by 67% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 30,
+  "examples": [
+   "fixed link \"How you sound\" and button \"Earlier answers\" overlap by 29% of the smaller visible box",
+   "fixed link \"Settings\" and button \"Earlier answers\" overlap by 69% of the smaller visible box",
+   "fixed link \"Waiting , 39 waiting for your yes\" and button \"Later\" overlap by 34% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 2,
+  "examples": [
+   "fixed link \"Map\" and button \"workshop-notes.txt, where Rim taping comes from\" overlap by 33% of the smaller visible box",
+   "fixed link \"Timeline\" and button \"workshop-notes.txt, where Rim taping comes from\" overlap by 68% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 9,
+  "examples": [
+   "fixed button \"More , now on Home , 39 waiting for your yes\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 41% of the smaller",
+   "fixed link \"Add\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 50% of the smaller visible box",
+   "fixed link \"Map\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 50% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "heavy-screen",
+  "class": "decisive",
+  "severity": "info",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "heavy screen (measures.json): controls 130 >= 100"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Home , 39 waiting for your yes\"; missing \"More , now on How you sound , 39 wa"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/record",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Record , 39 waiting for your yes\"; missing \"More , now on How you sound , 39 "
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/record?view=evidence",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Record , 39 waiting for your yes\"; missing \"More , now on How you sound , 39 "
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/record?view=facts",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Record , 39 waiting for your yes\"; missing \"More , now on How you sound , 39 "
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/record?view=recordings",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Record , 39 waiting for your yes\"; missing \"More , now on How you sound , 39 "
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/seen",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Settings , 39 waiting for your yes\"; missing \"More , now on How you sound , 3"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/settings",
+  "count": 2,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Settings , 39 waiting for your yes\"; missing \"More , now on How you sound , 3"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/sides",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Settings , 39 waiting for your yes\"; missing \"More , now on How you sound , 3"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , 39 waiting for your yes\"; missing \"More , now on How you sound , 39 waiting for your"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/timeline",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , 39 waiting for your yes\"; missing \"More , now on How you sound , 39 waiting for your"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 3,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"Home\", \"How you sound\", \"Record\", \"Settings\", \"Waiting , 39 waiting for your yes\"; missing "
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Waiting , 39 waiting for your yes\"; missing \"More , now on How you sound , 39"
+  ]
+ },
+ {
+  "run": "hand-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/",
+  "count": 3,
+  "examples": [
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Home , 39 waiting for your yes\"; missing \"More , now on How you sound , 39 wa",
+   "navigation differs from the most common set (4 of 22 states): added \"More , now on Home , 39 waiting for your yes\", \"Home\", \"How you sound\", \"Record\", \"Settings"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "clipped-text",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/voice",
+  "count": 1,
+  "examples": [
+   "text cut off below at 292,149 (449x24 px)"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=evidence",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=facts",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=recordings",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/timeline",
+  "count": 7,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)",
+   "axe could not settle the contrast of 33 text elements (text over an image, a gradient or another element)",
+   "axe could not settle the contrast of 44 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 19 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 2,
+  "examples": [
+   "axe could not settle the contrast of 17 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-desktop",
+  "rule": "heavy-screen",
+  "class": "decisive",
+  "severity": "info",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "heavy screen (measures.json): controls 134 >= 100"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "clipped-text",
+  "class": "decisive",
+  "severity": "major",
+  "route": "/#/voice",
+  "count": 1,
+  "examples": [
+   "text cut off below at 70,173 (296x10 px)"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/timeline",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 41 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 9 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 3,
+  "examples": [
+   "axe could not settle the contrast of 7 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=evidence",
+  "count": 5,
+  "examples": [
+   "fixed button \"More , now on Record , 39 waiting for your yes\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 66% of the sm",
+   "fixed link \"Add\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 80% of the smaller visible box",
+   "fixed link \"Map\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 80% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/timeline",
+  "count": 3,
+  "examples": [
+   "fixed link \"Add\" and button \"Brazing 1 moment\" overlap by 20% of the smaller visible box",
+   "fixed link \"Map\" and button \"Brazing 1 moment\" overlap by 20% of the smaller visible box",
+   "fixed link \"Timeline\" and button \"Brazing 1 moment\" overlap by 20% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 4,
+  "examples": [
+   "fixed button \"More , now on How you sound , 39 waiting for your yes\" and button \"Earlier answers\" overlap by 51% of the smaller visible box",
+   "fixed link \"Add\" and button \"Earlier answers\" overlap by 34% of the smaller visible box",
+   "fixed link \"Talk\" and button \"Nothing to undo\" overlap by 46% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 2,
+  "examples": [
+   "fixed link \"Map\" and button \"workshop-notes.txt, where Rim taping comes from\" overlap by 33% of the smaller visible box",
+   "fixed link \"Timeline\" and button \"workshop-notes.txt, where Rim taping comes from\" overlap by 68% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 9,
+  "examples": [
+   "fixed button \"More , now on Home , 39 waiting for your yes\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 41% of the smaller",
+   "fixed link \"Add\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 50% of the smaller visible box",
+   "fixed link \"Map\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 50% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "heavy-screen",
+  "class": "decisive",
+  "severity": "info",
+  "route": "/#/timeline",
+  "count": 1,
+  "examples": [
+   "heavy screen (measures.json): words 1669 >= 1500"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "heavy-screen",
+  "class": "decisive",
+  "severity": "info",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "heavy screen (measures.json): controls 130 >= 100"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/record",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (7 of 16 states): added \"More , now on Record , 39 waiting for your yes\"; missing \"More , 39 waiting for your yes\""
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/record?view=evidence",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (7 of 16 states): added \"More , now on Record , 39 waiting for your yes\"; missing \"More , 39 waiting for your yes\""
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/record?view=facts",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (7 of 16 states): added \"More , now on Record , 39 waiting for your yes\"; missing \"More , 39 waiting for your yes\""
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/record?view=recordings",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (7 of 16 states): added \"More , now on Record , 39 waiting for your yes\"; missing \"More , 39 waiting for your yes\""
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (7 of 16 states): added \"More , now on How you sound , 39 waiting for your yes\"; missing \"More , 39 waiting for your"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (7 of 16 states): added \"More , now on Waiting , 39 waiting for your yes\"; missing \"More , 39 waiting for your yes\""
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/",
+  "count": 3,
+  "examples": [
+   "navigation differs from the most common set (7 of 16 states): added \"More , now on Home , 39 waiting for your yes\"; missing \"More , 39 waiting for your yes\"",
+   "navigation differs from the most common set (7 of 16 states): added \"More , now on Home , 39 waiting for your yes\", \"Home\", \"How you sound\", \"Record\", \"Settings"
+  ]
+ },
+ {
+  "run": "timeline-mobile",
+  "rule": "target-size",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/timeline",
+  "count": 2,
+  "examples": [
+   "inline button \"Brazing: 14 March 2025, a recording\" 13x13 px, under the 24 px inline link minimum for touch",
+   "inline button \"TypeScript: 2 September 2025, a recording\" 13x13 px, under the 24 px inline link minimum for touch"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=employers",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=evidence",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=facts&only=not-yet",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=facts&sort=-proof",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 11 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=facts",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=held",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=other",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=projects",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=recordings",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=roles",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+  "count": 2,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 4,
+  "examples": [
+   "axe could not settle the contrast of 17 text elements (text over an image, a gradient or another element)",
+   "axe could not settle the contrast of 18 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 2,
+  "examples": [
+   "axe could not settle the contrast of 17 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-desktop",
+  "rule": "heavy-screen",
+  "class": "decisive",
+  "severity": "info",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "heavy screen (measures.json): controls 134 >= 100"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 8,
+  "examples": [
+   "axe could not settle the contrast of 7 text elements (text over an image, a gradient or another element)",
+   "axe could not settle the contrast of 8 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 3,
+  "examples": [
+   "axe could not settle the contrast of 7 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=evidence",
+  "count": 5,
+  "examples": [
+   "fixed button \"More , now on Record , 39 waiting for your yes\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 66% of the sm",
+   "fixed link \"Add\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 80% of the smaller visible box",
+   "fixed link \"Map\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 80% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=roles",
+  "count": 4,
+  "examples": [
+   "fixed button \"More , now on Record , 39 waiting for your yes\" and button \"Senior software developer\" overlap by 21% of the smaller visible box",
+   "fixed link \"Add\" and button \"Senior software developer\" overlap by 25% of the smaller visible box",
+   "fixed link \"Map\" and button \"Senior software developer\" overlap by 25% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+  "count": 11,
+  "examples": [
+   "fixed button \"More , 39 waiting for your yes\" and textbox \"Your draft\" overlap by 82% of the smaller visible box",
+   "fixed link \"Add\" and textbox \"Your draft\" overlap by 100% of the smaller visible box",
+   "fixed link \"Map\" and textbox \"Your draft\" overlap by 100% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 33,
+  "examples": [
+   "fixed link \"How you sound\" and button \"Earlier answers\" overlap by 29% of the smaller visible box",
+   "fixed link \"Settings\" and button \"Earlier answers\" overlap by 69% of the smaller visible box",
+   "fixed link \"Home\" and button \"Keep version 2\" overlap by 33% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 2,
+  "examples": [
+   "fixed link \"Map\" and button \"workshop-notes.txt, where Rim taping comes from\" overlap by 33% of the smaller visible box",
+   "fixed link \"Timeline\" and button \"workshop-notes.txt, where Rim taping comes from\" overlap by 68% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 10,
+  "examples": [
+   "fixed button \"More , now on Home , 39 waiting for your yes\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 41% of the smaller",
+   "fixed link \"Add\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 50% of the smaller visible box",
+   "fixed link \"Map\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 50% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "heavy-screen",
+  "class": "decisive",
+  "severity": "info",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "heavy screen (measures.json): controls 130 >= 100"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+  "count": 3,
+  "examples": [
+   "navigation differs from the most common set (5 of 20 states): added \"More , 39 waiting for your yes\"; missing \"More , now on Record , 39 waiting for your yes\"",
+   "navigation differs from the most common set (5 of 20 states): added \"More , 39 waiting for your yes\", \"Home\", \"How you sound\", \"Record\", \"Settings\" and 1 more; "
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 8,
+  "examples": [
+   "navigation differs from the most common set (5 of 20 states): added \"More , now on How you sound , 39 waiting for your yes\"; missing \"More , now on Record , 39 ",
+   "navigation differs from the most common set (5 of 20 states): added \"More , now on How you sound , 39 waiting for your yes\", \"Home\", \"How you sound\", \"Record\", "
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (5 of 20 states): added \"More , now on Waiting , 39 waiting for your yes\"; missing \"More , now on Record , 39 waitin"
+  ]
+ },
+ {
+  "run": "both-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/",
+  "count": 3,
+  "examples": [
+   "navigation differs from the most common set (5 of 20 states): added \"More , now on Home , 39 waiting for your yes\"; missing \"More , now on Record , 39 waiting f",
+   "navigation differs from the most common set (5 of 20 states): added \"More , now on Home , 39 waiting for your yes\", \"Home\", \"How you sound\", \"Record\", \"Settings"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=employers",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=evidence",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=facts&only=not-yet",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=facts&sort=-proof",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 11 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=facts",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=held",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=other",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=projects",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=recordings",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=roles",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+  "count": 2,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 4,
+  "examples": [
+   "axe could not settle the contrast of 15 text elements (text over an image, a gradient or another element)",
+   "axe could not settle the contrast of 17 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "axe could not settle the contrast of 10 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 2,
+  "examples": [
+   "axe could not settle the contrast of 17 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-desktop",
+  "rule": "heavy-screen",
+  "class": "decisive",
+  "severity": "info",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "heavy screen (measures.json): controls 134 >= 100"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 8,
+  "examples": [
+   "axe could not settle the contrast of 5 text elements (text over an image, a gradient or another element)",
+   "axe could not settle the contrast of 7 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "contrast-review",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 3,
+  "examples": [
+   "axe could not settle the contrast of 7 text elements (text over an image, a gradient or another element)"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=evidence",
+  "count": 5,
+  "examples": [
+   "fixed button \"More , now on Record , 39 waiting for your yes\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 66% of the sm",
+   "fixed link \"Add\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 80% of the smaller visible box",
+   "fixed link \"Map\" and button \"Showed the fillet brazing setup on the head tube. document:\u2026\" overlap by 80% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/record?view=roles",
+  "count": 4,
+  "examples": [
+   "fixed button \"More , now on Record , 39 waiting for your yes\" and button \"Senior software developer\" overlap by 21% of the smaller visible box",
+   "fixed link \"Add\" and button \"Senior software developer\" overlap by 25% of the smaller visible box",
+   "fixed link \"Map\" and button \"Senior software developer\" overlap by 25% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+  "count": 11,
+  "examples": [
+   "fixed button \"More , 39 waiting for your yes\" and textbox \"Your draft\" overlap by 82% of the smaller visible box",
+   "fixed link \"Add\" and textbox \"Your draft\" overlap by 100% of the smaller visible box",
+   "fixed link \"Map\" and textbox \"Your draft\" overlap by 100% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 33,
+  "examples": [
+   "fixed link \"How you sound\" and button \"Earlier answers\" overlap by 29% of the smaller visible box",
+   "fixed link \"Settings\" and button \"Earlier answers\" overlap by 69% of the smaller visible box",
+   "fixed link \"How you sound\" and button \"Later\" overlap by 48% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 2,
+  "examples": [
+   "fixed link \"Map\" and button \"workshop-notes.txt, where Rim taping comes from\" overlap by 33% of the smaller visible box",
+   "fixed link \"Timeline\" and button \"workshop-notes.txt, where Rim taping comes from\" overlap by 68% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "fixed-overlay",
+  "class": "judge-confirms",
+  "severity": "minor",
+  "route": "/",
+  "count": 10,
+  "examples": [
+   "fixed button \"More , now on Home , 39 waiting for your yes\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 41% of the smaller",
+   "fixed link \"Add\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 50% of the smaller visible box",
+   "fixed link \"Map\" and button \"Cable routing Suggested \u00b7 skill \u00b7 from workshop-notes.txt\" overlap by 50% of the smaller visible box"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "heavy-screen",
+  "class": "decisive",
+  "severity": "info",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "heavy screen (measures.json): controls 130 >= 100"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+  "count": 3,
+  "examples": [
+   "navigation differs from the most common set (5 of 20 states): added \"More , 39 waiting for your yes\"; missing \"More , now on Record , 39 waiting for your yes\"",
+   "navigation differs from the most common set (5 of 20 states): added \"More , 39 waiting for your yes\", \"Home\", \"How you sound\", \"Record\", \"Settings\" and 1 more; "
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/voice",
+  "count": 8,
+  "examples": [
+   "navigation differs from the most common set (5 of 20 states): added \"More , now on How you sound , 39 waiting for your yes\"; missing \"More , now on Record , 39 ",
+   "navigation differs from the most common set (5 of 20 states): added \"More , now on How you sound , 39 waiting for your yes\", \"Home\", \"How you sound\", \"Record\", "
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/#/waiting",
+  "count": 1,
+  "examples": [
+   "navigation differs from the most common set (5 of 20 states): added \"More , now on Waiting , 39 waiting for your yes\"; missing \"More , now on Record , 39 waitin"
+  ]
+ },
+ {
+  "run": "one-mobile",
+  "rule": "nav-drift",
+  "class": "decisive",
+  "severity": "minor",
+  "route": "/",
+  "count": 3,
+  "examples": [
+   "navigation differs from the most common set (5 of 20 states): added \"More , now on Home , 39 waiting for your yes\"; missing \"More , now on Record , 39 waiting f",
+   "navigation differs from the most common set (5 of 20 states): added \"More , now on Home , 39 waiting for your yes\", \"Home\", \"How you sound\", \"Record\", \"Settings"
+  ]
+ }
+]

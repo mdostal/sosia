@@ -1,0 +1,2810 @@
+[
+{
+"run": "hand-desktop",
+"screen": "/",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/record",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/record",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/record?view=facts",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/record?view=facts",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/record?view=evidence",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/record?view=evidence",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/record?view=recordings",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/record?view=recordings",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/waiting",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/waiting",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/sides",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/sides",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/seen",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/seen",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/public",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/public",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/neighbours",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/neighbours",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/settings",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/settings",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/settings",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/settings",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/settings",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/settings",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/record?view=facts",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/record?view=facts",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/record",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/record",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/record?view=evidence",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/record?view=evidence",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/record?view=recordings",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/record?view=recordings",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/waiting",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/waiting",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/sides",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/sides",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/seen",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/seen",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/settings",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/settings",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/settings",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "hand-mobile",
+"screen": "/#/settings",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 9,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 9,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/record?view=facts",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/record?view=facts",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/record",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/record",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/record?view=evidence",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/record?view=evidence",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/record?view=recordings",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/record?view=recordings",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/waiting",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/waiting",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-desktop",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/record?view=facts",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/record?view=facts",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/record",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/record",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/record?view=evidence",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/record?view=evidence",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/record?view=recordings",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/record?view=recordings",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/waiting",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/waiting",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "timeline-mobile",
+"screen": "/#/timeline",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=facts",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=facts",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=evidence",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=evidence",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=recordings",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=recordings",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/waiting",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/waiting",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=roles",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=roles",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=employers",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=employers",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=projects",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=projects",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=other",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=other",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=held",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=held",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=facts&only=not-yet",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=facts&only=not-yet",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=facts&sort=-proof",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/record?view=facts&sort=-proof",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/record?view=facts",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/record?view=facts",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/record",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/record",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/record?view=evidence",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/record?view=evidence",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/record?view=recordings",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/record?view=recordings",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/waiting",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/waiting",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/record?view=roles",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/record?view=roles",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "both-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=facts",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=facts",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=evidence",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=evidence",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=recordings",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=recordings",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/waiting",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/waiting",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=roles",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=roles",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=employers",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=employers",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=projects",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=projects",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=other",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=other",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=held",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=held",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=facts&only=not-yet",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=facts&only=not-yet",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=facts&sort=-proof",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/record?view=facts&sort=-proof",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 8,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-desktop",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/record?view=facts",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/record?view=facts",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/record",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/record",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/record?view=evidence",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/record?view=evidence",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/record?view=recordings",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/record?view=recordings",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/waiting",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/waiting",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/record?view=roles",
+"theme": "light",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/record?view=roles",
+"theme": "dark",
+"status": "ok",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/talk?ask=What%20am%20I%20best%20at%2C%20and%20what%20shows%20it%3F",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "light",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+},
+{
+"run": "one-mobile",
+"screen": "/#/voice",
+"theme": "dark",
+"status": "skipped: no-entry-url",
+"failures": 0,
+"review": 0,
+"worst": []
+}
+]
