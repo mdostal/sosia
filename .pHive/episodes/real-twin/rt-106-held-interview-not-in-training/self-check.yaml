@@ -1,0 +1,8 @@
+step_id: self-check
+status: completed
+timestamp: "2026-12-31T20:43:18Z"
+result: "typecheck and scripts/check-public pass. The new tests and the files around them pass (writing, marker-everywhere, interview, forget, intake, held, record, server, backup, switch, upgrade)."
+limitations:
+  - "No independent review was run; the story's review step is open."
+  - "releaseRecording (record.ts, not touched here) does not tell the writing store itself; catchUp does, which the app's one release route calls. Without it the answers stay held until the next start."
+  - "A store from before is put right when Sosia opens it. training/voice.py run before that reads the old states."

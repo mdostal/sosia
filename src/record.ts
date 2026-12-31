@@ -34,6 +34,7 @@ import { type Holds, sourceHeld, sourceHolds } from "./recording-hold.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import { levelOf, QuestionError, tierOnFile, type Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
+import { followHolds } from "./writing-holds.ts";
 
 import { SCOPED, suggestionBucket, sameSuggestionIdentity, suggestionKey, graphKey, freeKey, factIdentities, factMatches, factChoices, employerOf, matchingFact, changeKey, activeCertificates, normalizedDates } from "./suggestion-identity.ts";
 
@@ -1401,10 +1402,12 @@ export function unnameSpeaker(home: string, recording: number | string, speaker:
 
 /** The owner has looked and it is not private: it may be searched, once their voice is named in it. */
 export function releaseRecording(home: string, recording: number | string) {
-  return choose(home, recording, (choices) => {
+  const result = choose(home, recording, (choices) => {
     const { heldByOwner: _drop, ...rest } = choices;
     return { ...rest, notPrivate: true };
   });
+  followHolds(home);
+  return result;
 }
 
 /** The owner holds it again: nothing in it is searched, whatever else is true. */

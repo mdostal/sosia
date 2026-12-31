@@ -24,6 +24,57 @@ class Checks(unittest.TestCase):
             con.commit(); con.close()
             self.assertEqual([p["id"] for p in voice.pieces(db, "email")], ["own"])
 
+    def test_old_writing_store_is_refused_until_holds_are_checked(self):
+        words = " ".join(["word"] * 20)
+        with tempfile.TemporaryDirectory() as folder:
+            # Pre-PR writing.db: application_id SOSW, user_version 1, no held_from_* or readers columns.
+            pre_pr = str(Path(folder) / "pre-pr.db")
+            con = sqlite3.connect(pre_pr)
+            con.executescript("""
+                PRAGMA application_id = 0x534f5357;
+                PRAGMA user_version = 1;
+                CREATE TABLE pieces (
+                    id INTEGER PRIMARY KEY, source TEXT NOT NULL, external_id TEXT NOT NULL, kind TEXT NOT NULL,
+                    written_at TEXT, title TEXT, text TEXT NOT NULL, words INTEGER NOT NULL,
+                    state TEXT NOT NULL, reason TEXT, owner_said INTEGER NOT NULL DEFAULT 0,
+                    held_back INTEGER NOT NULL, fingerprint TEXT NOT NULL
+                );
+            """)
+            con.execute("INSERT INTO pieces VALUES (1, 'sosia-interview', 'iv/0', 'chat', '2026-07-01', NULL, ?, 20, 'own', NULL, 0, 0, 'fp1')", (words,))
+            con.commit(); con.close()
+            with self.assertRaises(SystemExit) as caught:
+                voice.pieces(pre_pr, "chat")
+            self.assertIn("sosia writing status", str(caught.exception))
+
+            # Store where openWriting() added columns without followHolds(): columns exist, user_version is still 1.
+            columns_only = str(Path(folder) / "columns-only.db")
+            con = sqlite3.connect(columns_only)
+            con.executescript("""
+                PRAGMA application_id = 0x534f5357;
+                PRAGMA user_version = 1;
+                CREATE TABLE pieces (
+                    id INTEGER PRIMARY KEY, source TEXT NOT NULL, external_id TEXT NOT NULL, kind TEXT NOT NULL,
+                    written_at TEXT, title TEXT, text TEXT NOT NULL, words INTEGER NOT NULL,
+                    state TEXT NOT NULL, reason TEXT, owner_said INTEGER NOT NULL DEFAULT 0,
+                    held_back INTEGER NOT NULL, fingerprint TEXT NOT NULL,
+                    held_from_state TEXT, held_from_reason TEXT, readers TEXT
+                );
+                CREATE TABLE forgotten (fingerprint TEXT PRIMARY KEY, forgotten_at TEXT NOT NULL);
+            """)
+            con.execute("INSERT INTO pieces VALUES (1, 'sosia-interview', 'iv/0', 'chat', '2026-07-01', NULL, ?, 20, 'own', NULL, 0, 0, 'fp1', NULL, NULL, NULL)", (words,))
+            con.commit(); con.close()
+            with self.assertRaises(SystemExit) as caught:
+                voice.pieces(columns_only, "chat")
+            self.assertIn("sosia writing status", str(caught.exception))
+
+            # Once followHolds() has reconciled holds and bumped user_version to 2, pieces() reads only 'own'.
+            con = sqlite3.connect(columns_only)
+            con.execute("UPDATE pieces SET state = 'held', held_from_state = 'own' WHERE id = 1")
+            con.execute("INSERT INTO pieces VALUES (2, 'sosia-interview', 'iv2/0', 'chat', '2026-07-01', NULL, ?, 20, 'own', NULL, 0, 0, 'fp2', NULL, NULL, NULL)", (words,))
+            con.execute("PRAGMA user_version = 2")
+            con.commit(); con.close()
+            self.assertEqual([p["id"] for p in voice.pieces(columns_only, "chat")], [2])
+
     def test_a_long_paper_is_split_at_paragraphs(self):
         text = "\n\n".join(" ".join([f"p{n}"] * 100) for n in range(8))
         found = voice.parts(text)
