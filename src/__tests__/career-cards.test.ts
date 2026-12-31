@@ -435,7 +435,7 @@ describe("many", () => {
     const whole = first.cards[1]!.lines, start = performance.now();
     expect(answer(...whole.map((one) => ({ key: one.key, yes: true, from: one.from[0]!.at }))).every((one) => one.state === "saved")).toBe(true);
     if (process.env.CAREER_TIMES) console.log({ lines: whole.length, answers: performance.now() - start });
-  }, 30_000);
+  }, 120_000); // hundreds of commits: a busy disk makes it slow; the one-second limit above is on the read
 });
 
 describe("/api/career-cards", () => {

@@ -21,6 +21,7 @@ import { ModelError, type ModelClient } from "../model/client.ts";
 import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggestIn, type Change, write } from "../record.ts";
 import { dateAmong, datesInText } from "./dates-in-text.ts";
 import { placeOf } from "./slides.ts";
+import { ownDocumentText } from "./text-identity.ts";
 
 /** How much text one question carries; a longer document is asked about in parts. */
 export const PART_CHARS = 12_000;
@@ -306,8 +307,10 @@ export async function readDocument(home: string, document: number, reader: Model
   const isThere = (twin: DatabaseSync): boolean => twin.prepare("SELECT 1 FROM documents WHERE id = ? AND hash = ?").get(document, hash) !== undefined;
   const stillThere = (): boolean => { const twin = openTwin(home); try { return isThere(twin); } finally { twin.close(); } };
   const outcome: ReadOutcome = { document, suggestions: [], dropped: 0, repeats: 0, unreadable: 0, asked: 0 };
-  const parts = partsOf(row.text);
-  const lines = row.text.split("\n");
+  // Other people's words are not read for what they say about the owner.
+  const text = ownDocumentText(row.text);
+  const parts = partsOf(text);
+  const lines = text.split("\n");
   const found: Array<{ change: Change; passage: string; from: number; to: number }> = [];
   for (const [i, part] of parts.entries()) {
     if (opts.signal?.aborted) throw new ModelError("failed", "The reading was stopped.");
@@ -321,9 +324,9 @@ export async function readDocument(home: string, document: number, reader: Model
     }
     outcome.dropped += read.dropped;
     for (const item of read.items) {
-      const where = findPassage(row.text, item.passage);
+      const where = findPassage(text, item.passage);
       if (!where) outcome.dropped++;
-      else found.push({ ...item, change: asWritten(item.change, row.text), passage: item.passage.trim(), ...where });
+      else found.push({ ...item, change: asWritten(item.change, text), passage: item.passage.trim(), ...where });
     }
   }
   // Best proof first: the longer passage of two that change the same thing, then the order the model gave.

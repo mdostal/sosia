@@ -16,7 +16,8 @@ import { themes, type Moment } from "./connections.ts";
 import { getMeta } from "./home.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { isSlideMark, slideNumbers } from "./material/slides.ts";
-import { documentCopyOf, documentPageUrl, documentSourceIdentity } from "./material/text-identity.ts";
+import { LINKEDIN_TEXT } from "./material/linkedin.ts";
+import { documentCopyOf, documentPageUrl, documentSourceIdentity, ownDocumentText } from "./material/text-identity.ts";
 import { listSuggestions, suggest } from "./record.ts";
 import type { SeenLimit } from "./for-others.ts";
 import type { SideOf } from "./model/for-model.ts";
@@ -46,7 +47,7 @@ export interface HardlyShownChoices {
 const EMPTY: HardlyShownChoices = { public: {}, shown: [], refused: [] };
 const DOCUMENT_LINK = /^sosia:document\/(\d+)$/;
 const FACT_LINK = /^sosia:fact\/(\d+)$/;
-export const LINKEDIN_TEXT = /^LinkedIn export: (Positions|Skills|Education|Publications)\.csv$/m;
+export { LINKEDIN_TEXT };
 
 /** A word as the lists keep it: folded, one token. Null when it is not one word. */
 export function wordKey(word: string): string | null {
@@ -192,7 +193,10 @@ function publicSources(db: DatabaseSync, choices: HardlyShownChoices, side?: Sid
       }
       const kind: PublicKind | undefined = !versions && LINKEDIN_TEXT.test(row.text) ? "linkedin" : markOf(choices, row.id, versions);
       if (!kind) continue;
-      const source = { link, kind, name: row.name, nodes: new Set<number>(), text: row.text };
+      const text = ownDocumentText(row.text);
+      // An export holding only other people's words shows nothing of the owner's, and takes no export's place.
+      if (kind === "linkedin" && !text) continue;
+      const source = { link, kind, name: row.name, nodes: new Set<number>(), text };
       byDocument.set(row.id, source);
       if (kind === "linkedin") {
         // Oldest first: each export takes the place of the one before.
@@ -369,7 +373,7 @@ function* ownSources(db: DatabaseSync, opts: { seen?: SeenLimit; side?: SideOf }
       if (row.hash.startsWith("commit:") || documentCopyOf(db, row.hash)) continue;
       const key = documentSourceIdentity(db, row.hash, row.text);
       if (!key) continue;
-      const lines = row.text.split("\n");
+      const lines = ownDocumentText(row.text).split("\n");
       // "Slide 2" and "Speaker notes:" are Sosia's words, not the owner's.
       const slides = slideNumbers(row.name, lines);
       for (let i = 0; i < lines.length; i += 1) {
