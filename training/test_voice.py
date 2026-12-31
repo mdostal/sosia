@@ -57,6 +57,31 @@ class NewDeck(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(voice.for_audience(text, "work"), text)
 
+    def test_review_code_and_punctuation_stay_byte_identical(self):
+        for text in ("for (;;)", "arr[:]", "a==()", "a!=()", "a:=()", "a:=((b))", "(e.g.:)", "Protocol :// is required.", "http://x:80", "10:30", r"C:\D", "1)", "8)", "a)", "a != ()", "  keep  these spaces  ", "hi:)there"):
+            with self.subTest(text=text):
+                self.assertEqual(voice.for_audience(text, "work"), text)
+
+    def test_review_standalone_repeated_and_joined_faces_are_whole(self):
+        for face in (":)))", ":-))", ":DD", ":-PP", "😮‍💨", "🙂‍↕️", "🙂‍↔️", ":)"):
+            with self.subTest(face=face):
+                self.assertEqual(voice.for_audience(face, "work"), "")
+                self.assertEqual(voice.for_audience("Thanks " + face + " see you.", "work"), "Thanks see you.")
+                for punctuation in ".,!?":
+                    self.assertEqual(voice.for_audience("Thanks " + face + punctuation, "work"), "Thanks" + punctuation)
+                self.assertEqual(voice.for_audience("  keep  spacing. Thanks " + face + " see you.  ", "work"), "  keep  spacing. Thanks see you.  ")
+                self.assertEqual(voice.for_audience(face, "friends"), face)
+        self.assertEqual(voice.for_audience(":) hello", "work"), "hello")
+        self.assertEqual(voice.for_audience("Thanks :) :DD see you.", "work"), "Thanks see you.")
+
+    def test_system_exit_is_private_but_keyboard_interrupt_propagates(self):
+        with patch.object(voice, "make_cards", side_effect=SystemExit("private text /private/path")):
+            with self.assertRaises(SystemExit) as caught:
+                voice.cards(SimpleNamespace())
+        self.assertEqual(str(caught.exception), "Deck generation failed; 0 decks written.")
+        with patch.object(voice, "make_cards", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt): voice.cards(SimpleNamespace())
+
     def test_native_buffered_output_is_private_on_success_and_failure(self):
         for fail in (False, True):
             script = f"""

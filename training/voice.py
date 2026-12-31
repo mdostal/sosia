@@ -199,10 +199,11 @@ WHAT = ["you are running late", "you cannot come after all", "thank them for a g
 WORK_READERS = {"a colleague you like", "a boss", "a client", "a customer service desk"}
 FRIEND_READERS = {"a close friend", "your brother or sister", "a parent", "a group of friends"}
 # Face emoji only, not unrelated symbols, currencies, punctuation or clock times.
-FACES = re.compile("[\U0001f600-\U0001f644\U0001f910-\U0001f917\U0001f920-\U0001f925\U0001f927-\U0001f92f\U0001f970-\U0001f976\U0001f978-\U0001f97a\U0001f9d0\U0001fae0-\U0001fae8\u2639-\u263b][\ufe0f\ufe0e]?")
+FACES = re.compile("[\U0001f600-\U0001f644\U0001f910-\U0001f917\U0001f920-\U0001f925\U0001f927-\U0001f92f\U0001f970-\U0001f976\U0001f978-\U0001f97a\U0001f9d0\U0001fae0-\U0001fae8\u2639-\u263b][\ufe0f\ufe0e]?(?:\u200d[\U0001f000-\U0001ffff\u2190-\u2bff][\ufe0f\ufe0e]?)*")
 # Numeric/letter eyes and reversed faces are ambiguous with list markers,
 # variables and drive letters. Never delete those from a message.
-EMOTICONS = re.compile(r"(?<![\w/])[:;=][-^']?[)DdpP(\]/\\|](?!\w)")
+EMOTICONS = re.compile(r"(?<!\S)[:;=][-^']?(?:\)+|\(+|D+|d+|p+|P+|\]|/|\\|\|)(?=\s|$|[.,!?])")
+SMILEYS = re.compile(f"(?:{FACES.pattern})|(?:{EMOTICONS.pattern})")
 
 
 def audience_of(reader):
@@ -211,7 +212,23 @@ def audience_of(reader):
 
 def for_audience(text, audience):
     """An application rule for new work cards, never a claim about learned style."""
-    return EMOTICONS.sub("", FACES.sub("", text)).strip() if audience == "work" else text
+    if audience != "work": return text
+    # Find matches in the original text: removing one must never create another.
+    # Only whitespace touching a removal site may change; all other bytes stay.
+    for match in reversed(list(SMILEYS.finditer(text))):
+        start, end = match.span()
+        left, right = start, end
+        while left > 0 and text[left - 1] in " \t": left -= 1
+        while right < len(text) and text[right] in " \t": right += 1
+        if right == len(text) or (right < len(text) and text[right] in ".,!?"):
+            text = text[:left] + text[right:]
+        elif left == 0:
+            text = text[right:]
+        elif left < start and right > end:
+            text = text[:left] + " " + text[right:]
+        else:
+            text = text[:start] + text[end:]
+    return text
 
 
 def card_prompt(reader, draft):
@@ -253,7 +270,7 @@ def cards(a):
     try:
         with quiet_generation():
             count, lengths = make_cards(a)
-    except Exception:
+    except (Exception, SystemExit):
         raise SystemExit("Deck generation failed; 0 decks written.") from None
     print(dict(count), flush=True)
     print("words a message:", *lengths, flush=True)

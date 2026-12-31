@@ -686,6 +686,8 @@ export function earlierAnswers(db: DatabaseSync): AnsweredCard[] {
 }
 
 export interface Pair {
+  /** Intended audience, separate from the owner's marks; null means unknown. */
+  audience: Audience | null;
   audiences?: Audience[];
   card: number;
   /** The card's id in its deck. */
@@ -694,6 +696,8 @@ export interface Pair {
   other: { voice: string; text: string };
 }
 export interface Single {
+  /** Intended audience, separate from the owner's marks; null means unknown. */
+  audience: Audience | null;
   audiences?: Audience[];
   card: number;
   id: string;
@@ -716,11 +720,11 @@ export function pairsOf(db: DatabaseSync): { pairs: Pair[]; singles: Single[] } 
     const fits = fitsOf(db, row.n);
     const marks = [fits.first, fits.second];
     for (const h of [0, 1] as const) {
-      if (marks[h]!.length) singles.push({ card: row.n, id: row.id, ...(h === 0 ? v.first : v.second), yes: true, audiences: marks[h]! });
+      if (marks[h]!.length) singles.push({ card: row.n, id: row.id, audience: row.audience, ...(h === 0 ? v.first : v.second), yes: true, audiences: marks[h]! });
     }
     const pair = (kept: Half) => {
       if (marks[1 - kept]!.length) return;
-      pairs.push({ card: row.n, id: row.id, kept: kept === 0 ? v.first : v.second, other: kept === 0 ? v.second : v.first,
+      pairs.push({ card: row.n, id: row.id, audience: row.audience, kept: kept === 0 ? v.first : v.second, other: kept === 0 ? v.second : v.first,
         ...(marks[kept]!.length ? { audiences: marks[kept]! } : {}) });
     };
     const whole = counting(db, row.n);
@@ -738,7 +742,7 @@ export function pairsOf(db: DatabaseSync): { pairs: Pair[]; singles: Single[] } 
     else if ((a === null) !== (b === null)) {
       const h = a === null ? 1 : 0;
       const version = h === 0 ? v.first : v.second;
-      if (!marks[h]!.length) singles.push({ card: row.n, id: row.id, ...version, yes: (h === 0 ? a : b)! });
+      if (!marks[h]!.length) singles.push({ card: row.n, id: row.id, audience: row.audience, ...version, yes: (h === 0 ? a : b)! });
     }
   }
   return { pairs, singles };

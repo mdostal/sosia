@@ -152,3 +152,19 @@ it("upgrades a release-format store without changing any answer and restores its
     expect(fitsOf(other, 1).first).toEqual(["work"]);
   } finally { other.close(); }
 });
+
+
+it.each(["work", "friends", null] as const)("exports intended audience %s separately from owner marks", (audience) => {
+  addDeck(db, Buffer.from(JSON.stringify(madeUpDeck(3).map((card) => ({ ...card, audience })))));
+  setStyle(db, "one");
+  startRound(db);
+  answerCard(db, 1, "yes", { half: 0 });
+  answerCard(db, 1, "no", { half: 1 });
+  answerCard(db, 2, "yes", { half: 0 });
+  markFit(db, 3, 0, "friends", true);
+  const exported = pairsOf(db);
+  expect(exported.pairs[0]).toMatchObject({ card: 1, audience });
+  expect(exported.pairs[0]!.audiences).toBeUndefined();
+  expect(exported.singles.find((one) => one.card === 2)).toMatchObject({ audience, yes: true });
+  expect(exported.singles.find((one) => one.card === 3)).toMatchObject({ audience, audiences: ["friends"] });
+});
