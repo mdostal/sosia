@@ -91,6 +91,10 @@ export function heldEvidence(db: DatabaseSync, holds: EvidenceHolds = evidenceHo
 /** Drops held evidence from a list. */
 export const shown = <T extends Piece>(db: DatabaseSync, items: readonly T[], holds: EvidenceHolds = evidenceHolds(db)): T[] => items.filter((item) => holds(item) === null);
 
+/** The reason written on an edge, unless every piece of its evidence waits: the reason came from there too. An edge without evidence keeps it. */
+export const reasonShown = (reason: string | null, evidence: readonly Piece[], holds: EvidenceHolds): string | null =>
+  evidence.length && evidence.every((item) => holds(item) !== null) ? null : reason;
+
 /** Puts evidence in the index, or takes it out: it is found when it is not held and not of a withdrawn fact. */
 export function indexEvidence(db: DatabaseSync): void {
   const held = heldEvidence(db);

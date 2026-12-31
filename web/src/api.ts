@@ -320,7 +320,7 @@ export interface ReviewTalk {
 /** POST /api/review {answer}: what the answer would store, and what stays waiting. Nothing is written yet. */
 export interface ReviewReadBack {
   answer: string;
-  store: Array<{ kind: string; name: string; ids: number[]; level?: Level; answer?: "yes" | "no" }>;
+  store: Array<{ kind: string; name: string; ids: number[]; level?: Level; told?: Level; answer?: "yes" | "no" }>;
   unclear: Array<{ kind: string; name: string; ids: number[]; reason: string }>;
   said: string;
   token: string;
@@ -698,7 +698,8 @@ export interface AddedRecording {
   kind: "recording";
   link: string;
   id: number;
-  name: string;
+  /** Null while it is held: its title can be the private part. */
+  name: string | null;
   addedAt: string;
   held: string | null;
   speakers: Array<{ name: string; owner: boolean; atSeconds?: number }>;
@@ -914,44 +915,8 @@ export interface VoiceRound {
   summary?: VoiceSummary;
 }
 
-/** A public source: a LinkedIn export, a website, or a resume (hardly-shown.ts). */
-export interface PublicSourceRef {
-  link: string;
-  kind: "linkedin" | "site" | "resume";
-  name: string;
-}
-
-/** A strong skill a public source on file leaves out: what backs it, and where it is missing. */
-export interface HiddenSkill {
-  link: string;
-  name: string;
-  proof: number;
-  level: string | null;
-  moments: Moment[];
-  sources: number;
-  shownIn: PublicSourceRef[];
-  missingFrom: PublicSourceRef[];
-}
-
-/** A word that comes up in many of the owner's sources and is not on file as a skill. Never a fact until the yes. */
-export interface FrequentWord {
-  word: string;
-  sources: number;
-  from: { link: string; passage: string };
-  state: "new" | "waiting";
-}
-
-/** GET /api/hardly-shown: both lists. With no public source on file, `known` is false: it cannot know yet. */
-export interface HardlyShown {
-  known: boolean;
-  say: string | null;
-  offer: { label: string; to: string } | null;
-  rule: string;
-  publicSources: PublicSourceRef[];
-  skills: HiddenSkill[];
-  words: FrequentWord[];
-  documents: Array<{ link: string; name: string; as: "site" | "resume" | null }>;
-}
+/** The hardly-shown types (story rt-101). */
+export type { FrequentWord, HardlyShown, HiddenSkill, PublicSourceRef } from "./api/hardly-shown.ts";
 
 /** The owner's website (ap-31): its address, never the token, and what waits there. */
 export type SiteView = { address: string; token: true } | null;

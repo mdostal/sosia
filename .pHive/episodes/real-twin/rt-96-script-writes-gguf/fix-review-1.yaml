@@ -1,0 +1,15 @@
+step_id: fix-review-1
+status: completed
+timestamp: "2026-12-31"
+findings_fixed:
+  - The converter runs with -E -s -B, no PYTHON* variable, no NO_LOCAL_GGUF, and the checked copy as its folder. Tests cover PYTHONPATH, the current folder, the user's own packages and a forged .pyc.
+  - A voice's name is 1 to 40 letters, digits, "-" and "_"; the refusal does not repeat the name.
+  - Links, pipes and other special files among the pinned files and imported folders are refused without being read.
+  - The command sets the umask itself and puts the caller's back.
+red: Every new or changed test failed on 278090973d06 for its own reason; the pipe test hung there, which is the fault it checks for.
+validation:
+  - 32 training tests pass with a plain Python and in a venv; scripts/check-public passes.
+  - The real b13869 converter still writes its file from random numbers, without network, with NO_LOCAL_GGUF and with a trap on PYTHONPATH.
+notes:
+  - The converter is the only other program training/voice.py starts.
+  - Needed packages are looked for by the same restricted Python that converts, so one that is only in the user's own folder is named as missing.

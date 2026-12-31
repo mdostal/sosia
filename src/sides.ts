@@ -22,6 +22,7 @@ import { lifeOf, shownOn, type LifeMark } from "./graph/life.ts";
 import { getMeta } from "./home.ts";
 import { evidenceHolds, originOf } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
+import { saidFreely, type SuggestionRow } from "./record.ts";
 import { sourceHolds } from "./recording-hold.ts";
 import type { SideOf } from "./model/for-model.ts";
 
@@ -83,8 +84,9 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
     return row ? { ownerOnly: true, skill: false, sources: [...wide, "document"], print: printOf(row.name, row.text), title: row.name, text: clip(row.text) } : null;
   }
   if (kind === "suggestion") {
-    const row = db.prepare("SELECT what, passage, from_source FROM suggestions WHERE id = ?").get(id) as { what: string; passage: string; from_source: string } | undefined;
-    return row ? { ownerOnly: true, skill: false, sources: wide.length ? wide : ["document"], print: printOf(row.what, row.passage), title: "Suggestion", text: clip(row.passage) } : null;
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+    // Its words are those of a source that is free, as on Waiting; its print is of the whole row, so a choice about it stands.
+    return row ? { ownerOnly: true, skill: false, sources: wide.length ? wide : ["document"], print: printOf(row.what, row.passage), title: "Suggestion", text: clip(saidFreely(row, sourceHolds(db))?.from.passage ?? "") } : null;
   }
   if (kind === "fact") {
     const row = db.prepare("SELECT kind, name, summary, attributes FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null; attributes: string } | undefined;
@@ -122,8 +124,8 @@ function pieceHeld(db: DatabaseSync): (piece: string) => boolean {
       return row !== undefined && evidence({ id, source: row.source }) !== null;
     }
     if (kind !== "suggestion") return false;
-    const row = db.prepare("SELECT from_source FROM suggestions WHERE id = ?").get(id) as { from_source: string } | undefined;
-    return row !== undefined && holds(row.from_source) !== null;
+    const row = db.prepare("SELECT * FROM suggestions WHERE id = ?").get(id) as SuggestionRow | undefined;
+    return row !== undefined && saidFreely(row, holds) === null;
   };
 }
 

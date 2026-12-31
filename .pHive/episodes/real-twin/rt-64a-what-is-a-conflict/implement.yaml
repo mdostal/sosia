@@ -1,0 +1,19 @@
+step_id: implement
+status: completed
+timestamp: "2026-12-31"
+persona: developer
+artifacts:
+  - src/conflicts.ts
+  - docs/ARCHITECTURE.md
+validation:
+  - npx vitest run src/__tests__/conflicts.test.ts, npm run typecheck and scripts/check-public pass.
+  - Each acceptance criterion is a row of the test.
+after_review:
+  - The word rule was replaced by D84. One name needs the same words, or all words of one title in the other.
+  - Every pair the review of pull request 218 names is a row of the test.
+  - After the second review no rank is left out before comparing, and a plural is folded only in the last word.
+  - The years of the two claims are compared across ends too.
+  - Comparing is linear in the number of words.
+limitations:
+  - Of 32 made-up pairs that mean one job, 14 are asked; they are rows of the test.
+  - The full gate runs on the integration host; no result is claimed here.

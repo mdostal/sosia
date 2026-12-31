@@ -11,7 +11,7 @@ import { careerNodeKey, computeFreshness, getCareerNode, getCareerNodes, lifeOf,
 import { evidenceHolds, originOf, type EvidenceHolds, type Origin } from "./held.ts";
 import { getMeta } from "./home.ts";
 import { metadataOf } from "./index-recordings.ts";
-import { changeKey, KeptChangeSchema, DOCUMENT, saidFreely, type Change, type SuggestionRow } from "./record.ts";
+import { changeKey, KeptChangeSchema, DOCUMENT, levelAfterTest, levelOnFile, saidFreely, sourcesOf, yesWill, type Change, type SuggestionRow, type SuggestionSource } from "./record.ts";
 import { EPISODE, GONE, ownerNames, recordingOf, sourceHolds, type EpisodeRow, type Holds } from "./recording-hold.ts";
 import { open, clock, deniedFacts, PROOF_MEANS, standings, type Level, type Proof, type Standing } from "./twin.ts";
 
@@ -25,7 +25,6 @@ interface Paging {
   limit?: number;
 }
 
-const LEVELS: Record<FluencyTier, Level | null> = { exposure: "entry", working: "intermediate", proficient: "advanced", architect: "expert", rusty: null };
 
 const limitOf = (limit: number | undefined): number => Math.min(Math.max(Math.trunc(limit ?? 50), 1), 200);
 /** Pages go by id, so a page never repeats or skips a row, whatever is filtered. */
@@ -163,7 +162,8 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       kind: row.kind,
       name: row.name,
       summary: row.summary,
-      level: row.fluency_tier ? LEVELS[row.fluency_tier] : null,
+      // The level that stands, as prove() gives it: not one that was only proposed since, and none for a withdrawn fact.
+      level: stands?.level ?? null,
       confirmation: row.confirmation_state,
       confirmed: row.confirmation_state === "owner_confirmed",
       saidByGigradar: row.confirmation_state !== "owner_confirmed" && db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' AND said_yes = 1").get(`sosia:fact/${row.id}`) !== undefined,
@@ -383,8 +383,14 @@ export function sourceNameOf(db: DatabaseSync, source: string | null): string | 
   return document[2] === undefined ? row.name : `${row.name}, ${document[0].includes("#slide=") ? "slide" : "line"} ${document[2]}`;
 }
 const denies = (change: Change): boolean => change.do === "evidence" && change.stance === "denies";
+/** What a yes to a test does to the level on file. When the owner still has to say which fact it is, that level is not known yet. */
+function testWords(db: DatabaseSync, change: Extract<Change, { do: "test" }>, key: string | null, unclear: boolean): string {
+  if (unclear) return `${change.name}: a test was passed at ${change.level} level; it never lowers the level`;
+  const onFile = levelOnFile(db, change.kind, key);
+  return `${change.name}: ${yesWill(onFile, levelAfterTest(onFile, change.level), [change.level])}`;
+}
 const wording = (change: Change): string =>
-  change.do === "facet" ? `${change.name}, ${change.facet}` : change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "test" ? `${change.name}, at ${change.level} level: passed ${change.test}` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
+  change.do === "facet" ? `${change.name}, ${change.facet}` : change.do === "level" ? `${change.name}, at ${change.level} level` : change.do === "evidence" ? (change.stance === "denies" ? `Not ${change.name}` : change.name) : change.name;
 
 /**
  * How many rows listWaiting has in all, for the window's count (PANT-4039). Kept out of
@@ -416,17 +422,15 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
     const from = after === undefined ? 0 : Number(after.slice(1));
     const rows = db.prepare("SELECT * FROM suggestions WHERE state = 'waiting' AND id > ? ORDER BY id LIMIT ?").all(from, limit + 1) as unknown as SuggestionRow[];
     const facts = factIdentities(db);
-    const waitingByName = new Map<string, Array<{ id: number; from_source: string; passage: string; change: Change; key: string | null }>>();
+    const waitingByName = new Map<string, Array<Waits & { key: string | null }>>();
     if (opts.against !== false) {
-      for (const row of db.prepare("SELECT id, from_source, what, passage FROM suggestions WHERE state = 'waiting'").all() as Array<{ id: number; from_source: string; what: string; passage: string }>) {
-        const change = KeptChangeSchema.parse(JSON.parse(row.what));
-        const name = nameKey(change), group = waitingByName.get(name) ?? [];
-        group.push({ ...row, change, key: changeKey(change, db, facts) }); waitingByName.set(name, group);
+      for (const row of db.prepare("SELECT * FROM suggestions WHERE state = 'waiting'").all() as unknown as SuggestionRow[]) {
+        const other = waitsAs(row, holds), name = nameKey(other.change), group = waitingByName.get(name) ?? [];
+        group.push({ ...other, key: changeKey(other.change, db, facts) }); waitingByName.set(name, group);
       }
     }
     for (const row of rows) {
-      const held = holds(row.from_source);
-      const change = saidFreely(row, holds)?.change ?? KeptChangeSchema.parse(JSON.parse(row.what));
+      const { held, change, from } = waitsAs(row, holds);
       const key = changeKey(change, db, facts);
       const known=change.kind==='certification'?matchingFact(change,facts):undefined;
       const matches=factChoices(change,facts);
@@ -438,26 +442,27 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
         ...(held || !existing ? {} : { existing: {...existing,confirmed:!!existing.confirmed} }),
         id: row.id,
         type: "suggestion",
-        sources: (JSON.parse(row.sources ?? "[]") as Array<{ source: string; passage: string; place: string | null; change?: Change }>).map(source => {
-          const held = holds(source.source);
-          return { ...(held || !source.change ? {} : { change: source.change }), source: source.source, passage: held ? null : source.passage, place: held ? null : source.place, held, sourceName: held ? null : sourceNameOf(db, source.source) };
+        // One that waits is left out while another says it, and so is its count. When none may speak, all of them are hidden.
+        sources: (JSON.parse(row.sources ?? "[]") as SuggestionSource[]).filter((source) => held || holds(source.source) === null).map((source) => {
+          const why = held && (holds(source.source) ?? held);
+          return { ...(why || !source.change ? {} : { change: source.change }), source: source.source, passage: why ? null : source.passage, place: why ? null : source.place, held: why, sourceName: why ? null : sourceNameOf(db, source.source) };
         }),
         link: `sosia:suggestion/${row.id}`,
         kind: change.kind,
-        label: held ? null : `${existing?.confirmed && change.do === "fact" ? "Another source for " : ""}${wording(change)}`,
+        label: held ? null : `${existing?.confirmed && change.do === "fact" ? "Another source for " : ""}${change.do === "test" ? testWords(db, change, key, matches.length > 0) : wording(change)}`,
         date: row.made_at,
-        from: row.from_source,
-        fromName: sourceNameOf(db, row.from_source),
+        from: from.source,
+        fromName: sourceNameOf(db, from.source),
         held,
-        passage: held ? null : row.passage,
-        place: held ? null : row.place,
+        passage: held ? null : from.passage,
+        place: held ? null : from.place,
         change: held ? null : change,
         against: held || opts.against === false || (key === null && change.kind !== "certification")
           ? []
           : againstOf(
               db,
               row.id,
-              row.from_source,
+              from.source,
               change,
               key === null ? [] : nodesOf(db, change, key, facts),
               (waitingByName.get(nameKey(change)) ?? []).filter((other) =>
@@ -465,7 +470,6 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
                   ? sameSuggestionIdentity(change, other.change, facts)
                   : scopeless(change) || scopeless(other.change) || other.key === key,
               ),
-              holds,
               evidenceHeld,
             ),
       });
@@ -491,6 +495,19 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
   return { items: shown, next: last.type === "suggestion" ? `s${last.id}` : String(last.id) };
 }
 
+/** The words Waiting has now for one suggestion: null when it is held, undefined when it does not wait. */
+export const waitingLabel = (db: DatabaseSync, id: number): string | null | undefined =>
+  listWaiting(db, { after: `s${id - 1}`, limit: 1, against: false }).items.find((row) => row.type === "suggestion" && row.id === id)?.label;
+
+/** A waiting suggestion as Waiting reads it. `held`: none of its sources may speak; its change then only finds what it is about. */
+interface Waits { id: number; held: string | null; change: Change; from: SuggestionSource }
+function waitsAs(row: SuggestionRow, holds: Holds): Waits {
+  const said = saidFreely(row, holds);
+  if (said) return { id: row.id, held: null, change: said.change, from: said.from };
+  const held = holds(row.from_source) ?? sourcesOf(row).map((source) => holds(source.source)).find((why) => why !== null)!;
+  return { id: row.id, held, change: KeptChangeSchema.parse(JSON.parse(row.what)), from: { source: row.from_source, passage: row.passage, place: row.place } };
+}
+
 /** The words of a fact, without its employer and start. A certificate's giver and number stay part of it. */
 const nameKey = (change: Change): string => `${change.kind}:${change.kind === "certification" ? certificateNameKey(change.name) : careerNodeKey(change.kind, change.name)}`;
 /** A denial cannot name an employer or a start: it may mean any fact with that name, so it is shown beside each. */
@@ -501,7 +518,7 @@ function nodesOf(db: DatabaseSync, change: Change, key: string, facts: ReturnTyp
 }
 
 /** What says the opposite of one suggestion, on file and waiting. Set-aside evidence no longer counts, so it is left out. */
-function againstOf(db: DatabaseSync, id: number, source: string, change: Change, nodes: readonly number[], waiting: Array<{ id: number; from_source: string; passage: string; change: Change }>, holds: Holds, evidenceHeld: EvidenceHolds): AgainstRow[] {
+function againstOf(db: DatabaseSync, id: number, source: string, change: Change, nodes: readonly number[], waiting: readonly Waits[], evidenceHeld: EvidenceHolds): AgainstRow[] {
   const no = denies(change);
   const opposite = (stance: string | null): boolean => (no ? stance !== "denies" : stance === "denies");
   const rows: AgainstRow[] = [];
@@ -518,8 +535,8 @@ function againstOf(db: DatabaseSync, id: number, source: string, change: Change,
   for (const other of waiting) {
     if (other.id === id) continue;
     if (!opposite(denies(other.change) ? "denies" : "affirms")) continue;
-    const held = holds(other.from_source);
-    rows.push({ link: `sosia:suggestion/${other.id}`, suggestion: other.id, source: held ? null : other.from_source, sourceName: held ? null : sourceNameOf(db, other.from_source), says: held ? null : other.passage, held, stance: denies(other.change) ? "denies" : "affirms" });
+    const { held, from } = other;
+    rows.push({ link: `sosia:suggestion/${other.id}`, suggestion: other.id, source: held ? null : from.source, sourceName: held ? null : sourceNameOf(db, from.source), says: held ? null : from.passage, held, stance: denies(other.change) ? "denies" : "affirms" });
   }
   return rows;
 }

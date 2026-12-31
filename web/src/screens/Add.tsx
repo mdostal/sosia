@@ -14,7 +14,7 @@ import { openHref, recordingHref } from "../route.ts";
 import { heldSays } from "../parts/Turns.tsx";
 
 type Sent = { name: string; state: "sending" } | { name: string; state: "done"; added: Added } | { name: string; state: "failed"; message: string };
-type List = { state: "loading" } | { state: "failed" } | { state: "ready"; items: AddedItem[] };
+type List = { state: "loading" } | { state: "failed"; why: string } | { state: "ready"; items: AddedItem[] };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 
@@ -57,7 +57,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
   const load = useCallback(() => {
     get<{ items: AddedItem[] }>("/api/added", { limit: 50 })
       .then(({ items }) => setList({ state: "ready", items }))
-      .catch((error: unknown) => ended(error) || setList({ state: "failed" }));
+      .catch((error: unknown) => ended(error) || setList({ state: "failed", why: said(error, "Sosia could not list what was added.") }));
   }, [ended]);
   useEffect(load, [load]);
 
@@ -177,7 +177,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
 
       <h2>Added lately</h2>
       {list.state === "loading" && <p role="status">Opening…</p>}
-      {list.state === "failed" && <p role="alert">Sosia could not list what was added.</p>}
+      {list.state === "failed" && <p role="alert">{list.why}</p>}
       {list.state === "ready" && list.items.length === 0 && <p className="soft">Nothing added yet.</p>}
       {list.state === "ready" && list.items.length > 0 && (
         <ul className="added" aria-label="Added lately">
@@ -479,7 +479,7 @@ function RecordingRow({ item, onChanged, ended }: { item: AddedRecording; onChan
     <li className="f">
       <b>
         <a className="mo-link" href={recordingHref(item.id)}>
-          {item.name}
+          {item.name ?? "A held recording"}
         </a>
       </b>
       <span>{item.held ? <Mark tone="held">{heldSays(item.held)}</Mark> : <Mark tone="ok">Searchable</Mark>}</span>

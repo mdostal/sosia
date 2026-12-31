@@ -16,7 +16,7 @@ import { hasColumn, hasTable } from "../forget-twin.ts";
 import { evidenceHolds, facetsShown, recordingHold, shown } from "../held.ts";
 import { getMeta } from "../home.ts";
 import { choicesOf, metadataOf, reindexRecording } from "../index-recordings.ts";
-import { DecisionError, KeptChangeSchema, namesOf, suggestIn, withdraw, write, type Change, type SuggestionState } from "../record.ts";
+import { DecisionError, KeptChangeSchema, namesOf, saidFreely, sourcesOf, suggestIn, withdraw, write, type Change, type SuggestionRow, type SuggestionState } from "../record.ts";
 import { sourceHolds } from "../recording-hold.ts";
 import { looksPrivate, parseTranscript, writeTranscript } from "../recordings.ts";
 import { addWriting, leaveOut, openWriting, SOSIA_INTERVIEW } from "../writing.ts";
@@ -475,24 +475,28 @@ export interface InterviewView {
   answers: number;
 }
 
-/** One interview as the owner sees it. */
+/**
+ * One interview as the owner sees it. A held one shows no turns, and so no suggestions, until it is let go: it says that
+ * it is held, how far it got in numbers, and the question that waits, which code worded and which quotes nothing held.
+ */
 export function viewInterview(db: DatabaseSync, recording: number): InterviewView | null {
   const kept = keptInterview(db, recording);
   if (!kept) return null;
   const { progress } = kept;
   const said = parseTranscript(episodeOf(db, recording).body);
-  const link = `sosia:recording/${recording}`;
-  const rows = db.prepare("SELECT id, from_source, what, passage, state FROM suggestions WHERE from_source LIKE ? ORDER BY id").all(`${link}#%`) as Array<{ id: number; from_source: string; what: string; passage: string; state: SuggestionState }>;
+  const link = `sosia:recording/${recording}`, holds = sourceHolds(db), held = holds(link);
+  const rows = db.prepare("SELECT * FROM suggestions WHERE from_source LIKE ? ORDER BY id").all(`${link}#%`) as unknown as SuggestionRow[];
   const from = (turn: number): AnswerSuggestion[] =>
     rows
       .filter((row) => row.from_source === turnLink(recording, turn))
       .map((row) => {
-        const change = KeptChangeSchema.parse(JSON.parse(row.what));
+        // What another source of it says is not shown while that one is held.
+        const change = saidFreely(row, holds)?.change ?? sourcesOf(row).find((source) => source.source === row.from_source)?.change ?? KeptChangeSchema.parse(JSON.parse(row.what));
         const named = progress.names[turn];
         const own = change.do === "facet" || (change.do === "fact" && named?.name === change.name && named.kind === change.kind);
         return { id: Number(row.id), state: row.state, change, passage: row.passage, by: own ? "you" : "model" };
       });
-  const turns = progress.asked.flatMap((one): InterviewTurn[] => {
+  const turns = held !== null ? [] : progress.asked.flatMap((one): InterviewTurn[] => {
     const base = { facet: one.facet, about: one.nodeName, followUp: Boolean(one.followUp), takenBack: Boolean(one.takenBack), skipped: one.how === "skipped" };
     const asked: InterviewTurn = { ...base, turn: one.q, link: turnLink(recording, one.q), by: "sosia", text: one.text, intro: one.intro, suggestions: [] };
     if (one.a === null) return [asked];
@@ -509,7 +513,7 @@ export function viewInterview(db: DatabaseSync, recording: number): InterviewVie
     minutes: DEPTH_PACING[kept.depth].targetMinutes,
     startedAt: kept.startedAt,
     updatedAt: kept.updatedAt,
-    held: recordingHold(db, recording),
+    held,
     chapters: progress.chapters.map(({ key, title, status, asked, budget }) => ({ key, title, status: key === now ? "now" : status === "pending" ? "next" : status, asked, budget })),
     question: pending && full && { turn: pending.q, intro: pending.intro, text: full.text, followUp: Boolean(pending.followUp), facet: pending.facet, about: pending.nodeName, choices: full.choices ?? [], chapter: pending.chapter, names: pending.nodeId === null ? (progress.chapters.find((chapter) => chapter.key === pending.chapter)?.attachKind ?? null) : null },
     turns,

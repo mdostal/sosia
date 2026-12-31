@@ -1,0 +1,143 @@
+id: rt-53-doors-tell-taken-in
+epic: real-twin
+title: The doors tell taken in from yes
+status: pending
+tracker_id: PANT-4845
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-51-one-state-held-edges-silent
+- rt-42-copy-knows-original
+- rt-45-marker-word
+parallel_allowed: true
+parallel_rationale: bounded-slice
+description: |-
+  A relation that was taken in automatically must never read as the owner's word outside the owner's own screens. rt-51 made held and denied relations silent at every door. This story decides what each door says of a relation that was taken in, before the first pass can make one.
+
+  "Taken in" is the state `taken_in` of `stateOf` in src/state.ts (rt-51). A relation from GigRadar keeps today's treatment everywhere, also when a pass agrees with it.
+
+  What each door does:
+
+  | Door | Where | Rule |
+  | --- | --- | --- |
+  | resume | `resumeFacts` in src/twin.ts | edges filtered by `edgeShown(db, id, "resume")`; a taken-in edge adds no job to `work`; one from GigRadar counts as today |
+  | model | src/model/for-model.ts, the "Linked:" lines | taken in: the line ends "(taken in automatically, not checked)"; waiting: no line |
+  | neighbour | src/skills.ts | `how: "job"` only from an edge with the owner's yes or from GigRadar |
+  | other programs | `openFor` in src/for-others.ts | taken in is marked; when the other end is hidden, the edge and its passage are hidden too |
+  | one fact opened | `open` for a fact in src/twin.ts | the edges themselves are filtered, not only their evidence |
+  | public copy | src/public-copy.ts | unchanged; tested |
+
+  Do:
+  - put at most 50 facts (†) and 200 edges (†) of one question before the model; the ones the question names come first
+  - keep one tie from pulling in the unrelated skills of its job
+  - write the test as one table: each door in a row, each state (yes, from GigRadar, taken in, waits, denied, held) in a column
+
+  Do not change:
+  - src/state.ts, except to correct a fault the table finds
+  - src/public-copy.ts
+  - what any door says of a fact, a level or a proof
+  - src/owner.ts, src/connections.ts and src/review.ts: they are rt-52
+
+  Run:
+  - npx vitest run src/__tests__/doors-by-state.test.ts src/__tests__/for-model.test.ts src/__tests__/for-others.test.ts src/__tests__/skills.test.ts src/__tests__/twin.test.ts src/__tests__/public-copy.test.ts src/__tests__/held-everywhere.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Not on dev on 31 December, made by an earlier story: src/state.ts (rt-51).
+  This story does not wait for these, so look whether they are on dev: src/__tests__/marker-everywhere.test.ts (rt-45). If one is not, leave it out of your run and your change, and name it in the pull request.
+
+  Side by side: rt-62 and rt-05 may run beside it; none of the files here is theirs. rt-42 and rt-51 changed src/for-others.ts and src/twin.ts before. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given Marlo Quill's tie "Ledgerline, used at Gullwing Ferries" set as taken in by the test, when a resume is asked for Ledgerline, then Gullwing Ferries is not in its work because of that tie.
+- 'Given the same tie, when the model is given the fact, then the line reads "Linked: the employer Gullwing Ferries uses the skill Ledgerline (taken in automatically, not checked)".'
+- 'Given the same tie, when a neighbour asks for skills, then Ledgerline has no `how: "job"` from it.'
+- 'Given the same tie with the owner''s yes, then the resume has the job, the model''s line has no added words, and the neighbour sees `how: "job"`.'
+- Given the same tie waiting, denied or held, then no door says anything of it, and its passage comes out nowhere.
+- Given a tie from GigRadar that a pass agreed with, then every door answers as it did before the pass.
+- Given the employer Moorhen Press is private, when another program opens the skill tied to it, then neither the tie nor its passage is there.
+- Given a tie that is held and then let go, then each door is silent and then speaks again.
+- Given a made-up twin switched from GigRadar, when every door is asked before and after the upgrade, then the answers are equal apart from the employer edges the upgrade made and what `edgeShown` hides.
+- Given one skill that matches a job with 141 facts and 1,377 edges, when the model is given it, then at most 50 facts and 200 edges go, and no skill the question does not name comes through one tie.
+steps:
+- id: research
+  description: Read src/state.ts from rt-51, the six places in the table, and src/__tests__/held-everywhere.test.ts. List every place where an edge or its passage leaves the twin, the command line and `sosia mcp` among them.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/doors-by-state.test.ts as the table of doors and states, on a twin the test makes, with a marker word in each passage. Add the switched twin, before and after.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make each door ask `statesFor(db)` once per request and follow the table. Put the added words in one constant.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Ask each door as a neighbour, as the public copy and as a paired program for the marker words. Look for a seventh door the table lacks.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/twin.ts
+    purpose: '`resumeFacts` and `open` for a fact'
+  - path: src/model/for-model.ts
+    purpose: '`LINK_WORDS` and the "Linked:" lines'
+  - path: src/skills.ts
+    purpose: '`how` from the kinds of the linked facts'
+  - path: src/for-others.ts
+    purpose: '`openFor`: passages of edges'
+  - path: src/public-copy.ts
+    purpose: must stay as it is
+  - path: src/__tests__/marker-everywhere.test.ts
+    purpose: '(new in rt-45) one marker word through every place: PLACES and STATES'
+files_to_modify:
+- file: src/twin.ts
+  change: '`resumeFacts` and `open` filter edges by state'
+- file: src/model/for-model.ts
+  change: the added words; the caps
+- file: src/skills.ts
+  change: '`how` only from yes and GigRadar'
+- file: src/for-others.ts
+  change: the mark, and both ends asked
+- file: src/__tests__/doors-by-state.test.ts
+  change: new
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "What a door says of what was taken in"; no other paragraph changed
+- file: docs/neighbours.md
+  change: 'one sentence: what "taken in automatically" means in an answer'
+code_examples:
+- from: src/model/for-model.ts
+  snippet: '      passages.push({ link: `sosia:fact/${edge.other.id}`, text: `Linked: ${from} ${LINK_WORDS[edge.relation]} ${to}`, date: null, ...ENTRY });'
+- from: src/skills.ts
+  snippet: |2-
+          if (!USED.has(edge.relation)) continue;
+          said.push(...edge.evidence);
+- from: src/for-others.ts
+  snippet: '    const items: EvidenceLike[] = [...evidence, ...versions.flatMap((version) => version.evidence), ...edges.flatMap((edge) => edge.evidence)];'
+design_decisions:
+- A taken-in edge must never read as the owner's; a tie that waits, is denied or is held never leaves through a door (D40, item 9 of the security review).
+- GigRadar's own record never loses by a pass (D68).
+- A waiting edge is shown to the owner only (D81).
+- rt-52 and rt-53 leave the line to release (b) and come before the first pass (D73).
+cross_cutting:
+- concern: documentation
+  action: A paragraph in docs/ARCHITECTURE.md with the table, and one sentence in docs/neighbours.md.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- A door that is not in the table. The research step looks for one; the review step looks again.
+- '50 and 200 are starting values: too low hides a real link from the answer.'
+references:
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: 'Item 9: "for each door (neighbour, public copy, resume, model, MCP, command line), a taken-in tie is either absent or marked, and a waiting, denied or held tie never goes out. If either end may not be shown to a reader, the tie and its passage are not shown either."'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: rt-53, "each door × each state; hold then release per door; the switched made-up twin".

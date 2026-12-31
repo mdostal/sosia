@@ -1,0 +1,18 @@
+step_id: second-review
+status: completed
+timestamp: "2026-12-31T19:28:39Z"
+artifacts:
+  - src/tie-heading.ts
+  - src/__tests__/tie-heading.test.ts
+  - src/__tests__/tie-heading-papers.ts
+  - docs/ARCHITECTURE.md
+review: https://github.com/mdostal/sosia/pull/223#issuecomment-8263409635
+red: "Fifteen new tests failed against b0813d7 first; its table had 15 wrong employers, 11 of them not known."
+measure:
+  papers: 83
+  kept: 138
+  lost: 6
+  wrong: 4
+decisions:
+  - "The table is the bar from now on: a new layout is a new row."
+  - "origin/dev was merged in, so the test uses the papers of rt-39a from src/demo.ts."

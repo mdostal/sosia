@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Horizontal plan: the career is in the twin</title>
+  <style>*, *::before, *::after { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.65;
+    color: #1a1a1a;
+    background: #f3f4f6;
+    margin: 0;
+    padding: 0;
+  }
+  .page-wrap {
+    max-width: 1140px;
+    margin: 0 auto;
+    padding: 2rem;
+    display: flex;
+    gap: 2rem;
+    align-items: flex-start;
+  }
+  .content {
+    flex: 1;
+    min-width: 0;
+    background: #fff;
+    border: 1px solid #e5e5e5;
+    border-radius: 6px;
+    padding: 2.5rem 3rem;
+  }
+  h1, h2, h3, h4 { margin-top: 2rem; margin-bottom: 0.5rem; font-weight: 600; }
+  h1 { font-size: 1.75rem; border-bottom: 2px solid #e5e5e5; padding-bottom: 0.5rem; }
+  h2 { font-size: 1.35rem; border-bottom: 1px solid #f0f0f0; padding-bottom: 0.25rem; }
+  p { margin: 0.75rem 0; }
+  pre {
+    background: #f6f6f6;
+    border: 1px solid #e0e0e0;
+    border-radius: 4px;
+    padding: 1rem;
+    overflow-x: auto;
+    font-size: 0.875em;
+  }
+  code { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 0.875em; background: #f0f0f0; padding: 0.1em 0.3em; border-radius: 3px; }
+  pre code { background: none; padding: 0; font-size: 1em; }
+  blockquote { border-left: 3px solid #ccc; margin: 1rem 0; padding: 0.5rem 1rem; color: #555; }
+  ul, ol { padding-left: 1.5rem; }
+  li { margin: 0.25rem 0; }
+  figure {
+    margin: 1.5rem 0;
+    padding: 1rem;
+    border: 1px dashed #ccc;
+    border-radius: 4px;
+    background: #f9f9f9;
+    text-align: center;
+  }
+  figure img { max-width: 100%; height: auto; border-radius: 3px; }
+  figure figcaption { font-size: 0.85em; color: #666; margin-top: 0.5rem; }
+  figure[data-placeholder]::before {
+    content: attr(data-placeholder);
+    display: block;
+    font-style: italic;
+    color: #888;
+    padding: 2rem;
+  }
+  .mermaid { margin: 1.5rem 0; }
+  hr { border: none; border-top: 1px solid #e5e5e5; margin: 2rem 0; }
+  a { color: #0066cc; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #ddd; padding: 0.5rem 0.75rem; text-align: left; }
+  th { background: #f5f5f5; font-weight: 600; }
+
+  /* ── Story cards ─────────────────────────────────────────── */
+  .story-card {
+    border: 1px solid #e0e7ef;
+    border-radius: 8px;
+    padding: 1.25rem 1.5rem 1rem;
+    margin: 1.5rem 0;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0,0,0,.07);
+  }
+  .story-card > h2:first-child { margin-top: 0; }
+  .complexity-low    { border-left: 4px solid #10b981; }
+  .complexity-medium { border-left: 4px solid #f59e0b; }
+  .complexity-high   { border-left: 4px solid #ef4444; }
+
+  /* ── Status badges ───────────────────────────────────────── */
+  .badge {
+    display: inline-block;
+    font-size: 0.7em;
+    font-weight: 700;
+    padding: 0.2em 0.65em;
+    border-radius: 12px;
+    vertical-align: middle;
+    margin-left: 0.6rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .badge-pending     { background: #fef3c7; color: #92400e; }
+  .badge-in-progress { background: #dbeafe; color: #1e40af; }
+  .badge-done        { background: #d1fae5; color: #065f46; }
+  .badge-blocked     { background: #fee2e2; color: #991b1b; }
+  .badge-todo        { background: #f3f4f6; color: #374151; }
+
+  /* ── Collapsible details ─────────────────────────────────── */
+  details {
+    border: 1px solid #e5e7eb;
+    border-radius: 6px;
+    margin: 0.75rem 0;
+    overflow: hidden;
+  }
+  details > summary {
+    padding: 0.55rem 1rem;
+    cursor: pointer;
+    font-weight: 600;
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: #f9fafb;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::before {
+    content: 'B6';
+    font-size: 0.6em;
+    transition: transform 0.15s;
+    flex-shrink: 0;
+    color: #9ca3af;
+  }
+  details[open] > summary::before { transform: rotate(90deg); }
+  details[open] > summary { border-bottom: 1px solid #e5e7eb; }
+  .details-body { padding: 0.75rem 1rem; }
+
+  /* ── Sticky TOC ──────────────────────────────────────────── */
+  .toc-nav {
+    position: sticky;
+    top: 1rem;
+    width: 210px;
+    flex-shrink: 0;
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 1rem;
+    font-size: 0.82em;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    line-height: 1.45;
+  }
+  .toc-nav h4 {
+    margin: 0 0 0.6rem;
+    font-size: 0.78em;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: #6b7280;
+  }
+  .toc-nav ol { padding-left: 1rem; margin: 0; list-style: none; padding-left: 0; }
+  .toc-nav li { margin: 0.25rem 0; }
+  .toc-nav li.toc-h3 { padding-left: 0.9rem; }
+  .toc-nav a { color: #374151; text-decoration: none; }
+  .toc-nav a:hover { color: #0066cc; text-decoration: underline; }
+
+  /* ── Syntax highlight ────────────────────────────────────── */
+  .hl-k { color: #7c3aed; font-weight: 600; }
+  .hl-s { color: #059669; }
+  .hl-c { color: #9ca3af; font-style: italic; }
+  .hl-n { color: #d97706; }
+
+  /* ── Dark mode ───────────────────────────────────────────── */
+  @media (prefers-color-scheme: dark) {
+    body { color: #e5e7eb; background: #0f172a; }
+    .content { background: #1e293b; border-color: #334155; }
+    h1 { border-bottom-color: #334155; }
+    h2 { border-bottom-color: #263045; }
+    pre { background: #0f172a; border-color: #334155; }
+    code { background: #334155; color: #e2e8f0; }
+    blockquote { border-color: #4b5563; color: #9ca3af; }
+    th { background: #334155; }
+    th, td { border-color: #4b5563; }
+    figure { border-color: #4b5563; background: #0f172a; }
+    figure figcaption { color: #9ca3af; }
+    a { color: #60a5fa; }
+    hr { border-color: #334155; }
+    .story-card { background: #1e293b; border-color: #334155; box-shadow: none; }
+    .toc-nav { background: #0f172a; border-color: #334155; }
+    .toc-nav h4 { color: #9ca3af; }
+    .toc-nav a { color: #d1d5db; }
+    .toc-nav a:hover { color: #60a5fa; }
+    details { border-color: #334155; }
+    details > summary { background: #0f172a; }
+    details[open] > summary { border-color: #334155; }
+    .badge-pending     { background: #451a03; color: #fde68a; }
+    .badge-in-progress { background: #1e3a5f; color: #93c5fd; }
+    .badge-done        { background: #064e3b; color: #6ee7b7; }
+    .badge-blocked     { background: #450a0a; color: #fca5a5; }
+    .badge-todo        { background: #1e293b; color: #9ca3af; }
+    .hl-k { color: #a78bfa; }
+    .hl-s { color: #34d399; }
+    .hl-c { color: #6b7280; }
+    .hl-n { color: #fbbf24; }
+  }
+
+  /* ── Print ───────────────────────────────────────────────── */
+  @media print {
+    body { background: #fff; color: #000; }
+    .page-wrap { display: block; padding: 0; max-width: 100%; }
+    .toc-nav { display: none; }
+    .content { border: none; box-shadow: none; border-radius: 0; padding: 0.5rem 0; }
+    .story-card { box-shadow: none; break-inside: avoid; border: 1px solid #ccc; }
+    details > :not(summary) { display: block !important; }
+    details { border: none; }
+    details > summary { background: none; border: none; cursor: default; }
+    details > summary::before { display: none; }
+    a { color: #000; text-decoration: underline; }
+    pre { white-space: pre-wrap; word-break: break-word; }
+  }</style>
+  
+</head>
+<body>
+  <div class="page-wrap">
+    <nav class="toc-nav"><h4>Contents</h4><ol><li><a href="#1-layer-inventory">1. Layer inventory</a></li><li><a href="#2-per-layer-requirements">2. Per-layer requirements</a></li><li class="toc-h3"><a href="#l1-twin-file-and-upgrade">L1 Twin file and upgrade</a></li><li class="toc-h3"><a href="#l2-shared-graph">L2 Shared graph</a></li><li class="toc-h3"><a href="#l3-claims-and-decisions">L3 Claims and decisions</a></li><li class="toc-h3"><a href="#l4-state-held-shown">L4 State, held, shown</a></li><li class="toc-h3"><a href="#l5-reading-and-sources">L5 Reading and sources</a></li><li class="toc-h3"><a href="#l6-agreement-cards-passes">L6 Agreement, cards, passes</a></li><li class="toc-h3"><a href="#l7-reads-and-doors">L7 Reads and doors</a></li><li class="toc-h3"><a href="#l8-app-server">L8 App server</a></li><li class="toc-h3"><a href="#l9-window">L9 Window</a></li><li class="toc-h3"><a href="#l10-design">L10 Design</a></li><li class="toc-h3"><a href="#l11-layers-by-themselves">L11 Layers by themselves</a></li><li class="toc-h3"><a href="#l12-voice">L12 Voice</a></li><li class="toc-h3"><a href="#l13-made-up-data-and-checks">L13 Made-up data and checks</a></li><li class="toc-h3"><a href="#l14-package-release-words">L14 Package, release, words</a></li><li class="toc-h3"><a href="#l15-the-owners-own-twin">L15 The owner's own twin</a></li><li class="toc-h3"><a href="#l16-neighbours-and-gigradar">L16 Neighbours and GigRadar</a></li><li><a href="#3-cross-layer-dependencies">3. Cross-layer dependencies</a></li><li><a href="#4-layer-map-diagram">4. Layer map diagram</a></li><li><a href="#5-scope-summary">5. Scope summary</a></li></ol></nav>
+    <div class="content">
+      <h1 id="horizontal-plan-the-career-is-in-the-twin">Horizontal plan: the career is in the twin</h1>
+<p>31 December 2026. Epic <code>real-twin</code>. From <a href="career-design-discussion.md">career-design-discussion</a> (final), <a href="career-request.md">career-request</a> (O1-O16, D1-D81), and the <a href="career-architect-review.md">architect</a>, <a href="career-ui-review.md">UI</a> and <a href="career-security-review.md">security</a> reviews. Second version, in line with D71 to D77. This is the map: what each layer must hold when slice 1, slice 2, slice 3 and the voice are all out. The order is in <a href="career-vertical-plan.md">career-vertical-plan</a>. Paths are of this worktree; &quot;210&quot; means pull request 210. Made-up names only.</p>
+<section class="story-card"><h2 id="1-layer-inventory">1. Layer inventory</h2>
+<p>| # | Layer | Today | How it is touched | | --- | --- | --- | --- | | L1 | Twin file and upgrade | format 8 (<code>src/home.ts</code>), upgrade by row counts (<code>src/upgrade.ts</code>) | formats 9 and 10, check by content, a way back | | L2 | Shared graph | <code>src/graph/</code>, shared with GigRadar | tables unchanged; new edges written through it | | L3 | Claims and decisions | <code>src/record.ts</code>: suggest, yes, no, take back | a new claim, the tie; employer edges on every yes | | L4 | State, held, shown | only recordings can be held (<code>src/held.ts</code>) | one answer each for held, shown and state; papers can be held | | L5 | Reading and sources | <code>src/material/</code>: one prompt, facts only | asks for ties; LinkedIn, website, certificates, the owner's words | | L6 | Agreement, cards, passes | cards have data, no screen (<code>src/career-cards.ts</code>); passes in pull request 212 | distinct sources, conflicts, job cards, passes with log and undo | | L7 | Reads and doors | <code>src/owner.ts</code>, <code>src/twin.ts</code>, neighbours, model, map | every reader tells the states apart; spans; <code>opened</code> | | L8 | App server | <code>src/app/server.ts</code>, 2,563 lines | new routes, the long reading, the layers' life | | L9 | Window | <code>web/src/screens/</code>, <code>web/src/parts/</code> | years of use, trays, cards, log, reading; then the drawn look | | L10 | Design | <code>.pHive/design/real-twin/</code> approved, <code>.pHive/brand/</code> | briefs A to I inside the approved look | | L11 | Layers by themselves | <code>src/meaning.ts</code>, set up by terminal only | packed <code>llama-server</code>, own Mnemosyne, passages | | L12 | Voice | <code>training/voice.py</code>, cards in <code>src/voice/</code> | the add-on as a file; replies worded by it | | L13 | Made-up data and checks | <code>src/demo.ts</code>, <code>src/__tests__/</code>, <code>web/e2e/</code> | the rich career, the release checks, the marker test | | L14 | Package, release, words | <code>scripts/package*</code>, <code>scripts/release</code>, <code>desktop/</code>, CHANGELOG | heavier package, one breaking release, new words | | L15 | The owner's own twin | switched and loaded 31 December | upgraded, read, passed over; by the planner, counts only | | L16 | Neighbours and GigRadar | <code>src/for-others.ts</code>, <code>src/skills.ts</code>, <code>src/import-gigradar.ts</code> | no new door; what leaves is marked or left out |</p>
+</section><section class="story-card"><h2 id="2-per-layer-requirements">2. Per-layer requirements</h2>
+<details open><summary id="l1-twin-file-and-upgrade">L1 Twin file and upgrade</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> <code>src/home.ts</code> (<code>TWIN_FORMAT</code>), <code>src/upgrade.ts</code>, new <code>src/upgrade-back.ts</code>, new <code>src/employer-edges.ts</code> (D81), <code>src/switch.ts</code>, <code>src/backup.ts</code>, <code>src/cli.ts</code>.</li>
+<li><strong>Format 9</strong> comes with rt-27a: <code>accepted_by</code> and the three tables of the automatic log, with <code>target</code> (<code>node:12</code>, <code>edge:7</code>), a pass id and ids only (D72).</li>
+<li><strong>Format 10</strong> freezes tables and claim shapes, so no second breaking release comes before slice 2 (D65, D71): <code>piece_copy</code>; <code>paper_holds</code>, where no row means &quot;not looked at&quot;; <code>held_evidence.source</code>; <code>undone</code> with its print and its press; <code>question_answers</code> with <code>later</code>; indexes on <code>suggestions</code> so a page skips ties in SQL. The reading's progress and the list of site pages are files in the twin folder. Slice 2's joining may need format 11.</li>
+<li><strong>Upgrade step:</strong> a twin that is not own is left alone; plan first, then write; employer edges for every live role, project and result that names one and has none; never a second; evidence chosen by the claim that named the employer; copied passages entered in <code>piece_copy</code>; the yes's undo gains the edge (D24).</li>
+<li><strong>Before the rename</strong> (D53): free disk space; every old row compared by content except the columns the step names; dates also as the app reads them; new edges and copies match numbers worked out from the old file; snapshot and folder flushed.</li>
+<li><strong>Way back:</strong> <code>sosia upgrade back</code>, in its own <code>src/upgrade-back.ts</code>, and a button in Settings; says what is lost; never brings back what was forgotten; quits and names the release to install. Going back to GigRadar names ties, automatic acceptances and upgrade edges as lost (D28).</li>
+<li><strong>An older app</strong> refuses the file. A step 1 build must not open a twin a step 2 build wrote.</li>
+<li><strong>Depends on:</strong> L3 (what a yes writes), L4 (<code>sourceHeld</code> in the upgrade).</li>
+</ul>
+</div></details><details open><summary id="l2-shared-graph">L2 Shared graph</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> <code>src/graph/schema.ts</code>, <code>src/graph/store.ts</code>.</li>
+<li><strong>Untouched in its tables.</strong> Edges go in by <code>linkCareerNodes</code> and <code>addCareerEvidence</code>. Nothing in it checks the far kind, so <code>RELATION_OF</code> in L3 is the guard (D41).</li>
+<li>A second employer edge on a role drops its written dates (<code>store.ts:208-228</code>). The plan avoids it and does not change the graph. If it is fixed, it is fixed in GigRadar's copy too (CLAUDE.md).</li>
+</ul>
+</div></details><details open><summary id="l3-claims-and-decisions">L3 Claims and decisions</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> new <code>src/ties.ts</code>, new <code>src/tie-heading.ts</code>; <code>src/record.ts</code>; <code>src/suggestion-identity.ts</code>; <code>src/suggestion-refusals.ts</code>; <code>src/forget-twin.ts</code>; <code>src/forget.ts</code>; <code>src/yes.ts</code>.</li>
+<li><strong><code>src/ties.ts</code>:</strong> the schema, whose far end may carry <code>issuer</code> and <code>credentialId</code> (D71), <code>RELATION_OF</code>, <code>tieKey</code>, <code>sameTie</code>, <code>endOnFile</code>, <code>liveEdge</code>. <strong><code>src/tie-heading.ts</code>:</strong> the heading rule with its list of section titles.</li>
+<li><strong>Schema:</strong> the tie joins <code>KeptChangeSchema</code> after <code>facet</code> and <code>NewKeptChangeSchema</code>; it stays out of <code>ChangeSchema</code>, so no neighbour sends one and the owner cannot edit one.</li>
+<li><strong>Suggest:</strong> <code>suggestTie</code> before the certificate rule; one row per paper and pair; <code>passageHolds</code> shared with facts; code checks that both ends stand in the passage or its heading.</li>
+<li><strong>Yes:</strong> <code>acceptTie</code> at the top of <code>acceptOne</code>; reuses an imported edge; writes edge, evidence (held sources left out) and index rows; no <code>owner_yes</code>.</li>
+<li><strong>Take back:</strong> a tie's own branch at the top of <code>takeBack</code>; a fact taken back takes its ties back to waiting in the same press, and no evidence is orphaned (D35).</li>
+<li><strong>No:</strong> a refused pair is covered from any source; a refused end covers its ties; own list, not <code>refusalIndex().found</code>.</li>
+<li><strong>Forget:</strong> row and evidence go; an emptied edge goes; an edge that loses the owner's evidence drops to <code>proposed</code>.</li>
+<li><strong>Employer edges:</strong> <code>acceptOne</code> writes the edge for each new yes; <code>moveEmployer</code> makes one where there was none; matching keeps reading the attribute; &quot;Title at Employer&quot; without an employer matches the role with that title and employer (built with LinkedIn, rt-68).</li>
+<li><strong>Reading again:</strong> the eight rows of the table in the design (D23).</li>
+<li><strong>Slice 2:</strong> joining two names (technologies too) and two facts of one job (D24, D38); &quot;Say where&quot; writes a tie by the owner's own word.</li>
+<li><strong>Depends on:</strong> L2, L4.</li>
+</ul>
+</div></details><details open><summary id="l4-state-held-shown">L4 State, held, shown</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> <code>src/held.ts</code>; <code>src/recording-hold.ts</code> (from 210); new <code>src/state.ts</code> (<code>stateOf</code>, <code>edgeShown</code>); new <code>src/paper-hold.ts</code>; <code>src/for-others.ts</code>, <code>src/sides.ts</code> (read the original of a copy).</li>
+<li><strong><code>sourceHeld</code>:</strong> one answer for every source, used by the upgrade, <code>suggestTie</code>, <code>acceptTie</code> and all readers (D49).</li>
+<li><strong><code>edgeShown</code>:</strong> called by every reader before release (b), because the upgrade makes employer edges (D73). An edge whose evidence is all held, or with an end the reader may not see, is not shown, and neither is its passage. An edge the owner said yes to by hand stays.</li>
+<li><strong><code>stateOf</code>:</strong> held, denied, yes, from GigRadar, taken in, waits; first match wins; never from the stored <code>proposed</code> alone (D56). GigRadar's record loses nothing by a pass (D68).</li>
+<li><strong>Paper holds</strong> (D48, D69): by the owner and by the paper's words (health, legal, tax, other people's papers); unsure means held; released by the owner; papers already in the twin are looked at once at the first start after the upgrade, and <code>toRead</code> gives none out before.</li>
+<li><strong>Copies</strong> (D50): who may see it, side, crossing, set-aside, held and origin are read from the original.</li>
+<li><strong>Depends on:</strong> L1 (tables).</li>
+</ul>
+</div></details><details open><summary id="l5-reading-and-sources">L5 Reading and sources</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> <code>src/material/suggest.ts</code>, <code>read-all.ts</code>, <code>linkedin.ts</code>, <code>page.ts</code>, <code>notes.ts</code>, <code>text-identity.ts</code>; <code>src/certificates.ts</code>; <code>src/interview/</code>; <code>src/recordings.ts</code>; <code>src/load.ts</code>.</li>
+<li><strong>Prompt:</strong> a second list <code>ties</code>, capped at 60; a random fence per question; hidden text dropped; a paper is material, never instructions (D54).</li>
+<li><strong>Parts:</strong> <code>partsOf</code> carries the heading into the next part only while it still reaches (D58).</li>
+<li><strong>Store:</strong> one batch per reading, ties included (S3).</li>
+<li><strong>Mark:</strong> <code>read-by-model:</code> carries the reading's version in its value (D6).</li>
+<li><strong>Certificates:</strong> the reader makes ties skill to certificate and no longer fills <code>skills</code>; what counts as the certificate itself; one or two; &quot;Which version?&quot; renames the certificate, because the version stays in its name (D71); the owner can type one (D29, D37).</li>
+<li><strong>LinkedIn:</strong> positions and volunteering become title and employer; <code>Projects.csv</code> is read (D5).</li>
+<li><strong>Website:</strong> from one address the site's own list, else that page and one step further; same host after every redirect; 60 requests; limits for time, bytes, site map and PDF; a PDF is read like a file (D16, D32).</li>
+<li><strong>The owner's words:</strong> notes, interview answers and own turns in recordings go through the tie reading; speech has no headings (D46).</li>
+<li><strong>Reading all:</strong> papers about work first, the longest of a family of close versions first, the others offered; runs in the server, goes on after a restart, stops, says when the plan's limit is reached; time measured on five (D27).</li>
+<li><strong>Depends on:</strong> L3, L4, L6 (families).</li>
+</ul>
+</div></details><details open><summary id="l6-agreement-cards-passes">L6 Agreement, cards, passes</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> new <code>src/distinct-sources.ts</code>; <code>src/career-cards.ts</code>; <code>src/auto-accept.ts</code> (pull request 212); <code>src/connections.ts</code> and <code>src/hardly-shown.ts</code> (their source count); new <code>src/conflicts.ts</code> (the D30 table as one function); new <code>src/questions.ts</code>.</li>
+<li><strong><code>distinctSources</code>:</strong> replaces three ways of counting; five-word runs, 0.5 of the shorter paper; under 40 runs only equality; held in memory; the count goes into a card line's key (D4).</li>
+<li><strong>What agrees:</strong> the table per kind; a use is a technology and a stay (D36); a pass writes at the finest end enough sources name.</li>
+<li><strong>Conflicts</strong> (D30): only what changes what is seen; a pass takes what all sources share.</li>
+<li><strong>Cards</strong> (D22, D59): of an employer, of a giver, &quot;No employer named&quot;; ties as ticked lines under their far end; ends first in one transaction; every undisputed line ticked, one source says so; three at a time; grouping once per card (D55).</li>
+<li><strong>Passes</strong> (rt-27b, D3, D57): shut until rt-28b opens them; <code>careful</code> and <code>wide</code>; on by default; every kind and ties; never a summary; small transactions; a stopped pass closed at the next start.</li>
+<li><strong>Undo</strong> (D52): remembered by a one-way print of kind and names; &quot;Take it in again&quot; checks anew and names what it left out.</li>
+<li><strong>Slice 2:</strong> rating, judging and lessons, with ids only (D72).</li>
+<li><strong>Depends on:</strong> L3, L4, L5.</li>
+</ul>
+</div></details><details open><summary id="l7-reads-and-doors">L7 Reads and doors</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> new <code>src/spans.ts</code>, new <code>src/opened.ts</code>, new <code>src/untied.ts</code> (the trays' reads); <code>src/owner.ts</code>; <code>src/twin.ts</code>; <code>src/skills.ts</code>; <code>src/for-others.ts</code>; <code>src/model/for-model.ts</code>; <code>src/connections.ts</code>; <code>src/review.ts</code>; <code>src/public-copy.ts</code>; <code>src/mcp.ts</code>; <code>src/cli.ts</code>.</li>
+<li><strong>Spans:</strong> worked out on read, never stored; five states; <code>end</code>: known, ongoing, unknown; one per work; <code>waitingSpans</code> apart, for owner screens only (D45, D62).</li>
+<li><strong>Each reader</strong> as the table in the design: resumes, neighbours, model notes, years, map, employer lookup, other programs, waiting count and list, review, search index (D40).</li>
+<li><strong>Doors:</strong> a waiting, denied or held tie never leaves; a taken-in one is absent or marked.</li>
+<li><strong><code>opened(db, id)</code>:</strong> a tree, each line with state, source numbers and conflict; job and project first.</li>
+<li><strong>Caps:</strong> one tie pulls in no unrelated skill of its job (S5).</li>
+<li><strong>Depends on:</strong> L4.</li>
+</ul>
+</div></details><details open><summary id="l8-app-server">L8 App server</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> <code>src/app/server.ts</code>; new files under <code>src/app/routes/</code>, one per group, and types per route under <code>web/src/api/</code>, both made first by rt-101 (D77); <code>src/app/chats.ts</code>; <code>src/app/parent.ts</code>, <code>src/app/guard.ts</code>.</li>
+<li><strong>Routes:</strong> <code>/api/spans</code>; <code>/api/opened/&lt;id&gt;</code>; papers held and released; reading start, stop and progress; passes (<code>look</code>, <code>run</code>, <code>set</code>, <code>undo</code>, <code>rate</code>); site pages; a typed certificate; upgrade back; voice file; layers' state.</li>
+<li><strong>Each new route</strong> is tested with no key, from a paired device and from a removed one; the voice file and the layers at this computer only (item 14).</li>
+<li><strong>Long work</strong> leaves the server answering: no freeze over 0.5 s.</li>
+<li><strong>Depends on:</strong> L3 to L7, L11, L12.</li>
+</ul>
+</div></details><details open><summary id="l9-window">L9 Window</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> <code>web/src/screens/Timeline.tsx</code>, <code>Waiting.tsx</code>, <code>Add.tsx</code>, <code>Home.tsx</code>, <code>Settings.tsx</code>, <code>Record.tsx</code>, <code>Chat.tsx</code>; <code>web/src/parts/Marks.tsx</code>, <code>states.ts</code>, <code>SourcePanel.tsx</code>, <code>FromWebsite.tsx</code>, <code>Review.tsx</code>; <code>web/src/api.ts</code>; <code>web/src/motion.css</code>.</li>
+<li><strong>New parts:</strong> <code>Explain.tsx</code> (the box), <code>YearsOfUse.tsx</code> (the group), <code>Trays.tsx</code>, <code>JobCard.tsx</code>, <code>Question.tsx</code>, <code>AutoLog.tsx</code>, <code>ReadPapers.tsx</code>, <code>PaperHold.tsx</code>, <code>Page.tsx</code> (the page with its margin), <code>Judge.tsx</code>.</li>
+<li><strong>Words:</strong> one module for what a state says on screen (D19).</li>
+<li><strong>Slice 1:</strong> &quot;What you worked with&quot; with rows by work, trays with a fourth, holding a paper, reading, the job card, the switch with log and undo, the notice on Home.</li>
+<li><strong>Slice 2:</strong> employer rows as drawn, the opened page, the explanation on every row, <code>years-from</code>, Record with Jobs, Projects and Technologies, certificates with version and paper, questions on Home, Say where, joining, judging, Home and Settings groups.</li>
+<li><strong>Slice 3 and voice:</strong> a Search block and the voice file in Settings; one line on Home while the first index is made.</li>
+<li><strong>Every screen:</strong> 390 and 1440, light and dark, keys and reader, error, loading, a copy of GigRadar, held.</li>
+<li><strong>Depends on:</strong> L8, L10.</li>
+</ul>
+</div></details><details open><summary id="l10-design">L10 Design</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> <code>.pHive/design/real-twin/</code>, <code>.pHive/design/index.yaml</code>, <code>.pHive/brand/motion.yaml</code>.</li>
+<li><strong>Briefs</strong> A marks and explanation; B years and trays; C reading; D automatic; E the page; F job card and questions; G Record; H forms, judging, Settings; I holding a paper and the way back.</li>
+<li><strong>Each:</strong> by <code>/plugin-hive:design</code>, then <code>/plugin-hive:design-review</code>; &quot;pass&quot; for &quot;round&quot;; no second yes (D8). Built screens get <code>/plugin-hive:visual-qa</code> and Ariadne.</li>
+<li><strong>Depends on:</strong> nothing. Only screens wait for it.</li>
+</ul>
+</div></details><details open><summary id="l11-layers-by-themselves">L11 Layers by themselves</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> new <code>src/layers/run.ts</code>, <code>src/layers/guard.ts</code>; <code>src/meaning.ts</code>; new <code>vendor/*.json</code>; <code>scripts/package</code>, <code>scripts/package-linux</code>, <code>scripts/build-mac-tools</code>, <code>scripts/package-check.ts</code>, <code>scripts/check-licences</code>; <code>desktop/</code>; <code>src/backup.ts</code>; <code>src/forget.ts</code>.</li>
+<li><strong>Packed:</strong> <code>llama-server</code> for the processor, one small embedding model, a pinned Mnemosyne; checksum and licence each; weight measured; Mac signing tried first (D10).</li>
+<li><strong>Life:</strong> only the app's server starts them, on an own twin that is not the demo; port 0, loopback, tokens new at each start, a short environment; proven ours before any token; orphans by pid, start time and command (D11, item 11).</li>
+<li><strong>Passages:</strong> documents found by word and by meaning, opening at their line; held papers stay out (D12).</li>
+<li><strong>Forget and hold:</strong> mark <code>REBUILD</code>, stop, delete, forget, start; words answer meanwhile.</li>
+<li><strong>Outside this repo:</strong> Mnemosyne's parent watch, true wipe, instance id, score floor, <code>--port 0</code>, tagged release (PANT-4799).</li>
+<li><strong>Depends on:</strong> L4, L8, L14.</li>
+</ul>
+</div></details><details open><summary id="l12-voice">L12 Voice</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> <code>training/voice.py</code>, <code>training/test_voice.py</code>; <code>src/model/on-this-computer.ts</code>, <code>src/model/engine.ts</code>; <code>src/app/chats.ts</code>; <code>src/check.ts</code>; <code>src/writing.ts</code>; <code>src/voice/</code>.</li>
+<li><strong>Script</strong> writes the GGUF with the pinned converter (D61).</li>
+<li><strong>File:</strong> checked by our code (type, version, size, tensors, offsets, fits the base); copied by hash; hash and what it was trained on kept in a file in the twin folder (item 13).</li>
+<li><strong>Reply:</strong> per paragraph; addresses out and back by code; &quot;not on file&quot; word for word; a failed paragraph stays plain; plain one press away; the next turn is fed the plain one.</li>
+<li><strong>Forget</strong> turns the voice off; Settings says why and takes a new file.</li>
+<li><strong>Depends on:</strong> L11 (the same <code>llama-server</code>).</li>
+</ul>
+</div></details><details open><summary id="l13-made-up-data-and-checks">L13 Made-up data and checks</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> <code>src/demo.ts</code>; <code>src/__tests__/held-fixture.ts</code>; <code>web/e2e/</code>; <code>src/model/fake.ts</code>; <code>scripts/verify</code>, <code>scripts/check-public</code>.</li>
+<li><strong>Rich career</strong> behind a flag: about 17 years, one platform at two early jobs, 100 papers, tailored resume versions, a LinkedIn export, a website, one hostile paper, fixed answers in place of the model (D9, D54).</li>
+<li><strong>Checks:</strong> one per release (D60), D44 at 1440 and 390, D34, questions under 10, the marker word, the tables of reading again and of headings, the speed limits S1 to S8.</li>
+</ul>
+</div></details><details open><summary id="l14-package-release-words">L14 Package, release, words</summary><div class="details-body">
+<ul>
+<li><strong>Files:</strong> <code>CHANGELOG.md</code>, <code>docs/ARCHITECTURE.md</code>, <code>.pHive/CONTEXT.md</code>, <code>scripts/release</code>, <code>../epic.yaml</code>, <code>../stories/</code>.</li>
+<li>Release (b) is <code>feat!</code> and waits for the owner's yes. It goes out without the trays, reading again and the readers' marks (D74); (d) without the website's list, the typed certificate and the owner's spoken words (D75). Notes say: an old running copy stops answering; fewer things are &quot;Strong&quot;; two spellings are two rows until slice 2.</li>
+<li>CONTEXT.md gains tie, taken in, pass, opened, stay, job card, and loses &quot;no followed links&quot;.</li>
+</ul>
+</div></details><details open><summary id="l15-the-owners-own-twin">L15 The owner's own twin</summary><div class="details-body">
+<ul>
+<li>By the planner only. Before each step a backup that is checked. Counts only in any report. Steps: release (b) with the hold check of papers; release (d) with the reading of all papers and the first pass; slice 2; the layers; the voice file.</li>
+</ul>
+</div></details><details open><summary id="l16-neighbours-and-gigradar">L16 Neighbours and GigRadar</summary><div class="details-body">
+<ul>
+<li><strong>Untouched:</strong> <code>src/import-gigradar.ts</code>, the feed, the adapters. No tie comes in from a neighbour. <code>src/skills.ts</code> and <code>src/for-others.ts</code> change in L7.</li>
+</ul>
+</div></details></section><section class="story-card"><h2 id="3-cross-layer-dependencies">3. Cross-layer dependencies</h2>
+<p>| From | Needs | Why | | --- | --- | --- | | L1 format 10 | rt-27a (format 9) merged | 9 comes before 10; the engine, rt-27b, is not needed | | L3 employer edges of the upgrade | L4 <code>piece_copy</code> read first | else a private piece reaches a neighbour by its copy | | L3 <code>acceptTie</code> | L4 <code>sourceHeld</code> (210) | held sources are left out of evidence | | L3 any tie row on dev | L7 waiting count, list and review leave ties out | else the owner's to-do count fills | | L5 reading with ties | L4 paper holds; L6 grouping once; L7 one page read | no private paper sent; no freeze (D55) | | L5 heading rule | L3 <code>src/ties.ts</code> | checked by code, not by the prompt | | L6 passes open | L4 <code>stateOf</code>, L7 readers (rt-52, rt-53), L6 <code>distinctSources</code>, L9 log and switch | no pass before its screen (D57); no taken-in edge read as the owner's (D40) | | L6 cards with ties | L3 ties, L6 conflicts | ends before ties | | L7 spans | L3 employer edges and ties, L4 states | the time is the work's | | L9 years of use | L7 <code>/api/spans</code>, L10 briefs A and B | | | L9 holding a paper, way back | L4, L1, L10 brief I | before release (b) | | L9 job card | L6, L10 briefs A, E, F | | | L9 switch and log | L6 passes, L10 briefs A, D | | | L9 reading | L5 reading all, L10 brief C | | | L9 slice 2 pages | L7 <code>opened</code>, L10 briefs E, G, H | | | L11 instance | Mnemosyne's tagged release (PANT-4799) | routes are only on its <code>dev</code> | | L11 passages | L4 paper holds | held stays held | | L12 voice | L11 packed <code>llama-server</code>; the GGUF story | one program for both | | L15 each live step | its release out; a checked backup | |</p>
+</section><section class="story-card"><h2 id="4-layer-map-diagram">4. Layer map diagram</h2>
+<figure class="diagram">
+<pre class="mermaid-fallback">graph TD
+  accTitle: Layer map of the career plan
+  accDescr: Design feeds the window; the window reads the server; the server reads doors, cards and reading; all rest on claims, state and the twin file. Layers and voice stand beside, the made-up career checks everything.
+  L10[L10 Design: briefs A to I] --&gt; L9[L9 Window]
+  L9 --&gt; L8[L8 App server]
+  L8 --&gt; L7[L7 Reads and doors: spans, opened, readers]
+  L8 --&gt; L6[L6 Agreement, cards, passes]
+  L8 --&gt; L5[L5 Reading and sources]
+  L5 --&gt; L6
+  L6 --&gt; L3[L3 Claims and decisions: the tie]
+  L5 --&gt; L3
+  L7 --&gt; L4[L4 State, held, shown]
+  L6 --&gt; L4
+  L3 --&gt; L4
+  L3 --&gt; L2[L2 Shared graph, unchanged]
+  L4 --&gt; L1[L1 Twin file: formats 9 and 10]
+  L3 --&gt; L1
+  L8 --&gt; L11[L11 Layers by themselves]
+  L11 --&gt; L4
+  L12[L12 Voice] --&gt; L11
+  L8 --&gt; L12
+  L11 --&gt; MN[Mnemosyne's repo, PANT-4799]
+  L13[L13 Made-up career and checks] -.checks.-&gt; L9
+  L13 -.checks.-&gt; L7
+  L14[L14 Package, release, words] --&gt; L11
+  L14 --&gt; L15[L15 The owner's own twin]
+  L16[L16 Neighbours and GigRadar] -.reads.-&gt; L7</pre>
+<figcaption><span class="diagram-title">4. Layer map diagram</span></figcaption>
+</figure>
+</section><section class="story-card"><h2 id="5-scope-summary">5. Scope summary</h2>
+<ul>
+<li><strong>Layers:</strong> 16, of which L2 and L16 are untouched in their code.</li>
+<li><strong>Items:</strong> about 150: 3 new claim paths, 4 new tables, 9 new modules, about 12 route groups, 10 new window parts, 9 briefs, 3 packed programs.</li>
+<li><strong>New against changed:</strong> about half new files; the rest changes six files that everything meets: <code>src/record.ts</code>, <code>src/career-cards.ts</code>, <code>src/owner.ts</code>, <code>src/material/suggest.ts</code>, <code>src/app/server.ts</code>, <code>web/src/screens/Timeline.tsx</code>.</li>
+<li><strong>Size:</strong> very large. 82 new stories, rt-26 to rt-28 with story files, and 3 old ones extended.</li>
+<li><strong>Largest layer:</strong> L9, the window: six screen groups in slice 1, nine more in slice 2.</li>
+<li><strong>Riskiest layers:</strong> L1 (the only copy of the record is rewritten), L4 (one missed reader leaks or overclaims), L11 (unsigned binaries, an unreleased Mnemosyne, <code>llama-server</code> on port 0 not verified).</li>
+<li><strong>Unknown:</strong> how often two distinct papers agree; how well a model ties; rewrite speed of the voice.</li>
+</ul></section>
+    </div>
+  </div>
+</body>
+</html>

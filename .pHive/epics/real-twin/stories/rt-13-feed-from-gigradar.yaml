@@ -1,7 +1,7 @@
 id: rt-13-feed-from-gigradar
 epic: real-twin
 title: Everything GigRadar gathered comes over
-status: pending
+status: done
 complexity: high
 methodology: tdd
 repo: sosia

@@ -1,0 +1,7 @@
+step_id: integrate
+status: completed
+timestamp: "2026-12-31T19:41:59Z"
+artifacts:
+  - src/upgrade-back.ts
+notes: |-
+  Branch stands on rt-40a (PR 220); draft pull request to dev. An independent review and the full gate come next.

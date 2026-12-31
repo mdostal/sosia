@@ -1,0 +1,9 @@
+step_id: research
+status: completed
+timestamp: "2026-12-31T18:36:00Z"
+findings:
+  - "endsNamed gets only the tie, so it cannot know the paper's other employers. Other jobs are found by the form of a line; an optional last argument takes names the caller knows."
+  - "findPassage counts lines from 1, so this module does too."
+  - "The PDF reader gives no empty lines within a page and one column after the other; Word and web text have no bullet marks; a web table has one cell on each line."
+  - "wordsOf in suggest.ts reads C++ as C. The rule cuts words as careerNodeKey does."
+artifacts: []

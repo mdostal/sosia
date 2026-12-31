@@ -1,7 +1,7 @@
 // Only temporary names produced by verified backups; never manual or unknown files.
 import fs from "node:fs";
 import path from "node:path";
-import { BusyError } from "./lock.ts";
+import { BusyError, lockHolder } from "./lock.ts";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const OWNER = `(?:([1-9][0-9]*)-)?${UUID}`;
@@ -102,4 +102,36 @@ export function cleanupBackupLeftovers(home: string, options: {
   }
   if (options.requireIdle && active) throw new BusyError(null);
   return removed;
+}
+
+/** Left in the folder a restore puts the old twin in, while the swap runs. Found beside the twin's folder, it says the swap was stopped. */
+export const RESTORE_NOT_FINISHED = "RESTORE-NOT-FINISHED.txt";
+
+/**
+ * Restores that were stopped in the swap (the process killed, the computer
+ * off): folders beside the twin's that still hold RESTORE_NOT_FINISHED. Read
+ * when Sosia starts, so the owner is told where the old twin is. Reads only;
+ * deletes nothing. While a restore runs, its own note is not one of them.
+ */
+export function unfinishedRestores(home: string): Array<{ folder: string; say: string }> {
+  const resolved = path.resolve(home);
+  if (lockHolder(resolved)?.what === "restore") return [];
+  const parent = path.dirname(resolved);
+  const prefix = `${path.basename(resolved)}.before-restore-`;
+  let names: string[];
+  try {
+    names = fs.readdirSync(parent);
+  } catch {
+    return [];
+  }
+  return names
+    .filter((name) => name.startsWith(prefix) && fs.existsSync(path.join(parent, name, RESTORE_NOT_FINISHED)))
+    .sort()
+    .map((name) => {
+      const folder = path.join(parent, name);
+      return {
+        folder,
+        say: `A restore was stopped before it was done. The twin that was here before is safe, whole, in ${folder}. Nothing was deleted. The twin here may hold only part of the backup: restore the backup again, or move the old twin's files back from that folder.`,
+      };
+    });
 }

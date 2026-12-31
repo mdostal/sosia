@@ -1,0 +1,166 @@
+id: rt-85-say-where-and-join-forms
+epic: real-twin
+title: Say where, and These two are one
+status: pending
+tracker_id: PANT-4881
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-84-two-names-one
+- rt-81-opened-other-pieces
+- rt-38-brief-h-forms-judging-settings
+description: |-
+  The owner can say where a thing was used, and that two names are one, in a small form right under the thing.
+
+  Two forms, built like today's "Say when" (web/src/parts/SourcePanel.tsx):
+
+  web/src/parts/SayWhere.tsx (new). On the page of a skill, project, client or certificate, and at the sentence "Not tied to any work." (rt-81): "Say where". It lists the jobs on file, newest first, then their projects, with a search from ten on. One is chosen; Save. Nothing is chosen beforehand.
+  src/app/routes/say-where.ts (new): POST /api/say-where { fact: number, to: number } → { suggestion, link }. It makes a tie (src/ties.ts) from the fact to that end with the owner as its source ("sosia:owner/<uuid>", as addOwnFact does), and says yes to it in the same write(): the owner's own word is their yes. The relation comes from relationOf; a pair it does not know is 400. A tie that waits already for the same two ends gets this yes instead of a second row. Undo is the existing take back of that suggestion.
+
+  web/src/parts/Join.tsx (new). On the page of a skill, employer, role, client or project: "These two are one". First the other one is chosen by search. Then both stand side by side with what joinLook (rt-84) says: ties, sources, dates, yes. The owner picks which name stays; only then can Join be pressed. The receipt has Undo.
+  src/app/routes/join.ts (new): GET /api/join?keep=&drop= → joinLook; POST /api/join { keep, drop } → { join, keep }; POST /api/join/undo { join } → { drop }. A refusal of rt-84 is 409 with its sentence.
+
+  After each save the page and the list read the server again, and the focus stands on the receipt.
+
+  Route rules: one file per group and one line in src/app/server.ts; 409 no_twin without a twin; reads through openForRequest, writes only through functions that call write() (src/record.ts); a zod body with .strict() and a size cap (413); MirrorError on a copy of GigRadar gives 409 mirror; types go in web/src/api/. Each new route is tested with no key (401), a paired device, a removed device (401), a mirror, and a body that is too long.
+
+  The rule of every screen story:
+  Drawn by brief H; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - say where: open, saved, not saved, undone
+  - say where with ten jobs and more, and with none
+  - join: choosing the other one, both lists first, joined, not joined
+  - join undone, and undo refused because of a later change
+
+  Do:
+  - say in the receipt what is on file now: "Orderbase was used at Larkspur Maps, 2012 to 2018. You said so."
+  - keep what was chosen when a save fails
+
+  Do not change:
+  - src/join.ts and src/ties.ts, except a missing read
+  - "Say when" and what it stores
+  - years: a tie the owner said to a dated project counts as it does today, one to a job is shown as "from your time at …" and is no "since when" (D2, D25)
+
+  Run:
+  - npx vitest run src/__tests__/say-where.test.ts src/__tests__/join.test.ts src/__tests__/ties.test.ts
+  - npm test -w web -- say-where.test.tsx join.test.tsx page.test.tsx
+  - npm run e2e -w web -- say-where.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: it changes Page.tsx after rt-81 and uses rt-84. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given Press tools tied to nothing, when "Say where" is opened and Larkspur Maps is saved, then its page says it was used there, the timeline draws it over those years without `?`, and "Not tied to any work" no longer has it.
+- Given that, when Undo is pressed, then the tie is gone, the sentence is back, and no evidence of it is left.
+- Given a waiting tie from a paper for the same two ends, when saved, then that tie has the owner's yes, both sources stand at it, and there is one line.
+- Given "Press tools" and "PressTools", when "These two are one" is opened, then what each has stands side by side before Join can be pressed.
+- Given they are joined, when the page is read, then it lists the ties of both, and Undo brings back two pages as they were.
+- Given a join that rt-84 refuses, when pressed, then its sentence stands at the form and nothing changed.
+- Given two certificates, when the page of one is open, then "These two are one" is not offered.
+- Given each route with no key, a removed device, a mirror and a body too long, when asked, then 401, 401, 409 and 413; a paired device may write.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief H (rt-38-brief-h-forms-judging-settings) in .pHive/design/career-forms/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read "Say when" in web/src/parts/SourcePanel.tsx and its route, addOwnFact and acceptTie in src/record.ts, src/ties.ts, src/join.ts, and the drawing of brief H.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Write say-where.test.ts and the two window tests, then web/e2e/say-where.spec.ts for both walks with undo.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: First the route of Say where, then its form, then join's route and form.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Look for a tie written without the owner's source, for a preselected job, and for a join that can be pressed before both lists were on the screen. Then run /plugin-hive:visual-qa against .pHive/design/career-forms/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: web/src/parts/SourcePanel.tsx
+    purpose: '"Say when": the form to follow'
+  - path: src/ties.ts
+    purpose: 'new, from rt-46a: tie and relationOf'
+  - path: src/join.ts
+    purpose: new, from rt-84
+  - path: src/record.ts
+    purpose: addOwnFact; acceptTie from rt-46b
+  - path: web/src/parts/Page.tsx
+    purpose: new, from rt-18, as rt-81 left it
+  - path: .pHive/design/career-forms/
+    purpose: 'new, from rt-38: the drawing'
+files_to_modify:
+- file: src/app/routes/say-where.ts
+  change: new
+- file: src/app/routes/join.ts
+  change: new
+- file: src/app/server.ts
+  change: two lines
+- file: src/record.ts
+  change: 'sayWhere: suggest and yes in one write'
+- file: web/src/api/say-where.ts
+  change: new
+- file: web/src/api/join.ts
+  change: new
+- file: web/src/parts/SayWhere.tsx
+  change: new
+- file: web/src/parts/Join.tsx
+  change: new
+- file: web/src/parts/Page.tsx
+  change: where the forms stand
+- file: src/__tests__/say-where.test.ts
+  change: new
+- file: web/src/__tests__/say-where.test.tsx
+  change: new
+- file: web/src/__tests__/join.test.tsx
+  change: new
+- file: web/e2e/say-where.spec.ts
+  change: new
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Say where, and two names that are one"; no other paragraph changed
+code_examples:
+- from: src/record.ts
+  snippet: |-
+    export function addOwnFact(home: string, change: Extract<Change, { do: "fact" }>, opts: { now?: string } = {}): { id: number; link: string } {
+      const checked = ChangeSchema.options[0].parse(change);
+      return write(home, db => {
+        const source = `sosia:owner/${randomUUID()}`;
+design_decisions:
+- 'The owner may say where a thing was used in their own words (outline V13): the owner is the source and says yes at once.'
+- Both lists are shown before two names are joined (UI review 2.7).
+- '"Say where" is the way out of "Not tied to any work" (D34).'
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Say where, and two names that are one" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'A long list of jobs on a phone: the search stands above it and the list scrolls inside the page, not in a box of its own.'
+references:
+- path: .pHive/epics/real-twin/docs/career-ui-review.md
+  relevant_excerpt: '2.7 Say where, and "these two are one": tie a piece to a job; join two names, with both lists shown before; saved, not saved, undone'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '"Say where" suggests a tie with the owner as source and accepts it'

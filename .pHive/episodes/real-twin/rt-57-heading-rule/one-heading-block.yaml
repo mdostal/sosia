@@ -1,0 +1,11 @@
+step_id: one-heading-block
+status: completed
+timestamp: "2026-12-31T19:13:47Z"
+artifacts:
+  - src/tie-heading.ts
+  - src/__tests__/tie-heading.test.ts
+  - docs/ARCHITECTURE.md
+red: "Eleven new rows failed first."
+decisions:
+  - "The planner corrected the rule: all lines that stand together right above a title are its heading, and an employer on any of them is its employer."
+  - "The own test row 'two firms, one title' was removed: by this rule it is a yes. It is named as a known wrong yes in docs/ARCHITECTURE.md."

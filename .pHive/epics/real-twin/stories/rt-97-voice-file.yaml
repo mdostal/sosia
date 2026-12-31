@@ -1,0 +1,184 @@
+id: rt-97-voice-file
+epic: real-twin
+title: The voice file, checked and added
+status: pending
+tracker_id: PANT-4893
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-89-llama-server-packed
+- rt-96-script-writes-gguf
+- rt-38-brief-h-forms-judging-settings
+- rt-101-routes-and-api-folders
+description: |-
+  The owner puts the file of their own trained voice into the app. Our own code looks at it first and refuses what is broken or does not fit, before any other program opens it.
+
+  src/voice/file.ts (new):
+  - interface VoiceInfo { sha256: string; size: number; base: string; tensors: number; rank: number; learned: { teach: number | null; keptBack: number | null; madeAt: string | null } }
+  - checkVoiceFile(file: string, base: VoiceBase): VoiceInfo, or VoiceFileError { code, message }. It reads the header with bounds on every length, in this order: a plain file, no link; size at most 500 MB†; the mark "GGUF" and version 3; general.type "adapter" and adapter.type "lora"; the architecture of the base (qwen3); at most 4,096 tensors† and 1 MB† of text fields; every tensor in a pair .lora_a and .lora_b; types F32, F16 or Q8_0; offsets aligned, inside the file, without overlap; the outer sides of each pair equal the base's tensor of that name, the shared side is one rank, 1 to 64†. A chat template inside is ignored and never used. Unknown fields are skipped by their length.
+  - addVoice(home, file): checks, copies by its hash to <home>/voice/<sha256>.gguf (0600, written under a temporary name, checked again after copying), and writes <home>/voice/voice.json (0600): { sha256, size, name, base, state: "ready" | "off", why: string | null, learned, addedAt }. One voice at a time: the one before goes when the new one is in place. The file voice-<name>.gguf.json that the training script writes beside it (rt-96) gives `learned`; without it that is null and the screen says "not known". When its sha256 is not the file's, the voice is refused.
+  - voiceState(home), removeVoice(home), turnVoiceOff(home, why) (used by rt-99).
+
+  The base model. The add-on works only together with the model it was trained on: Qwen3-4B, 8-bit GGUF, about 4.3 GB (Apache-2.0). It is too big for the package and for a backup (one piece holds 1 GB), so it lies outside the twin's folder: SOSIA_MODELS, else the system's cache folder for Sosia (Linux ~/.cache/sosia/models, Mac ~/Library/Caches/sosia/models). vendor/voice-base.json (new): { name, revision, licence, url, sha256, size, tensors: { name: [sides] } }.
+  src/voice/base.ts (new): baseState(): { state: "absent" | "fetching" | "ready" | "wrong"; done; size }; fetchBase() on the owner's press only, never by itself: one file, https, the pinned address, resumable, free room checked first, sha256 checked before the final name; stopFetch(); useBase(path): a file that is already on this computer, checked by the same sum, then linked or copied. The pattern is src/material/speech-setup.ts.
+
+  src/app/routes/voice-file.ts (new). /api/voice/* is the voice cards, so the address is /api/voice-file: GET → { voice, base }; POST { path } → VoiceInfo, or 422 with the reason; DELETE; POST /api/voice-file/base { do: "fetch" | "stop" | "use", path? }. GET: owner, any device. The others at this computer only (403 from another device).
+  Settings, Who thinks: the field. No file: "Your replies are in Sosia's plain words." and Choose a file. Then the checks, one line each; refused with the reason; in use: "Learned from 1,200 pieces, made 3 January"; Take it out; turned off because something was forgotten. And the base: "One more part is needed, 4.3 GB. Get it" with progress, Stop, and "I have it already".
+  Backup: the add-on (tens of MB up to 500) goes into the backup when it fits; else the backup says "Your voice file is not in this backup". voice.json always goes in. A restored voice is checked again before use.
+
+  Route rules: one file per group and one line in src/app/server.ts; 409 no_twin without a twin; reads through openForRequest, writes only through functions that call write() (src/record.ts); a zod body with .strict() and a size cap (413); MirrorError on a copy of GigRadar gives 409 mirror; types go in web/src/api/. Each new route is tested with no key (401), a paired device, a removed device (401), a mirror, and a body that is too long.
+
+  The rule of every screen story:
+  Drawn by brief H; compared with it by `/plugin-hive:visual-qa`. At 1440 and 390, light and dark, checked at 320 and 1100, text at 200 %. Every state of its row in Playwright. All of it with keys: order, Enter, Escape, where the focus goes after an action; 44 px targets (24 for bars on a wide window). Movement only from `motion.yaml`, with its less-motion form tested. Words from the one words module; marks as shape and word, never colour alone. Error: what happened, that nothing was changed, Try again. A copy of GigRadar, and a paired device where a route works at this computer only: it opens, and says why it cannot write.
+
+  States, each in Playwright:
+  - no file
+  - being checked
+  - refused, with each reason
+  - in use, and what it was trained on; or "not known"
+  - turned off because something was forgotten
+  - base: absent with its size, being fetched, stopped, wrong file, ready
+  - a paired device
+
+  Do:
+  - write the reader so that a wrong number can never make it read outside the file or ask for more than 1 MB
+  - say each refusal in one plain sentence: "This file was trained for another model."
+  - keep the path of the chosen file out of logs and answers to other devices
+
+  Do not change:
+  - no program is started here: rt-98 runs the voice
+  - nothing is fetched before the owner's press
+  - /api/voice/* and src/voice/store.ts, src/voice/cards.ts: the cards
+  - training/
+
+  Run:
+  - npx vitest run src/__tests__/voice-file.test.ts src/__tests__/voice-base.test.ts src/__tests__/backup.test.ts src/__tests__/app-devices.test.ts
+  - npm test -w web -- voice-file.test.tsx settings.test.tsx
+  - npm run e2e -w web -- settings.spec.ts --workers=2
+  - npm run typecheck && npm test && npm run typecheck -w web && npm test -w web
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: Settings has a queue (rt-87, rt-93, this). If rt-87 is not on dev yet, the field goes into today's section "Who thinks" of web/src/screens/Settings.tsx and moves with it. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given a good made-up add-on for a made-up base of two layers, when it is chosen, then it is copied by its hash, voice.json is written, and Settings says what it learned from.
+- 'Given each of these, when chosen, then it is refused with its own sentence and nothing is left in voice/: an empty file, a text file, version 2, a whole model instead of an add-on, another architecture, a tensor without its pair, a side that does not fit, an offset past the end, two tensors over each other, a text field that says it is 4 GB long, 5,000 tensors, 501 MB, a link, a folder, a file cut in the middle.'
+- Given random bytes changed in a good file, 2,000 times with a fixed seed, when checked, then each ends in a VoiceInfo or a VoiceFileError within 1 s and never in another error.
+- Given a chat template inside the file, when taken in, then nothing of it is kept or used.
+- Given the .json beside it names another sum, when chosen, then it is refused.
+- Given a second voice, when it is refused, then the first is still in use; when it is taken in, then the first one's file is gone.
+- Given the base is absent, when Settings opens, then it says its size and nothing is fetched; given the press, then it is fetched; given the network breaks at half, then it goes on from there at the next press; given a wrong sum at the end, then the file is deleted and it says so.
+- Given a base already on this computer, when its path is given, then it is checked by its sum and used without a download.
+- Given a paired device, when it asks, then GET answers without any path and every change is 403; given no key or a removed device, then 401.
+- Given a voice of 80 MB, when a backup is made and restored, then the voice is there and checked again; the base is in neither.
+- Given the finished screen at 1440 and 390, in light and in dark, at 320 and 1100 and with text at 200 %, when Playwright walks every state above, then nothing is cut off, nothing scrolls sideways and axe finds nothing.
+- Given only the keyboard, when the story is walked from its first control to its last, then every control is reached in reading order, Enter acts, Escape closes one layer, and the focus lands on what the action changed.
+- Given less motion is asked for, when each movement of this story runs, then its less-motion form from .pHive/brand/motion.yaml runs instead.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK, and /plugin-hive:visual-qa finds no difference from the drawing that is not named in the pull request.
+steps:
+- id: ui-design
+  description: Open the finished drawing of brief H (rt-38-brief-h-forms-judging-settings) in .pHive/design/career-forms/. List each state named above and its picture. If a state is not drawn, call /plugin-hive:design for that state alone, inside the approved look, before any code; no second yes is awaited (D8).
+  agent: developer
+  delegates_to: design
+- id: research
+  description: Read item 13 of career-security-review.md, rt-96's file voice-<name>.gguf.json, the GGUF description of llama.cpp b13869, src/material/speech-setup.ts (fetch, checksum, staging), the size limit in src/backup.ts, and the voice field in the drawing of brief H. Find the official 8-bit file of Qwen3-4B, note its address, sum, licence and tensor sides, and prove with a made-up add-on from the training kit that names and sides fit it; if the official one does not fit REVISION in training/voice.py, stop and report it.
+  agent: researcher
+  depends_on:
+  - ui-design
+- id: test-spec
+  description: Write a small GGUF writer in the test (src/__tests__/gguf-fixture.ts) and build every bad file with it. Tests of the base use a small made-up file and a server in the test.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: First the reader, then adding, then the base, then the route, then the field.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: 'Security review of the reader: every length bounded, no trust in counts, no link followed, checked again after copying. Try the bad files by hand in the window. Then run /plugin-hive:visual-qa against .pHive/design/career-forms/ at 1440 and 390, and Ariadne for contrast in light and dark and for motion. Run scripts/verify; it ends with VERIFY OK.'
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary; add pictures of each state at 1440 and 390, light and dark.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/material/speech-setup.ts
+    purpose: fetching with a checksum and progress
+  - path: src/backup.ts
+    purpose: the limit per piece; what a backup says is not in it
+  - path: training/voice.py
+    purpose: 'MODEL and REVISION: which base the add-on belongs to'
+  - path: src/app/server.ts
+    purpose: voiceRoute owns /api/voice/*; what `remote` means
+  - path: web/src/screens/Settings.tsx
+    purpose: '"Who thinks with your twin"'
+  - path: .pHive/design/career-forms/
+    purpose: 'new, from rt-38: the voice in Who thinks'
+files_to_modify:
+- file: src/voice/file.ts
+  change: new
+- file: src/voice/base.ts
+  change: new
+- file: vendor/voice-base.json
+  change: new
+- file: src/app/routes/voice-file.ts
+  change: new
+- file: src/app/server.ts
+  change: one line
+- file: src/backup.ts
+  change: says whether the voice is in it
+- file: scripts/check-licences
+  change: reads vendor/voice-base.json as the others
+- file: web/src/api/voice-file.ts
+  change: new
+- file: web/src/parts/VoiceFile.tsx
+  change: new
+- file: web/src/screens/Settings.tsx
+  change: the field, or settings/WhoThinks.tsx after rt-87
+- file: src/__tests__/voice-file.test.ts
+  change: new
+- file: src/__tests__/voice-base.test.ts
+  change: new
+- file: src/__tests__/gguf-fixture.ts
+  change: new
+- file: web/src/__tests__/voice-file.test.tsx
+  change: new
+- file: web/src/app.css
+  change: the styles of what this story adds, with the tokens that exist
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "The voice file"; no other paragraph changed
+code_examples:
+- from: src/app/server.ts
+  snippet: if (pathname.startsWith("/api/voice/")) return voiceRoute(req, res, opts, pathname);   // the voice cards
+- from: src/material/speech-setup.ts
+  snippet: |-
+    export class SpeechSetupError extends Error {
+      readonly code: "checksum" | "network" | "extract" | "verify" | "unsupported" | "busy";
+design_decisions:
+- The add-on is trained outside the app and put in by a file; no training screen (D13).
+- Our own checks come before any native code sees the file; refused links, ignored template, fixed checksum for the base (security item 13).
+- The base model is fetched only on the owner's press, with its size shown first. D10's "nothing is fetched" is about the package and search by meaning; no decision says how the base arrives, so this is this story's default and the planner may change it.
+- One voice at a time; several voices for several readers stay in the epic voice-training.
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "The voice file" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: supply-chain
+  action: The base model is pinned by address, revision, size and sha256, and its licence is checked with the others.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The story is large. The base model (src/voice/base.ts, its manifest and its lines in Settings) can be a second pull request.
+- 'The official 8-bit file and the training kit''s revision may differ: then the add-on needs its own converted base, which someone must host.'
+- 500 MB, 4,096 tensors and rank 64 are starting values.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'checkVoiceFile(path, base): VoiceInfo; copied by hash; voice/voice.json keeps hash and what it was trained on; here only; a broken file of each kind refused before native code'
+- path: .pHive/epics/real-twin/docs/career-security-review.md
+  relevant_excerpt: '13. The voice file: our own code first checks type, version, size, tensor counts and offsets, and that it fits the base model.'
