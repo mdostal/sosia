@@ -17,6 +17,7 @@ import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { getMeta, openTwin } from "../home.ts";
 import { ModelError, type ModelClient } from "../model/client.ts";
 import { ChangeSchema, DecisionError, fingerprint, KeptChangeSchema, MirrorError, suggest, type Change } from "../record.ts";
+import { placeOf } from "./slides.ts";
 
 /** How much text one question carries; a longer document is asked about in parts. */
 export const PART_CHARS = 12_000;
@@ -242,6 +243,7 @@ export async function readDocument(home: string, document: number, reader: Model
   if (!row) throw new DecisionError("not_found", `There is no document ${document}`);
   const outcome: ReadOutcome = { document, suggestions: [], dropped: 0, repeats: 0, unreadable: 0, asked: 0 };
   const parts = partsOf(row.text);
+  const lines = row.text.split("\n");
   const found: Array<{ change: Change; passage: string; from: number; to: number }> = [];
   for (const [i, part] of parts.entries()) {
     if (opts.signal?.aborted) throw new ModelError("failed", "The reading was stopped.");
@@ -271,7 +273,8 @@ export async function readDocument(home: string, document: number, reader: Model
       continue;
     }
     before.add(print);
-    const s: Suggested = { source: `${base}#line=${item.from}`, change: item.change, passage: item.passage, place: item.from === item.to ? `line ${item.from}` : `lines ${item.from}-${item.to}` };
+    const { at, place } = placeOf(row.name, lines, item.from, item.to);
+    const s: Suggested = { source: `${base}${at}`, change: item.change, passage: item.passage, place };
     const said = suggest(home, s, opts.now ? { now: opts.now } : {});
     if (said === "added") kept.push({ i, s });
     else if (said === "seen") outcome.repeats++;
