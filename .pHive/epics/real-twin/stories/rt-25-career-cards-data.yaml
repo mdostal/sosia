@@ -1,7 +1,7 @@
 id: rt-25-career-cards-data
 epic: real-twin
 title: Career cards, the part without a screen
-status: pending
+status: in_review
 complexity: high
 methodology: tdd
 repo: sosia
