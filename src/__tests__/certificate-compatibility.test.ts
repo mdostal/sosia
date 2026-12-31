@@ -82,3 +82,14 @@ it('reimports a source under its original name in a newer LinkedIn document', ()
  expect(result).toMatchObject({suggested:1,seen:1});
  expect(rows().filter(row=>row.state==='waiting').map(row=>row.change.kind)).toEqual(['skill']);
 });
+
+it.each(['role', 'project', 'education', 'certification'] as const)('accept validates edits against the stored %s dates', kind => {
+ const db = new DatabaseSync(twinDbPath(home));
+ const change = {do:'fact' as const,kind,name:`Edited ${kind}`,from:'Mar 2019',to:'Present'};
+ const id = Number(db.prepare('INSERT INTO suggestions (from_source,what,passage,fingerprint,made_at) VALUES (?,?,?,?,?)').run('legacy:edit',JSON.stringify(change),'original words',`edit-${kind}`,'2020-01-01').lastInsertRowid);
+ db.close();
+ expect(() => accept(home,[id],{change:{...change,from:'last spring'}})).toThrow();
+ expect(rows().find(row=>row.id===id)?.state).toBe('waiting');
+ expect(() => accept(home,[id],{change:{...change,summary:'Clarified by owner'}})).not.toThrow();
+ expect(rows().find(row=>row.id===id)?.state).toBe('yes');
+});

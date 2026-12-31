@@ -54,6 +54,20 @@ export const KeptChangeSchema = z.discriminatedUnion("do", [
   ChangeSchema.options[1], ChangeSchema.options[2], ChangeSchema.options[3],
   z.object({ do: z.literal("facet"), kind, name, facet: z.enum(CAREER_FACETS), value: z.string().trim().min(1).max(20_000) }).strict(),
 ]);
+/** Owner edits accept written dates only after comparison with the stored suggestion. */
+export const EditedChangeSchema = z.discriminatedUnion("do", [
+  KeptChangeSchema.options[0], ...ChangeSchema.options.slice(1),
+]);
+function editedChange(input: Change, own: Change): Change {
+  const change = EditedChangeSchema.parse(input);
+  if (change.do === "fact") {
+    for (const field of ["from", "to"] as const) {
+      const value = change[field];
+      if (value !== undefined && !(own.do === "fact" && value === own[field])) date.parse(value);
+    }
+  }
+  return change;
+}
 const NewKeptChangeSchema = z.discriminatedUnion("do", [...ChangeSchema.options, KeptChangeSchema.options[4]]);
 export type Change = z.infer<typeof KeptChangeSchema>;
 
@@ -542,7 +556,6 @@ export function accept(home: string, ids: readonly number[], opts: { change?: Ch
   if (opts.change && ids.length !== 1) throw new Error("A change of wording is for one suggestion at a time");
   const refused = opts.refuse ?? [];
   if (refused.some((id) => ids.includes(id))) throw new Error("A suggestion cannot get a yes and a no at once");
-  const override = opts.change ? ChangeSchema.parse(opts.change) : null;
   const now = opts.now ?? new Date().toISOString();
   return write(home, (db) => {
     // The other side of a dispute that was still waiting: a no in the same transaction, so the dispute is settled at once.
@@ -552,7 +565,8 @@ export function accept(home: string, ids: readonly number[], opts: { change?: Ch
     }
     return ids.map((id) => {
       const row = waitingRow(db, id);
-      return acceptOne(db, row, override ?? KeptChangeSchema.parse(JSON.parse(row.what)), now);
+      const own = KeptChangeSchema.parse(JSON.parse(row.what));
+      return acceptOne(db, row, opts.change ? editedChange(opts.change, own) : own, now);
     });
   });
 }
@@ -579,16 +593,15 @@ export function decide(home: string, input: { yes: readonly Decision[]; no?: rea
   if (new Set([...yesIds, ...no]).size !== yesIds.length + no.length) throw new Error("A suggestion cannot get a yes and a no at once");
   const said = input.said?.trim().slice(0, SAID_MAX) || undefined;
   const now = input.now ?? new Date().toISOString();
-  const changes = input.yes.map((item) => (item.change ? ChangeSchema.parse(item.change) : null));
   return write(home, (db) => {
     for (const id of no) {
       waitingRow(db, id);
       db.prepare("UPDATE suggestions SET state = 'no', decided_at = ? WHERE id = ?").run(now, id);
     }
-    const yes = input.yes.map((item, i) => {
+    const yes = input.yes.map((item) => {
       const row = waitingRow(db, item.id);
       const own = KeptChangeSchema.parse(JSON.parse(row.what));
-      const change = changes[i];
+      const change = item.change ? editedChange(item.change, own) : null;
       if (change && (change.kind !== own.kind || careerNodeKey(change.kind, change.name) !== careerNodeKey(own.kind, own.name))) {
         throw new Error(`A change of wording must stay on the same fact (suggestion ${item.id})`);
       }
