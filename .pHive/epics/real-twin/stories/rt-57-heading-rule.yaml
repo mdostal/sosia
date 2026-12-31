@@ -1,7 +1,7 @@
 id: rt-57-heading-rule
 epic: real-twin
 title: The heading rule, checked by code
-status: pending
+status: in_progress
 complexity: medium
 methodology: tdd
 repo: sosia
