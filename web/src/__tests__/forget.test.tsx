@@ -55,6 +55,33 @@ describe("forget this source", () => {
     expect(await screen.findByText(/is forgotten/)).toBeTruthy();
   });
 
+  it("names a public copy elsewhere before the yes", async () => {
+    const copy = { file: "/made-up/site/public.db", madeAt: "2026-12-01T10:00:00Z", state: "replace", goes: 2, new: 0, missing: false };
+    fakeServer({ "/api/open": { body: OPENED_DOC }, "/api/forget": { body: { ...GOES, publicCopies: [copy] } } });
+    render(<SourcePanel link="sosia:document/3#line=2" onClose={() => {}} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Forget this source" }));
+    const part = await screen.findByRole("region", { name: "Forget this source" });
+    expect(part.textContent).toContain("A public copy you made holds it: /made-up/site/public.db. Sosia cannot change that file");
+    expect(within(part).getByRole("button", { name: "Forget it" })).toBeTruthy();
+  });
+
+  it("keeps the source and the retry button when forgetting fails", async () => {
+    const refresh = vi.fn();
+    fakeServer({
+      "/api/open": { body: OPENED_DOC },
+      "/api/forget": (_url, init): Reply => init.method === "POST"
+        ? { status: 500, body: { error: { code: "failed", message: "Could not forget." } } }
+        : { body: GOES },
+    });
+    render(<SourcePanel link={OPENED_DOC.link} onForgotten={refresh} onClose={() => {}} onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Forget this source" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Forget it" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText(/Fired the made-up kiln/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Forget it" }).hasAttribute("disabled")).toBe(false);
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
   it("keeps everything when the owner changes their mind", async () => {
     const { calls } = fakeServer({ "/api/open": { body: OPENED_DOC }, "/api/forget": { body: GOES } });
     render(<SourcePanel link="sosia:document/3#line=2" onClose={() => {}} onSessionEnded={() => {}} />);

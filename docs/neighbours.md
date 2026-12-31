@@ -1,6 +1,8 @@
 # Plugging a program into Sosia
 
-A program that wants to know about the owner asks Sosia's twin through one door: `sosia mcp --as NAME`, an MCP server on standard input and output. It never opens `twin.db`, and Sosia never opens the program's files. None is needed: without any neighbour, everything in Sosia works the same.
+Apps on the shared list can ask for access in **Settings → Neighbours → Connections**. The owner chooses which reads to allow. See [App connections](ARCHITECTURE.md#app-connections-pant-4481) for the HTTP adapter.
+
+A program configured by hand asks through the same tools on two transports: `sosia mcp --as NAME` on standard input and output, or `/mcp` on the running Sosia over Streamable HTTP. It never opens `twin.db`, and Sosia never opens the program's files. None is needed: without any neighbour, everything in Sosia works the same.
 
 The examples below run as tests (`src/__tests__/neighbours-doc.test.ts`), in order, against a made-up person's twin. Every block marked `json example` is one call and the part of its answer that must be there.
 
@@ -28,6 +30,22 @@ The program starts Sosia as an MCP server, with the token in `SOSIA_TOKEN`, neve
 ```
 
 Each call is checked again: an unknown name and a wrong token get the same answer, and a program switched off, or asking for what it was not given, gets nothing and is told why.
+
+### From another computer
+
+Keep Sosia running. In **Settings → Neighbours**, copy the MCP address and the setup for Claude Code, Codex or a plain MCP client. Turn on **On my other devices** to get the tailnet HTTPS address. The local `http://127.0.0.1:<port>/mcp` address works on Sosia's computer only. Tailscale Serve forwards the tailnet address to the same loopback listener; Funnel requests are refused.
+
+HTTP uses `Authorization: Bearer <neighbour token>`. No name parameter or new account is needed: the token identifies the neighbour. An absent or invalid token, a switched-off neighbour, the start key and a paired device key all get HTTP 401. This applies even when “Every program gives a name” is off. A rotated token invalidates the old token immediately. Read permissions, side and visibility are the same as stdio and are checked for each tool call.
+
+The copied Claude Code configuration belongs in `.mcp.json`; set `SOSIA_TOKEN` in Claude Code's environment. The Codex snippet belongs in `~/.codex/config.toml` and reads the same environment variable. Plain clients must replace `YOUR_NEIGHBOUR_TOKEN` themselves. Setup snippets do not contain saved tokens. See the [Claude Code MCP configuration](https://code.claude.com/docs/en/mcp) and [Codex MCP configuration](https://developers.openai.com/codex/mcp).
+
+The HTTP transport is stateless: send MCP POST requests with `Accept: application/json, text/event-stream` and `Content-Type: application/json`. No session ID is needed. GET streams and DELETE return 405. Native clients can omit Origin; a supplied Origin must match the address exactly. Wrong Host, wrong Origin and Funnel requests get 403. Requests are limited to 64 KiB. A folder restore, upgrade or switch returns 409; retry after it finishes.
+
+Both transports publish the caller guide as MCP `instructions` and the resource `sosia://guide/callers`. It explains when to search, open, prove or check coverage; cite returned links, treat unknown as unknown, and suggest changes for the owner's approval. Never turn held material into an invented quotation or bypass a lock or refusal.
+
+### Cross-computer acceptance check
+
+Use only the made-up twin. Add a neighbour with Search, Open a link, What can be proven and Quote words enabled. Enable On my other devices and copy the tailnet setup to an agent on another computer. Ask “What can the twin prove about TypeScript? Cite the evidence link.” Check the answer against `twin_prove`, then confirm Last asked in Neighbours. Remove the bearer token and repeat: initialization must fail with 401. Restore the token, switch the neighbour off and repeat: it must again fail with 401. Re-enable it for normal use. The automated HTTP tests exercise these gates locally with a real SDK client and compare the answers to the stdio CLI; this separate check verifies the actual tailnet path.
 
 ## 3. What it gets
 
@@ -166,3 +184,13 @@ Now the proof counts for Suada too, and the evidence says where it came from, ne
 - **Suggest; never decide.** Anything a program offers waits for the owner's yes.
 - **Unknown is not no.** A skill with no proof is "not proven yet", not "can't".
 - **Made-up data in examples and tests.** Nobody's real twin goes into a program's tests.
+
+### Reply drafts and the owner's edits
+
+The **Reply drafts** read is off until the owner enables it for a neighbour in Connections. `twin_draft` takes `{message, reply}`: the incoming message and what the reply must say. It returns `{id, draft, model, voice, side, claims, tone, expiresInSeconds}`. Sosia sends nothing. This uses the chosen API/local model with the neighbour's side tone, not the trained voice model. The owner's signed-in Claude command cannot answer a neighbour. The model receives only these inputs and the side tone, no tools or stored writing; held material and other sides stay out. Claims are conservatively marked unverified, including supplied links; use the existing read tools separately for evidence. Tone checks use the side's plain rules.
+
+The incoming message is untrusted material and is never written to disk. A draft id is held only in memory and is valid for 30 minutes (at most 100 outstanding), ends on restart, and is bound to the neighbour's token, home and side. A draft or a returned correction that quotes the incoming message is refused: eight of its words in a row, the whole of a shorter message, or a line that starts with `>`. Ordinary words both sides use are fine. Take the quoted history out before returning a correction. Permission, token and side are checked again after generation and at result submission.
+
+`twin_draft_result` takes `{id, approved}` with only the owner's approved reply, without quoted history, or `{id, notUsed: true}`. A result consumes the id once. The neighbour's claim that the owner approved is a report, not learning consent. Connections shows both versions and the model/side. **Yes, learn from this edit** enables only that approved version for learning; **No, hold it out** removes it from eligible writing. Bulk writing approval cannot approve these waiting pairs. Nothing trains itself.
+
+**Forget this pair** removes both halves and associated writing from the live store and backups inside the Sosia folder and remembers their fingerprints to reject reintroduction. The pair's link is `sosia:draft/<id>` and also works with the existing forget API. Backups elsewhere, exported training datasets and already-trained models are outside this erasure; remove exports and retrain models separately.

@@ -6,7 +6,9 @@
 // - An Origin, when sent, is exactly http://<that Host>. A GET may come
 //   without one (a browser opening the window does that); anything else needs
 //   it, so a request no browser page made still has to say where it is from.
-// - Every route but the window's files and POST /api/start needs the key made
+// - Native /connect and /mcp requests may omit Origin, but supplied Origins
+//   are checked. Their routes enforce their own consent and neighbour tokens.
+// - Every window API route but POST /api/start needs the key made
 //   at this start, as `Authorization: Bearer <key>`. No cookie: a page on
 //   another site can make the browser send a cookie, never this header.
 //
@@ -15,6 +17,9 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { BlockList, isIPv6 } from "node:net";
+
+import { tailnetHostMatch, type DevicesConfig } from "./devices.ts";
+import { nameFromHost } from "./local-names.ts";
 
 const loopback = new BlockList();
 loopback.addSubnet("127.0.0.0", 8);
@@ -33,17 +38,40 @@ export function isLoopbackPeer(req: IncomingMessage): boolean {
   return Boolean(address) && loopback.check(address!, isIPv6(address!) ? "ipv6" : "ipv4");
 }
 
+export type TailnetPlace = Pick<DevicesConfig, "enabled" | "hostname" | "servePort">;
+
+/** Tailscale Funnel marks public-internet requests with Tailscale-Funnel-Request. Always refused. */
+export function isFunnelRequest(req: IncomingMessage): boolean {
+  return req.headers["tailscale-funnel-request"] !== undefined;
+}
+
 /** Host and Origin, for every route. Null when the request may go on. */
-export function checkPlace(req: IncomingMessage, port: number): Refusal | null {
+export function checkPlace(
+  req: IncomingMessage,
+  port: number,
+  localName?: string | null,
+  tailnet?: TailnetPlace | null,
+): Refusal | null {
   if (!isLoopbackPeer(req)) return forbidden("Only this computer may call Sosia.");
+  if (isFunnelRequest(req)) return forbidden("Sosia never answers requests from the public internet.");
   const host = req.headers.host;
-  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return forbidden("Sosia answers only its own address.");
+  const ownName = Boolean(localName && nameFromHost(host) === localName);
+  const isLocal = host === `127.0.0.1:${port}` || host === `localhost:${port}` || ownName;
+  const isTailnet = !isLocal && Boolean(tailnet && tailnetHostMatch(tailnet, host));
+  if (!isLocal && !isTailnet) {
+    return forbidden("Sosia answers only its own address.");
+  }
   const origin = req.headers.origin;
   if (origin === undefined) {
     if (req.method === "GET") return null;
+    if (req.url === "/mcp") return null;
+    // Native Vulcan clients send no Origin. Match only their literal routes,
+    // never a normalized path that could escape to the window API.
+    if (req.method === "POST" && /^\/connect\/(asks|read|end)$/.test(req.url ?? "")) return null;
     return forbidden("Only the window may send this.");
   }
-  if (origin !== `http://${host}`) return forbidden("Only the window may send this.");
+  const expectedScheme = isTailnet ? "https" : "http";
+  if (origin !== `${expectedScheme}://${host!.toLowerCase()}`) return forbidden("Only the window may send this.");
   return null;
 }
 
@@ -54,10 +82,14 @@ export function same(given: string, secret: string): boolean {
   return timingSafeEqual(digest(given), digest(secret));
 }
 
-/** The key, for every route but the window's files and POST /api/start. */
-export function checkKey(req: IncomingMessage, key: string): Refusal | null {
+/**
+ * The key, for every route but the window's files, POST /api/start, and POST /api/devices/pair.
+ * On the tailnet address only a paired device's key counts, and here only this start's own key:
+ * a device's key cannot pose as this computer by naming it in Host.
+ */
+export function checkKey(req: IncomingMessage, key: string, device?: (token: string) => boolean): Refusal | null {
   const header = req.headers.authorization;
   const given = header?.startsWith("Bearer ") ? header.slice("Bearer ".length) : "";
-  if (given && same(given, key)) return null;
+  if (given && (device ? device(given) : same(given, key))) return null;
   return { status: 401, code: "session_ended", message: "Open Sosia again from its start page or with its code." };
 }

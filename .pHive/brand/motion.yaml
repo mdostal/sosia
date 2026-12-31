@@ -6,7 +6,7 @@ idea:
     You stay where you are. Your twin travels from the right, meets you, settles once, and the two share
     one straight edge. That is the join from brand-system.yaml, seen being made.
   direction: "Your side (left) is still. The twin and its proof come from the right. Where the halves are stacked, from below."
-  used_for: [work-join, waiting-yes, add-drop, first-run]  # and nothing else
+  used_for: [work-join, waiting-yes, add-drop, first-run, round-end]  # and nothing else
   small_echoes: "A note comes from the margin towards its line. The other theme is drawn from the twin's side. The waiting mark parts and closes."
 
 revised: >-
@@ -25,7 +25,7 @@ principles:
   - "What moves is the twin and its proof. What the owner said, typed or is reading stands still."
   - "The more often it is seen, the shorter it is."
   - "Something always stays put: the menu, the picked moment, the words on the map."
-  - "What leaves is gone at once. There are no exit animations, so nothing waits and nothing can get stuck."
+  - "What leaves is gone at once. There are no exit animations, so nothing waits and nothing can get stuck. One exception, card-throw: a card the owner threw flies on, because nothing waits for it."
   - "Only what happens now plays. A page opened with halves already joined shows them joined, without movement."
   - "Nothing makes room for something else by sliding. Space is kept beforehand, or the new part lies on top."
   - "Input is never delayed. A click, a key and the focus work before the movement has ended."
@@ -65,10 +65,15 @@ tokens:
     large: 1.15  # and goes to, once
     down: 0.95  # the same for a picked word on the map
     up: 1.04
+  hand:  # a card held in the hand (card-throw); nothing else follows the pointer
+    tilt: 6deg  # --mo-tilt, the most a held card turns; past this, lines are hard to read. 0deg with less motion
+    commit: 96  # --mo-commit, px a throw must travel to count as an answer, or 28% of the card if that is less. The same with less motion
+    flick: 0.5  # --mo-flick, px per ms that count as a throw. The same with less motion
   less_motion:  # what the reduced block sets; the classes stay the same
     duration: {touch: 0, quick: 120, open: 120, meet: 120, wide: 120, once: 120, beat: 0}
     distance: 0
     scale: 1
+    hand: {tilt: 0deg}
     drawing: "off: lines are whole and fade in"
     turned_on_by: "the computer's setting, or <html data-motion=\"reduce\"> from the switch in Settings; \"full\" overrides the computer"
 
@@ -304,6 +309,58 @@ moments:
     less_motion: "The line still comes; nothing shrinks"
     why: "Everything you can use answers you."
 
+  - id: card-throw
+    name: "Throwing a card"
+    trigger: "Letting go past 96 px or faster than 0.5 px/ms; an arrow key; an answer button"
+    moves: "The card follows the hand 1:1 and turns 6 degrees at most. Let go, it flies on the way it was going, card width + 80 px, opaque for the first half, then fading. The next card rises 12 px from 0.95"
+    properties: [transform, opacity]
+    duration: "160 to 420 ms by speed; 420 from a key or button; the next card quick"
+    easing: arrive
+    less_motion: "It follows flat. Thrown, it is gone at once and the next one fades in, 120 ms"
+    why: "The owner asked for cards you can throw. The throw is the answer, so it may leave the screen."
+    build: "Deck.tsx, element.animate (the only place besides Opening.tsx). Save, next card and focus come first; the flight is a picture of it, an inert copy. Two in the air at most. A new press takes over from where things are."
+  - id: card-back
+    name: "A card that stays, or comes back"
+    trigger: "Letting go too early; Undo"
+    moves: "To its place, 4 px past it, once. Undo starts 80 px out, on the side it left by"
+    properties: [transform, opacity]
+    duration: open
+    settle: "4 px, once"
+    easing: "arrive, then soft"
+    less_motion: "In its place at once; Undo fades in"
+    why: "It shows that nothing was answered, or that the answer was taken back."
+    build: "Deck.tsx, element.animate"
+  - id: card-later
+    name: "Later"
+    trigger: "Throwing down, the Down key, or the button"
+    moves: "80 px down, to 0.95, fading. Laid aside, not thrown"
+    properties: [transform, opacity]
+    duration: open
+    easing: arrive
+    less_motion: "Gone at once"
+    why: "It must not look like an answer."
+    build: "Deck.tsx, element.animate"
+  - id: card-swap
+    name: "The other version"
+    trigger: "The back card, a sideways throw, or Left and Right"
+    moves: "The two cards trade places: the back one comes on top and straightens, the other takes the back place, 28 px aside and turned 3 degrees"
+    properties: [transform, opacity]
+    duration: open
+    easing: arrive
+    less_motion: "Fades in place; the back card lies straight, still 28 px aside"
+    why: "Both versions start on the same line, so the eye can compare."
+    build: "Deck.tsx, element.animate"
+    other_ways: "vt-06: on Both on one card and One card yes or no there is no back card; the words change in place with a quick fade (Deck appear()), the same with less motion. A sideways throw there answers (card-throw) instead of swapping."
+  - id: round-end
+    name: "The end of a round"
+    trigger: "The fifth answer"
+    moves: "The twin's half meets the owner's, with what it learned; then its tick"
+    class: [mo-still, mo-meet, mo-tick]
+    duration: "meet; the tick open, 286 ms later"
+    settle: "4 px, once"
+    less_motion: "Already joined, fades in"
+    why: "The brand's own join, for something true. Nothing learned: words only, no join."
+
 never_moves:
   - "Text somebody is reading"
   - "The owner's words and the owner's half"
@@ -324,7 +381,7 @@ shared_kit:
     - {piece: "imageViewer, open: zoom", for: "a scanned page or picture behind a source. 320 ms, at most 0.6 small, about 125 px: inside the limits. Not spring (520 ms)"}
     - {piece: "how themeWipe uses View Transitions", for: "the theme switch, with a straight edge instead of a circle and 600 ms"}
     - {piece: "the idea of thread edge and thread underline", for: "links. Not the classes: thread edge scales from 0 on hover (motion-wild) and both take 220 ms (motion-slow in lists)"}
-  leave: "drawCheck (mo-tick here has no ring and keeps the join's time), odometer, text decode, toasts, delete collapse, swipe, carousel, avatar fan, drag lift, bounce, fill sweep, scroll peek, title morph, navigation line"
+  leave: "drawCheck (mo-tick here has no ring and keeps the join's time), odometer, text decode, toasts, delete collapse, carousel, avatar fan, drag lift, bounce, fill sweep, scroll peek, title morph, navigation line"
   new_here: "the join, the tie between claim and note, the exact words, the zoom around a moment, the map's lines, the waiting mark, the settle behind the owner's half"
   worth_giving_back: "themeWipe with shape: edge; lines drawn with clip-path instead of scale(0)"
 
@@ -333,7 +390,7 @@ ariadne:  # thresholds: Ariadne D22 and motion-grading design discussion, sectio
   motion-autoplay: {limit: "5 s or endless, unless role=status, busy, or 48 px at most", here: "one repeating mark, which is all three. The opening film is 11.5 s, once, on purpose: it has a Skip button, and is not played with less motion"}
   motion-slow: {limit: "200 frequent, 400 occasional, 500 once", here: "160 on pointing and focus; nothing plays on load. Longer after a press: see past_the_limit"}
   motion-far: {limit: "8 px on hover or focus", here: "0 px"}
-  motion-wild: {limit: "no turning, tilt, pointer following; 4 px overshoot; scale 0.9-1.1, all on hover or focus", here: "none on hover or focus. The settle comes after a press and is 4 px too"}
+  motion-wild: {limit: "no turning, tilt, pointer following; 4 px overshoot; scale 0.9-1.1, all on hover or focus", here: "none on hover or focus. The settle comes after a press and is 4 px too. One exception, card-throw: a held card follows the hand and turns 6 degrees at most, only while it is dragged"}
   motion-snap: {limit: "no jump of transform or opacity beside a transition", here: "a press has its own transition"}
   motion-layout: {limit: "no layout property; neighbours 4 px", here: "none; 0 px"}
   motion-no-feedback: {limit: "hover and focus must show", here: "a thicker line, and a ring at once"}
@@ -350,4 +407,5 @@ ariadne:  # thresholds: Ariadne D22 and motion-grading design discussion, sectio
     map-focus: "600 ms"
     theme-switch: "600 ms"
     first-run: "960 ms, once in a lifetime"
+    card-throw: "card width + 80 px, 420 ms at most; it is the owner's own throw"
     in_every_case: "Buttons, keys and focus work from the first moment; nothing waits for the end."

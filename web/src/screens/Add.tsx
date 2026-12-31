@@ -3,9 +3,9 @@
 // and leaves the others. A document waits for the owner to mark its lines; a
 // transcript may be held until the owner names their voice or releases it.
 // Nothing here makes a fact: marked lines become a suggestion that waits for a yes.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedRecording, type OpenedDocument } from "../api.ts";
+import { addFile, ApiError, get, send, type AddAs, type Added, type AddedDocument, type AddedItem, type AddedRecording, type OpenedDocument, type ReadByModel } from "../api.ts";
 import { Folders } from "../parts/Folders.tsx";
 import { Mark } from "../parts/Marks.tsx";
 import { openHref, recordingHref } from "../route.ts";
@@ -39,7 +39,6 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [list, setList] = useState<List>({ state: "loading" });
   const [pasting, setPasting] = useState(false);
   const [over, setOver] = useState(false);
-  const picker = useRef<HTMLInputElement>(null);
 
   const ended = useCallback(
     (error: unknown) => {
@@ -97,23 +96,24 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
           <h2>Drop files here</h2>
           <p>Papers, notes, documents, transcripts, a LinkedIn export. PDF, Word, text, or LinkedIn's zip.</p>
         </div>
-        <button type="button" className="btn mo-press" onClick={() => picker.current?.click()}>
-          Choose files
-        </button>
-        <input
-          ref={picker}
-          className="visually-hidden"
-          type="file"
-          multiple
-          accept=".pdf,.docx,.txt,.md,.vtt,.srt,.zip,application/pdf,text/plain,application/zip"
-          aria-label="Files to add"
-          tabIndex={-1}
-          onChange={(event) => {
-            const files = [...(event.target.files ?? [])];
-            event.target.value = "";
-            void take(files);
-          }}
-        />
+        {/* The browser's own input takes the keyboard and the screen reader; the label is what shows. */}
+        <span className="file-pick">
+          <input
+            id="add-files"
+            className="visually-hidden"
+            type="file"
+            multiple
+            accept=".pdf,.docx,.txt,.md,.vtt,.srt,.zip,application/pdf,text/plain,application/zip"
+            onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              event.target.value = "";
+              void take(files);
+            }}
+          />
+          <label htmlFor="add-files" className="btn mo-press">
+            Choose files
+          </label>
+        </span>
       </div>
 
       {sent.length > 0 && (
@@ -171,7 +171,7 @@ export function Add({ onSessionEnded }: { onSessionEnded: () => void }) {
       {list.state === "ready" && list.items.length === 0 && <p className="soft">Nothing added yet.</p>}
       {list.state === "ready" && list.items.length > 0 && (
         <ul className="added" aria-label="Added lately">
-          {list.items.map((item) => (item.kind === "document" ? <DocumentRow key={item.link} item={item} ended={ended} /> : <RecordingRow key={item.link} item={item} onChanged={load} ended={ended} />))}
+          {list.items.map((item) => (item.kind === "document" ? <DocumentRow key={item.link} item={item} onChanged={load} ended={ended} /> : <RecordingRow key={item.link} item={item} onChanged={load} ended={ended} />))}
         </ul>
       )}
     </div>
@@ -226,9 +226,34 @@ function Paste({ onAdded, ended }: { onAdded: () => void; ended: (error: unknown
   );
 }
 
-function DocumentRow({ item, ended }: { item: AddedDocument; ended: (error: unknown) => boolean }) {
+/** What the model's reading came to, in the screen's words. */
+function readSays(read: Extract<ReadByModel, { ok: true }>): string {
+  const kept = read.suggestions.length;
+  const parts = [kept ? `${plural(kept, "suggestion")} ${kept === 1 ? "waits" : "wait"} for your yes in Waiting.` : "The model suggested nothing new."];
+  if (read.dropped) parts.push(`${plural(read.dropped, "was", "were")} dropped: ${read.dropped === 1 ? "its words are" : "their words are"} not in the document.`);
+  if (read.repeats) parts.push(`${plural(read.repeats, "was", "were")} already suggested.`);
+  if (read.unreadable) parts.push(`${plural(read.unreadable, "answer")} could not be read.`);
+  return parts.join(" ");
+}
+
+function DocumentRow({ item, onChanged, ended }: { item: AddedDocument; onChanged: () => void; ended: (error: unknown) => boolean }) {
   const [open, setOpen] = useState(false);
+  const [reading, setReading] = useState<{ busy: boolean; said: string | null; failed: boolean }>({ busy: false, said: null, failed: false });
   const { waiting, kept } = item.suggestions;
+
+  // The owner's model reads it and suggests; nothing it says is a fact until the owner says yes.
+  const readIt = async () => {
+    setReading({ busy: true, said: null, failed: false });
+    try {
+      const read = await send<ReadByModel>("POST", `/api/documents/${item.id}/read`);
+      if (!read.ok) return setReading({ busy: false, said: read.error.message, failed: true });
+      setReading({ busy: false, said: readSays(read), failed: false });
+      onChanged();
+    } catch (error) {
+      if (ended(error)) return;
+      setReading({ busy: false, said: said(error, "Sosia could not have this read."), failed: true });
+    }
+  };
   return (
     <li className="f">
       <b>{item.name}</b>
@@ -246,11 +271,17 @@ function DocumentRow({ item, ended }: { item: AddedDocument; ended: (error: unkn
       <span>
         {item.onTheMap.length > 0 && `On the map: ${item.onTheMap.join(", ")}`}
         {!item.note && (
-          <button type="button" className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? "Close it" : "Read and mark"}
-          </button>
+          <>
+            <button type="button" className="lk" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {open ? "Close it" : "Read and mark"}
+            </button>
+            <button type="button" className="lk" disabled={reading.busy} onClick={readIt}>
+              {reading.busy ? "Reading…" : "Read it for me"}
+            </button>
+          </>
         )}
       </span>
+      {reading.said && <p role={reading.failed ? "alert" : "status"}>{reading.said}</p>}
       {open && <Lines id={item.id} name={item.name} ended={ended} />}
     </li>
   );

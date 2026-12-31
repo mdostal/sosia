@@ -4,7 +4,8 @@
 // gone. Started from a terminal there is no SOSIA_PARENT_PID and nothing
 // changes. The same guard as Suada's parent.ts.
 export const PARENT_PID_ENV = "SOSIA_PARENT_PID";
-export const PARENT_POLL_MS = 1000;
+/** Often enough that the server is gone within a second of the shell (ap-08). */
+export const PARENT_POLL_MS = 250;
 
 /** True while a process with this id exists. Signal 0 checks without sending anything. */
 export function isAlive(pid: number): boolean {

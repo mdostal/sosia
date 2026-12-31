@@ -1,10 +1,26 @@
-// The twin's door: find, open, prove. All three only read. Everything they
+// The twin's door: find, open, prove (and named, bears). All only read. Everything they
 // return is private to the owner until evidence carries its own "who may
 // see it" (story so-03), and every answer says so.
 import type { DatabaseSync } from "node:sqlite";
 
 import { COMMIT, commitKey } from "./commit-link.ts";
-import { backsDirectly, careerNodeKey, getCareerNode, getCareerNodeDetail, listAllCareerEvidence, listCareerEvidence, listCareerNodes, type CareerEvidence, type CareerNode, type FluencyTier } from "./graph/index.ts";
+import {
+  backsDirectly,
+  CAREER_NODE_KINDS,
+  careerNodeKey,
+  getCareerNode,
+  getCareerNodeDetail,
+  listAllCareerEvidence,
+  listCareerEdges,
+  listCareerEvidence,
+  listCareerNodes,
+  listSkillVersions,
+  RATIONALE_RELATIONS,
+  type CareerEvidence,
+  type CareerNode,
+  type CareerNodeKind,
+  type FluencyTier,
+} from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
 import { evidenceHold, originOf, recordingHold, shown } from "./held.ts";
 import { CHECKED_SQL } from "./index-recordings.ts";
@@ -19,6 +35,8 @@ export interface Hit {
   date: string | null;
   /** fact: how far it is confirmed. evidence: where it came from. recording: always "said, not confirmed". */
   standing: string;
+  /** A fact the owner denied. */
+  denied?: true;
 }
 
 const clip = (text: string, max = 400): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
@@ -43,7 +61,7 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | n
   if (kind === "fact") {
     const node = getCareerNode(id, { db });
     if (node?.invalidatedAt) return null;
-    return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState };
+    return node && { link, kind, title: `${node.kind}: ${node.name}`, text: clip(node.summary ?? ""), date: node.validFrom, standing: node.confirmationState, ...(node.confirmationState !== "owner_confirmed" && standing(db, node).answer === "denied by the owner" ? { denied: true as const } : {}) };
   }
   if (evidenceHold(db, id) !== null) return null;
   const row = db.prepare("SELECT source_kind, source, passage, created_at FROM career_evidence WHERE id = ?").get(id) as { source_kind: string; source: string; passage: string; created_at: string } | undefined;
@@ -58,11 +76,19 @@ export function readHit(db: DatabaseSync, link: string, kind: FindKind): Hit | n
  */
 const RANKED_AT_MOST = 4000;
 
+/** Facts are found by their own words, never by what they are, so a search for nothing but a kind ("employer", "roles") lists the facts of that kind. */
+const kindsOf = (words: readonly string[]): CareerNodeKind[] => {
+  const kinds = words.map((word) => CAREER_NODE_KINDS.find((kind) => word === kind || word === `${kind}s`));
+  return kinds.every((kind) => kind !== undefined) ? [...new Set(kinds)] : [];
+};
+
 /** Every word first; when nothing holds them all, any of them. */
 export function find(db: DatabaseSync, query: string, opts: { limit?: number; kind?: FindKind } = {}): Hit[] {
-  const words = [...new Set(keyTokens(foldText(query)))].map((word) => `"${word.replaceAll('"', "")}"`);
+  const tokens = [...new Set(keyTokens(foldText(query)))];
+  const words = tokens.map((word) => `"${word.replaceAll('"', "")}"`);
   if (!words.length) return [];
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 10), 1), 50);
+  const kinds = opts.kind === undefined || opts.kind === "fact" ? kindsOf(tokens) : [];
   const kind = opts.kind ? [opts.kind] : [];
   const count = db.prepare("SELECT count(*) AS n FROM find_index WHERE find_index MATCH ?");
   const ranked = db.prepare(`SELECT link, kind FROM find_index WHERE find_index MATCH ? ${opts.kind ? "AND kind = ?" : ""} ORDER BY rank LIMIT ?`);
@@ -73,7 +99,13 @@ export function find(db: DatabaseSync, query: string, opts: { limit?: number; ki
   };
   let rows = run(words.join(" AND "));
   if (!rows.length && words.length > 1) rows = run(words.join(" OR "));
-  return rows.map((row) => readHit(db, row.link, row.kind)).filter((hit) => hit !== null);
+  const hits = rows.map((row) => readHit(db, row.link, row.kind)).filter((hit) => hit !== null);
+  if (!kinds.length) return hits;
+  // What still goes on first, then the newest.
+  const listed = db.prepare(`SELECT id FROM career_nodes WHERE invalidated_at IS NULL AND kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY valid_to IS NOT NULL, valid_from DESC, id LIMIT ?`).all(...kinds, limit) as Array<{ id: number }>;
+  const facts = listed.map((row) => readHit(db, `sosia:fact/${row.id}`, "fact")).filter((hit) => hit !== null);
+  const seen = new Set(facts.map((hit) => hit.link));
+  return [...facts, ...hits.filter((hit) => !seen.has(hit.link))].slice(0, limit);
 }
 
 const LINK = /^sosia:(fact|evidence|recording|document)\/(\d+)(?:#(turn|t|line)=(\d+))?$/;
@@ -105,9 +137,10 @@ export function open(db: DatabaseSync, link: string) {
       ...detail,
       evidence: shown(db, detail.evidence),
       versions: detail.versions.map((version) => ({ ...version, evidence: shown(db, version.evidence) })),
-      edges: detail.edges.map((edge) => ({ ...edge, evidence: shown(db, edge.evidence) })),
+      edges: detail.edges.map((edge) => ({ ...edge, other: { ...edge.other, withdrawn: Boolean(getCareerNode(edge.other.id, { db })?.invalidatedAt) }, evidence: shown(db, edge.evidence) })),
     };
-    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, fact };
+    // The same answer prove() gives, so the window can say a disputed fact is disputed.
+    return { link, visibility: "private" as const, withdrawn: detail.node.invalidatedAt !== null, answer: standing(db, detail.node).answer, fact };
   }
   if (kind === "evidence") {
     const row = db.prepare("SELECT * FROM career_evidence WHERE id = ?").get(id) as { source: string; source_kind: CareerEvidence["sourceKind"] } | undefined;
@@ -244,6 +277,16 @@ export function standings(db: DatabaseSync, nodes: Iterable<CareerNode>): Map<nu
 }
 
 /**
+ * Current facts without the owner's yes that the owner denied. The owner has
+ * answered those with a no, so they wait for no yes (PANT-4037): Record says
+ * "Denied by you", and Waiting and Home's count leave them out.
+ */
+export function deniedFacts(db: DatabaseSync): Set<number> {
+  const open = listCareerNodes({}, { db }).filter((node) => !node.invalidatedAt && node.confirmationState !== "owner_confirmed");
+  return new Set([...standings(db, open)].filter(([, stands]) => stands.answer === "denied by the owner").map(([id]) => id));
+}
+
+/**
  * What the twin can prove about one skill. Level, proof, freshness and
  * confirmation are separate answers and are never mixed into one number.
  * A skill that is not on file is "unknown", which never means "no". The
@@ -303,6 +346,94 @@ export function named(db: DatabaseSync, text: string) {
   });
 }
 
+/** Kinds a listing names as what it asks for. Work (employers, roles, projects) is what the owner did, not what a listing asks for. */
+const ASKED_KINDS: readonly CareerNodeKind[] = [...SKILL_KINDS, "domain", "deployment"];
+const WORK_KINDS: readonly CareerNodeKind[] = ["employer", "role", "project"];
+/** How much of one piece of evidence goes out: enough for a resume's sentences, never a whole document. */
+const RESUME_PASSAGE = 2000;
+
+/**
+ * The facts behind a resume for one text (a job listing). Like named(), it
+ * answers about the text it is given and is not a list of the twin: it gives
+ * - `requirements`: each skill, method, concept, domain or deployment whose
+ *   whole name the text has, with its answer as prove() would give it;
+ * - `facts`: those, the work linked to them (or whose evidence names them),
+ *   the employer of that work and the roles held there, and the skills,
+ *   outcomes and deployments of that work. Each comes with its dates,
+ *   versions, URL and the evidence that backs it directly, held and set-aside
+ *   evidence left out;
+ * - `edges`: the links between those facts.
+ * Withdrawn facts, and facts the owner denied or that stand disputed, are
+ * left out: they back nothing. Cross-knowledge is not carried. GigRadar's
+ * tailored resume asks this once Sosia owns the records (so-25, PANT-4258).
+ */
+export function resumeFacts(db: DatabaseSync, text: string) {
+  const haystack = asWords(text);
+  const current = listCareerNodes({}, { db }).filter((node) => !node.invalidatedAt);
+  const stand = standings(db, current);
+  const usable = current.filter((node) => {
+    const answer = stand.get(node.id)?.answer;
+    return answer !== "denied by the owner" && answer !== "disputed";
+  });
+  const byId = new Map(usable.map((node) => [node.id, node]));
+  const edges = listCareerEdges({}, { db }).filter((edge) => !edge.invalidatedAt && !RATIONALE_RELATIONS.includes(edge.relation) && byId.has(edge.fromId) && byId.has(edge.toId));
+  const aside = setAside(db);
+  const evidence = new Map(usable.map((node) => [node.id, shown(db, listCareerEvidence({ nodeId: node.id }, { db })).filter((item) => backsDirectly(item) && !aside.has(item.id))]));
+
+  const asked = usable.filter((node) => ASKED_KINDS.includes(node.kind) && node.name.trim().length >= 3 && asWords(node.name).trim() && haystack.includes(asWords(node.name)));
+  const askedIds = new Set(asked.map(({ id }) => id));
+  const askedNames = asked.map(({ name }) => asWords(name));
+  const linked = (id: number, to: ReadonlySet<number>) => edges.some((edge) => (edge.fromId === id && to.has(edge.toId)) || (edge.toId === id && to.has(edge.fromId)));
+  const work = new Set(
+    usable
+      .filter((node) => WORK_KINDS.includes(node.kind))
+      .filter((node) => linked(node.id, askedIds) || evidence.get(node.id)!.some((item) => askedNames.some((name) => asWords(item.passage).includes(name))))
+      .map(({ id }) => id),
+  );
+  // The employer a role or project was at, then every role held there.
+  for (const edge of edges) if (work.has(edge.fromId) && (edge.relation === "role_at" || edge.relation === "part_of") && byId.get(edge.toId)?.kind === "employer") work.add(edge.toId);
+  for (const edge of edges) if (edge.relation === "role_at" && work.has(edge.toId)) work.add(edge.fromId);
+  const facts = new Set([...askedIds, ...work]);
+  for (const edge of edges) {
+    if (!work.has(edge.fromId)) continue;
+    const to = byId.get(edge.toId)!;
+    if ((edge.relation === "uses_skill" && to.kind === "skill") || (edge.relation === "achieved" && to.kind === "outcome") || (edge.relation === "deployed_as" && to.kind === "deployment")) facts.add(to.id);
+  }
+
+  const plain = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);
+  return {
+    requirements: asked.map((node) => {
+      if (SKILL_KINDS.includes(node.kind as (typeof SKILL_KINDS)[number])) {
+        const { mentions: _mentions, evidence: _evidence, ...answer } = prove(db, node.name);
+        return { ...answer, kind: node.kind };
+      }
+      return { skill: node.name, link: `sosia:fact/${node.id}`, kind: node.kind, ...stand.get(node.id)! };
+    }),
+    facts: usable
+      .filter(({ id }) => facts.has(id))
+      .map((node) => ({
+        link: `sosia:fact/${node.id}`,
+        kind: node.kind,
+        name: node.name,
+        start: plain(node.attributes.start),
+        end: plain(node.attributes.end),
+        url: plain(node.attributes.url),
+        versions: node.kind === "skill" ? listSkillVersions(node.id, { db }).map(({ version, start, end }) => ({ version, start, end })) : [],
+        evidence: evidence.get(node.id)!.map((item) => ({
+          link: `sosia:evidence/${item.id}`,
+          from: item.sourceKind,
+          answer: item.source.startsWith("answer:"),
+          stance: item.stance,
+          ownerConfirmed: item.ownerConfirmed,
+          says: clip(item.passage, RESUME_PASSAGE),
+        })),
+      })),
+    edges: edges
+      .filter((edge) => facts.has(edge.fromId) && facts.has(edge.toId))
+      .map((edge) => ({ from: `sosia:fact/${edge.fromId}`, to: `sosia:fact/${edge.toId}`, relation: edge.relation })),
+  };
+}
+
 /** What is in the twin and what is missing from it. */
 export function status(db: DatabaseSync) {
   const count = (sql: string): number => Number((db.prepare(sql).get() as { n: number }).n);
@@ -311,6 +442,8 @@ export function status(db: DatabaseSync) {
     skillsWithLevel: count("SELECT count(*) AS n FROM career_nodes WHERE kind = 'skill' AND invalidated_at IS NULL AND fluency_tier IS NOT NULL AND fluency_tier <> 'rusty'"),
     facts: count("SELECT count(*) AS n FROM career_nodes WHERE invalidated_at IS NULL"),
     factsConfirmed: count("SELECT count(*) AS n FROM career_nodes WHERE invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'"),
+    /** Current facts the owner denied: answered, so they wait for no yes. */
+    factsDenied: deniedFacts(db).size,
     evidence: count("SELECT count(*) AS n FROM career_evidence"),
     ownPassages: count("SELECT count(*) AS n FROM find_index WHERE kind = 'recording'"),
     heldEvidence: count("SELECT count(*) AS n FROM held_evidence"),
@@ -318,4 +451,47 @@ export function status(db: DatabaseSync) {
     mode: (db.prepare("SELECT value FROM twin_meta WHERE key = 'mode'").get() as { value: string }).value,
     importedAt: (db.prepare("SELECT value FROM twin_meta WHERE key = 'imported_at'").get() as { value: string } | undefined)?.value ?? null,
   };
+}
+
+/** The most transfers one bears() answer gives, the strongest first: an answer, not a list. */
+export const BEARS_AT_MOST = 5;
+/** What a listing asks for by name: a skill, a domain or a way of deploying. Projects, employers and roles are what the owner did. */
+const BEARS_ON_KINDS = [...SKILL_KINDS, "domain", "deployment"] as const;
+
+/**
+ * What in the twin bears on one skill or domain the owner has no direct fact
+ * for: the transferable experience (`cross_knowledge` and `transfers_to`
+ * edges) that leads into it, each with the owner's reason it transfers and a
+ * link to the fact it comes from. It answers about the one name it is given,
+ * by its whole key as prove() does, and gives at most BEARS_AT_MOST, those
+ * with the owner's yes first. A transfer is never direct experience: the
+ * caller frames it as related work. An edge whose every piece of evidence is
+ * held is left out and only counted. Nothing bears is "unknown", never "no".
+ * GigRadar asks it for a draft's requirements (PANT-4259).
+ */
+export function bears(db: DatabaseSync, name: string) {
+  const targets = BEARS_ON_KINDS.flatMap((kind) => listCareerNodes({ kind, current: true }, { db }).filter((node) => node.key === careerNodeKey(kind, name)));
+  let held = 0;
+  const transfers: Array<{ from: string; fromKind: CareerNode["kind"]; link: string; fromAnswer: Standing["answer"]; to: string; edge: number; relation: string; rationale: string; confirmed: boolean }> = [];
+  for (const target of targets) {
+    for (const edge of listCareerEdges({ nodeId: target.id, current: true }, { db })) {
+      if (edge.toId !== target.id || !RATIONALE_RELATIONS.includes(edge.relation) || !edge.rationale) continue;
+      const from = getCareerNode(edge.fromId, { db });
+      if (!from || from.invalidatedAt) continue;
+      const attached = listCareerEvidence({ edgeId: edge.id }, { db });
+      const evidence = shown(db, attached);
+      if (attached.length && !evidence.length) {
+        held += 1;
+        continue;
+      }
+      const confirmed = edge.confirmationState === "owner_confirmed" || evidence.some((item) => item.ownerConfirmed);
+      const { answer } = standing(db, from);
+      transfers.push({ from: from.name, fromKind: from.kind, link: `sosia:fact/${from.id}`, fromAnswer: answer, to: target.name, edge: edge.id, relation: edge.relation, rationale: clip(edge.rationale, 400), confirmed });
+    }
+  }
+  const strength = (item: (typeof transfers)[number]) => (item.confirmed ? 2 : 0) + (item.fromAnswer === "proven" ? 1 : 0);
+  transfers.sort((a, b) => strength(b) - strength(a) || a.from.localeCompare(b.from) || a.edge - b.edge);
+  const skill = targets[0]?.name ?? name;
+  if (!transfers.length) return { skill, answer: "unknown" as const, transfers: [], held };
+  return { skill, answer: "transfers" as const, transfers: transfers.slice(0, BEARS_AT_MOST), held };
 }

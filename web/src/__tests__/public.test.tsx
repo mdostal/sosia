@@ -20,7 +20,8 @@ const PLAN = {
   pieces: [
     { link: "sosia:evidence/2", kind: "evidence", title: "Made-up frame notes", words: "Brazed a frame with Zara Quill.", date: null, from: "In the owner's words", where: null, skills: ["Lug brazing"], people: ["Zara Quill"] },
   ],
-  out: { private: 3, described: 1, unmarked: 4, changed: 0, held: 2, unnamedClient: 1 },
+  out: { private: 3, described: 1, unmarked: 4, changed: 0, held: 2, unnamedClient: 1, unconfirmed: 1 },
+  waiting: [{ link: "sosia:fact/9", title: "skill: Kiln firing", words: null, from: "A fact" }],
   changes: null,
   copies: [],
 };
@@ -40,6 +41,10 @@ describe("the public copy", () => {
     expect(within(pieces).getByText("Brazed a frame with Zara Quill.")).toBeTruthy();
     expect(within(pieces).getByText("Names somebody else: Zara Quill")).toBeTruthy();
     expect(screen.getByText("4 pieces you have not marked public")).toBeTruthy();
+    // What waits for a yes is named, with the way to it (PANT-4349).
+    const out = screen.getByRole("region", { name: "What stays out" });
+    expect(within(out).getByText("1 skill or fact you have not said yes to")).toBeTruthy();
+    expect(within(out).getByRole("link", { name: "skill: Kiln firing" }).getAttribute("href")).toBe("#/record?open=sosia%3Afact%2F9");
     expect(calls.some((c) => c.init.method === "POST")).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "Yes, write the copy" }));
     expect(body(calls.find((c) => c.init.method === "POST")!.init)).toEqual({ print: PRINT });
@@ -51,14 +56,18 @@ describe("the public copy", () => {
       "/api/public": {
         body: {
           ...PLAN,
-          changes: { added: [], removed: [{ link: "sosia:evidence/7", title: "Made-up kiln notes" }], changed: [], skillsAdded: [], skillsRemoved: ["Kiln firing"], about: false },
+          changes: { added: [], removed: [
+            { link: "sosia:evidence/7", title: "profile", words: "Fires a made-up kiln", from: "LinkedIn" },
+            { link: "sosia:evidence/8", title: "profile", words: "Glazes made-up tiles", from: "LinkedIn" },
+          ], changed: [], skillsAdded: [], skillsRemoved: ["Kiln firing"], about: false },
           copies: [{ file: "/made-up/site/public.db", madeAt: "2026-12-01T10:00:00Z", state: "replace", goes: 2, new: 0, missing: false }],
         },
       },
     });
     render(<Public onSessionEnded={() => {}} />);
     const changes = await screen.findByRole("region", { name: "What changed since your last copy" });
-    expect(within(changes).getByText("Made-up kiln notes")).toBeTruthy();
+    // Two pieces with one title are told apart by what they say (PANT-4347).
+    expect(within(changes).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["profile Fires a made-up kiln LinkedIn", "profile Glazes made-up tiles LinkedIn", "Kiln firing"]);
     expect(within(changes).getByText("Kiln firing")).toBeTruthy();
     expect(screen.getByText("Must be replaced")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toMatch(/1 copy holds what may no longer go/);

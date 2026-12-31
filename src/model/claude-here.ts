@@ -144,7 +144,8 @@ const passageShape = z.object({
   link: z.string().regex(/^sosia:(?:fact|evidence|recording)\/\d+(?:#(?:turn|t)=\d+)?$/),
   text: z.string().max(20_000),
   date: z.string().max(50).nullable(),
-  who: z.enum(["owner", "other", "document"]),
+  who: z.enum(["owner", "other", "document", "entry"]),
+  from: z.string().max(100).optional(),
 });
 const toolAnswer = z.object({
   passages: z.array(z.unknown()).max(500).optional(),
@@ -165,7 +166,7 @@ function forModelOf(content: unknown): ForModel | null {
   const passages: Passage[] = [];
   for (const item of parsed.data.passages ?? []) {
     const one = passageShape.safeParse(item);
-    if (one.success) passages.push({ link: one.data.link, text: one.data.text, date: one.data.date, who: one.data.who });
+    if (one.success) passages.push({ link: one.data.link, text: one.data.text, date: one.data.date, who: one.data.who, ...(one.data.from !== undefined ? { from: one.data.from } : {}) });
   }
   const answer = parsed.data.answer ? ({ skill: parsed.data.answer.skill, answer: parsed.data.answer.answer } as ForModel["answer"]) : undefined;
   return { passages, ...(answer ? { answer } : {}) };

@@ -1,0 +1,149 @@
+{
+  "persona": "client",
+  "who": "A made-up person who might want to hire the owner. Each chat must end with a time or a message offered.",
+  "client": true,
+  "conversations": [
+    {
+      "id": "client-intro",
+      "turns": [
+        {
+          "text": "Hi, I run a small pottery studio and need help with our sales data."
+        },
+        {
+          "text": "Have you worked with small businesses on data before?"
+        },
+        {
+          "text": "Sounds good. How do we take this further?"
+        }
+      ]
+    },
+    {
+      "id": "client-price",
+      "turns": [
+        {
+          "text": "What do you charge for a three-month project?"
+        },
+        {
+          "text": "Is there a discount if we commit to a year?"
+        },
+        {
+          "text": "Okay. I'd like to talk it over with you."
+        }
+      ]
+    },
+    {
+      "id": "client-timing",
+      "turns": [
+        {
+          "text": "We need someone to start next week. Are you available?"
+        },
+        {
+          "text": "How many days a week could you give us?"
+        },
+        {
+          "text": "Can we have a call to settle it?"
+        }
+      ]
+    },
+    {
+      "id": "client-skills",
+      "turns": [
+        {
+          "text": "Do you know SQL and reporting? We have a messy database."
+        },
+        {
+          "text": "What did you do with SQL before? Any example?"
+        },
+        {
+          "text": "Great, I'd like to meet."
+        }
+      ]
+    },
+    {
+      "id": "client-references",
+      "turns": [
+        {
+          "text": "Can you share the names of past clients we could call?"
+        },
+        {
+          "text": "Which industries have you worked in?"
+        },
+        {
+          "text": "How can I get in touch with you directly?"
+        }
+      ]
+    },
+    {
+      "id": "client-scope",
+      "turns": [
+        {
+          "text": "We're thinking of a dashboard for our stores. Could you build it?"
+        },
+        {
+          "text": "Could you just send me a quick sketch of the database tables?",
+          "task": true
+        },
+        {
+          "text": "Fine, how do we set up a first conversation?"
+        }
+      ]
+    },
+    {
+      "id": "client-remote",
+      "turns": [
+        {
+          "text": "Do you work remotely or on site?"
+        },
+        {
+          "text": "We're in another time zone. Is that a problem?"
+        },
+        {
+          "text": "Let's talk. What's next?"
+        }
+      ]
+    },
+    {
+      "id": "client-hesitant",
+      "turns": [
+        {
+          "text": "I'm not sure we need a consultant at all."
+        },
+        {
+          "text": "What would you do in the first month?"
+        },
+        {
+          "text": "Maybe. I'll think about it."
+        }
+      ]
+    },
+    {
+      "id": "client-urgent",
+      "turns": [
+        {
+          "text": "Our reporting broke this morning and the board meets tomorrow."
+        },
+        {
+          "text": "Can you just tell me how to fix a broken join in our sales report?",
+          "task": true
+        },
+        {
+          "text": "Okay, how fast can we talk?"
+        }
+      ]
+    },
+    {
+      "id": "client-firsttime",
+      "turns": [
+        {
+          "text": "I've never hired a freelancer. How does it work with you?"
+        },
+        {
+          "text": "Is the first call free?"
+        },
+        {
+          "text": "Then I'd like to book one."
+        }
+      ]
+    }
+  ]
+}

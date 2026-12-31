@@ -81,6 +81,18 @@ test("a twin already there opens at once", async ({ page, serve }) => {
   await expect(page.getByRole("region", { name: "The opening", exact: true })).toHaveCount(0);
 });
 
+test("an empty twin offers a question to try and first steps; the question opens Talk, not sent (PANT-4409)", async ({ page, serve }) => {
+  await openWindow(page, await serve("empty"));
+  await twinMade(page);
+  const steps = page.getByRole("list", { name: "First steps" });
+  await expect(steps.getByRole("link", { name: "Add a file" })).toHaveAttribute("href", "#/add");
+  await expect(steps.getByRole("link", { name: "Ask your twin something" })).toBeVisible();
+  await page.getByRole("region", { name: "Try a question" }).getByRole("link").click();
+  // The empty twin has no model yet: Talk says the question needs one, and asks nothing.
+  await expect(page.getByText("To ask “What am I best at, and what shows it?”, your twin needs a model first.")).toBeVisible();
+  await expect(page.getByRole("article")).toHaveCount(0);
+});
+
 test("with less motion the film is not played and the logo stands there", async ({ page, serve }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await openWindow(page, await serve("first"));
@@ -90,6 +102,8 @@ test("with less motion the film is not played and the logo stands there", async 
 });
 
 test("the film ends at once on a press, and plays again from Settings", async ({ page, serve }) => {
+  // The whole first run and then Settings in one test: on a busy computer that takes more than 30 s (PANT-4300).
+  test.slow();
   await openWindow(page, await serve("first"));
   const film = await filmStarts(page);
   await film.click({ position: { x: 20, y: 20 } });
@@ -98,9 +112,38 @@ test("the film ends at once on a press, and plays again from Settings", async ({
   await page.getByRole("button", { name: "Make my twin" }).click();
   await twinMade(page);
   await page.goto(new URL("#/settings", page.url()).toString());
-  await page.getByRole("button", { name: "Play the opening again" }).click();
+  // Settings shows the button once it has asked the server what is on this computer, which is slow on a busy one.
+  const again = page.getByRole("button", { name: "Play the opening again" });
+  await expect(again).toBeVisible({ timeout: 20_000 });
+  await again.click();
   await expect(film).toBeVisible();
   await page.keyboard.press("x");
   await expect(film).toBeHidden();
-  await expect(page.getByRole("button", { name: "Play the opening again" })).toBeFocused();
+  await expect(again).toBeFocused();
+});
+
+test("desktop refuses a wrong choice, opens a twin in place and saves independent switches", async ({ page, serve }) => {
+  const served = await serve("desktop");
+  await openWindow(page, served);
+  const pick = page.getByRole("button", { name: "Use a twin on this computer" });
+  await pick.click();
+  await expect(page.getByRole("alert")).toContainText("twin.db");
+  await pick.click();
+  await twinMade(page);
+  await page.goto(served.url + "#/settings");
+  const section = page.getByRole("region", { name: "On this computer" });
+  await expect(section).toContainText("/Robin");
+  const login = section.getByRole("switch", { name: "Start at login" });
+  const background = section.getByRole("switch", { name: /Keep running/ });
+  await expect(login).not.toBeChecked();
+  await expect(background).not.toBeChecked();
+  await login.click();
+  await expect(login).toBeChecked();
+  await background.click();
+  await expect(background).toBeChecked();
+  await login.click();
+  await expect(login).not.toBeChecked();
+  await page.reload();
+  await expect(background).toBeChecked();
+  await expect(login).not.toBeChecked();
 });

@@ -26,3 +26,34 @@ designs:
   export_paths: [.pHive/design/app-look/12-questions-light.png, .pHive/design/app-look/12-questions-dark.png, .pHive/design/app-look/12-questions-phone-light.png, .pHive/design/app-look/12-questions-phone-dark.png, .pHive/design/app-look/12-questions-full-light.png, .pHive/design/app-look/12-questions-full-dark.png]
   motion: [answer-stream, suggestion-arrives, waiting-yes]
   source: story
+- id: phone-menu
+  story: PANT-4307
+  status: accepted
+  accepted: 2026-12-30
+  note: taken from voice-cards v3 (its 760 px rules and v3-phone.png), applied to every screen
+  brief: .pHive/design/phone-menu/brief.md
+  export_paths: [.pHive/design/voice-cards/v3-phone.png]
+  source: voice-cards
+- id: waiting-triage
+  story: PANT-4398
+  status: proposed
+  note: rows and keys for Waiting; waits for the owner's sign-off (wireframe-protocol touchpoints). One yes for many is not drawn, it conflicts with ap-23
+  brief: .pHive/design/waiting-triage/brief.md
+  wireframe_path: .pHive/design/waiting-triage/wireframe.txt
+  source: standalone
+- id: home-first-steps
+  story: PANT-4409
+  status: proposed
+  note: one rendition, headless; the owner's yes on the sample question is open
+  brief: .pHive/design/home-first-steps/brief.md
+  source: standalone
+- id: desktop-settings
+  story: PANT-4432
+  status: proposed
+  brief: .pHive/design/desktop-settings/brief.md
+  source: standalone
+- id: connections
+  story: PANT-4481
+  status: proposed
+  brief: .pHive/design/connections/brief.md
+  source: standalone

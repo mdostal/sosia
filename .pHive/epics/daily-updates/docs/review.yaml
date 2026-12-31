@@ -1,0 +1,21 @@
+change_verdict: needs_revision
+reviewed_head: a493dae
+audit_first:
+  complete: true
+  acceptance_criteria_evidenced: 6
+  acceptance_criteria_total: 7
+  references_reread: 3
+  references_total: 3
+source_blockers: []
+acceptance_gaps:
+  - Real Linux AppImage replacement and same-port restart not executed.
+  - Native Rust compile and full scripts/verify remain with the review gate worker.
+criteria:
+  spec-fidelity: fail
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  test-coverage: fail
+evidence: .pHive/epics/daily-updates/docs/verify.md

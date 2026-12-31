@@ -18,7 +18,7 @@ import { z } from "zod";
 import { unfinishedRestores } from "./backup.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
-import { addCareerEvidence, careerNodeKey, upsertCareerNode, type CareerEvidence, type FluencyTier } from "./graph/index.ts";
+import { addCareerEvidence, careerNodeKey, invalidateCareerNode, upsertCareerNode, type CareerEvidence, type FluencyTier } from "./graph/index.ts";
 import { CAREER_NODE_KINDS } from "./graph/schema.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, twinDbPath } from "./home.ts";
 import { choicesOf, metadataOf, reindexRecording, CHECKED_SQL, type Choices } from "./index-recordings.ts";
@@ -26,6 +26,7 @@ import { takeLock } from "./lock.ts";
 import { readFile, ReadError, type Read } from "./material/read.ts";
 import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts";
 import type { Level } from "./twin.ts";
+import { sayYes } from "./yes.ts";
 
 const kind = z.enum(CAREER_NODE_KINDS);
 const name = z.string().trim().min(1);
@@ -281,7 +282,7 @@ const said = (change: Change): string => {
   }
 };
 
-function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string): { id: number; link: string } {
+function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: string, answer?: string): { id: number; link: string } {
   const key = careerNodeKey(change.kind, change.name);
   const before = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ?", change.kind, key);
   const target = before ? `node:${Number(before.id)}` : null;
@@ -304,7 +305,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const on = { nodeId: node.id };
   const nodeTarget = `node:${node.id}`;
   addCareerEvidence(on, { sourceKind: change.do === "test" ? "test" : sourceKindOf(db, nodeTarget, row.from_source), source: row.from_source, passage: row.passage, ownerConfirmed: true, stance: change.do === "evidence" ? change.stance : null }, { db, now });
-  addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.`, stance: denies ? "denies" : "affirms" }, { db, now });
+  addCareerEvidence(on, { sourceKind: "owner", source: `sosia:suggestion/${row.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${said(change)}.${answer ? ` In their words: "${answer}"` : ""}`, stance: denies ? "denies" : "affirms" }, { db, now });
   db.prepare("INSERT INTO owner_yes (node_id, said_at, fluency_tier) VALUES (?, ?, ?) ON CONFLICT (node_id) DO UPDATE SET said_at = excluded.said_at, fluency_tier = excluded.fluency_tier")
     .run(node.id, now, (db.prepare("SELECT fluency_tier FROM career_nodes WHERE id = ?").get(node.id) as { fluency_tier: string | null }).fluency_tier);
 
@@ -356,6 +357,47 @@ export function accept(home: string, ids: readonly number[], opts: { change?: Ch
   });
 }
 
+/** One yes in decide(): a suggestion, and the owner's own wording of it when they changed it. */
+export interface Decision {
+  id: number;
+  change?: Change;
+}
+
+/** What the owner's answer may hold, as evidence, at most. */
+export const SAID_MAX = 4000;
+
+/**
+ * Many yeses and nos in one transaction (story so-05): all are written, or
+ * none. `said` is the owner's answer in their own words; each yes keeps it as
+ * the owner's evidence. A change of wording stays on the same fact: same kind,
+ * same name. A suggestion cannot get a yes and a no at once, and none is
+ * decided twice.
+ */
+export function decide(home: string, input: { yes: readonly Decision[]; no?: readonly number[]; said?: string; now?: string }): { yes: Array<{ id: number; link: string }>; no: number[] } {
+  const no = [...(input.no ?? [])];
+  const yesIds = input.yes.map((item) => item.id);
+  if (new Set([...yesIds, ...no]).size !== yesIds.length + no.length) throw new Error("A suggestion cannot get a yes and a no at once");
+  const said = input.said?.trim().slice(0, SAID_MAX) || undefined;
+  const now = input.now ?? new Date().toISOString();
+  const changes = input.yes.map((item) => (item.change ? ChangeSchema.parse(item.change) : null));
+  return write(home, (db) => {
+    for (const id of no) {
+      waitingRow(db, id);
+      db.prepare("UPDATE suggestions SET state = 'no', decided_at = ? WHERE id = ?").run(now, id);
+    }
+    const yes = input.yes.map((item, i) => {
+      const row = waitingRow(db, item.id);
+      const own = ChangeSchema.parse(JSON.parse(row.what));
+      const change = changes[i];
+      if (change && (change.kind !== own.kind || careerNodeKey(change.kind, change.name) !== careerNodeKey(own.kind, own.name))) {
+        throw new Error(`A change of wording must stay on the same fact (suggestion ${item.id})`);
+      }
+      return acceptOne(db, row, change ?? own, now, said);
+    });
+    return { yes, no };
+  });
+}
+
 /** The owner's no. Kept with its fingerprint, so the same suggestion never comes back. */
 export function refuse(home: string, ids: readonly number[], opts: { now?: string } = {}): void {
   const now = opts.now ?? new Date().toISOString();
@@ -364,6 +406,46 @@ export function refuse(home: string, ids: readonly number[], opts: { now?: strin
       waitingRow(db, id);
       db.prepare("UPDATE suggestions SET state = 'no', decided_at = ? WHERE id = ?").run(now, id);
     }
+  });
+}
+
+/** A fact that waits for the owner: there, not withdrawn, and without their yes. */
+function waitingFact(db: DatabaseSync, nodeId: number): { id: number; name: string } {
+  const node = db.prepare("SELECT id, name, confirmation_state, invalidated_at FROM career_nodes WHERE id = ?").get(nodeId) as { id: number; name: string; confirmation_state: string; invalidated_at: string | null } | undefined;
+  if (!node) throw new DecisionError("not_found", `No fact ${nodeId}`);
+  if (node.invalidated_at) throw new DecisionError("decided", `Fact ${nodeId} was said no to already`);
+  if (node.confirmation_state === "owner_confirmed") throw new DecisionError("decided", `Fact ${nodeId} has the owner's yes already`);
+  return { id: Number(node.id), name: node.name };
+}
+
+/**
+ * The owner's yes to a fact that waits (one a document or an import put in
+ * the record without their yes). It covers the fact as it stands: its level
+ * and the evidence attached. "The owner said it" is added with the date.
+ */
+export function sayYesToFact(home: string, nodeId: number, opts: { now?: string } = {}): { link: string } {
+  const now = opts.now ?? new Date().toISOString();
+  return write(home, (db) => {
+    const node = waitingFact(db, nodeId);
+    sayYes(db, node.id, { now });
+    addCareerEvidence({ nodeId: node.id }, { sourceKind: "owner", source: `sosia:fact/${node.id}`, passage: `The owner said it on ${now.slice(0, 10)}: ${node.name}.`, stance: "affirms" }, { db, now });
+    reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
+    return { link: `sosia:fact/${node.id}` };
+  });
+}
+
+/**
+ * The owner's no to a fact that waits. The fact is withdrawn, not removed:
+ * its row and evidence stay, it leaves the index and every answer, and an
+ * import that finds it again never brings it back (the graph never clears a
+ * withdrawal; only the owner's yes to a suggestion does).
+ */
+export function sayNoToFact(home: string, nodeId: number, opts: { now?: string } = {}): void {
+  const now = opts.now ?? new Date().toISOString();
+  write(home, (db) => {
+    const node = waitingFact(db, nodeId);
+    invalidateCareerNode(node.id, {}, { db, now });
+    reindex(db, node.id, (db.prepare("SELECT id FROM career_evidence WHERE target = ?").all(`node:${node.id}`) as Array<{ id: number }>).map((item) => item.id));
   });
 }
 

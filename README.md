@@ -6,11 +6,15 @@ Sosia keeps what one person has done, knows and said, with the source behind eve
 
 The name is Latin, from the double in Plautus' *Amphitryon*. In Italian a *sosia* is still somebody's exact look-alike. It is a working name.
 
-It is a product of its own, for one person: one install, one owner, one twin. It is to become an app you download and talk to; today it is a command line and a door for agents. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
+It is a product of its own, for one person: one install, one owner, one twin. It is an app you download and talk to, with Home, Talk, Timeline, Record, Map, Add, Waiting, How you sound and Settings. A command line and a door for agents are there too. Job tools, assistants and learning tools plug into it; none of them is needed to run it.
 
 ## Status
 
-Early, and not ready for anybody's real life yet. Version 0.1 reads. It copies the career graph and recordings out of a GigRadar database into its own, and answers from there. GigRadar still owns the records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar).
+Early. It is an app you can download, fill and talk to, and it updates itself. Expect rough edges, and keep a backup (Settings, Back up and move). A twin that began in GigRadar can still be read from there; GigRadar owns those records until the switch described in [the architecture](docs/ARCHITECTURE.md#moving-out-of-gigradar). [CHANGELOG.md](CHANGELOG.md) says what each version brought.
+
+## Download
+
+Sosia for Linux (AppImage, .deb) and for Macs with an Apple chip (.app) is on the [releases page](https://github.com/mdostal/sosia/releases), with Node inside. It is not signed with a paid account, so your computer warns once: [docs/install.md](docs/install.md) says what the warning looks like and how to open Sosia anyway. The twin stays in its own folder, outside the app, through every update and uninstall. There is no Windows download yet: it can be built ([how it will install](docs/install.md#windows-11-x64)), and nobody has tried it on a Windows computer.
 
 ## Try it
 
@@ -51,7 +55,7 @@ Without it, or when it does not answer, `find` answers by words and says so.
 
 ### Starting without GigRadar
 
-You need no GigRadar to have a twin. Start the window (`node src/cli.ts app`, see "The window" below). On the very first start a short film plays; any key, a press or Skip ends it at once on the logo, and with less motion asked for it does not play at all (Settings can play it again). Then the window asks one thing: the name your documents and transcripts use. That makes one empty twin of your own, and the window says what you can do next: choose who thinks with it, give it your own writing (`sosia writing add`) or bring your record in from GigRadar. No account, address or model is asked for first.
+You need no GigRadar to have a twin. Start the window (`node src/cli.ts app`, see "The window" below). On the very first start a short film plays; any key, a press or Skip ends it at once on the logo, and with less motion asked for it does not play at all (Settings can play it again). Then the window asks one thing: the name your documents and transcripts use. That makes one empty twin of your own, and the window says what you can do next: choose who thinks with it, give it your own writing in Add or bring your record in from GigRadar. No account, address or model is asked for first.
 
 "Look at a made-up one first" opens the made-up demo twin in a folder of its own, beside your twin's folder. "Leave it and make mine" goes back to the name and deletes the folder if it still holds only the demo database. Once your twin is there, the window opens it straight away. A first start that stopped half way is tidied up at the next start, so nothing is left half made.
 
@@ -86,6 +90,8 @@ It refuses a folder that is not empty. Without `--home` it goes to `sosia-demo` 
 
 ### The window
 
+To open Sosia on another device, choose **Settings → On my other devices → Give Sosia its own address**. After you approve its separate Tailscale sign-in, Settings shows the assigned address and lets you pair a device. This optional connection currently needs the Tailscale CLI and daemon on macOS or Linux; the computer-address fallback remains available. See [other-device setup](docs/install.md#on-your-other-devices).
+
 ```sh
 npm run build:web       # once, and again after changing web/
 node src/cli.ts app      # or with --home <folder>
@@ -93,15 +99,19 @@ node src/cli.ts app      # or with --home <folder>
 
 ![The record in the window, with the made-up demo person: skills with their level, proof, last use and the owner's yes, and one source open beside them](docs/pictures/record.png)
 
-The window shows everything on file: skills with their level, proof, last use and your yes side by side, roles, projects, evidence, recordings and what is held, with search. Any `sosia:` link opens in one source panel, a recording at the turn it names. A held piece shows why it is held, and its words only when you ask. "Timeline" draws your roles, projects and study by year and, below them, how often your five most frequent themes came up; pick a moment to read its words and open its source. A date not on file is never guessed. "Waiting" lists what waits for your yes, and you decide it there (below). "Map" draws your skills as words, bigger when they come up more, joined by thicker lines when they meet more often, solid when proven and dashed when not yet; pick a word or a line to see why, drag back in time, or read the same in its list. In a mirror, each screen says GigRadar owns the twin. The picture comes from the demo twin: `SOSIA_PICTURES=1 npx playwright test -g "README picture"` in `web/`.
+The window shows everything on file: skills with their level, proof, last use and your yes side by side, roles, projects, evidence, recordings and what is held, with search. Any `sosia:` link opens in one source panel, a recording at the turn it names. A held piece shows why it is held, and its words only when you ask. "Timeline" draws your roles, projects and study by year and, below them, how often your five most frequent themes came up; pick a moment to read its words and open its source. A date not on file is never guessed. "Waiting" lists what waits for your yes, and you decide it there (below). "Map" draws your skills as words, bigger when they come up more, joined by thicker lines when they meet more often, with a solid outline when you said it or there is something to show and a dashed one when the evidence is weaker, and a tick when you said yes; pick a word or a line to see why, drag back in time, or read the same in its list. Under it, "Strong, but hardly shown" lists strong skills your LinkedIn export, website or resume leave out, with their proof and where they are missing (with none of those on file it says it cannot know yet), and "You talk about this often" lists words from at least 5 of your sources that are not on file as a skill: suggest one and it waits for your yes, or refuse it and it stays away. GigRadar can read both lists through `sosia mcp`; it makes the profiles. In a mirror, each screen says GigRadar owns the twin. The picture comes from the demo twin: `SOSIA_PICTURES=1 npx playwright test -g "README picture"` in `web/`.
 
 `sosia app` starts a server on this computer only (127.0.0.1, a port the system picks) and opens the window in your browser. It also prints a code: if no window opened, go to the address it shows and type the code. Each code works once, and a new start makes new ones. Ctrl-C stops it. Without a twin it still starts and says so. The window is built from `web/` (React and Vite) into plain files the server hands out; it loads nothing from anywhere else. Without `npm run build:web` the server still answers the same reads as the command line. To see it with the made-up person: `node src/cli.ts demo --home /tmp/sosia-demo`, then `node src/cli.ts app --home /tmp/sosia-demo`. `npm test -w web` runs the window's own tests and `npm run e2e -w web` drives it in a browser (Playwright's Chromium: `npx playwright install chromium` once). Set `SOSIA_BROWSER` to the browser to use, or to `none` to open nothing.
+
+To have the window judged the way release judges it, start it with the made-up demo twin only: `node web/e2e/audit-serve.ts <code>` builds the demo twin in a temporary folder (with things waiting for a yes and a scripted model, so no model is needed), serves the built window on 127.0.0.1, prints its address as one line of JSON and deletes the folder when stopped. It never reads `SOSIA_HOME`. `node web/e2e/audit-motion.ts <out.json>` opens it at 1440 and 390 wide, with and without less motion, and checks every moment in `.pHive/brand/motion.yaml` for its time and distance. `.pHive/audits/ui-audit/ap-34/run-pass.sh <label>` runs one Ariadne pass (crawl, contrast in light and dark, steps on the main paths) with the `ariadne-ui-overhaul` kit from dostal-tools; set `KIT`, `KIT_SCRATCH` and `ARIADNE_REPO` first. The numbers and the judges' scores of each pass are in `.pHive/audits/ui-audit/ap-34/`.
 
 ### Adding documents and recordings
 
 **Add** in the window takes files you drop or choose: PDF, Word (`.docx`) or text, transcripts, and a LinkedIn export. Each file is sent on its own, so when one fails it says why and the others are still added. Sosia reads the text out (a two-column PDF in reading order), keeps the original file in the twin's `files` folder, and gives it a `sosia:document/<id>` link that opens at a line (`#line=<n>`). The same file twice is one document. A PDF with no text in it, such as a scan, is kept and the window says so. **Paste text** takes a document or a transcript you paste.
 
 Nothing in a document becomes true on its own. Open it with **Read and mark**, mark a line or a first and last line, and say which skill they show: that is a suggestion, and it waits for your yes in **Waiting** like any other. Once you say yes, its evidence opens the document at that line.
+
+**Read it for me** has your model read the document and suggest skills, levels and evidence, each with the words it came from. Sosia keeps a suggestion only when those words are in the document as written, spaces and line breaks aside, and says how many it dropped. Every one waits in **Waiting** for your yes, and one you said no to is not suggested again, however the model words it next time. Without a model, marking by hand still works.
 
 A transcript becomes a recording, with the same holds as an import: it is held when it may be private or when no speaker carries your name. When it says "Speaker 1", press **that is me** beside the one who is you, and your words become searchable. **It is not private** releases a recording held for that reason; **Hold it** holds it again, whatever else is true. A mirror refuses all of this: GigRadar owns the twin.
 
@@ -140,7 +150,11 @@ Nothing becomes true in your twin without your yes. A program may suggest a fact
 - **Change it first** lets you fix the name, the level or the line before your yes.
 - **Take it back** undoes a yes, unless you changed the same skill since.
 
-When two sources disagree, they stand side by side and you pick the one that is right. The other is set aside: it no longer counts, but it still opens. There is no button that says yes to everything, and nothing over MCP can say yes, no or take back. Each decision moves the keyboard on to the next suggestion, so a screen of them can be settled without a mouse. What came with a GigRadar import and the facts already on file wait here too, without buttons. In a mirror nothing has a button: GigRadar owns the twin.
+When two sources disagree, they stand side by side and you pick the one that is right. The other is set aside: it no longer counts, but it still opens. There is no button that says yes to everything (only a read-back you said yes to stores many at once, under **Answering questions**), and nothing over MCP can say yes, no or take back. Each decision moves the keyboard on to the next suggestion, so a screen of them can be settled without a mouse. What came with a GigRadar import and the facts already on file wait here too, without buttons. In a mirror nothing has a button: GigRadar owns the twin.
+
+### Answering questions
+
+**Talk to your twin** starts with what waits for you, as a short talk: about eight things at a time, skill levels first. When several sources suggest the same fact, it is one question. Answer in your own words, for example "all of them intermediate" or "Brazing expert, Fortran basic, the rest advanced", or "the first expert, the rest basic" ("the first", "the second", "the last" count in the order the question named them), or "yes to all" for facts. **Read it back** shows what Sosia will store and what stays waiting; nothing is stored yet. **Yes, store this** stores exactly that read-back in one go, with your answer as the proof. Whatever your answer left unclear ("not sure", "maybe", two levels at once, a name with no level, a level for something Sosia cannot place, which also keeps "the rest" from covering anything) keeps waiting, and so does everything when you say nothing: no answer is never taken as one. **Later: the next questions** moves on without storing anything. A source that says no to a skill, and a held recording, wait on the **Waiting** screen instead, where the words stand side by side.
 
 Once names are on (Neighbours), only the owner's own programs may suggest. The owner's own chat only reads: its `sosia mcp` gives the four reads and no `twin_suggest`.
 
@@ -149,12 +163,27 @@ Once names are on (Neighbours), only the owner's own programs may suggest. The o
 Talking to your twin needs a language model; search and your records work without one. In the window, **Settings** shows what is already on this computer first:
 
 - **Ollama.** If Ollama runs here, its models are offered with no key, and nothing leaves this computer. Without it, the settings say how to get it (ollama.com, then `ollama pull llama3.2`).
-- **Your claude command.** If you installed Claude Code and signed in to it yourself, Sosia can start that command for your questions, on your own plan. Sosia never sees the sign-in and never offers one: if it is not signed in, the settings say to run `claude` in a terminal and sign in there. The command reads your twin through Sosia and gets no other tool; if it comes with one, Sosia stops it. It answers only you in the window, never a neighbour or a caller, and keeps no transcript. What the twin finds for your question goes to Anthropic. Sosia is not made by Anthropic.
+- **Claude on this computer.** If you installed Claude Code and signed in to it yourself, Sosia can start that command for your questions, on your own plan. Sosia never sees the sign-in and never offers one: if it is not signed in, the settings say to run `claude` in a terminal and sign in there. The command reads your twin through Sosia and gets no other tool; if it comes with one, Sosia stops it. It answers only you in the window, never a neighbour or a caller, and keeps no transcript. What the twin finds for your question goes to Anthropic. Sosia is not made by Anthropic.
 - **Heimdall.** If Heimdall runs here and has an OpenAI-format chat address, it is offered with no provider key: it holds your plans and keys and picks one that works for each question. Paste the app token you made for Sosia in Heimdall (it is kept like a key). Sosia only asks Heimdall's `GET /health` whether it can carry a request; it never starts Heimdall or reads its settings or keys. An older Heimdall without that address is not offered. Each answer says which model it came from, and when no plan can answer or Heimdall stops, Sosia says so and names what else you can choose.
 
 Below that, **your own key** for Anthropic, OpenAI or Google, or any address that speaks OpenAI's format (with a key if it needs one). An address on another computer must use https. Sosia never shows a sign-in for Claude or ChatGPT and never reads another program's sign-in.
 
 Nothing is sent to any model until you choose it. When you choose an online one, the settings say in one sentence what will be sent to that company: what the twin finds for your question, never what you held back. The key is kept in `model.json` beside the twin, readable by you only, and never shown again, logged or put in an error. Choosing another company or address drops the old key. **Try it** asks the model for one word and says plainly if the key is wrong, the network is down, there were too many requests or the local model is off. Through Heimdall it also says which model answered.
+
+**Where your data goes.** Settings draws this too, with the model you chose:
+
+```mermaid
+flowchart LR
+  subgraph here["On this computer"]
+    twin["Your twin: records, documents, recordings"]
+    kept["Your chats and your own writing"]
+    key["The model key, readable by you only"]
+  end
+  model["The model you chose: on this computer (Ollama, a local address) or at a company (your claude command, your own key, or one of your plans through Heimdall)"]
+  others["Neighbours and agents"]
+  here -- "When you ask, check a draft or press Read it for me: what the twin finds, or that draft or document. Held pieces never." --> model
+  here -- "Only what you said they may see. New pieces are private." --> others
+```
 
 ### Talking to the twin
 
@@ -169,6 +198,10 @@ Nothing in an answer is loaded by itself. A picture shows as words ("A picture, 
 What you type in a chat joins your writing (`writing.db`, kind `chat`) to teach your own voice model. The model's words never do. When you paste something in, Talk says so, sends it to the model as material rather than as your words, and the message waits for your yes before it can teach anything, however short it is.
 
 `sosia writing add` collects the owner's own writing for the voice model, one JSON piece per line; `sosia writing status` counts it.
+
+`sosia voice cards add <deck file>` takes a deck of cards about how you sound (as `training/voice.py cards` writes it) into `voice.db` beside your twin, prints only how many cards came in, and deletes the file. Adding the same deck again adds nothing. Once cards are in, **How you sound** shows up in the window's menu. Each card is a hand of two versions of the same note; the front one is readable, and a tap, the arrow keys or the back card's tab brings the other forward. Throw the front one up (or press ↑, or "Version 1 is me") to say it sounds like you. You answer five cards at a time: which of two versions sounds like you, neither, later, or your own words (Fix it). Every answer is kept the moment you give it (if a save fails, the card stays and says so, with Try again), so closing the window loses nothing, and undo or a change never erases what was there. Which voice wrote which version is shown only when the five are done.
+
+Settings has **How cards are shown**, once there are cards: Hand of cards (the default), Both on one card (both versions on one card: show one, throw away the one less like you, or Neither), One card yes or no (one version at a time: Sounds like me, Not me, Later; both versions of a note come in the same round where they fit, and a single one stays single), or Mix it up (a different way each round). A change counts from the next round, never in the middle of one. Home shows a small card, **How you sound**, while there are cards to answer, and says where you stopped. The end of a round shows one true thing counted from your own answers in it, with its numbers, or nothing at all.
 
 ### The switch
 
@@ -241,7 +274,9 @@ This is not a wall. A program you run on this computer can read `twin.db` itself
 
 ## Updates
 
-`sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again. Installing updates comes with the downloadable app. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
+`sosia update` looks for a new release on GitHub and says its version, whether it is easy or breaking, and what changes. It shows only a release signed with Sosia's own update key and refuses one that was changed after signing or is older than what is installed. Looking asks for the address of the release and sends nothing else: no version, nothing about the owner. `sosia update off` stops it from looking; `sosia update on` lets it look again.
+
+With updates on, a packaged desktop app checks at startup when due and again about once a day. Automatic attempts, including failures, are at least 24 hours apart across restarts. Settings has **Look now** for an explicit extra check. Turning updates off stops checking and installation. It tries an easy release automatically with a private snapshot of your data. Only a successful start replaces the AppImage or macOS app. If it fails, your app and data stay in place. Settings shows the result and says **Restart to use** the installed version. A Linux AppImage offers a restart button and can restart itself when its window is hidden, no visible browser has checked in for 90 seconds, and no request or twin write is running. It reopens on the same port. Visible browser windows check in every 30 seconds; a disconnected browser stops holding that lease. Other packages must be quit and reopened manually. A breaking release waits until you agree in Settings. A .deb cannot replace itself without an administrator, so Settings shows the version and how to install it. If the release page cannot be reached, Settings says "Can't reach releases", not that you are up to date. `sosia app --background` and a repo checkout have no desktop shell to replace or restart: Settings can look for releases on request, but installation and restarting remain manual. How a release is made is in [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
 
 ## What it promises
 

@@ -6,12 +6,15 @@
 // hears it once, when it is done, never word by word.
 // Chats are kept on this computer (ap-18): the owner can go on with one, or
 // delete it. Pasted text is noted; it goes as material, not as the owner's words.
+// What waits for the owner is asked here too, in short talks (so-05, parts/Review.tsx).
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptChat, type Claim as Checked, type ModelAnswer, type ModelView, type Side, type SidesView } from "../api.ts";
+import { ApiError, get, send, talk, type ChatEvent, type ChatSummary, type KeptChat, type Claim as Checked, type ModelAnswer, type ModelView, type SentTo, type Side, type SidesView } from "../api.ts";
 import { timelineHref } from "../route.ts";
 import { Claim, hasWords, plainWords, sentences, Words } from "../parts/Claim.tsx";
 import { DraftCheck, PasteDraft } from "../parts/DraftCheck.tsx";
+import { ModelStopped } from "../parts/ModelStopped.tsx";
+import { Review } from "../parts/Review.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 
 type End = { kind: "done" } | { kind: "stopped" } | { kind: "error"; code: string; message: string };
@@ -30,7 +33,7 @@ interface Turn {
   claims: Checked[] | null;
   /** The model that answered, by name, when the server said so. */
   model: string | null;
-  destination: ModelView | null;
+  destination: SentTo | null;
   end: End | null;
 }
 
@@ -38,7 +41,8 @@ type Model = { state: "loading" } | { state: "none"; problem: string | null } | 
 
 const FIX_IN_SETTINGS = new Set(["no_model", "bad_key", "not_signed_in", "too_many", "unknown_model", "model_not_running"]);
 
-export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
+/** `ask`: a question put in the box, not sent (Home's sample question). */
+export function Chat({ ask: asked = null, onSessionEnded }: { ask?: string | null; onSessionEnded: () => void }) {
   const [model, setModel] = useState<Model>({ state: "loading" });
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
@@ -55,6 +59,8 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
   const [kept, setKept] = useState<ChatSummary[] | null>(null);
   const [keptProblem, setKeptProblem] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
+  /** How many answers have ended: after each one, whether the model runs is asked again. */
+  const [ended, setEnded] = useState(0);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -141,6 +147,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
     } finally {
       stopper.current = null;
       setBusy(false);
+      setEnded((n) => n + 1);
       loadKept();
     }
     setAnnounce(spoken(turn));
@@ -214,8 +221,10 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
         Talk to your twin
       </h1>
       {model.state === "loading" && <p role="status">Opening…</p>}
+      {model.state !== "loading" && <Review onSessionEnded={onSessionEnded} />}
       {model.state === "none" && (
         <>
+          {asked && <p className="talk-asked">To ask “{asked}”, your twin needs a model first.</p>}
           <NoModel problem={model.problem} />
           <PasteDraft sides={sides} onSessionEnded={onSessionEnded} />
         </>
@@ -223,6 +232,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
       {(model.state === "set" || model.state === "unknown") && (
         <div className="talk mo-appear">
           {model.state === "unknown" && <p className="soft">Sosia could not read which model is chosen. You can still ask.</p>}
+          <ModelStopped again={ended} />
           <Kept chats={kept} problem={keptProblem} current={current} busy={busy} onGoOn={goOn} onDelete={remove} onNew={fresh} />
           {sides.length > 0 && (
             <p className="talk-side">
@@ -276,6 +286,7 @@ export function Chat({ onSessionEnded }: { onSessionEnded: () => void }) {
               aria-label="Ask your twin"
               aria-describedby={pasted ? "talk-pasted-note" : undefined}
               placeholder="Ask your twin…"
+              defaultValue={asked ?? undefined}
               maxLength={8000}
               autoComplete="off"
               onPaste={() => setPasted(true)}
@@ -317,7 +328,7 @@ function turnsOf(chat: KeptChat): Turn[] {
   const out: Turn[] = [];
   for (const said of chat.turns) {
     if (said.by === "owner") out.push({ question: said.text, ...(said.pasted ? { pasted: true } : {}), text: "", sent: [], claims: [], model: null, destination: null, end: { kind: "done" } });
-    else if (out.length) out[out.length - 1] = { ...out[out.length - 1]!, text: said.text, sent: said.sent ?? [], claims: said.claims ?? [] };
+    else if (out.length) out[out.length - 1] = { ...out[out.length - 1]!, text: said.text, sent: said.sent ?? [], claims: said.claims ?? [], model: said.answeredBy ?? null, destination: said.sentTo ?? null };
   }
   return out;
 }
@@ -390,7 +401,7 @@ function spoken(turn: Turn): string {
   return `${words}${bad ? ` ${bad === 1 ? "One sentence is" : `${bad} sentences are`} not from your twin.` : ""}`;
 }
 
-function Answer({ turn, to, onOpen }: { turn: Turn; to: ModelView | null; onOpen: (link: string, from: HTMLElement) => void }) {
+function Answer({ turn, to, onOpen }: { turn: Turn; to: SentTo | null; onOpen: (link: string, from: HTMLElement) => void }) {
   const coming = turn.end === null;
   const notes = (turn.claims ?? []).filter((claim) => claim.good);
   return (
@@ -438,7 +449,7 @@ function Answer({ turn, to, onOpen }: { turn: Turn; to: ModelView | null; onOpen
   );
 }
 
-function Sent({ sent, to, coming }: { sent: string[]; to: ModelView | null; coming: boolean }) {
+function Sent({ sent, to, coming }: { sent: string[]; to: SentTo | null; coming: boolean }) {
   const where = to ? (to.online ? to.to : `${to.model} on this computer`) : "the model";
   const what = sent.length === 0 ? "Nothing from your twin" : sent.length === 1 ? "1 passage from your twin" : `${sent.length.toLocaleString("en")} passages from your twin`;
   const verb = coming ? (sent.length === 1 ? "has been" : "have been") : sent.length === 1 || sent.length === 0 ? "was" : "were";

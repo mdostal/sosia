@@ -40,6 +40,8 @@ export type Step =
   | { call: "prove"; input: { skill: string } }
   | { call: "status" }
   | { fail: ModelErrorCode }
+  /** The answer says which model answered, as Heimdall's does. */
+  | { answeredBy: string }
   | "hang";
 
 export interface ScriptedEngine extends Engine {
@@ -53,7 +55,7 @@ export function scriptedEngine(steps: Step[]): ScriptedEngine {
   return {
     seen,
     tools: toolSets,
-    async *run({ system, said, tools, signal }) {
+    async *run({ system, said, tools, signal, answeredBy }) {
       const results: unknown[] = [];
       seen.push({ input: { system, said: said.map((turn) => ({ ...turn })) }, results });
       toolSets.push(Object.keys(tools) as (keyof DoorTools)[]);
@@ -69,6 +71,10 @@ export function scriptedEngine(steps: Step[]): ScriptedEngine {
         if (typeof step === "string") {
           yield step;
           await new Promise((resolve) => setImmediate(resolve));
+          continue;
+        }
+        if ("answeredBy" in step) {
+          answeredBy?.(step.answeredBy);
           continue;
         }
         if ("fail" in step) throw new ModelError(step.fail, `The scripted model failed with ${step.fail}.`);

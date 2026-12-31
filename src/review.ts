@@ -1,0 +1,350 @@
+// Review by talking (story so-05). The waiting list as short talks: about
+// eight things at a time, skill levels first, repeats of one fact as one
+// question. The owner answers in their own words; the answer is read back as
+// what will be stored, and only the owner's yes to that read-back stores it,
+// through record.ts in one transaction. What the answer did not make clear
+// keeps waiting. Silence is never an answer: nothing here writes on its own.
+//
+// The reading is plain words, not a model: a level word next to a name, or
+// "all of them". Whatever it cannot read for sure stays waiting, and the
+// read-back shows the owner exactly what it understood.
+import { createHash } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+
+import { careerNodeKey } from "./graph/index.ts";
+import { getMeta, openTwin } from "./home.ts";
+import { listWaiting } from "./owner.ts";
+import { decide, MirrorError, type Change, type Decision } from "./record.ts";
+import type { Level } from "./twin.ts";
+
+/** About eight things at a time. */
+export const TALK_SIZE = 8;
+/** The longest answer read. */
+export const ANSWER_MAX = 4000;
+
+export type Asks = "level" | "yes";
+
+/** One question: every waiting suggestion about one fact. */
+export interface Group {
+  kind: string;
+  /** The name as it was first suggested. */
+  name: string;
+  asks: Asks;
+  /** The suggestions it settles, oldest first. */
+  ids: number[];
+  /** The levels the sources suggested, if any. */
+  suggested: Level[];
+  /** Where it came from, at most three. */
+  passages: Array<{ source: string; passage: string }>;
+  /** Every spelling of the name in its suggestions. */
+  names: string[];
+  changes: Array<{ id: number; change: Change }>;
+}
+
+export interface Talk {
+  asks: Asks;
+  question: string;
+  items: Array<Pick<Group, "kind" | "name" | "ids" | "suggested" | "passages">>;
+  /** Which talk this is (0 is the first), and how many there are. */
+  skip: number;
+  talks: number;
+  /** Questions waiting in all talks. */
+  left: number;
+}
+
+export interface Stored {
+  kind: string;
+  name: string;
+  ids: number[];
+  level?: Level;
+  answer?: "yes" | "no";
+}
+export interface Unclear {
+  kind: string;
+  name: string;
+  ids: number[];
+  reason: string;
+}
+export interface ReadBack {
+  answer: string;
+  /** What will be stored once the owner says yes. */
+  store: Stored[];
+  /** What stays waiting. */
+  unclear: Unclear[];
+  /** The read-back in one sentence. */
+  said: string;
+  /** Names this read-back; only the same one is stored. */
+  token: string;
+}
+
+export class ChangedError extends Error {
+  constructor() {
+    super("The read-back changed since it was shown (another answer, or new suggestions); nothing was stored. Read it back again.");
+  }
+}
+
+const LEVEL_ORDER: readonly Level[] = ["entry", "intermediate", "advanced", "expert"];
+
+/**
+ * The waiting suggestions as questions, in the order they are asked: levels
+ * first, then the rest; a fact that came up in more places first. A dispute
+ * (a source that denies) and a held recording's suggestion are left to the
+ * waiting screen, where the passages are side by side.
+ */
+export function waitingGroups(db: DatabaseSync): Group[] {
+  const rows: Array<{ id: number; change: Change; from: string; passage: string }> = [];
+  for (let after: string | undefined, page; (page = listWaiting(db, { limit: 200, ...(after ? { after } : {}) })); ) {
+    for (const item of page.items) {
+      if (item.type !== "suggestion" || item.held || !item.change) continue;
+      rows.push({ id: item.id, change: item.change as Change, from: item.from ?? "", passage: item.passage ?? "" });
+    }
+    if (!page.next || !page.next.startsWith("s")) break;
+    after = page.next;
+  }
+  const groups = new Map<string, Group>();
+  const disputed = new Set<string>();
+  for (const row of rows) {
+    const c = row.change;
+    const asks: Asks = c.kind === "skill" || c.do === "level" || c.do === "test" ? "level" : "yes";
+    const key = JSON.stringify([c.kind, careerNodeKey(c.kind, c.name), asks]);
+    if (c.do === "evidence" && c.stance === "denies") disputed.add(key);
+    let group = groups.get(key);
+    if (!group) {
+      group = { kind: c.kind, name: c.name, asks, ids: [], suggested: [], passages: [], names: [], changes: [] };
+      groups.set(key, group);
+    }
+    group.ids.push(row.id);
+    group.changes.push({ id: row.id, change: c });
+    if ((c.do === "level" || c.do === "test") && !group.suggested.includes(c.level)) group.suggested.push(c.level);
+    if (!group.names.includes(c.name)) group.names.push(c.name);
+    if (group.passages.length < 3) group.passages.push({ source: row.from, passage: row.passage });
+  }
+  return [...groups]
+    .filter(([key]) => !disputed.has(key))
+    .map(([, group]) => group)
+    .sort((a, b) => (a.asks === b.asks ? 0 : a.asks === "level" ? -1 : 1) || b.ids.length - a.ids.length || a.ids[0]! - b.ids[0]!);
+}
+
+function talks(groups: readonly Group[]): Group[][] {
+  const out: Group[][] = [];
+  for (const asks of ["level", "yes"] as const) {
+    const these = groups.filter((group) => group.asks === asks);
+    for (let i = 0; i < these.length; i += TALK_SIZE) out.push(these.slice(i, i + TALK_SIZE));
+  }
+  return out;
+}
+
+const QUESTION: Record<Asks, string> = {
+  level: 'How good are you at each of these? Say it in your own words, such as "all intermediate" or "the first expert, the rest basic":',
+  yes: 'Are these yours? Say yes or no for each, or "yes to all":',
+};
+
+/** The talk at `skip` (0 is the first), or null when nothing waits there. Reads only. */
+export function nextTalk(db: DatabaseSync, opts: { skip?: number } = {}): Talk | null {
+  const groups = waitingGroups(db);
+  const all = talks(groups);
+  const skip = Math.max(0, Math.trunc(opts.skip ?? 0));
+  const these = all[skip];
+  if (!these) return null;
+  const asks = these[0]!.asks;
+  return {
+    asks,
+    question: `${QUESTION[asks]} ${these.map((group) => group.name).join(", ")}.`,
+    items: these.map(({ kind, name, ids, suggested, passages }) => ({ kind, name, ids, suggested, passages })),
+    skip,
+    talks: all.length,
+    left: groups.length,
+  };
+}
+
+// ---- reading an answer ----
+
+const LEVEL_WORDS: ReadonlyArray<[Level, RegExp]> = [
+  ["expert", /\b(?:expert|master(?:y|ed)?|inside out|world class)\b/g],
+  ["advanced", /\b(?:advanced|proficient|strong|very good|senior|fluent)\b/g],
+  ["intermediate", /\b(?:intermediate|working|decent|comfortable|competent|okay|ok|fair|moderate|solid|mid[- ]?level|average)\b/g],
+  ["entry", /\b(?:entry|beginner|basics?|novice|a little|a bit|junior|learning|starter)\b/g],
+];
+const YES = /\b(?:yes|yep|yeah|right|correct|true|that'?s me|mine)\b/;
+const NO = /\b(?:no|nope|wrong|never|not (?:mine|me|true|right)|someone else|somebody else)\b/;
+/** Words that make a piece unsure; it stays waiting. */
+const UNSURE = /\b(?:maybe|perhaps|probably|unsure|not sure|no idea|guess|don'?t know|do not know|can'?t say|depends)\b/;
+/** Words that turn a level around ("not expert"). */
+const NOT = /\b(?:not|never|no|hardly|barely)\b|n't\b/;
+const EVERY = /\b(?:all|every|each|them|these|those|both|everything|the rest|the others|others|rest)\b/;
+const PIECES = /[.;,!?\n]+|\b(?:but|while|whereas|except|apart from)\b/;
+/** Places in the question's list ("the first", "the 2nd", "the last"), in the order the question named them. */
+const PLACES: ReadonlyArray<[number, RegExp]> = [
+  [0, /\b(?:first|1st)\b(?: one)?/g],
+  [1, /\b(?:second|2nd)\b(?: one)?/g],
+  [2, /\b(?:third|3rd)\b(?: one)?/g],
+  [3, /\b(?:fourth|4th)\b(?: one)?/g],
+  [4, /\b(?:fifth|5th)\b(?: one)?/g],
+  [5, /\b(?:sixth|6th)\b(?: one)?/g],
+  [6, /\b(?:seventh|7th)\b(?: one)?/g],
+  [7, /\b(?:eighth|8th)\b(?: one)?/g],
+  [-1, /\b(?:last)\b(?: one)?/g],
+];
+
+type Value = Level | "yes" | "no";
+
+const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const fold = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'");
+
+/** The value one piece of the answer gives, "unsure" when it gives more than one or turns it around, null when it gives none. */
+function valueOf(piece: string, asks: Asks): Value | "unsure" | null {
+  if (UNSURE.test(piece)) return "unsure";
+  if (asks === "yes") {
+    const yes = YES.test(piece.replace(/\bnot (?:mine|me|true|right)\b/g, " "));
+    const no = NO.test(piece);
+    return yes && no ? "unsure" : yes ? "yes" : no ? "no" : null;
+  }
+  const found = new Set<Level>();
+  for (const [level, words] of LEVEL_WORDS) if (piece.match(words)) found.add(level);
+  if (!found.size) return null;
+  if (found.size > 1 || NOT.test(piece)) return "unsure";
+  return [...found][0]!;
+}
+
+/** Reads the answer against the talk's questions: what it settles and what it leaves. */
+function readAnswer(answer: string, groups: readonly Group[]): { got: Map<Group, Value>; unsure: Set<Group> } {
+  const asks = groups[0]?.asks ?? "level";
+  // Longest names first, each masked once found, so "Java" is not found inside "Java EE".
+  const spelled = groups
+    .flatMap((group) => group.names.map((name) => ({ group, name: fold(name).trim() })))
+    .filter((item) => item.name)
+    .sort((a, b) => b.name.length - a.name.length);
+  const got = new Map<Group, Value>();
+  const unsure = new Set<Group>();
+  const give = (group: Group, value: Value | "unsure") => {
+    if (unsure.has(group)) return;
+    const had = got.get(group);
+    if (value === "unsure" || (had && had !== value)) {
+      got.delete(group);
+      unsure.add(group);
+    } else got.set(group, value);
+  };
+  let pending: Group[] = [];
+  let every: Value | null = null;
+  let everyUnsure = false;
+  // A value said for nobody it could place: "the rest" cannot be read without knowing who it meant.
+  let stray = false;
+  for (const raw of fold(answer).split(PIECES)) {
+    let piece = ` ${raw} `;
+    const named: Group[] = [];
+    for (const { group, name } of spelled) {
+      const at = new RegExp(`(?<![\\p{L}\\p{N}])${escape(name)}(?![\\p{L}\\p{N}+#])`, "gu");
+      if (!at.test(piece)) continue;
+      piece = piece.replace(at, " ");
+      if (!named.includes(group)) named.push(group);
+    }
+    // "The first", "the last": the skill at that place in the question's list.
+    for (const [place, words] of PLACES) {
+      if (!piece.match(words)) continue;
+      piece = piece.replace(words, " ");
+      const group = place < 0 ? groups[groups.length - 1] : groups[place];
+      if (group && !named.includes(group)) named.push(group);
+      // A place the list does not have ("the fifth" of three) cannot be read.
+      else if (!group) stray = true;
+    }
+    const value = valueOf(piece, asks);
+    if (named.length) {
+      if (value === null) {
+        pending.push(...named);
+        continue;
+      }
+      for (const group of [...pending, ...named]) give(group, value);
+      pending = [];
+      continue;
+    }
+    // No name: it may finish the names before it, or speak for all of them.
+    if (value === null) continue;
+    if (pending.length) {
+      for (const group of pending) give(group, value);
+      pending = [];
+    } else if (EVERY.test(piece) || groups.length === 1) {
+      if (value === "unsure" || (every && every !== value)) everyUnsure = true;
+      else every = value;
+    } else stray = true;
+  }
+  // A name said without a value stays waiting, and "all of them" does not cover it.
+  for (const group of pending) give(group, "unsure");
+  // A value said for nobody leaves the rest unclear: it might have meant any of them.
+  if (stray) {
+    for (const group of groups) if (!got.has(group)) give(group, "unsure");
+  } else if (every && !everyUnsure) {
+    for (const group of groups) if (!got.has(group) && !unsure.has(group)) got.set(group, every);
+  }
+  return { got, unsure };
+}
+
+const sentence = (item: Stored): string => (item.level ? `${item.name} at ${item.level} level` : `${item.name}: ${item.answer}`);
+
+/** What the answer would store and what stays waiting, for the talk at `skip`. Reads only. */
+export function readBack(db: DatabaseSync, answer: string, opts: { skip?: number } = {}): ReadBack {
+  const text = answer.trim().slice(0, ANSWER_MAX);
+  const groups = talks(waitingGroups(db))[Math.max(0, Math.trunc(opts.skip ?? 0))] ?? [];
+  const { got, unsure } = readAnswer(text, groups);
+  const store: Stored[] = [];
+  const unclear: Unclear[] = [];
+  for (const group of groups) {
+    const value = got.get(group);
+    const base = { kind: group.kind, name: group.name, ids: group.ids };
+    if (!value) unclear.push({ ...base, reason: unsure.has(group) ? "The answer was not clear about it." : "The answer did not say." });
+    else store.push(value === "yes" || value === "no" ? { ...base, answer: value } : { ...base, level: value });
+  }
+  const said = store.length ? `I will store: ${store.map(sentence).join("; ")}.${unclear.length ? ` Still waiting: ${unclear.map((item) => item.name).join(", ")}.` : ""}` : "Nothing to store yet; everything keeps waiting.";
+  const token = createHash("sha256").update(JSON.stringify([text, store, unclear.map((item) => item.ids)])).digest("hex");
+  return { answer: text, store, unclear, said, token };
+}
+
+/** The decisions a stored item makes: every suggestion of its group, the levels set to the owner's. */
+function decisions(group: Group, item: Stored): { yes: Decision[]; no: number[] } {
+  if (item.answer === "no") return { yes: [], no: group.ids };
+  if (!item.level) return { yes: group.ids.map((id) => ({ id })), no: [] };
+  const level = item.level;
+  // With no level suggested, the owner's level goes on one suggestion of the group: a fact if there is one.
+  const carrier = group.changes.some(({ change }) => change.do === "level" || change.do === "test") ? null : (group.changes.find(({ change }) => change.do === "fact") ?? group.changes[0]!).id;
+  const yes = group.changes.map(({ id, change }): Decision & { first: boolean } => {
+    if (change.do === "level" || change.do === "test") {
+      if (change.level === level) return { id, first: false };
+      return { id, change: { do: "level", kind: change.kind, name: change.name, level }, first: false };
+    }
+    if (id === carrier) return { id, change: { do: "level", kind: change.kind, name: change.name, level }, first: false };
+    return { id, first: true };
+  });
+  // Facts and evidence first, so the level is the last thing written.
+  return { yes: [...yes.filter((d) => d.first), ...yes.filter((d) => !d.first)].map(({ id, change }) => (change ? { id, change } : { id })), no: [] };
+}
+
+/**
+ * The owner's yes to a read-back: stores exactly what it said, in one
+ * transaction, with the answer as the owner's evidence. Anything else (another
+ * answer, new suggestions since) is a ChangedError and nothing is stored.
+ */
+export function storeAnswer(home: string, answer: string, token: string, opts: { skip?: number; now?: string } = {}): { yes: Array<{ id: number; link: string }>; no: number[]; unclear: Unclear[] } {
+  const db = openTwin(home);
+  let shown: ReadBack;
+  let groups: Group[];
+  try {
+    if (getMeta(db, "mode") !== "own") throw new MirrorError();
+    shown = readBack(db, answer, opts);
+    groups = talks(waitingGroups(db))[Math.max(0, Math.trunc(opts.skip ?? 0))] ?? [];
+  } finally {
+    db.close();
+  }
+  if (shown.token !== token) throw new ChangedError();
+  if (!shown.store.length) return { yes: [], no: [], unclear: shown.unclear };
+  const yes: Decision[] = [];
+  const no: number[] = [];
+  for (const item of shown.store) {
+    const group = groups.find((g) => g.ids[0] === item.ids[0])!;
+    const made = decisions(group, item);
+    yes.push(...made.yes);
+    no.push(...made.no);
+  }
+  const done = decide(home, { yes, no, said: shown.answer, ...(opts.now ? { now: opts.now } : {}) });
+  return { ...done, unclear: shown.unclear };
+}
+
+export { LEVEL_ORDER };

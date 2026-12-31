@@ -37,10 +37,14 @@ interface Answer {
   json: () => any;
 }
 
-/** A raw request, so Host and Origin can be anything. */
+/**
+ * A raw request, so Host and Origin can be anything. Each call opens its own
+ * connection: a kept-alive one can be closed by the server while a slow step
+ * holds the process, and the next call then fails with ECONNRESET.
+ */
 function call(port: number, opts: { method?: string; path?: string; headers?: Record<string, string>; body?: string } = {}): Promise<Answer> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, method: opts.method ?? "GET", path: opts.path ?? "/", headers: { host: `127.0.0.1:${port}`, ...opts.headers } }, (res) => {
+    const req = http.request({ host: "127.0.0.1", port, agent: false, method: opts.method ?? "GET", path: opts.path ?? "/", headers: { host: `127.0.0.1:${port}`, ...opts.headers } }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk) => (body += chunk));
@@ -241,12 +245,21 @@ describe("the reads", () => {
     const status = (await get(server.port, key, "/api/status")).json();
     expect(status.twin.mode).toBe("own");
     expect(status.twin.facts).toBeGreaterThan(0);
+    // The window's status also says how many rows Waiting lists besides facts (PANT-4039).
+    expect(status.twin.suggestionsWaiting).toBe((await get(server.port, key, "/api/waiting?limit=100")).json().items.length);
     const facts = (await get(server.port, key, "/api/facts?limit=2")).json();
     expect(facts.items).toHaveLength(2);
     expect(typeof facts.next).toBe("string");
     const rest = (await get(server.port, key, `/api/facts?limit=2&after=${facts.next}`)).json();
     expect(rest.items[0].link).not.toBe(facts.items[0].link);
     expect((await get(server.port, key, "/api/facts?waiting=1&kind=skill")).status).toBe(200);
+    // Employers browse on their own, and one read can take several kinds (PANT-4042).
+    const employers = (await get(server.port, key, "/api/facts?kind=employer")).json();
+    expect(employers.items.map((row: { name: string }) => row.name)).toContain("Bramblewick Cycles");
+    const several = (await get(server.port, key, "/api/facts?kind=role,employer&limit=200")).json();
+    expect(new Set(several.items.map((row: { kind: string }) => row.kind))).toEqual(new Set(["role", "employer"]));
+    expect((await get(server.port, key, "/api/facts?kind=role,nonsense")).status).toBe(400);
+    expect((await get(server.port, key, "/api/facts?kind=")).status).toBe(400);
     expect((await get(server.port, key, "/api/evidence?fact=sosia%3Afact%2F1")).status).toBe(200);
     expect((await get(server.port, key, "/api/recordings?held=1")).json().items.length).toBeGreaterThan(0);
     expect((await get(server.port, key, "/api/waiting")).json().items.length).toBeGreaterThan(0);
@@ -314,6 +327,14 @@ describe("the reads", () => {
     }
     expect((await get(server.port, key, "/api/nothing-here")).status).toBe(404);
   });
+
+  it("answers the next call after a pause longer than the server keeps an idle connection", async () => {
+    const { server, key } = await start(demoHome());
+    expect((await get(server.port, key, "/api/status")).status).toBe(200);
+    // Hold the whole process, as a slow makeDemo() does, past the server's keep-alive (5 s, plus Node's 1 s grace).
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000);
+    expect((await get(server.port, key, "/api/status")).status).toBe(200);
+  }, 15_000);
 
   it("answers from a newly imported file at the next request, and tells when it was imported", async () => {
     const home = demoHome("mirror");
@@ -657,7 +678,7 @@ describe("kept chats (ap-18)", () => {
       id,
       turns: [
         { by: "owner", text: "What is the jig planner for?" },
-        { by: "model", text: "It is a jig (sosia:fact/1).", sent: ["sosia:fact/1"], claims: [{ links: ["sosia:fact/1"], good: true }] },
+        { by: "model", text: "It is a jig (sosia:fact/1).", sent: ["sosia:fact/1", "sosia:fact/2", "sosia:fact/3"], claims: [{ links: ["sosia:fact/1"], good: true }] },
       ],
     });
     // Links, not copies: the record's own words are not in chats.db.
@@ -666,6 +687,19 @@ describe("kept chats (ap-18)", () => {
     const name = fact.json().fact.node.name as string;
     expect(bytesOf(home, "chats.db")).not.toContain(name);
     expect((await app.get("/api/chats/00000000-0000-4000-8000-000000000000")).status).toBe(404);
+  });
+
+  it("keeps which model answered and where it was sent, whatever the setting says later (PANT-4063)", async () => {
+    const home = demoHome();
+    saveModel(home, { provider: "ollama", model: "made-up-llm" });
+    let app = await boot(home, [[{ answeredBy: "made-up-llm:7b" }, "It is a jig."]]);
+    const first = await app.chat({ text: "What is the jig planner for?" });
+    const id = first.headers["sosia-chat-id"] as string;
+    saveModel(home, { provider: "anthropic", model: "made-up-online", key: "sk-made-up-key-0000" });
+    app = await boot(home, []);
+    const kept = (await app.get(`/api/chats/${id}`)).json();
+    expect(kept.turns[1]).toMatchObject({ answeredBy: "made-up-llm:7b", sentTo: { to: "this computer", online: false, model: "made-up-llm" } });
+    expect(JSON.stringify(kept)).not.toContain("sk-made-up");
   });
 
   it("sends no word of an older chat with a new chat's first request", async () => {
@@ -744,5 +778,82 @@ describe("kept chats (ap-18)", () => {
     await app.chat({ text: "Is anything kept when no model answers?" });
     expect((await app.get("/api/chats")).json()).toEqual({ items: [], next: null });
     expect(fs.existsSync(path.join(home, "writing.db")) ? pieces(home) : []).toEqual([]);
+  });
+});
+
+describe("the owner's yes and no to a fact that waits (PANT-4410)", () => {
+  const get = (port: number, key: string, route: string) => call(port, { path: route, headers: { authorization: `Bearer ${key}` } });
+  const decide = (port: number, key: string, what: string, body: unknown) =>
+    call(port, { method: "POST", path: `/api/facts/${what}`, headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
+  const waiting = async (port: number, key: string): Promise<Array<{ link: string; name: string }>> => (await get(port, key, "/api/facts?waiting=1&limit=200")).json().items;
+  const idOf = (link: string) => Number(link.slice("sosia:fact/".length));
+
+  it("says yes: the fact is confirmed, stops waiting, and carries the owner's word with the date", async () => {
+    const home = demoHome();
+    const { server, key } = await start(home);
+    const before = await waiting(server.port, key);
+    expect(before.length).toBeGreaterThan(0);
+    const fact = before[0]!;
+    const yes = await decide(server.port, key, "yes", { id: idOf(fact.link) });
+    expect(yes.status).toBe(200);
+    expect(yes.json()).toEqual({ id: idOf(fact.link), state: "yes", fact: fact.link });
+    expect((await waiting(server.port, key)).map((row) => row.link)).not.toContain(fact.link);
+    const db = openTwin(home);
+    try {
+      expect(db.prepare("SELECT confirmation_state AS state FROM career_nodes WHERE id = ?").get(idOf(fact.link))).toEqual({ state: "owner_confirmed" });
+      expect(db.prepare("SELECT 1 FROM owner_yes WHERE node_id = ?").get(idOf(fact.link))).toBeTruthy();
+      const owner = db.prepare("SELECT passage FROM career_evidence WHERE target = ? AND source_kind = 'owner'").all(`node:${idOf(fact.link)}`) as Array<{ passage: string }>;
+      expect(owner.some((row) => row.passage.startsWith("The owner said it on ") && row.passage.includes(fact.name))).toBe(true);
+    } finally {
+      db.close();
+    }
+    // A second decision on the same fact is refused and changes nothing.
+    for (const what of ["yes", "no"]) expect((await decide(server.port, key, what, { id: idOf(fact.link) })).json()).toMatchObject({ error: { code: "decided" } });
+  });
+
+  it("says no: the fact is withdrawn, leaves the waiting list and the index, and a yes cannot bring it back", async () => {
+    const home = demoHome();
+    const { server, key } = await start(home);
+    const fact = (await waiting(server.port, key))[0]!;
+    const no = await decide(server.port, key, "no", { id: idOf(fact.link) });
+    expect(no.status).toBe(200);
+    expect(no.json()).toEqual({ id: idOf(fact.link), state: "no" });
+    expect((await waiting(server.port, key)).map((row) => row.link)).not.toContain(fact.link);
+    const db = openTwin(home);
+    try {
+      expect((db.prepare("SELECT invalidated_at AS at FROM career_nodes WHERE id = ?").get(idOf(fact.link)) as { at: string | null }).at).not.toBeNull();
+      expect(db.prepare("SELECT 1 FROM find_index WHERE link = ?").get(fact.link)).toBeUndefined();
+    } finally {
+      db.close();
+    }
+    expect((await decide(server.port, key, "yes", { id: idOf(fact.link) })).json()).toMatchObject({ error: { code: "decided" } });
+  });
+
+  it("decides one fact per request: a list, an unknown field or a bad id is refused; only a POST decides", async () => {
+    const home = demoHome();
+    const { server, key } = await start(home);
+    const ids = (await waiting(server.port, key)).map((row) => idOf(row.link));
+    for (const body of [{ id: ids }, { ids }, { id: ids[0], also: 1 }, { id: "1" }, { id: -1 }, "yes", null]) {
+      const answer = await decide(server.port, key, "yes", body);
+      expect(answer.status, JSON.stringify(body)).toBe(400);
+      expect(answer.json().error.code).toBe("bad_request");
+    }
+    expect((await decide(server.port, key, "yes", { id: 99_999 })).json()).toMatchObject({ error: { code: "not_found" } });
+    expect((await decide(server.port, key, "all", { id: ids[0] })).status).toBe(404);
+    expect((await get(server.port, key, `/api/facts/yes?id=${ids[0]}`)).status).toBe(404);
+    expect((await waiting(server.port, key)).map((row) => idOf(row.link))).toEqual(ids);
+  });
+
+  it("refuses both on a mirror: GigRadar owns it", async () => {
+    const home = demoHome("mirror");
+    const before = fs.readFileSync(twinDbPath(home));
+    const { server, key } = await start(home);
+    const fact = (await waiting(server.port, key))[0];
+    for (const what of ["yes", "no"]) {
+      const answer = await decide(server.port, key, what, { id: fact ? idOf(fact.link) : 1 });
+      expect(answer.status).toBe(409);
+      expect(answer.json().error).toMatchObject({ code: "mirror", message: expect.stringMatching(/GigRadar/) });
+    }
+    expect(fs.readFileSync(twinDbPath(home)).equals(before)).toBe(true);
   });
 });

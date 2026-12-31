@@ -1,0 +1,10 @@
+name: daily-updates
+title: Updates for a Sosia that keeps running
+description: PANT-4546 extends checked installation with daily looks and safe desktop activation.
+target_codebase: .
+methodology: tdd
+stories:
+  - id: du-01-daily-updates
+    title: Daily looks and quiet desktop restart
+    complexity: high
+    depends_on: []

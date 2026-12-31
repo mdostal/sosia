@@ -1,9 +1,90 @@
 # What changed
 
-## Unreleased
+## 0.7.1: keys from Portunus
 
+Your model's key can stay in Portunus, and only what you said yes to goes public.
+
+- A neighbour such as Cardea or GigRadar can ask for a reply drafted in the tone of the side you gave it, and hand back the version you approved. Off until you allow it. Sosia learns from your edit only after your own yes under Settings, Neighbours. It needs a model with a key or a local one; your own Claude answers only you.
+- A key can come from Portunus: when it is on your computer, Settings has "Use a key from Portunus" for Heimdall's token and for your own key. You pick it by name. Sosia keeps the name only and asks for the key when it needs it. A backup never brings a key in, and a key stays with the address you chose it for.
+- Home's empty twin points to Add in the window for your own writing.
+- A skill marked in one document counts as one source, however many lines you marked.
+- "Missing from" names LinkedIn once, by its newest export.
+- The public copy holds only skills and facts you said yes to. What still waits is listed on its screen, with a link to Waiting.
+- Before you forget a source, Sosia names the public copies elsewhere that hold it. The list of what changed since your last copy shows each piece's words, and "names somebody else" no longer flags companies and bits of titles.
+- On your website, a question your twin could not answer because its model was down now waits for you, and costs nothing of the day's limit.
+- Links have Sosia's own colours: maroon opens a source, teal goes to another screen.
+- The first-run buttons no longer touch each other.
+- When a restart for an update cannot happen because the app's file was moved, Settings says so at once.
+
+## 0.7.0: on your own network
+
+Every program and device on your own network can reach your twin, as far as you let it, at an address of its own.
+
+- One MCP address: a program on another computer of your Tailscale network can ask your twin at `/mcp`, with a token you give it under Settings, Neighbours. You choose what it may read and can switch it off at any time. The set-up for Claude Code, Codex and other clients is there to copy, and every caller gets a short guide on how to ask and how to name its sources.
+- An address of its own: Settings, On my other devices, can give Sosia its own name on your Tailscale network, `sosia`, apart from this computer. It asks first, and you sign in to Tailscale once. It needs Tailscale installed. This computer's own address still works instead.
+- Connections: Settings, Neighbours finds the other apps on this computer that can talk to Sosia. One asks, and you allow all of it, some of it or nothing. You can pause or end it later.
+- Updates: Sosia now looks once a day while it stays open, and Settings has "Look now". A new version says "Restart to use it". On Linux the AppImage can restart itself, and does so by itself only while its window is hidden and nothing is running.
+- Using Claude takes one press: when you are signed in to Claude on this computer, Settings shows it first, ready, with "Use Claude". No key and no command to type.
+- The AppImage now finds the tray on newer Linux systems, so "Keep running when the window is closed" is there. Until now it handed its own older libraries to the system's programs, and those stopped.
+
+## 0.6.0: an app you download
+
+The first download. Sosia is an app of its own for Linux and macOS, with everything it needs inside, and it keeps itself up to date.
+
+- An app for Linux (AppImage and .deb) and for Macs with an Apple chip. It opens in its own window. Starting it twice brings the first window forward, and closing it leaves nothing running.
+- It takes any free port at each start, never a fixed one.
+- Updates install themselves. Sosia looks for a new release on GitHub, checks its signature, and puts it in place. If the new version does not start, the one before comes back. A release that breaks something waits for your yes. A .deb is shown with how to install it.
+- Settings, On this computer: add Sosia to the app menu, start it at login, keep it running when the window is closed.
+- Already have a twin? Choose its folder at the first start, or later in Settings. Sosia opens it where it is.
+- A local name: with a front door for local names running, `sosia app` opens at `http://sosia.localhost`. Other apps on this computer can see that Sosia is there, and nothing about you.
+- On my other devices: open your twin from your phone or another computer on your own Tailscale network. Off until you turn it on in Settings. Each device is paired once with a short code, and you can remove it at any time. Never from the internet.
+- Talk answers shorter and as your twin: the answer first, in a few sentences, with level and proof only when you ask how good or how proven. It finds where you work from your role, and it no longer quotes something you took back.
+- Home shows what is ready for a Yes or No first, and its counts open the record.
+- How you sound shows its cards in three ways: a hand of two, both on one card, or one at a time. "Mix it up" changes between them.
+
+The app is not signed with a paid account, so your computer warns once: docs/install.md says what you will see. There is no download for Windows or for Macs with an Intel chip yet.
+
+## 0.5.0: fill it
+
+You no longer need GigRadar to have a twin. Make one with your name, give it your documents, recordings and a LinkedIn export, say yes to what it suggests, and answer its questions by talking. It shows the strong skills the world hardly sees.
+
+- First start: a short film, then one question, the name your documents use. That makes your own empty twin. "Look at a made-up one first" opens the demo twin beside it, and "Leave it and make mine" goes back.
+- Add takes PDF, Word, text and transcripts, dropped or chosen, one file at a time, so one that fails says why and the rest are still added. A scan is kept and the window says it has no text. The same file twice is one document, and every document opens at a line.
+- Read and mark: mark a line in a document and say which skill it shows. Read it for me: your model reads the document and suggests skills, levels and evidence. A suggestion is kept only when its words are in the document as written, and one you said no to does not come back.
+- A transcript is a recording, held until you say which speaker is you or that it is not private. Held words never go to the model.
+- A LinkedIn export: drop the zip on Add. Only your positions, skills, education and publications are read, never messages or contacts. A newer export suggests only what is new.
+- Waiting: Yes, No, Change it first and Take it back for every suggestion, beside the words it came from. When two sources disagree you pick the right one. A yes is on your record at once, and the keyboard moves on to the next one.
+- Talk turns the waiting list into short questions, the same skills asked once. Your answer is read back first; what you confirm is stored with your words as proof, and what is unclear keeps waiting.
+- Strong, but hardly shown: skills with strong proof that your LinkedIn export does not show. "It is there, in other words" removes one for good.
+- Back up and move: `sosia backup`, `sosia restore` and Settings, Back up and move. A backup leaves out the model key and owner token and says so; a restore over a twin keeps the old one aside, whole. A twin made by an older Sosia is upgraded on a copy, and the old file is kept.
+
+Also changed:
+
+- Home and Waiting now count the same things. Home says how many facts and how many suggestions wait for your yes on lines of their own, which add up to Waiting's number, and its short list of facts says "and N more" with a way to Waiting.
+- Talk: a chat brought back from Your chats shows again which model answered ("Answered by …") and where the passages went ("sent to Heimdall", "… on this computer"), as it did when it was new. Chats kept before this version still say "sent to the model", because they did not keep it.
+- `sosia --help` and `sosia -h` print the usage and exit 0, and `sosia <command> --help` prints that command's lines. Before, `--help` was an unknown option.
+- On the Map, the lines between words are easy to pick with the mouse: words keep more room between them, and the line can be pressed anywhere in that room. The map is a little taller for it.
+- Opening the window without a code, or with a code that was used already, now says so: "Code needed" or "Code used already", with how to get a new one (start `sosia app` again). Before, it said the window was closed from another place, and a typed code used twice said Sosia did not answer while it was running fine.
+- Record says when a skill is disputed. If its sources disagree, the Proof cell carries "Disputed" beside the proof, the same answer `sosia prove` gives, and the opened record says the sources disagree and marks the passage that says it is not so.
+- A fact you denied (Record says "Denied by you") no longer shows on Waiting or in Home's count of facts that wait for your yes. You have already answered it.
+- Record has an Employers tab, and an Other tab for every other kind of fact (clients, education, certifications, ways of working and the rest), each named in a Kind column. Before, an employer could only be found by searching.
+- On the Map, the outline now says only how strong the evidence is: solid when you said it or there is something to show, dashed when it is weaker. Your yes has its own tick on the word, so a skill you confirmed no longer looks unconfirmed. The legend names both.
+- Waiting: a fact that waits for your yes now has Yes and No, like a suggested skill. Yes puts it on your record as it stands; No takes it off, and it does not come back with the next import. Before, the window could only open where it came from.
+- Settings has Light and dark: System, Light or Dark. The choice is kept with your twin, so the window looks the same at every start.
+- Cards you can open, such as Home's waiting rows and the Record and Map tabs, now have an outline you can see in both themes.
+- Settings draws where your twin's data goes: what stays on this computer, what a question sends to the model you chose, and what neighbours and agents may see. The README has the same picture.
+- One tab look everywhere: Record's views, the Timeline's views and scales, the Map's views and Settings' choice of model, how cards are shown and light and dark all use it.
+- Add's "Choose files" and Settings' "Restore from a backup file" are drawn as buttons, over the browser's own file input, which still takes the keyboard and the screen reader.
 - Public copy: Settings has "Make a public copy". It writes a new file with only the pieces you marked public, their words, the skills they prove, what you offer and how to reach you, for a website to read. You see what goes, what stays out, what changed since your last copy and any other person a piece names, and nothing is written until you say yes. Sosia sends it nowhere. `sosia public` does the same.
+- Talk understands "the first", "the second" and "the last" in a level answer, in the order the question named the skills, so the window's own example "the first expert, the rest basic" reads back right. A level said for something Sosia cannot place now keeps waiting, and "the rest" no longer covers it.
 - Forgetting a source or taking a piece back says which public copies must be replaced.
+- Waiting names a suggestion's document by its file and line ("From workshop-notes.txt, line 1"), and the name opens the passage.
+- Record's tables sort: press Level, Proof, Last used or Your yes to put the most first, and again to turn it round. What is not on file stays last either way. "Only not yet" shows just what still waits for your yes. The view, the sort and the filter are kept in the address, so a reload keeps them. "Only" stays beside its select on a phone.
+- On Waiting, every button now says which item it decides to a screen reader ("Yes, Spoke lacing"), facts that wait and named documents included. After each decision a polite line says what became of it and how many still wait, and the place the words stand on ("line 1") is larger.
+
+Also in this release, from work that comes ahead of its own slice: Neighbours (other programs may ask your twin what you let them, Settings, Neighbours), forgetting a source (`sosia forget`), folders and repositories that Sosia reads new material from, the switch from GigRadar (`sosia switch`), Ask my twin for your own website, and How you sound. The README describes each one.
+
+There was no download yet; 0.6.0 is the first.
 
 ## 0.4.0: sides and drafts
 

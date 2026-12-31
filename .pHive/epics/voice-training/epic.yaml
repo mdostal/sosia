@@ -30,7 +30,7 @@ stories:
   title: Words and the card store
   slice: 1a
   depends_on: []
-  status: pending
+  status: done
 - id: vt-02
   title: Invented messages, written by two voices
   slice: 1a
@@ -54,13 +54,13 @@ stories:
   slice: 1a
   depends_on:
   - vt-04-hand-of-cards
-  status: pending
+  status: done
 - id: vt-06-three-ways
   title: Two other ways, Mix it up, Home card, end of round
   slice: 1b
   depends_on:
   - vt-05
-  status: pending
+  status: done
 - id: vt-07
   title: Say what is yours, by piece and by years
   slice: '2'

@@ -1,0 +1,7389 @@
+{
+  "contrastVersion": 2,
+  "snapshotId": "sosia-owner-desktop-20261230T054016Z",
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "rules": [
+    "color-contrast"
+  ],
+  "startedAt": "2026-12-30T06:10:23.872Z",
+  "finishedAt": "2026-12-30T06:11:13.449Z",
+  "skipped": {
+    "no-entry-url": 26,
+    "off-origin": 0,
+    "excluded-route": 0,
+    "robots": 0,
+    "blocked": 0
+  },
+  "blockedRequests": 0,
+  "states": {
+    "7069f300c78fc729": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:23.873Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:49.795Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "b0a1be78233f9f29": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:26.592Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:52.853Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "50752dc9d026b0ee": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 9,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:27.761Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9849,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "How you sound",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.9,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 505,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 11
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 9,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:54.164Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.984,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "How you sound",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.9,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 505,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 11
+        },
+        "uiLawsError": null
+      }
+    },
+    "38ff82d276ef431b": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:29.145Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:55.241Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "a2ee213bcc099d7d": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:30.108Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:56.340Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "2ae6b0748916b8e3": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:31.256Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:57.470Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "580e03ab4bf8a8f6": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:32.621Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:58.643Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "5372fcfc381ebd25": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:34.057Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:59.962Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "b89c7bb30d8f22f1": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:35.301Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:01.131Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "14b8a0838c478b14": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:36.516Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:02.359Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "47d25e8b2ea883e8": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:37.888Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:03.561Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "c5a90635c28f94de": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:39.100Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:04.753Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "176f979165be7657": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:40.331Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:05.969Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "9f780e28250adfd7": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:41.631Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:07.141Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "413b0d9063eaced9": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:43.174Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:08.159Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "2c7ad0fa2fee0e1a": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:44.671Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:09.259Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "00f4dd1838de03fa": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:45.861Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:10.241Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "aa6c0b2b7d680279": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:47.137Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:11.172Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "1fa9cb7ef388e2cb": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:10:48.382Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f4f6f5",
+              "share": 0.9853,
+              "chroma": 0.002
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.84,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.96,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.95,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.97,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#f2f5f4",
+              "fillShare": 0.94,
+              "surround": "#f2f5f4",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.88,
+              "surround": "#ffffff",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "route",
+        "failures": 0,
+        "needsReview": 8,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-30T06:11:12.161Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1440,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#111917",
+              "share": 0.9844,
+              "chroma": 0.013
+            }
+          ],
+          "actions": [
+            {
+              "name": "Skip to the page",
+              "tag": "a",
+              "box": {
+                "x": 8,
+                "y": 8,
+                "width": 142,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.84,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Home",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 153,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.96,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Talk",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 197,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Timeline",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 241,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Record",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 285,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.95,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Map",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 329,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Add",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 373,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.97,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Waiting",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 417,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 12,
+                "y": 461,
+                "width": 143,
+                "height": 44
+              },
+              "fill": "#111917",
+              "fillShare": 0.94,
+              "surround": "#111917",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open it again",
+              "tag": "button",
+              "box": {
+                "x": 680,
+                "y": 271,
+                "width": 127,
+                "height": 44
+              },
+              "fill": "#1b2522",
+              "fillShare": 0.87,
+              "surround": "#1b2522",
+              "ratio": 1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 10
+        },
+        "uiLawsError": null
+      }
+    },
+    "217cb42899bcaa67": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.598Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.261Z"
+      }
+    },
+    "113a6d0cabc78118": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.599Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.262Z"
+      }
+    },
+    "bbc89e25eb1d9dd9": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.601Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.263Z"
+      }
+    },
+    "ccb95aa3b32e6a64": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.602Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.264Z"
+      }
+    },
+    "41c867a164f9da9b": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.603Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.265Z"
+      }
+    },
+    "9d29990a0a433d94": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.604Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.266Z"
+      }
+    },
+    "9962f485d417c51a": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.605Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.266Z"
+      }
+    },
+    "194302e1c15c529f": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.606Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.332Z"
+      }
+    },
+    "87b899af33b649e0": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.606Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.334Z"
+      }
+    },
+    "873d18265ff7ab9e": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.633Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.335Z"
+      }
+    },
+    "894f07b9f87e714d": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.636Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.336Z"
+      }
+    },
+    "42fbfed8f919dcde": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.640Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.337Z"
+      }
+    },
+    "445ca59323da14a8": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.642Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.338Z"
+      }
+    },
+    "22bae1348d5f64d7": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.643Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.339Z"
+      }
+    },
+    "2493f5ec81026661": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.644Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.340Z"
+      }
+    },
+    "23bb938ed2c1c4b3": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.644Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.341Z"
+      }
+    },
+    "dab025dd58d9bf15": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.645Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.342Z"
+      }
+    },
+    "5c3e42e7aa95ef9d": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.646Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.343Z"
+      }
+    },
+    "1dbb83df6c6668e8": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.646Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.344Z"
+      }
+    },
+    "c9e14a6802a10c37": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.647Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.345Z"
+      }
+    },
+    "c7788abb1374c5b3": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.648Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.345Z"
+      }
+    },
+    "efbbab705582edee": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.649Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.347Z"
+      }
+    },
+    "c39591e299c6b86f": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.650Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.347Z"
+      }
+    },
+    "32c8feaebe0d841f": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.650Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.348Z"
+      }
+    },
+    "6d93de0fdb0a92c4": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.651Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.349Z"
+      }
+    },
+    "fbb55cd6092f86f8": {
+      "light": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:10:49.652Z"
+      },
+      "dark": {
+        "status": "skipped",
+        "skip": "no-entry-url",
+        "match": null,
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": "no entry URL: a click reached this state, and clicks are never replayed",
+        "checkedAt": "2026-12-30T06:11:13.350Z"
+      }
+    }
+  }
+}

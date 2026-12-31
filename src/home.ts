@@ -1,6 +1,7 @@
 // Where a twin lives and how its database is opened. A twin's database
 // carries its own SQLite application id. Anything else (a job database, a
 // stranger's file) is refused before a single table is created in it.
+import { privateFolder } from "./private-folder.ts";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -50,6 +51,8 @@ export function twinHome(env: NodeJS.ProcessEnv = process.env): string {
 export const twinDbPath = (home: string): string => path.join(home, "twin.db");
 /** Says the opening film was played on this computer (first-run.ts). Kept in the folder, as the window's own storage changes with its port. */
 export const OPENING_SEEN = "opening-seen";
+/** Light or dark, when the owner chose one in Settings (theme.ts). Kept in the folder for the same reason. */
+export const THEME_FILE = "theme";
 
 const pragma = (db: DatabaseSync, name: string): number => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0]);
 
@@ -90,7 +93,7 @@ export const RECORDING_TABLES: Readonly<Record<string, string>> = {
  */
 export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: DatabaseSync) => void } = {}): DatabaseSync {
   if (fs.existsSync(file)) throw new Error(`${file} already exists`);
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  privateFolder(path.dirname(file));
   const making = `${file}.making-${process.pid}-${randomBytes(4).toString("hex")}`;
   fs.closeSync(fs.openSync(making, "wx", 0o600));
   let db: DatabaseSync | null = null;
@@ -159,6 +162,7 @@ export function busyAsBusyError<T>(home: string, work: () => T): T {
 export function openTwin(home: string): DatabaseSync {
   const file = twinDbPath(home);
   if (!fs.existsSync(file)) throw new Error(`No twin in ${home}. Make one in the window (sosia app), or bring one in: sosia import gigradar --db <gigs.db> --owner "<name>"`);
+  if (process.platform === "win32") privateFolder(home);
   return busyAsBusyError(home, () => openTwinFile(home, file));
 }
 

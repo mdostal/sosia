@@ -7,6 +7,8 @@ import { useCallback, useEffect, useId, useState } from "react";
 
 import { ApiError, get, send, type Neighbour, type NeighbourRead, type NeighboursView, type Side, type SidesView } from "../api.ts";
 import { State } from "../parts/State.tsx";
+import { DraftPairs } from "../parts/DraftPairs.tsx";
+import { AppConnections } from "./AppConnections.tsx";
 
 type Loaded = { state: "loading" } | { state: "error"; message: string } | { state: "newer" } | { state: "ready"; view: NeighboursView };
 
@@ -17,6 +19,7 @@ export const READS: Array<{ read: NeighbourRead; label: string; says: string }> 
   { read: "prove", label: "What can be proven", says: "Ask whether the twin can prove something." },
   { read: "status", label: "How much is in it", says: "Ask how many skills and pieces there are." },
   { read: "words", label: "Quote words", says: "Quote the words of public pieces. Without this it gets only what a piece is about." },
+  { read: "draft", label: "Reply drafts", says: "Ask your chosen model for replies in this side’s tone, then report your approved words. The incoming message goes to that model but is not kept here. Learning waits for your yes here." },
   { read: "suggest", label: "Suggest test results", says: "Suggest a passed test as proof of a skill. It waits for your yes under Waiting." },
 ];
 
@@ -80,17 +83,19 @@ export function Neighbours({ onSessionEnded }: { onSessionEnded: () => void }) {
 
   return (
     <div className="settings seen neighbours">
-      <h1>Neighbours</h1>
+      <h1>Connections</h1>
       <p className="soft">
-        <a className="mo-link" href="#/settings">
+        <a className="mo-link back" href="#/settings">
           Back to settings
         </a>
       </p>
       <p className="soft">Other programs, such as GigRadar, Cardea or Suada, may ask your twin what you let them. None is needed: without any, everything in Sosia works the same.</p>
+      {loaded.state === "ready" && <AppConnections labels={READS} reload={load} ended={ended} />}
+      {loaded.state === "ready" && <DraftPairs ended={ended} />}
       <section aria-labelledby="not-a-wall">
         <h2 id="not-a-wall">This is not a wall</h2>
         <p>
-          A program you run on this computer can read the twin&apos;s file, <code>twin.db</code>, itself. What you set here is what Sosia answers when a program asks through <code>sosia mcp</code>. It keeps a program that asks politely to its part; it does not lock the file.
+          A program you run on this computer can read the twin&apos;s file, <code>twin.db</code>, itself. These choices control what Sosia answers over a connection or through <code>sosia mcp</code>. It keeps a program that asks politely to its part; it does not lock the file.
         </p>
       </section>
       {loaded.state === "loading" && <p role="status">Opening…</p>}
@@ -125,6 +130,7 @@ function Ready({ view, change, shown, sides }: { view: NeighboursView; change: C
       </section>
 
       {shown && <TokenOnce shown={shown} />}
+      <NetworkSetup />
 
       <section aria-labelledby="neighbours-list">
         <h2 id="neighbours-list">Your neighbours</h2>
@@ -154,6 +160,45 @@ function Ready({ view, change, shown, sides }: { view: NeighboursView; change: C
         <small className="soft">A program switched off, or asking for what you have not let it, gets nothing and is told why.</small>
       </section>
     </>
+  );
+}
+
+function NetworkSetup() {
+  const [addresses, setAddresses] = useState<{ local: string; tailnet: string | null } | null>(null);
+  const [message, setMessage] = useState("");
+  const [useLocal, setUseLocal] = useState(false);
+  useEffect(() => {
+    get<{ local: string; tailnet: string | null }>("/api/neighbours/mcp").then(setAddresses).catch(() => setMessage("Could not read the MCP address. Reopen Neighbours to try again."));
+  }, []);
+  const { local: here, tailnet } = addresses ?? { local: null, tailnet: null };
+  const address = useLocal ? here : (tailnet ?? here);
+  const setups = address ? [
+    { name: "Claude Code", text: JSON.stringify({ mcpServers: { sosia: { type: "http", url: address, headers: { Authorization: "Bearer ${SOSIA_TOKEN}" } } } }, null, 2) },
+    { name: "Codex", text: `[mcp_servers.sosia]\nurl = ${JSON.stringify(address)}\nbearer_token_env_var = "SOSIA_TOKEN"` },
+    { name: "Plain MCP client", text: JSON.stringify({ type: "http", url: address, headers: { Authorization: "Bearer YOUR_NEIGHBOUR_TOKEN" } }, null, 2) },
+  ] : [];
+  return (
+    <section aria-labelledby="neighbours-network">
+      <h2 id="neighbours-network">One MCP address</h2>
+      {addresses && <>
+        <p>This computer: <code>{here}</code></p>
+        {tailnet ? <>
+          <p>Your other devices: <code>{tailnet}</code></p>
+          <label className="tick"><input type="checkbox" checked={useLocal} onChange={(event) => setUseLocal(event.target.checked)} /> Set up a program on this computer</label>
+        </> : <p>Turn on “On my other devices” in Settings to connect a program on your tailnet. This computer’s address works here only.</p>}
+      </>}
+      <p>Keep Sosia running. Give each program its own neighbour token above. The network address always needs an enabled neighbour, even when “Every program gives a name” is off. It never works through Funnel.</p>
+      <p>For Claude Code, save the setup in <code>.mcp.json</code>. For Codex, add it to <code>~/.codex/config.toml</code>. Set <code>SOSIA_TOKEN</code> in the program’s environment to the neighbour’s token. For a plain client, replace <code>YOUR_NEIGHBOUR_TOKEN</code> in its connection settings.</p>
+      {setups.map(({ name, text }) => <div key={name}>
+        <h3>{name}</h3>
+        <pre className="outside"><code>{text}</code></pre>
+        <button type="button" className="btn mo-press" onClick={async () => {
+          try { await navigator.clipboard.writeText(text); setMessage(`${name} setup copied.`); }
+          catch { setMessage("Copy did not work here. Select and copy the setup above."); }
+        }}>Copy the set-up for {name}</button>
+      </div>)}
+      <p role="status">{message}</p>
+    </section>
   );
 }
 
@@ -258,9 +303,9 @@ function NeighbourRow({ neighbour, change, sides }: { neighbour: Neighbour; chan
         >
           {neighbour.on ? "On" : "Off"}
         </button>
-        <button type="button" className="btn mo-press" onClick={() => void change(() => send("PUT", route, { newToken: true }), `${neighbour.name} has a new token. The old one does nothing now.`)}>
+        {!neighbour.paired && <button type="button" className="btn mo-press" onClick={() => void change(() => send("PUT", route, { newToken: true }), `${neighbour.name} has a new token. The old one does nothing now.`)}>
           New token
-        </button>
+        </button>}
         {!removing && (
           <button type="button" className="btn mo-press" aria-label={`Remove ${neighbour.name}`} onClick={() => setRemoving(true)}>
             Remove

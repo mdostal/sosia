@@ -1,6 +1,6 @@
 {
   "name": "sosia",
-  "version": "0.4.0",
+  "version": "0.7.1",
   "private": true,
   "description": "A digital twin that can prove what it says",
   "license": "MIT",
@@ -13,7 +13,9 @@
   },
   "files": [
     "src",
-    "!src/__tests__"
+    "!src/__tests__",
+    "site",
+    "web/src/tokens.css"
   ],
   "scripts": {
     "start": "node src/cli.ts",

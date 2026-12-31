@@ -37,7 +37,7 @@ export interface Tokens {
   spacing: Group;
   "border-radius": Group;
   minimum: Group;
-  motion: Record<"duration" | "easing" | "distance" | "scale", Group>;
+  motion: Record<"duration" | "easing" | "distance" | "scale" | "hand", Group>;
   $extensions: { sosia: { contrast: Pair[]; fonts?: { faces: FontFace[] } } };
 }
 

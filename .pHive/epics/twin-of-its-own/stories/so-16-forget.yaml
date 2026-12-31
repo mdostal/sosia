@@ -18,6 +18,7 @@ description: |-
 
   Rules: Made-up people only. Never open a real twin or read SOSIA_HOME. No resumes: GigRadar makes those.
 acceptance_criteria:
+- Given a successful Forget in Record, replace the source and controls with a focused confirmation, refresh the submitted search or current list without reloading, and return focus on close (PANT-4511). A failed request keeps the source available.
 - Given a forgotten recording, when imported again, then it stays out.
 - Given a marker in a forgotten document, when every file in the folder is searched, then it is gone, older snapshots included.
 - Given a skill whose only proof was forgotten, when proven, then it is not proven any more.

@@ -71,13 +71,40 @@ for (const [scenario, title, says] of [
   });
 }
 
-test("a window without its code says the session ended and takes the typed code", async ({ page, serve }) => {
+test("a window without its code asks for one and takes the typed code", async ({ page, serve }) => {
   const served = await serve("demo");
   await page.goto(served.url);
-  await expect(page.getByRole("region", { name: "Session ended" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Code needed" })).toBeVisible();
   await page.getByLabel("Code from the terminal").fill(served.typed.toLowerCase());
   await page.getByLabel("Code from the terminal").press("Enter");
   await counts(page);
+});
+
+test("a code used a second time says so and how to get a new one, not that Sosia is down", async ({ page, serve }) => {
+  const served = await serve("demo");
+  await openWindow(page, served);
+  await counts(page);
+  // A fresh private window, with the same code in the address, then the typed code twice.
+  const other = await page.context().browser()!.newContext();
+  const again = await other.newPage();
+  await openWindow(again, served);
+  const state = again.getByRole("region", { name: "Code used already" });
+  await expect(state).toContainText(/sosia app/);
+  await expect(state).not.toContainText(/closed from another place|did not answer/);
+  await again.reload();
+  await expect(again.getByRole("region", { name: "Code needed" })).toBeVisible();
+  const field = again.getByLabel("Code from the terminal");
+  await field.fill(served.typed);
+  await field.press("Enter");
+  await counts(again);
+  const third = await other.newPage();
+  await third.goto(served.url);
+  await third.getByLabel("Code from the terminal").fill(served.typed);
+  await third.getByLabel("Code from the terminal").press("Enter");
+  const alert = third.getByRole("alert");
+  await expect(alert).toContainText(/used already/);
+  await expect(alert).not.toContainText(/did not answer/);
+  await other.close();
 });
 
 test("a key that stopped working ends the session, nothing is lost", async ({ page, serve }) => {
@@ -91,6 +118,8 @@ test("a key that stopped working ends the session, nothing is lost", async ({ pa
 test("the keyboard reaches every control in order, with focus showing", async ({ page, serve }) => {
   await openWindow(page, await serve("demo"));
   await counts(page);
+  // Home's first steps are drawn once the model and the chats were read; wait for those reads.
+  await page.waitForLoadState("networkidle");
   const controls = await page.locator("a[href], button:not([disabled]), input, select, textarea, [tabindex]:not([tabindex='-1'])").evaluateAll((els) =>
     els.filter((el) => (el as HTMLElement).offsetParent !== null || el.matches(".skip")).map((el) => el.outerHTML),
   );
@@ -153,7 +182,8 @@ test("390 wide: nothing cut off, controls 44 px high, text 13 px or more", async
 test("record text that looks like HTML stays text", async ({ page, serve }) => {
   await openWindow(page, await serve("html"));
   await counts(page);
-  const item = page.getByRole("button", { name: /Brazing/ });
+  // Anchored: the Yes and No beside it name Brazing too (PANT-4401).
+  const item = page.getByRole("button", { name: /^(?!Yes, |No, ).*Brazing/ });
   await expect(item).toContainText('<img src=x onerror="window.__pwned=1">Brazing');
   await item.click();
   const source = page.getByRole("complementary", { name: "Source" });
@@ -173,7 +203,7 @@ test("movement comes from motion.css, and with less motion asked for nothing tra
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.evaluate(() => localStorage.setItem("sosia-motion", "reduce"));
   await page.reload();
-  await expect(page.getByRole("region", { name: "Session ended" }).or(page.getByRole("list", { name: "In your twin" }))).toBeVisible();
+  await expect(page.getByRole("region", { name: "Session ended" }).or(page.getByRole("region", { name: "Code needed" })).or(page.getByRole("list", { name: "In your twin" }))).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.dataset.motion)).toBe("reduce");
   expect(await slide()).toBe("0px");
   // Every rule that moves anything sits in one stylesheet, and only motion.css has keyframes.
@@ -215,13 +245,31 @@ for (const scheme of ["light", "dark"] as const) {
     await counts(page);
     await openSettings(page);
     await page.getByRole("button", { name: /Your own key/ }).click();
-    await expect(page.getByRole("form", { name: "Your own key" })).toBeVisible();
+    const form = page.getByRole("form", { name: "Your own key" });
+    await form.getByRole("button", { name: "Use a key from Portunus" }).click();
+    await expect(form.getByRole("list", { name: "Found in Portunus" }).getByRole("button")).toHaveCount(2);
     await still(page);
     const { violations } = await new AxeBuilder({ page }).analyze();
     const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
   });
 }
+
+test("a key from Portunus is picked by its name, and only the name is kept", async ({ page, serve }) => {
+  await openWindow(page, await serve("models"));
+  await counts(page);
+  await openSettings(page);
+  await page.getByRole("button", { name: /Your own key/ }).click();
+  const form = page.getByRole("form", { name: "Your own key" });
+  await form.getByLabel("Model").fill("made-up-model");
+  await form.getByRole("button", { name: "Use a key from Portunus" }).click();
+  await form.getByRole("button", { name: /^made-up-anthropic For/ }).click();
+  await expect(form).toContainText("Sosia keeps this name only");
+  await form.getByRole("button", { name: "Use this model" }).click();
+  await expect(page.getByRole("group", { name: "In use" })).toContainText("made-up-model");
+  await page.reload();
+  await expect(page.getByRole("form", { name: "Your own key" })).toContainText("The key made-up-anthropic from Portunus.");
+});
 
 test("a running Ollama's models are offered without a key, and answer once chosen", async ({ page, serve }) => {
   await openWindow(page, await serve("models"));
@@ -239,7 +287,29 @@ test("a running Ollama's models are offered without a key, and answer once chose
   await expect(inUse).toContainText("made-up-large:8b");
   await inUse.getByRole("button", { name: "Try it" }).click();
   await expect(inUse).toContainText("It answered");
-  await expect(page.locator(".o.on .chip")).toHaveText("In use");
+  await expect(ollama.locator(".chip")).toHaveText("In use");
+});
+
+// Light and dark (PANT-4406): chosen in Settings, kept in the twin's folder, applied when the window opens again.
+test("dark chosen in Settings is there again after the window reloads, and system gives it back to the computer", async ({ page, serve }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await openWindow(page, await serve("demo"));
+  await counts(page);
+  await openSettings(page);
+  const themes = page.getByRole("group", { name: "Light and dark" });
+  await themes.getByRole("button", { name: /^Dark/ }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.reload();
+  await expect(themes.getByRole("button", { name: /^Dark/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  // The computer says light; the page is drawn on dark paper all the same.
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe("rgb(17, 25, 23)");
+  await themes.getByRole("button", { name: /^System/ }).click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+  await page.reload();
+  await expect(themes.getByRole("button", { name: /^System/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)).toBe("rgb(242, 245, 244)");
 });
 
 // Sides of one life (so-17): made on the demo twin, kept in choices.db, read back.
@@ -331,6 +401,33 @@ for (const scheme of ["light", "dark"] as const) {
     await counts(page);
     await openSeen(page);
     await still(page);
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  });
+}
+
+// The public copy: what changed since the last one, and what waits for the owner's yes.
+for (const scheme of ["light", "dark"] as const) {
+  test(`the public copy says what changed and what waits, and axe finds nothing serious, ${scheme}`, async ({ page, serve }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openWindow(page, await serve("demo"));
+    await counts(page);
+    const to = (hash: string) => page.evaluate((h) => void (location.hash = h), hash);
+    await to("#/public");
+    await page.getByRole("button", { name: "Yes, write the copy" }).click();
+    await expect(page.getByRole("button", { name: "Yes, write a new copy" })).toBeVisible();
+    await to("#/seen");
+    for (const source of ["Documents", "LinkedIn", "Facts: employers, roles, projects"]) {
+      const saved = page.waitForResponse((r) => r.url().includes("/api/seen/sources") && r.request().method() === "PUT");
+      await page.getByLabel(`Who may see ${source}`).selectOption("public");
+      expect((await saved).ok()).toBe(true);
+    }
+    await to("#/public");
+    await expect(page.getByRole("heading", { level: 3, name: "Would go in", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 3, name: "Waiting for your yes" })).toBeVisible();
+    await still(page);
+    if (process.env.SOSIA_SHOTS) await page.screenshot({ path: `${process.env.SOSIA_SHOTS}/public-${scheme}.png`, fullPage: true });
     const { violations } = await new AxeBuilder({ page }).analyze();
     const serious = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);

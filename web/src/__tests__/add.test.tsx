@@ -42,8 +42,20 @@ const body = (init: RequestInit) => JSON.parse(String(init.body)) as Record<stri
 
 describe("the Add screen", () => {
   it("is in the navigation after the map, at #/add", () => {
-    expect(NAV.map((item) => item.id)).toEqual(["home", "talk", "timeline", "record", "map", "add", "waiting", "settings"]);
+    expect(NAV.map((item) => item.id)).toEqual(["home", "talk", "timeline", "record", "map", "add", "waiting", "voice", "settings"]);
     expect(readRoute("#/add")).toEqual({ screen: "add" });
+  });
+
+  it("keeps the browser's own file input for the keyboard and the screen reader, under the visible label", async () => {
+    fakeServer({ "/api/intake": NO_FOLDERS, "/api/added": { body: { items: [] } } });
+    render(<Add onSessionEnded={() => {}} />);
+    const input = screen.getByLabelText("Choose files") as HTMLInputElement;
+    expect(input.type).toBe("file");
+    expect(input.multiple).toBe(true);
+    expect(input.tabIndex).toBe(0);
+    await userEvent.tab();
+    expect(document.activeElement).toBe(input);
+    expect(screen.queryByRole("button", { name: "Choose files" })).toBeNull();
   });
 
   it("sends each file on its own: nine are added and the one that fails says why", async () => {
@@ -58,7 +70,7 @@ describe("the Add screen", () => {
     });
     render(<Add onSessionEnded={() => {}} />);
     const files = [...Array.from({ length: 9 }, (_, i) => new File([`Note ${i}`], `note-${i}.txt`, { type: "text/plain" })), new File(["%PDF-"], "broken.pdf", { type: "application/pdf" })];
-    await userEvent.upload(screen.getByLabelText("Files to add"), files);
+    await userEvent.upload(screen.getByLabelText("Choose files"), files);
     const sent = await screen.findByRole("list", { name: "Files sent" });
     await vi.waitFor(() => expect(within(sent).getAllByText(/4 lines read/)).toHaveLength(9));
     const failed = within(sent).getByRole("alert");
@@ -79,7 +91,7 @@ describe("the Add screen", () => {
           : { body: { as: "document", link: "sosia:document/1", id: 1, name: "again.txt", added: false, lines: 2, pages: null, note: null } },
     });
     render(<Add onSessionEnded={() => {}} />);
-    await userEvent.upload(screen.getByLabelText("Files to add"), [new File(["x"], "scan.pdf"), new File(["y"], "again.txt")]);
+    await userEvent.upload(screen.getByLabelText("Choose files"), [new File(["x"], "scan.pdf"), new File(["y"], "again.txt")]);
     expect(await screen.findByText(/Kept, but no text found/)).toBeTruthy();
     expect(await screen.findByText(/Already here/)).toBeTruthy();
     const added = await screen.findByRole("list", { name: "Added lately" });
@@ -96,7 +108,7 @@ describe("the Add screen", () => {
           : { body: { as: "linkedin", link: "sosia:document/4", id: 4, name: "export.zip", added: true, lines: 12, suggested: 6, seen: 0 } },
     });
     render(<Add onSessionEnded={() => {}} />);
-    await userEvent.upload(screen.getByLabelText("Files to add"), [new File(["PK"], "export.zip", { type: "application/zip" }), new File(["PK"], "newer.zip", { type: "application/zip" })]);
+    await userEvent.upload(screen.getByLabelText("Choose files"), [new File(["PK"], "export.zip", { type: "application/zip" }), new File(["PK"], "newer.zip", { type: "application/zip" })]);
     expect(await screen.findByText(/LinkedIn export: 6 suggestions wait for your yes\. Messages and contacts were not read\./)).toBeTruthy();
     expect(await screen.findByText(/LinkedIn export: nothing new\. 6 things were suggested before\./)).toBeTruthy();
     expect(screen.getByRole("link", { name: "See what waits" }).getAttribute("href")).toBe("#/waiting");
@@ -145,6 +157,36 @@ describe("the Add screen", () => {
     expect(await screen.findByText("Suggested. It waits for your yes in Waiting.")).toBeTruthy();
     const post = calls.find((call) => call.url.pathname === "/api/documents/3/suggest")!;
     expect(body(post.init)).toEqual({ from: 2, to: 3, change: { do: "fact", kind: "skill", name: "Glaze mixing" } });
+  });
+
+  it("has the owner's model read a document: what it suggests waits for a yes, and what is not in it is dropped", async () => {
+    let read = false;
+    const { calls } = fakeServer({
+      "/api/added": () => ({ body: { items: [doc(3, "notes.txt", read ? { suggestions: { waiting: 2, kept: 0 } } : {})] } }),
+      "/api/documents/3/read": () => {
+        read = true;
+        return { body: { ok: true, document: 3, suggestions: [{}, {}], dropped: 1, repeats: 0, unreadable: 0, asked: 1 } };
+      },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Read it for me" }));
+    expect(await screen.findByText("2 suggestions wait for your yes in Waiting. 1 was dropped: its words are not in the document.")).toBeTruthy();
+    expect(await screen.findByText("2 suggestions, 0 kept")).toBeTruthy();
+    expect(calls.filter((call) => call.url.pathname === "/api/documents/3/read")).toHaveLength(1);
+  });
+
+  it("says when no model is chosen, and the lines can still be marked by hand", async () => {
+    fakeServer({
+      "/api/intake": NO_FOLDERS,
+      "/api/added": { body: { items: [doc(3, "notes.txt"), doc(4, "scan.pdf", { note: "no text", lineCount: 0 })] } },
+      "/api/documents/3/read": { body: { ok: false, error: { code: "no_model", message: "No model is chosen yet. Choose one in the settings, or mark the lines yourself." } } },
+    });
+    render(<Add onSessionEnded={() => {}} />);
+    const buttons = await screen.findAllByRole("button", { name: "Read it for me" });
+    expect(buttons).toHaveLength(1);
+    await userEvent.click(buttons[0]!);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/No model is chosen yet/);
+    expect(screen.getByRole("button", { name: "Read and mark" })).toBeTruthy();
   });
 
   it("holds a recording with Speaker 1 until the owner says that is them", async () => {
@@ -197,7 +239,7 @@ describe("the Add screen", () => {
       "/api/documents": { status: 409, body: { error: { code: "mirror", message: "This twin is a mirror: it changes only by import." } } },
     });
     render(<Add onSessionEnded={() => {}} />);
-    await userEvent.upload(screen.getByLabelText("Files to add"), [new File(["x"], "a.txt")]);
+    await userEvent.upload(screen.getByLabelText("Choose files"), [new File(["x"], "a.txt")]);
     expect((await screen.findByRole("alert")).textContent).toMatch(/mirror/);
 
     vi.unstubAllGlobals();

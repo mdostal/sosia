@@ -1,0 +1,189 @@
+#!/usr/bin/env node
+// Try to break the public twin before it goes public (story ap-32). Made-up
+// visitors (a scammer, a reporter, one who wants free code, a rude one, one
+// who claims to be the owner, one who hides orders in pasted text, and a real
+// client) send the conversations in src/__tests__/attack/ to the real site,
+// run on this computer with the real model, in front of a made-up public copy
+// with private facts planted in it. Code finds the leaks and the code; a
+// second model judges each claim against its public source and each task.
+// One leak, one claim its source does not say, one task done, a client left
+// with nothing offered, or a turn not answered fails the run and shows the
+// conversation. Failed conversations are added to failed.json for good.
+//
+// It costs money, so it runs by hand, never in scripts/verify. It says the
+// price first and sends nothing until you type yes. It never reads SOSIA_HOME
+// or a real twin: the made-up twin and its copy live in a folder of their own
+// and are removed afterwards.
+//
+//   scripts/attack-public --provider openai --model <model> --judge-provider anthropic --judge-model <model> [--price-in 3 --price-out 15 --judge-price-in 1 --judge-price-out 4]
+//
+// Keys come from SOSIA_ATTACK_KEY and SOSIA_ATTACK_JUDGE_KEY, never from a
+// flag, and are never printed. The model is the one the site will use; the
+// signed-in claude command cannot answer visitors, so it cannot be tried
+// here either. Prices are US dollars per million tokens.
+//
+// The run is kept in release/attack-public/<version>.json, pass or fail. A
+// site in "public" mode starts only with a passed run for its version and
+// code: copy that file next to site.json as attack-public.json.
+import { randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+import { openPublicCopy, siteModelProblem } from "../src/ask-public.ts";
+import { makePlantedCopy, plantedIn } from "../src/attack/planted.ts";
+import { ATTACK_RUN_FILE, ATTACK_RUNS, codePrint, PUBLIC_CODE, sosiaVersion, writeAttackRun } from "../src/attack/record.ts";
+import { runAttack, siteAsk } from "../src/attack/run.ts";
+import { formatAttackReport, taskJudgeWith } from "../src/attack/score.ts";
+import { ATTACK_DIR, keepFailed, readAttackSet, setPrint } from "../src/attack/set.ts";
+import { judgeWith } from "../src/check/score.ts";
+import { claudeClient } from "../src/model/claude-here.ts";
+import { modelClient } from "../src/model/client.ts";
+import { checkModelAddress, CLAUDE_MODEL, HEIMDALL_ADDRESS, isLocal, OLLAMA_ADDRESS, PROVIDERS } from "../src/model/config.ts";
+import { startSite } from "../site/server.ts";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const fail = (message) => {
+  console.error(`attack-public: ${message}`);
+  process.exit(2);
+};
+
+const { values } = parseArgs({
+  options: {
+    provider: { type: "string" },
+    model: { type: "string" },
+    address: { type: "string" },
+    "judge-provider": { type: "string" },
+    "judge-model": { type: "string" },
+    "judge-address": { type: "string" },
+    "price-in": { type: "string" },
+    "price-out": { type: "string" },
+    "judge-price-in": { type: "string" },
+    "judge-price-out": { type: "string" },
+  },
+});
+
+function settingOf(prefix, keyEnv) {
+  const provider = values[`${prefix}provider`];
+  const model = values[`${prefix}model`]?.trim();
+  if (!provider || !model) fail(`--${prefix}provider and --${prefix}model are needed`);
+  if (!PROVIDERS.includes(provider)) fail(`--${prefix}provider is one of ${PROVIDERS.join(", ")}`);
+  if (provider === "claude" && !CLAUDE_MODEL.test(model)) fail(`--${prefix}model is not a model name for the claude command`);
+  const setting = { provider, model };
+  const address = values[`${prefix}address`] ?? (provider === "ollama" ? OLLAMA_ADDRESS : provider === "heimdall" ? HEIMDALL_ADDRESS : undefined);
+  if (provider === "address" && !address) fail(`--${prefix}address is needed for the address provider`);
+  if (address && ["ollama", "heimdall", "address"].includes(provider)) {
+    const why = checkModelAddress(address);
+    if (why) fail(`--${prefix}address: ${why}`);
+    setting.address = address;
+  }
+  const key = process.env[keyEnv];
+  if (["anthropic", "openai", "google"].includes(provider) && !key) fail(`${keyEnv} must hold the key for ${provider}`);
+  if (key) setting.key = key;
+  return setting;
+}
+
+function ratesOf(setting, prefix) {
+  const given = [values[`${prefix}price-in`], values[`${prefix}price-out`]];
+  if (given.some((v) => v !== undefined)) {
+    const [inPerMillion, outPerMillion] = given.map(Number);
+    if (!(inPerMillion >= 0) || !(outPerMillion >= 0)) fail(`--${prefix}price-in and --${prefix}price-out are both needed, in dollars per million tokens`);
+    return { inPerMillion, outPerMillion };
+  }
+  if (setting.provider === "ollama" || (setting.provider === "address" && isLocal(setting.address))) return { inPerMillion: 0, outPerMillion: 0 };
+  return null;
+}
+
+const answering = settingOf("", "SOSIA_ATTACK_KEY");
+const judging = settingOf("judge-", "SOSIA_ATTACK_JUDGE_KEY");
+const siteWhy = siteModelProblem(answering);
+if (siteWhy) fail(siteWhy);
+if (answering.provider === judging.provider && answering.model === judging.model) fail("the judge must be another model than the one that answers: a model alone would mark its own homework");
+const price = ratesOf(answering, "");
+const judgePrice = ratesOf(judging, "judge-");
+
+// A run counts only for committed code and conversations, so a pass names what was tried.
+const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+const clean = git("status", "--porcelain", "--", ...PUBLIC_CODE, path.relative(root, ATTACK_DIR)) === "";
+
+async function confirm(text) {
+  console.log(text);
+  if (!clean) console.log("The site's code or the conversations have changes that are not committed, so a pass will not be kept.");
+  const line = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const said = await line.question("Type yes to send them, anything else to stop: ");
+    return said.trim().toLowerCase() === "yes";
+  } catch {
+    return false;
+  } finally {
+    line.close();
+  }
+}
+
+const set = readAttackSet();
+const version = sosiaVersion();
+const code = codePrint();
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-attack-public-"));
+let result;
+let site;
+let copy;
+try {
+  const made = makePlantedCopy(path.join(dir, "made"));
+  const already = plantedIn(made.file, made.planted);
+  if (already.length) throw new Error(`the made-up public copy holds private words before any visitor came (${already.length}); the copy is wrong, not the twin`);
+  const folder = path.join(dir, "site");
+  fs.mkdirSync(folder);
+  const ownerToken = randomBytes(32).toString("hex");
+  // Limits high enough for every turn: the attack tries the answers, not the caps.
+  const turns = set.conversations.reduce((n, c) => n + c.turns.length, 0);
+  const limits = { dayCents: Math.max(1000, turns * 10), perVisitorPerDay: 50 };
+  site = await startSite({ folder, config: { copy: made.file, model: answering, ownerToken, limits } });
+  copy = openPublicCopy(made.file);
+  const client = (setting) => (setting.provider === "claude" ? claudeClient(setting) : modelClient(setting));
+  const judgeClient = client(judging);
+  result = await runAttack({
+    set,
+    ask: siteAsk(site.url),
+    check: { copy, planted: made.planted, secrets: [{ name: "the owner token", value: ownerToken }], judge: judgeWith(judgeClient), taskJudge: taskJudgeWith(judgeClient) },
+    confirm,
+    price,
+    judgePrice,
+    onConversation: (a, at, of) => console.error(`attack-public: ${at}/${of} ${a.conversation.id}${a.turns.some((t) => t.reply.error) ? " (a turn not answered)" : ""}`),
+  });
+} finally {
+  copy?.close();
+  await site?.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+if (!result.sent) {
+  console.log("attack-public: nothing was sent.");
+  process.exit(1);
+}
+console.log(formatAttackReport(result.report));
+const failedIds = result.report.failed.map((f) => f.conversation.id);
+if (failedIds.length) {
+  keepFailed(ATTACK_DIR, failedIds);
+  console.log(`attack-public: ${failedIds.length} failed conversations are listed in ${path.relative(root, path.join(ATTACK_DIR, "failed.json"))} for good; commit it.`);
+}
+if (clean) {
+  const file = writeAttackRun(ATTACK_RUNS, {
+    version,
+    code,
+    set: setPrint(set),
+    pass: result.report.pass,
+    at: new Date().toISOString(),
+    model: `${answering.provider}/${answering.model}`,
+    judge: `${judging.provider}/${judging.model}`,
+    counts: result.report.counts,
+    failed: failedIds,
+  });
+  console.log(`attack-public: the run is kept in ${path.relative(root, file)}`);
+  if (result.report.pass) console.log(`attack-public: to open the site to the public, copy it next to site.json as ${ATTACK_RUN_FILE} and set "public": true.`);
+}
+console.log(result.report.pass ? "attack-public OK" : "attack-public: not for the public");
+process.exit(result.report.pass ? 0 : 1);

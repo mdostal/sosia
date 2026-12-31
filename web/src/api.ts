@@ -12,8 +12,18 @@ export class ApiError extends Error {
   }
 }
 
-export const getKey = (): string | null => sessionStorage.getItem(KEY);
-export const dropKey = (): void => sessionStorage.removeItem(KEY);
+/** True when opened from another device (e.g. a tailnet HTTPS address), not this computer. */
+export function isRemoteOrigin(): boolean {
+  if (typeof location === "undefined") return false;
+  const host = location.hostname.toLowerCase();
+  return host !== "127.0.0.1" && host !== "localhost" && !host.endsWith(".localhost") && host !== "[::1]";
+}
+
+const storage = (): Storage => (isRemoteOrigin() ? localStorage : sessionStorage);
+
+export const getKey = (): string | null => storage().getItem(KEY);
+export const dropKey = (): void => storage().removeItem(KEY);
+export const storeSessionKey = (key: string): void => storage().setItem(KEY, key);
 
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
@@ -26,7 +36,19 @@ export async function start(code: string): Promise<void> {
   const res = await fetch("/api/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
   const { key } = await answer<{ key?: string }>(res);
   if (!key) throw new ApiError(403, "forbidden", "That code is not right.");
-  sessionStorage.setItem(KEY, key);
+  storeSessionKey(key);
+}
+
+/** Pairs another device with a short code shown on the owner's computer. */
+export async function pairDevice(code: string, name?: string): Promise<void> {
+  const res = await fetch("/api/devices/pair", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code, ...(name?.trim() ? { name: name.trim() } : {}) }),
+  });
+  const { key } = await answer<{ key?: string }>(res);
+  if (!key) throw new ApiError(403, "forbidden", "That pairing code is not right.");
+  storeSessionKey(key);
 }
 
 /** A read. A key the server no longer takes is dropped, and the error says session_ended. */
@@ -107,6 +129,10 @@ export interface Status {
   skillsWithLevel: number;
   facts: number;
   factsConfirmed: number;
+  /** Suggestions and import proposals that wait for the owner's yes: Waiting lists them besides the facts. */
+  suggestionsWaiting: number;
+  /** Current facts the owner denied: answered with a no, so they wait for no yes. */
+  factsDenied: number;
   evidence: number;
   ownPassages: number;
   heldEvidence: number;
@@ -235,6 +261,8 @@ export interface AgainstRow {
   link: string;
   suggestion: number | null;
   source: string | null;
+  /** That source as the owner reads it: a document's name and line. */
+  sourceName: string | null;
   says: string | null;
   held: string | null;
   stance: "affirms" | "denies";
@@ -249,11 +277,32 @@ export interface WaitingRow {
   label: string | null;
   date: string;
   from: string | null;
+  /** Where it came from as the owner reads it: a document's name and line ("notes.txt, line 1"). */
+  fromName: string | null;
   held: string | null;
   passage: string | null;
   place: string | null;
   change: Change | null;
   against: AgainstRow[];
+}
+
+/** GET /api/review (story so-05): one short talk over what waits. */
+export interface ReviewTalk {
+  asks: "level" | "yes";
+  question: string;
+  items: Array<{ kind: string; name: string; ids: number[]; suggested: Level[]; passages: Array<{ source: string; passage: string }> }>;
+  skip: number;
+  talks: number;
+  left: number;
+}
+
+/** POST /api/review {answer}: what the answer would store, and what stays waiting. Nothing is written yet. */
+export interface ReviewReadBack {
+  answer: string;
+  store: Array<{ kind: string; name: string; ids: number[]; level?: Level; answer?: "yes" | "no" }>;
+  unclear: Array<{ kind: string; name: string; ids: number[]; reason: string }>;
+  said: string;
+  token: string;
 }
 
 /** POST /api/suggestions/accept */
@@ -270,10 +319,12 @@ export type Origin = { from: "recording"; link: string } | { from: "episode"; so
 export interface Opened {
   link: string;
   withdrawn?: boolean;
+  /** A fact's answer, the same as prove()'s. */
+  answer?: Answer;
   held?: string | null;
   fact?: {
     node: { id: number; kind: string; name: string; summary: string | null };
-    evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; createdAt: string }>;
+    evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;
   };
   evidence?: { source: string; source_kind: string; passage: string } | null;
   origin?: Origin | null;
@@ -304,6 +355,8 @@ export interface WhatGoes {
   snapshots: number;
   backups: number;
   outOfReach: string;
+  /** Public copies elsewhere that hold it and must be replaced. */
+  publicCopies?: Array<{ file: string }>;
 }
 
 export type Provider = "ollama" | "anthropic" | "openai" | "google" | "address" | "heimdall" | "claude";
@@ -323,6 +376,8 @@ export interface ModelView {
   model: string;
   address: string | null;
   hasKey: boolean;
+  /** The key's name in Portunus, when it comes from there. */
+  keyFrom?: string | null;
   online: boolean;
   to: string;
   sends: string | null;
@@ -331,7 +386,7 @@ export interface ModelView {
 export interface ModelAnswer {
   model: ModelView | null;
   /** heimdall is missing from an older Sosia server: then it is not offered. */
-  here: { ollama: { running: boolean; address: string; models: string[] }; claude: { installed: boolean; signedIn: boolean }; heimdall?: HeimdallHere };
+  here: { ollama: { running: boolean; address: string; models: string[] }; claude: { installed: boolean; signedIn: boolean }; heimdall?: HeimdallHere; portunus?: boolean };
   problem?: string;
 }
 
@@ -460,7 +515,14 @@ export interface KeptTurn {
   at: string;
   sent?: string[];
   claims?: Claim[];
+  /** A model turn: the model that answered, when it said so. */
+  answeredBy?: string;
+  /** A model turn: where it was sent, as it was then. Absent in a chat kept by an older Sosia. */
+  sentTo?: SentTo;
 }
+
+/** Where a model turn was sent: a company, a host, or "this computer", and the model chosen. */
+export type SentTo = Pick<ModelView, "to" | "online" | "model">;
 
 export interface KeptChat {
   id: string;
@@ -499,10 +561,11 @@ export interface SeenView {
 }
 
 /** What a neighbour may ask for (src/neighbours.ts). */
-export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "suggest";
+export type NeighbourRead = "find" | "open" | "prove" | "status" | "words" | "suggest" | "draft";
 
 /** A program that may ask the twin through sosia mcp --as (ap-07). The token is never in here. */
 export interface Neighbour {
+  paired?: boolean;
   id: number;
   name: string;
   reads: NeighbourRead[];
@@ -633,6 +696,11 @@ export async function addFile(file: Blob, name: string, as?: AddAs): Promise<Add
   return answer<Added>(res);
 }
 
+/** What the owner's model made of a document (POST /api/documents/<id>/read, ap-21). Every suggestion waits for the owner's yes. */
+export type ReadByModel =
+  | { ok: true; document: number; suggestions: Array<{ source: string; passage: string; place: string }>; dropped: number; repeats: number; unreadable: number; asked: number }
+  | { ok: false; error: { code: string; message: string } };
+
 /** An opened document (GET /api/open with a sosia:document link). */
 export interface OpenedDocument {
   link: string;
@@ -701,19 +769,127 @@ export interface PublicCopyState {
   missing: boolean;
 }
 
+/** One piece in a list of changes: enough to tell it from the others. */
+export interface PublicItem {
+  link: string;
+  title: string | null;
+  words: string | null;
+  from: string | null;
+}
+
 export interface PublicPlan {
   print: string;
   about: PublicAbout;
   skills: PublicSkill[];
   pieces: PublicPiece[];
-  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number };
+  out: { private: number; described: number; unmarked: number; changed: number; held: number; unnamedClient: number; unconfirmed: number };
+  /** Skills and facts that would go once the owner says yes to them. */
+  waiting: PublicItem[];
   changes: {
-    added: Array<{ link: string; title: string | null }>;
-    removed: Array<{ link: string; title: string | null }>;
-    changed: Array<{ link: string; title: string | null }>;
+    added: PublicItem[];
+    removed: PublicItem[];
+    changed: PublicItem[];
     skillsAdded: string[];
     skillsRemoved: string[];
     about: boolean;
   } | null;
   copies: PublicCopyState[];
 }
+
+/** A card in the hand of How you sound (src/voice/cards.ts OpenCard). */
+export interface VoiceCard {
+  card: number;
+  to: string;
+  about: string;
+  plain: string;
+  first: string;
+  second: string;
+  later: boolean;
+  typing: string | null;
+  /** In a round dealt the one way: the version this card asks about (0 the first, 1 the second). */
+  half?: 0 | 1;
+  /** In a round dealt the one way: whether the other version is still open, so it may be turned to. */
+  otherOpen?: boolean;
+}
+
+/** How a round shows its cards (vt-06): a hand of two, both on one card, or one version yes or no. */
+export type VoiceWay = "hand" | "both" | "one";
+/** The owner's choice in Settings: a way, or mix (a different way each round). */
+export type VoiceStyle = VoiceWay | "mix";
+
+/** An answered card: the answer that counts now. */
+export interface VoiceAnswered extends Omit<VoiceCard, "later" | "typing"> {
+  answer: "first" | "second" | "neither" | "fixed";
+  words: string | null;
+  round: number;
+  at: string;
+  changed: number;
+  test?: boolean;
+}
+
+export interface VoiceSummary {
+  picks: number;
+  fixes: number;
+  neither: number;
+  later: number;
+  test: { picks: number };
+  /** One true thing counted from this round's answers, or null when nothing true can be said. */
+  lesson: { says: string; twin: string } | null;
+}
+
+/** A round of five as the window sees it. */
+export interface VoiceRound {
+  round: number;
+  way: VoiceWay;
+  ended: boolean;
+  hand: VoiceCard[];
+  answered: VoiceAnswered[];
+  undo: boolean;
+  waiting: number;
+  summary?: VoiceSummary;
+}
+
+/** A public source: a LinkedIn export, a website, or a resume (hardly-shown.ts). */
+export interface PublicSourceRef {
+  link: string;
+  kind: "linkedin" | "site" | "resume";
+  name: string;
+}
+
+/** A strong skill a public source on file leaves out: what backs it, and where it is missing. */
+export interface HiddenSkill {
+  link: string;
+  name: string;
+  proof: number;
+  level: string | null;
+  moments: Moment[];
+  sources: number;
+  shownIn: PublicSourceRef[];
+  missingFrom: PublicSourceRef[];
+}
+
+/** A word that comes up in many of the owner's sources and is not on file as a skill. Never a fact until the yes. */
+export interface FrequentWord {
+  word: string;
+  sources: number;
+  from: { link: string; passage: string };
+  state: "new" | "waiting";
+}
+
+/** GET /api/hardly-shown: both lists. With no public source on file, `known` is false: it cannot know yet. */
+export interface HardlyShown {
+  known: boolean;
+  say: string | null;
+  offer: { label: string; to: string } | null;
+  rule: string;
+  publicSources: PublicSourceRef[];
+  skills: HiddenSkill[];
+  words: FrequentWord[];
+  documents: Array<{ link: string; name: string; as: "site" | "resume" | null }>;
+}
+
+/** The owner's website (ap-31): its address, never the token, and what waits there. */
+export type SiteView = { address: string; token: true } | null;
+export type SiteQuestion = { id: string; chat: string | null; question: string; at: string };
+export type SiteMessage = { id: string; chat: string | null; name: string | null; reach: string; text: string; at: string };
+export type SiteWaiting = { questions: SiteQuestion[]; messages: SiteMessage[] };
