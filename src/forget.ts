@@ -16,7 +16,7 @@ import { BACKUP_APPLICATION_ID, BACKUPS_DIR, unfinishedRestores } from "./backup
 import { addForgotten, choicesPath, dropChoicesFor, forgottenIn, ForgottenError, openChoices } from "./choices.ts";
 import { apply, fileHash, goneLinks, hasTable, keepForgottenOut, losesYes, plan, pragma, sha256, startsWith, type Plan } from "./forget-twin.ts";
 import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, TWIN_APPLICATION_ID, twinDbPath } from "./home.ts";
-import { cancelSoundPrints, cleanSoundScratch, dropProgress } from "./material/sound-worker.ts";
+import { assertSoundIdle, cancelSoundPrints, cleanSoundScratch, dropProgress } from "./material/sound-worker.ts";
 import { metadataOf } from "./index-recordings.ts";
 import { INTERVIEW } from "./interview/kept.ts";
 import { takeLock, withLock } from "./lock.ts";
@@ -423,36 +423,39 @@ export function whatGoes(home: string, link: string): WhatGoes {
   return survey(home, link).goes;
 }
 
+/** The app joins its own recording work before calling synchronous forget(). */
+export async function prepareSoundForget(home: string, link: string): Promise<void> {
+  const target = parse(link);
+  if (target.kind !== "recording") return;
+  const db = openTwin(home);
+  let prints: Set<string>;
+  try { prints = new Set(sourceIn(db, target.kind, target.id).prints); }
+  finally { db.close(); }
+  await cancelSoundPrints(home, prints);
+}
+
 /**
  * Forgets one source everywhere in the folder and keeps it from coming back.
  * Returns what went. Works on a mirror: the piece is taken out here and stays
  * in the program that owns it.
  */
-export async function forget(home: string, link: string, opts: { now?: string } = {}): Promise<WhatGoes> {
-  const target = parse(link);
+export function forget(home: string, link: string, opts: { now?: string } = {}): WhatGoes {
+  parse(link);
   home = fs.realpathSync(home);
   // Refuse a redirected backup tree before even an upgrade can change the twin.
   backupsIn(home);
   const left = unfinishedRestores(home);
   if (left.length) throw new Error(`A restore was stopped before it finished; nothing was forgotten. ${left[0]!.say}`);
   // Do not upgrade or forget while an active backup still holds plaintext.
-  withLock(home, "forget", () => cleanupBackupLeftovers(home, { requireIdle: true }));
+  withLock(home, "forget", () => { assertSoundIdle(home); cleanupBackupLeftovers(home, { requireIdle: true }); });
   // An older twin is upgraded first, under its own lock, so its snapshot is there to be cleaned too.
   openTwin(home).close();
   const at = opts.now ?? new Date().toISOString();
-  // Join the matching in-process worker before looking for leftovers. Do not
-  // hold sosia.lock while waiting: the worker may be finishing publication.
-  if (target.kind === "recording") {
-    const db = openTwin(home);
-    let prints: Set<string>;
-    try { prints = new Set(sourceIn(db, target.kind, target.id).prints); }
-    finally { db.close(); }
-    await cancelSoundPrints(home, prints);
-  }
   const release = takeLock(home, "forget");
   try {
     return busyAsBusyError(home, () => {
       // Recheck under the mutation lock: a copy may have started after the upgrade.
+      assertSoundIdle(home);
       cleanupBackupLeftovers(home, { requireIdle: true });
       const { goes, work, kind } = survey(home, link);
       cleanSoundScratch(home);

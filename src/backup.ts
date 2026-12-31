@@ -528,7 +528,7 @@ export async function restoreBackup(input: {
     }
 
     // The swap: what was there goes aside, what was unpacked comes in. Undone as far as it got if a step fails.
-    const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR && name !== OPENING_SEEN && name !== "automatic-backup.json");
+    const there = fs.readdirSync(home).filter((name) => name !== LOCK_FILE && name !== BACKUPS_DIR && name !== OPENING_SEEN && name !== "automatic-backup.json" && name !== "speech.bin" && name !== "tools");
     let aside: string | null = null;
     const movedAside: string[] = [];
     const movedIn: string[] = [];

@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { backupLetsGo } from "../automatic-backup.ts";
 import { openTwin } from "../home.ts";
 import { metadataOf, reindexRecording } from "../index-recordings.ts";
 import { keptOut, namesOf, write } from "../record.ts";
@@ -43,6 +44,7 @@ export function addSound(home: string, file: string, stat: fs.Stats, archive: bo
   return soundQueue(home, async () => {
     let hash: string | undefined;
     let work: string | undefined;
+    let published: string | undefined;
     const marker = pendingSound(home, file);
     const allowed = () => { if (opts.allowed && !opts.allowed()) throw new SoundRefused(); };
     try {
@@ -72,6 +74,9 @@ export function addSound(home: string, file: string, stat: fs.Stats, archive: bo
       checkSoundStop();
       allowed();
       keptOut(home, "recording", [hash, content, recordingPrint("transcript", hash)]);
+      await backupLetsGo(home);
+      checkSoundStop();
+      unchanged(file, stat);
       const result = write(home, db => {
         keptOut(home, "recording", [hash!, content, recordingPrint("transcript", hash!)]);
         allowed();
@@ -87,16 +92,22 @@ export function addSound(home: string, file: string, stat: fs.Stats, archive: bo
           const kept = hash + path.extname(file).toLowerCase();
           const dir = path.join(home, "files");
           fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-          fs.renameSync(staged!, path.join(dir, kept));
+          const destination = path.join(dir, kept);
+          if (!fs.existsSync(destination)) {
+            fs.renameSync(staged!, destination);
+            published = destination;
+          }
           db.prepare("UPDATE episodes SET file_path=? WHERE id=?").run(kept, id);
         }
         const { held } = reindexRecording(db, id, namesOf(db));
         return { id, added: !found, held, link: "sosia:recording/" + id };
       });
+      published = undefined; // The database committed; later cleanup must not remove its archive.
       dropProgress(home, hash);
       fs.rmSync(marker, { force: true });
       return result;
     } catch (error) {
+      if (published) fs.rmSync(published, { force: true });
       if (error instanceof SoundChanged || error instanceof ForgottenError
         || (error instanceof SoundError && !error.retryable)
         || unreadableSound(error)) {

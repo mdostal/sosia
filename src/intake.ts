@@ -12,10 +12,12 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import { BusyError } from "./lock.ts";
 
 import { getMeta, openTwin } from "./home.ts";
 import { ForgottenError } from "./choices.ts";
-import { checkSoundStop, cancelSoundFile, discardSound, readPending, unreadableSound, SoundRefused, cleanSoundScratch, dropProgress, privateJson, soundQueue, soundStatus, SoundChanged, SoundError } from "./material/sound-worker.ts";
+import { checkSoundStop, cancelSoundFile, discardSound, readPending, unreadableSound, SoundRefused, SoundForgotten, cleanSoundScratch, dropProgress, privateJson, soundQueue, soundStatus, SoundChanged, SoundError } from "./material/sound-worker.ts";
 import { SEEN_FILE } from "./intake-constants.ts";
 export { SEEN_FILE } from "./intake-constants.ts";
 import { addSound, SOUND } from "./material/sound.ts";
@@ -208,7 +210,7 @@ const isTranscript = (bytes: Buffer): boolean => {
 };
 
 /** A ReadError says what is wrong with the file; anything else gets one plain line, never a path. */
-const whyNot = (error: unknown): string => (error instanceof ReadError ? error.message : "This file could not be read.");
+const whyNot = (error: unknown): string => (error instanceof BusyError ? "The twin is busy. Try again soon; the recording is saved for another try." : error instanceof ReadError ? error.message : "This file could not be read.");
 
 /**
  * Reads every named folder, takes what is new, and says what it did. A file
@@ -237,6 +239,24 @@ async function syncFolders(home: string, opts: { now?: string; resume?: boolean;
   const report: SyncReport = { added: [], unchanged: 0, refused: 0, links: 0, notFromOwner: 0, skipped: 0, failed: [], missing: 0 };
   const walked = new Set<string>();
   const pendingSeen = new Set<string>();
+  const unknownDirs = new Set<string>();
+  const inaccessible = (dir: string) => {
+    unknownDirs.add(dir);
+    const key = "folder:" + keyOf(dir);
+    let stat: fs.Stats | undefined;
+    try { stat = fs.statSync(dir); } catch {}
+    const stamp = stat ? stampOf(stat) : { size: -1, mtimeMs: -1 };
+    const before = seen[key];
+    if (!before || JSON.stringify({ ...stamp, failed: "folder" }) !== JSON.stringify(before)) {
+      report.failed.push({ name: path.basename(dir), why: "This folder cannot be read. Check its permissions and try again." });
+    }
+    seen[key] = { ...stamp, failed: "folder" };
+    // Unknown is not gone. Keep the resumable marker, but discard its words.
+    for (const name of fs.readdirSync(home).filter(n => /^\.pending-sound-[a-f0-9]{64}$/.test(n))) {
+      const marker = path.join(home, name), state = readPending(marker);
+      if (state?.file && within(state.file, dir)) dropProgress(home, state.hash);
+    }
+  };
   const discard = (marker: string) => discardSound(home, marker);
   const now = opts.now ?? new Date().toISOString();
 
@@ -328,7 +348,16 @@ async function syncFolders(home: string, opts: { now?: string; resume?: boolean;
   const walk = async (dir: string, folder: FolderKind) => {
     if (walked.has(dir)) return;
     walked.add(dir);
-    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      delete seen["folder:" + keyOf(dir)];
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EACCES" || code === "EPERM") { inaccessible(dir); return; }
+      if (code === "ENOENT") { report.missing += 1; return; }
+      throw error;
+    }
     const dirs: string[] = [];
     for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
@@ -349,8 +378,10 @@ async function syncFolders(home: string, opts: { now?: string; resume?: boolean;
       try {
         real = fs.realpathSync(folder.path);
         if (!fs.statSync(real).isDirectory()) throw new Error("not a folder");
-      } catch {
-        report.missing += 1;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "EACCES" || code === "EPERM") inaccessible(realOrResolved(folder.path));
+        else report.missing += 1;
         continue;
       }
       if (isRefused(real)) {
@@ -366,7 +397,8 @@ async function syncFolders(home: string, opts: { now?: string; resume?: boolean;
     for (const name of fs.readdirSync(home)) {
       if (/^\.pending-sound-[a-f0-9]{64}$/.test(name)) {
         const marker = path.join(home, name);
-        if (completedWalk && !pendingSeen.has(marker)) discard(marker);
+        const state = readPending(marker);
+        if (completedWalk && !pendingSeen.has(marker) && ![...unknownDirs].some(dir => state?.file && within(state.file, dir))) discard(marker);
       }
     }
     const hashes = new Set(fs.readdirSync(home).filter(n => /^\.pending-sound-[a-f0-9]{64}$/.test(n))
@@ -406,11 +438,15 @@ export function startIntakeRead(home: string, opts: { resume?: boolean; signal?:
   read.done = (async () => {
     try {
       read.report = await syncIntake(home, { ...opts, retryFailures: !opts.resume });
+    } catch (error) { if (!opts.signal?.aborted && !(error instanceof SoundForgotten)) read.error = whyNot(error); }
+    try {
       if (read.fullRequested && !opts.signal?.aborted) {
+        // Let the app's waiting forget request finish its synchronous mutation.
+        await pause(0);
         read.resume = false;
         read.report = await syncIntake(home, { signal: opts.signal, retryFailures: true });
       }
-    } catch (error) { if (!opts.signal?.aborted) read.error = whyNot(error); }
+    } catch (error) { if (!opts.signal?.aborted && !(error instanceof SoundForgotten)) read.error = whyNot(error); }
     finally { read.running = false; }
   })();
   return intakeStatus(home);

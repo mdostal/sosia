@@ -31,7 +31,7 @@ import { connections, themes } from "../connections.ts";
 import { CAREER_NODE_KINDS } from "../graph/schema.ts";
 import { BACKUPS_DIR, makeBackup, restoreBackup, unfinishedRestores } from "../backup.ts";
 import { demoHome } from "../demo.ts";
-import { forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
+import { prepareSoundForget, forget, ForgetError, ForgottenError, whatGoes } from "../forget.ts";
 import { clearHalfMade, dropDemo, FirstRunError, makeOwnTwin, markOpeningSeen, openingSeen, readyDemo } from "../first-run.ts";
 import { getMeta, isBusy, openTwin, twinDbPath } from "../home.ts";
 import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
@@ -1054,7 +1054,10 @@ async function forgetRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
   const input = ForgetInput.safeParse(req.method === "POST" ? await readJson(req, 4096, "a link") : { link: searchParams.get("link") ?? "" });
   if (!input.success) return fail(res, 400, "bad_request", "Say which document, recording or piece of writing to forget.");
   try {
-    if (req.method === "POST") return json(res, 200, { forgotten: true, goes: await forget(opts.home, input.data.link) });
+    if (req.method === "POST") {
+      await prepareSoundForget(opts.home, input.data.link);
+      return json(res, 200, { forgotten: true, goes: forget(opts.home, input.data.link) });
+    }
     return json(res, 200, whatGoes(opts.home, input.data.link));
   } catch (error) {
     if (error instanceof ForgetError) return error.code === "not_found" ? fail(res, 404, "not_found", `${error.message}.`) : fail(res, 400, "bad_request", "Forget takes a document, a recording or a piece of writing.");
@@ -2101,7 +2104,7 @@ async function handle(
   }
   if (draftPair && req.method === "DELETE") {
     try {
-      await forget(opts.home, `sosia:draft/${draftPair[1]}`);
+      forget(opts.home, `sosia:draft/${draftPair[1]}`);
     } catch (error) {
       if (error instanceof ForgetError) throw notFound("That draft pair is no longer there.");
       throw decisionError(error);

@@ -110,6 +110,16 @@ export async function launch(input: { home: string; background?: boolean; env?: 
   const port = restartPort(env);
   let visible = true;
   let finishRestart: ((accepted: boolean) => void) | undefined;
+  const closeOnEof = desktop && env.SOSIA_CLOSE_ON_EOF === "1";
+  let eof = false;
+  let stopOnEof: (() => void) | undefined;
+  const ended = () => { eof = true; stopOnEof?.(); };
+  const detachEof = () => { process.stdin.off("end", ended); process.stdin.off("close", ended); };
+  if (closeOnEof) {
+    process.stdin.once("end", ended);
+    process.stdin.once("close", ended);
+    process.stdin.resume();
+  }
   const presence = restartSupported ? createInterface({ input: process.stdin }) : undefined;
   presence?.on("line", (line) => {
     if (line === "SOSIA_DESKTOP_RESTART_ACCEPTED") finishRestart?.(true);
@@ -134,7 +144,7 @@ export async function launch(input: { home: string; background?: boolean; env?: 
     localName: "sosia",
     localNamesDir: registryDir(env),
     onTraded: (which) => which === "page" && page?.remove(),
-  }).catch((error: unknown) => { presence?.close(); throw error; });
+  }).catch((error: unknown) => { presence?.close(); detachEof(); throw error; });
   if (desktop) {
     // The shell reads this line from the pipe and opens its own window; see desktop.ts.
     process.stdout.write(`${readyLine(server.url, session.pageCode)}\n`);
@@ -160,6 +170,7 @@ export async function launch(input: { home: string; background?: boolean; env?: 
       if (stopping) return;
       stopping = true;
       unwatch();
+      detachEof();
       presence?.close();
       page?.remove();
       // Begin close now, but give local sound children their TERM/KILL grace
@@ -174,5 +185,7 @@ export async function launch(input: { home: string; background?: boolean; env?: 
     const unwatch = exitWithParent(env, stop);
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
+    stopOnEof = stop;
+    if (closeOnEof && (eof || process.stdin.readableEnded)) stop();
   });
 }

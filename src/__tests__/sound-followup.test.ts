@@ -41,8 +41,10 @@ afterEach(() => {
 it("desktop shutdown cannot write to a full control pipe before kill", () => {
   const rust = fs.readFileSync("desktop/src/lib.rs", "utf8");
   const stop = rust.slice(rust.indexOf("fn stop_server("), rust.indexOf("fn start(", rust.indexOf("fn stop_server(")));
-  expect(stop).not.toContain("stdin");
-  expect(rust).toContain(".stdin(if handle.is_some() && restart_package().is_some()");
+  expect(stop).toContain("drop(child.stdin.take())");
+  expect(stop).not.toContain(".write_all(");
+  expect(stop).not.toContain(".flush(");
+  expect(rust).toContain(".stdin(if cfg!(windows) || (handle.is_some() && restart_package().is_some())");
 });
 
 it("worker leaves signal ownership to its caller", async () => {
@@ -87,7 +89,7 @@ it("checks forgotten prints inside the publication lock", async () => {
 });
 
 it("forgets only after the matching worker has finished cleanup", async () => {
-  const { forget } = await import("../forget.ts");
+  const { forget, prepareSoundForget } = await import("../forget.ts");
   const worker = await import("../material/sound-worker.ts");
   const [one] = (await syncIntake(home)).added;
   const file = path.join(folder, "call.mov"), hash = createHash("sha256").update("made up").digest("hex");
@@ -98,7 +100,8 @@ it("forgets only after the matching worker has finished cleanup", async () => {
     worker.soundPosition(file, 0);
     worker.trackSound(home, file, fs.statSync(file), false, hash);
     started();
-    try { await worker.local(process.execPath, ["-e", "setInterval(() => {}, 1000)"]); }
+    const { local: runLocal } = worker;
+    try { await runLocal(process.execPath, ["-e", "setInterval(() => {}, 1000)"]); }
     finally {
       await new Promise(resolve => setTimeout(resolve, 50));
       worker.privateJson(worker.speechPath(home, hash), { next: 300, turns: [] });
@@ -107,7 +110,8 @@ it("forgets only after the matching worker has finished cleanup", async () => {
   }).catch(() => {});
   await ready;
   try {
-    await forget(home, one!.link!);
+    await prepareSoundForget(home, one!.link!);
+    forget(home, one!.link!);
     expect(cleaned).toBe(true);
     expect(fs.readdirSync(home).filter(n => /^\.(speech|pending-sound)-/.test(n))).toEqual([]);
   } finally { await worker.stopSound(home); await running; }

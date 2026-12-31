@@ -8,6 +8,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as pause } from "node:timers/promises";
 import { recordingPrint, type Turn } from "../recordings.ts";
+import { BusyError } from "../lock.ts";
 import { ReadError } from "./read.ts";
 
 export class SoundError extends ReadError {
@@ -18,10 +19,20 @@ export class SoundRefused extends SoundError {
   constructor() { super("This folder is no longer allowed."); }
 }
 export const unreadableSound = (error: unknown) => ["ENOENT", "EACCES", "EPERM", "EISDIR"].includes((error as NodeJS.ErrnoException)?.code ?? "");
+export class SoundForgotten extends SoundError {
+  constructor() { super("Recording forgotten."); }
+}
+export function assertSoundIdle(home: string) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(home, ".sound.lock"), "utf8"));
+    if (alive(raw?.pid)) throw new BusyError(null);
+  } catch (error) { if (error instanceof BusyError) throw error; }
+}
 export class SoundChanged extends SoundError {
   constructor() { super("Recording changed. Read again.", true); }
 }
 export const alive = (pid: number) => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; }
   catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 };
@@ -80,12 +91,12 @@ export function soundPosition(file: string, at: number) {
   const work = scope.getStore();
   if (work) { work.file = path.resolve(file); work.at = at; }
 }
-export async function cancelSoundFile(home: string, file?: string) {
+export async function cancelSoundFile(home: string, file?: string, reason: Error = new SoundRefused()) {
   const work = active;
   if (work?.home !== path.resolve(home) || (file && work.file !== path.resolve(file))) return;
   const job = [...jobs].find(j => j.controller.signal === work.signal);
   if (job) {
-    job.controller.abort(new SoundRefused());
+    job.controller.abort(reason);
     await Promise.allSettled([job.done]);
   }
 }
@@ -94,7 +105,7 @@ export async function cancelSoundPrints(home: string, prints: ReadonlySet<string
   const work = active;
   if (work?.home !== path.resolve(home) || !work.file) return;
   const hash = readPending(pendingSound(home, work.file))?.hash;
-  if (hash && (prints.has(hash) || prints.has(recordingPrint("transcript", hash)))) await cancelSoundFile(home, work.file);
+  if (hash && (prints.has(hash) || prints.has(recordingPrint("transcript", hash)))) await cancelSoundFile(home, work.file, new SoundForgotten());
 }
 export function checkSoundStop() { scope.getStore()?.signal.throwIfAborted(); }
 

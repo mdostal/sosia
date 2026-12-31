@@ -280,7 +280,7 @@ async function main(): Promise<unknown> {
   if (command === "forget" && rest[0]) {
     // Said first, done only with --yes: forgetting cannot be undone.
     if (!values.yes) return { goes: whatGoes(home, rest[0]), forgotten: false, toForget: `sosia forget ${rest[0]} --yes` };
-    return { goes: await forget(home, rest[0]), forgotten: true };
+    return { goes: forget(home, rest[0]), forgotten: true };
   }
   if (command === "public") return publicCopy(home, rest, values.to);
   if (command === "switch") return switchCommand(home, rest[0], values.db, values.solid ?? false, values.yes ?? false, values.backup, values.gigradar);
