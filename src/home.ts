@@ -175,6 +175,15 @@ export function busyAsBusyError<T>(home: string, work: () => T): T {
   }
 }
 
+/** Async counterpart: catches SQLite backup promises as well as synchronous reads. */
+export async function busyAsBusyErrorAsync<T>(home: string, work: () => Promise<T>): Promise<T> {
+  try { return await work(); }
+  catch (error) {
+    if (isBusy(error)) throw new BusyError(lockHolder(home));
+    throw error;
+  }
+}
+
 export function openTwin(home: string): DatabaseSync {
   const file = twinDbPath(home);
   if (!fs.existsSync(file)) throw new Error(`No twin in ${home}. Make one in the window (sosia app), or bring one in: sosia import gigradar --db <gigs.db> --owner "<name>"`);

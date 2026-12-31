@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, setMeta, twinDbPath, type TwinMode } from "./home.ts";
+import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, busyAsBusyErrorAsync, getMeta, openTwin, setMeta, twinDbPath, type TwinMode } from "./home.ts";
 import { buildForSwitch, readForSwitch, type TableMatch } from "./import-gigradar.ts";
 import { makeVerifiedBackupLocked } from "./backup.ts";
 import { withLock, withLockAsync } from "./lock.ts";
@@ -124,7 +124,7 @@ function check(home: string, source: string, now: Date): SwitchCheck {
 
 /** Compares GigRadar's records with the twin's and reads the two quiet weeks. Changes nothing. */
 export function switchCheck(input: { home: string; source: string; now?: Date }): SwitchCheck {
-  return check(input.home, input.source, input.now ?? new Date());
+  return busyAsBusyError(input.home, () => check(input.home, input.source, input.now ?? new Date()));
 }
 
 export function switchState(home: string, now = new Date()): SwitchState {
@@ -189,7 +189,7 @@ export async function switchNow(input: {
   if (!input.solid) throw new Error("The owner must call Sosia solid (sosia switch now --solid)");
   const now = input.now ?? new Date();
   if (!Number.isFinite(now.getTime())) throw new Error("The switch needs a valid time");
-  return withLockAsync(input.home, "switch", async () => {
+  return withLockAsync(input.home, "switch", () => busyAsBusyErrorAsync(input.home, async () => {
     const current = new DatabaseSync(twinDbPath(input.home), {readOnly: true, timeout: BUSY_WAIT_MS});
     let ownerNames: string[];
     let oldLinks: string[];
@@ -284,7 +284,7 @@ export async function switchNow(input: {
         } finally { active.close(); }
       }
     }
-  });
+  }));
 }
 
 /** Existing addresses that opened before the last import must still resolve. */
@@ -384,7 +384,7 @@ function writtenSince(before: DatabaseSync, now: DatabaseSync): string[] {
  * since; with `yes` it keeps the twin as it is now next to it, puts the
  * mirror from before the switch back, and GigRadar owns the records again.
  */
-export function switchBack(input: { home: string; yes?: boolean; now?: Date }): { done: boolean; writtenSince: string[]; keptAs?: string } {
+export function switchBack(input: { home: string; yes?: boolean; now?: Date; stop?: (stage: SwitchBackStage) => void }): { done: boolean; writtenSince: string[]; keptAs?: string } {
   const now = input.now ?? new Date();
   const file = twinDbPath(input.home);
   const look = (): { snapshot: string; writtenSince: string[] } => {
@@ -396,7 +396,7 @@ export function switchBack(input: { home: string; yes?: boolean; now?: Date }): 
       const name = getMeta(db, "switch_snapshot");
       const snapshot = name === null ? null : path.join(input.home, name);
       if (snapshot === null || !fs.existsSync(snapshot)) throw new Error(`The copy from before the switch (${name ?? "not named"}) is gone, so there is no way back`);
-      const before = new DatabaseSync(snapshot, { readOnly: true });
+      const before = new DatabaseSync(snapshot, { readOnly: true, timeout: BUSY_WAIT_MS });
       try {
         return { snapshot, writtenSince: writtenSince(before, db) };
       } finally {
@@ -406,38 +406,93 @@ export function switchBack(input: { home: string; yes?: boolean; now?: Date }): 
       db.close();
     }
   };
-  if (!input.yes) return { done: false, writtenSince: look().writtenSince };
-  return withLock(input.home, "switch", () => {
-    const { snapshot, writtenSince: named } = look();
-    const keptAs = `${path.basename(file)}.after-switch-${stamp(now)}`;
-    const back = `${file}.new`;
-    fs.rmSync(back, { force: true });
-    busyAsBusyError(input.home, () => {
-      const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
-      try {
-        db.exec("BEGIN IMMEDIATE");
-        fs.copyFileSync(file, path.join(input.home, keptAs), fs.constants.COPYFILE_EXCL);
-        fs.chmodSync(path.join(input.home, keptAs), 0o600);
-        fs.copyFileSync(snapshot, back);
-        const mirror = new DatabaseSync(back);
-        try {
-          setMeta(mirror, "mode", "mirror");
-          setMeta(mirror, "went_back_at", now.toISOString());
-          setMeta(mirror, "kept_after_switch", keptAs);
-        } finally {
-          mirror.close();
-        }
-        fs.chmodSync(back, 0o600);
-        fs.renameSync(back, file);
-        db.exec("ROLLBACK");
-      } catch (error) {
-        if (db.isTransaction) db.exec("ROLLBACK");
-        fs.rmSync(back, { force: true });
-        throw error;
-      } finally {
-        db.close();
+  if (!input.yes) return busyAsBusyError(input.home, () => ({ done: false, writtenSince: look().writtenSince }));
+  return withLock(input.home, "switch", () => busyAsBusyError(input.home, () => {
+    cleanupSwitchBack(input.home);
+    // Publication may have completed just before the previous process died.
+    const active = openTwin(input.home);
+    try {
+      const keptAs = getMeta(active, "kept_after_switch");
+      if (getMeta(active, "mode") === "mirror" && getMeta(active, "went_back_at") && keptAs) {
+        return {done: true, writtenSince: [], keptAs};
       }
-    });
-    return { done: true, writtenSince: named, keptAs };
-  });
+    } finally { active.close(); }
+    const { snapshot, writtenSince: named } = look();
+    const suffix = `${process.pid}-${randomBytes(8).toString("hex")}`;
+    const keptAs = `${path.basename(file)}.after-switch-${stamp(now)}-${randomBytes(8).toString("hex")}`;
+    const kept = path.join(input.home, keptAs);
+    const part = `${kept}.part-${suffix}`;
+    const back = `${file}.back-${suffix}`;
+    const db = new DatabaseSync(file, { timeout: BUSY_WAIT_MS });
+    try {
+      // Exclude SQLite writers/readers as well as Sosia folder writers before copying.
+      db.exec("BEGIN EXCLUSIVE");
+      if (getMeta(db, "mode") !== "own") throw new Error("The twin no longer owns its records");
+      if (db.prepare("PRAGMA journal_mode").get()?.journal_mode !== "delete") throw new Error("The twin needs DELETE journal mode before going back; nothing was changed");
+      fs.copyFileSync(file, part, fs.constants.COPYFILE_EXCL);
+      input.stop?.("kept-created");
+      fs.chmodSync(part, 0o600);
+      checkWhole(part);
+      syncFile(part);
+      fs.renameSync(part, kept);
+      syncFolder(input.home);
+      input.stop?.("kept");
+      fs.copyFileSync(snapshot, back, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(back, 0o600);
+      input.stop?.("restored");
+      const mirror = new DatabaseSync(back, {timeout: BUSY_WAIT_MS});
+      try {
+        mirror.exec("BEGIN IMMEDIATE");
+        setMeta(mirror, "mode", "mirror");
+        input.stop?.("meta:1");
+        setMeta(mirror, "went_back_at", now.toISOString());
+        input.stop?.("meta:2");
+        setMeta(mirror, "kept_after_switch", keptAs);
+        input.stop?.("meta:3");
+        mirror.exec("COMMIT");
+        input.stop?.("committed");
+        if (mirror.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok") throw new Error("The mirror did not check whole; nothing was changed");
+      } finally { if (mirror.isTransaction) mirror.exec("ROLLBACK"); mirror.close(); }
+      syncFile(back);
+      input.stop?.("checked");
+      // No writes were made on the old handle, hence no journal can replay onto the replacement.
+      if (process.platform === "win32") { db.exec("ROLLBACK"); db.close(); }
+      fs.renameSync(back, file);
+      syncFolder(input.home);
+      input.stop?.("renamed");
+      input.stop?.("published");
+      return { done: true, writtenSince: named, keptAs };
+    } finally {
+      if (db.isOpen) { if (db.isTransaction) db.exec("ROLLBACK"); db.close(); }
+      removeDatabaseStage(part);
+      removeDatabaseStage(back);
+      syncFolder(input.home);
+    }
+  }));
+}
+
+export type SwitchBackStage = "kept-created" | "kept" | "restored" | "meta:1" | "meta:2" | "meta:3" | "committed" | "checked" | "renamed" | "published";
+
+function checkWhole(file: string): void {
+  const db = new DatabaseSync(file, {readOnly: true, timeout: BUSY_WAIT_MS});
+  try {
+    if (db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok") throw new Error("The saved twin did not check whole; nothing was changed");
+  } finally { db.close(); }
+}
+
+function removeDatabaseStage(file: string): void {
+  for (const suffix of ["", "-journal", "-wal", "-shm"]) fs.rmSync(`${file}${suffix}`, {force:true});
+}
+
+/** Only this operation's incomplete files; finished after-switch copies are never discarded. */
+function cleanupSwitchBack(home: string): void {
+  removeDatabaseStage(path.join(home, "twin.db.new")); // old switch-back staging name, including hot journals
+  for (const name of fs.readdirSync(home)) {
+    const match = /^(?:twin\.db\.back-|twin\.db\.after-switch-.*\.part-)([1-9][0-9]*)-[0-9a-f]{16}(?:-journal|-wal|-shm)?$/.exec(name);
+    if (!match) continue;
+    try { process.kill(Number(match[1]), 0); continue; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue; }
+    fs.rmSync(path.join(home, name), {force:true});
+  }
+  syncFolder(home);
 }

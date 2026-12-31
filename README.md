@@ -40,7 +40,7 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
 
-To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), make a backup, and use the GigRadar installation that advertises continued collecting:
+To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), and use the GigRadar installation that advertises continued collecting:
 
 ```sh
 node src/cli.ts switch now --db /path/to/gigs.db --solid --gigradar /path/to/gigradar
