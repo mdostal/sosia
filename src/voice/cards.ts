@@ -48,6 +48,32 @@ export type Style = Way | "mix";
 export const STYLES: readonly Style[] = ["hand", "both", "one", "mix"];
 /** Half 0 is the first version as shown, half 1 the second. */
 export type Half = 0 | 1;
+export const AUDIENCES = ["work", "friends"] as const;
+export type Audience = (typeof AUDIENCES)[number];
+export interface Fits {
+  first: Audience[];
+  second: Audience[];
+}
+
+/** Current yeses only: no row or a withdrawn mark means not said. */
+export function fitsOf(db: DatabaseSync, card: number): Fits {
+  const fits: Fits = { first: [], second: [] };
+  const rows = db.prepare(`SELECT half, audience FROM fits WHERE card = ? AND marked = 1
+    AND id IN (SELECT max(id) FROM fits WHERE card = ? GROUP BY half, audience)
+    ORDER BY half, CASE audience WHEN 'work' THEN 0 ELSE 1 END`).all(card, card) as { half: Half; audience: Audience }[];
+  for (const row of rows) fits[row.half === 0 ? "first" : "second"].push(row.audience);
+  return fits;
+}
+
+/** A mark belongs to the displayed half and never answers or completes a card. */
+export function markFit(db: DatabaseSync, card: number, half: Half, audience: Audience, marked: boolean, now = new Date()): Fits {
+  if (!Number.isSafeInteger(card) || card <= 0 || (half !== 0 && half !== 1) || !AUDIENCES.includes(audience) || typeof marked !== "boolean") throw new CardError("bad", "That is not a mark for this card.");
+  return inWrite(db, () => {
+    if (!cardRow(db, card)) throw new CardError("not_found", "There is no such card.");
+    db.prepare("INSERT INTO fits (card, half, audience, marked, at) VALUES (?, ?, ?, ?, ?)").run(card, half, audience, marked ? 1 : 0, now.toISOString());
+    return fitsOf(db, card);
+  });
+}
 
 const text = (max: number) => z.string().max(max);
 const DeckCard = z.object({
@@ -152,6 +178,7 @@ interface StepRow {
 
 /** A card in the hand: what the window may show before the round ends. */
 export interface OpenCard {
+  fits: Fits;
   card: number;
   to: string;
   about: string;
@@ -309,6 +336,7 @@ function answeredCard(db: DatabaseSync, row: CardRow, counted: NonNullable<Retur
     plain: row.plain,
     first: v.first.text,
     second: v.second.text,
+    fits: fitsOf(db, row.n),
     ...counted,
     ...(half === null ? {} : { half }),
     ...(reveal ? { test: row.test === 1, voices: { first: v.first.voice, second: v.second.voice } } : {}),
@@ -377,13 +405,16 @@ export function lessonOf(answered: readonly AnsweredCard[]): Lesson | null {
   const no: string[] = [];
   const real = answered.filter((a) => !a.test);
   for (const a of real) {
+    const rejected = (half: Half) => {
+      if (!a.fits?.[half === 0 ? "first" : "second"].length) no.push(half === 0 ? a.first : a.second);
+    };
     if (a.answer === "fixed") yes.push(a.words ?? "");
     else if (a.half !== undefined) {
-      const shown = a.half === 0 ? a.first : a.second;
-      (a.answer === "neither" ? no : yes).push(shown);
-    } else if (a.answer === "neither") no.push(a.first, a.second);
-    else if (a.answer === "first") (yes.push(a.first), no.push(a.second));
-    else (yes.push(a.second), no.push(a.first));
+      if (a.answer === "neither") rejected(a.half);
+      else yes.push(a.half === 0 ? a.first : a.second);
+    } else if (a.answer === "neither") { rejected(0); rejected(1); }
+    else if (a.answer === "first") { yes.push(a.first); rejected(1); }
+    else { yes.push(a.second); rejected(0); }
   }
   let best: (Lesson & { n: number }) | null = null;
   for (const t of TRAITS) {
@@ -437,7 +468,7 @@ export function roundNow(db: DatabaseSync): RoundView | null {
     const row = cardRow(db, slot.card);
     if (!row) return [];
     const v = versionsOf(db, row);
-    const open: OpenCard = { card: slot.card, to: row.to_whom, about: row.about, plain: row.plain, first: v.first.text, second: v.second.text, later: later.has(keyOf(slot)), typing: typing.get(slot.card) ?? null };
+    const open: OpenCard = { fits: fitsOf(db, slot.card), card: slot.card, to: row.to_whom, about: row.about, plain: row.plain, first: v.first.text, second: v.second.text, later: later.has(keyOf(slot)), typing: typing.get(slot.card) ?? null };
     return [slot.half === null ? open : { ...open, half: slot.half, otherOpen: !counting(db, slot.card, (1 - slot.half) as Half) }];
   });
   const answered: AnsweredCard[] = [];
@@ -650,6 +681,7 @@ export function earlierAnswers(db: DatabaseSync): AnsweredCard[] {
 }
 
 export interface Pair {
+  audiences?: Audience[];
   card: number;
   /** The card's id in its deck. */
   id: string;
@@ -657,6 +689,7 @@ export interface Pair {
   other: { voice: string; text: string };
 }
 export interface Single {
+  audiences?: Audience[];
   card: number;
   id: string;
   voice: string;
@@ -675,10 +708,20 @@ export function pairsOf(db: DatabaseSync): { pairs: Pair[]; singles: Single[] } 
   const singles: Single[] = [];
   for (const row of db.prepare("SELECT n, id, to_whom, about, plain, test, flip FROM cards WHERE test = 0 ORDER BY n").all() as unknown as (CardRow & { id: string })[]) {
     const v = versionsOf(db, row);
+    const fits = fitsOf(db, row.n);
+    const marks = [fits.first, fits.second];
+    for (const h of [0, 1] as const) {
+      if (marks[h]!.length) singles.push({ card: row.n, id: row.id, ...(h === 0 ? v.first : v.second), yes: true, audiences: marks[h]! });
+    }
+    const pair = (kept: Half) => {
+      if (marks[1 - kept]!.length) return;
+      pairs.push({ card: row.n, id: row.id, kept: kept === 0 ? v.first : v.second, other: kept === 0 ? v.second : v.first,
+        ...(marks[kept]!.length ? { audiences: marks[kept]! } : {}) });
+    };
     const whole = counting(db, row.n);
     if (whole) {
-      if (whole.answer === "first") pairs.push({ card: row.n, id: row.id, kept: v.first, other: v.second });
-      else if (whole.answer === "second") pairs.push({ card: row.n, id: row.id, kept: v.second, other: v.first });
+      if (whole.answer === "first") pair(0);
+      else if (whole.answer === "second") pair(1);
       continue;
     }
     const halves = ([0, 1] as const).map((h) => {
@@ -686,11 +729,11 @@ export function pairsOf(db: DatabaseSync): { pairs: Pair[]; singles: Single[] } 
       return c && c.answer !== "fixed" ? c.answer !== "neither" : null;
     });
     const [a, b] = halves;
-    if (a !== null && b !== null && a !== b) pairs.push({ card: row.n, id: row.id, kept: a ? v.first : v.second, other: a ? v.second : v.first });
+    if (a !== null && b !== null && a !== b) pair(a ? 0 : 1);
     else if ((a === null) !== (b === null)) {
       const h = a === null ? 1 : 0;
       const version = h === 0 ? v.first : v.second;
-      singles.push({ card: row.n, id: row.id, ...version, yes: (h === 0 ? a : b)! });
+      if (!marks[h]!.length) singles.push({ card: row.n, id: row.id, ...version, yes: (h === 0 ? a : b)! });
     }
   }
   return { pairs, singles };

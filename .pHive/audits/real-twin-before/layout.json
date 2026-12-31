@@ -1,0 +1,2367 @@
+[
+ {
+  "screen": "home",
+  "width": 1440,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1124,
+  "emptyRight": 316,
+  "emptyShare": 22,
+  "overflowX": 0,
+  "pageScreens": 2.2,
+  "longestLines": [
+   {
+    "chars": 20,
+    "px": 402,
+    "lines": 2,
+    "text": "“What am I best at, and what shows it?”"
+   },
+   {
+    "chars": 19,
+    "px": 292,
+    "lines": 2,
+    "text": "Done Choose who thinks with your twin"
+   },
+   {
+    "chars": 19,
+    "px": 291,
+    "lines": 2,
+    "text": "See everything that waits for your yes"
+   },
+   {
+    "chars": 15,
+    "px": 190,
+    "lines": 2,
+    "text": "and 34 more wait for your yes"
+   },
+   {
+    "chars": 12,
+    "px": 162,
+    "lines": 2,
+    "text": "Ask your twin something"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 65,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    ".pilcrow",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    ".mo-link[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "li:nth-child(7) > .mo-link[href$=\"#/waiting\"]",
+    ".mo-link[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]",
+    ".sample-question",
+    "ol > li:nth-child(4) > .mo-link",
+    "a[href=\"#/record?view=facts\"] > .count-go > span[aria-hidden=\"true\"]",
+    ".count-card[href$=\"#/record\"] > .count-go > span[aria-hidden=\"true\"]",
+    "a[href=\"#/record?view=evidence\"] > .count-go > span[aria-hidden=\"true\"]",
+    "a[href=\"#/record?view=recordings\"] > .count-go > span[aria-hidden=\"true\"]",
+    ".home-go"
+   ]
+  }
+ },
+ {
+  "screen": "timeline",
+  "width": 1440,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1124,
+  "emptyRight": 316,
+  "emptyShare": 22,
+  "overflowX": 0,
+  "pageScreens": 1.2,
+  "longestLines": [
+   {
+    "chars": 137,
+    "px": 916,
+    "lines": 2,
+    "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior s"
+   }
+  ],
+  "bars": [
+   {
+    "name": "print-queue-worker",
+    "barPx": 113,
+    "namePx": 110,
+    "shown": 0.9552897936151106,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Workshop manager",
+    "barPx": 659,
+    "namePx": 109,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "map-tiles-proxy",
+    "barPx": 129,
+    "namePx": 87,
+    "shown": 1,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Interim operations lead for order systems and print automation",
+    "barPx": 28,
+    "namePx": 347,
+    "shown": 0.05892091250900577,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Frame builder and tools developer",
+    "barPx": 378,
+    "namePx": 186,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "tube-miter-core",
+    "barPx": 84,
+    "namePx": 89,
+    "shown": 0.8632093360408236,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "orders-sync-api-v2",
+    "barPx": 257,
+    "namePx": 101,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "react-spoke-calc",
+    "barPx": 12,
+    "namePx": 90,
+    "shown": 0.04965413411458333,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Jig planner",
+    "barPx": 193,
+    "namePx": 59,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "jig-planner-cli",
+    "barPx": 48,
+    "namePx": 76,
+    "shown": 0.534833406147204,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "frame-geometry-wasm",
+    "barPx": 28,
+    "namePx": 130,
+    "shown": 0.15930511911485837,
+    "openEnd": false,
+    "textPx": 14
+   }
+  ],
+  "undatedSentence": {
+   "chars": 274,
+   "y": 764,
+   "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior software developer, Evening class teacher, Consultant, Volunteer mechanic, Board treasurer, Guest lecturer, eslint-config-bench, parts-db-migrations, shop-site-next, dotfiles, tmp-cutlist-test-2."
+  },
+  "running": [],
+  "contrast": {
+   "checked": 15,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    ".pilcrow",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]",
+    "text[x=\"154\"]",
+    "text[x=\"205.09000684462697\"]",
+    "text[x=\"256.18001368925394\"]",
+    "text[x=\"307.40999315537306\"]",
+    "text[x=\"358.5\"]",
+    "text[x=\"409.59000684462694\"]",
+    "text[x=\"460.68001368925394\"]",
+    "text[x=\"511.909993155373\"]",
+    "text[x=\"563\"]",
+    "text[x=\"614.0900068446269\"]",
+    "text[x=\"665.1800136892539\"]",
+    "text[x=\"716.4099931553731\"]",
+    "text[x=\"767.5\"]",
+    "text[x=\"818.5900068446269\"]",
+    "text[x=\"869.680013689254\"]",
+    "text[x=\"920.9099931553731\"]",
+    ".tl-chart > .lab[y=\"80\"][x=\"0\"]",
+    "text[x=\"170.59753593429159\"]",
+    "text[x=\"277.1167008898015\"]",
+    "text[x=\"319.6683778234086\"]",
+    "text[x=\"520.249144421629\"]",
+    "text[x=\"575.2583846680357\"]",
+    "text[x=\"639.2258726899383\"]",
+    "text[x=\"703.3333333333333\"]",
+    "text[x=\"733.0075290896646\"]",
+    "text[x=\"771.5\"]",
+    "text[x=\"775.839151266256\"]",
+    "text[x=\"839.3867214236824\"]",
+    ".tl-chart > .lab[y=\"260\"][x=\"0\"]",
+    "g[aria-label=\"TypeScript, 1 moment shown\"] > .tl-name[y=\"311\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Brazing, 1 moment shown\"] > .tl-name[y=\"371\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Kubernetes, 0 moments shown\"] > .tl-name[y=\"431\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Perl, 0 moments shown\"] > .tl-name[y=\"491\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"SQL, 0 moments shown\"] > .tl-name[y=\"551\"][clip-path=\"url(#tl-names)\"]"
+   ]
+  }
+ },
+ {
+  "screen": "record",
+  "width": 1440,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1124,
+  "emptyRight": 316,
+  "emptyShare": 22,
+  "overflowX": 0,
+  "pageScreens": 1.1,
+  "longestLines": [],
+  "running": [],
+  "contrast": {
+   "checked": 69,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    ".pilcrow",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]"
+   ]
+  }
+ },
+ {
+  "screen": "settings",
+  "width": 1440,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 768,
+  "emptyRight": 672,
+  "emptyShare": 47,
+  "overflowX": 0,
+  "pageScreens": 4,
+  "longestLines": [
+   {
+    "chars": 77,
+    "px": 562,
+    "lines": 2,
+    "text": "Open your twin from your phone or another computer on your Tailscale network. So"
+   },
+   {
+    "chars": 55,
+    "px": 556,
+    "lines": 2,
+    "text": "This copy runs from the command line or a checkout. Look now to see releases; in"
+   },
+   {
+    "chars": 50,
+    "px": 555,
+    "lines": 2,
+    "text": "Chosen: made-up-large:8b, on this computer. Ollama is not running, so answers wa"
+   },
+   {
+    "chars": 24,
+    "px": 389,
+    "lines": 2,
+    "text": "Fetch a model, for example ollama pull llama3.2."
+   },
+   {
+    "chars": 21,
+    "px": 151,
+    "lines": 2,
+    "text": "Your twin: records, documents, recordings"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 81,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]",
+    ".pilcrow",
+    "a[href$=\"#/sides\"]",
+    "a[href$=\"#/seen\"]",
+    "a[href$=\"#/public\"]",
+    "a[href$=\"#/neighbours\"]"
+   ]
+  }
+ },
+ {
+  "screen": "voice-hand",
+  "width": 1440,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1091,
+  "emptyRight": 349,
+  "emptyShare": 24,
+  "overflowX": 0,
+  "pageScreens": 1,
+  "longestLines": [
+   {
+    "chars": 51,
+    "px": 421,
+    "lines": 2,
+    "text": "The frame will be ready on Thursday, two days late. The paint needed a second co"
+   },
+   {
+    "chars": 29,
+    "px": 250,
+    "lines": 2,
+    "text": "They come here as you give them. You can change every one."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 10,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    ".pilcrow",
+    "a[href$=\"#/settings\"]",
+    "b",
+    "u",
+    ".vc-back-text",
+    ".vc-which",
+    "#vc-q",
+    ".vc-to",
+    ".vc-hint",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "voice-both",
+  "width": 1440,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1091,
+  "emptyRight": 349,
+  "emptyShare": 24,
+  "overflowX": 0,
+  "pageScreens": 1,
+  "longestLines": [
+   {
+    "chars": 29,
+    "px": 250,
+    "lines": 2,
+    "text": "They come here as you give them. You can change every one."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 11,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    ".pilcrow",
+    "a[href$=\"#/settings\"]",
+    ".vc-sides > button:nth-child(1)",
+    ".vc-sides > button:nth-child(2)",
+    "#vc-q",
+    ".vc-to",
+    ".vc-hint",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "voice-one",
+  "width": 1440,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1091,
+  "emptyRight": 349,
+  "emptyShare": 24,
+  "overflowX": 0,
+  "pageScreens": 1,
+  "longestLines": [
+   {
+    "chars": 29,
+    "px": 250,
+    "lines": 2,
+    "text": "They come here as you give them. You can change every one."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 10,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    ".pilcrow",
+    "a[href$=\"#/settings\"]",
+    "#vc-q",
+    ".vc-to",
+    ".vc-corner",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "home",
+  "width": 1440,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1124,
+  "emptyRight": 316,
+  "emptyShare": 22,
+  "overflowX": 0,
+  "pageScreens": 2.2,
+  "longestLines": [
+   {
+    "chars": 20,
+    "px": 402,
+    "lines": 2,
+    "text": "“What am I best at, and what shows it?”"
+   },
+   {
+    "chars": 19,
+    "px": 292,
+    "lines": 2,
+    "text": "Done Choose who thinks with your twin"
+   },
+   {
+    "chars": 19,
+    "px": 291,
+    "lines": 2,
+    "text": "See everything that waits for your yes"
+   },
+   {
+    "chars": 15,
+    "px": 190,
+    "lines": 2,
+    "text": "and 34 more wait for your yes"
+   },
+   {
+    "chars": 12,
+    "px": 162,
+    "lines": 2,
+    "text": "Ask your twin something"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 65,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    ".pilcrow",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    ".mo-link[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "li:nth-child(7) > .mo-link[href$=\"#/waiting\"]",
+    ".mo-link[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]",
+    ".sample-question",
+    "ol > li:nth-child(4) > .mo-link",
+    "a[href=\"#/record?view=facts\"] > .count-go > span[aria-hidden=\"true\"]",
+    ".count-card[href$=\"#/record\"] > .count-go > span[aria-hidden=\"true\"]",
+    "a[href=\"#/record?view=evidence\"] > .count-go > span[aria-hidden=\"true\"]",
+    "a[href=\"#/record?view=recordings\"] > .count-go > span[aria-hidden=\"true\"]",
+    ".home-go"
+   ]
+  }
+ },
+ {
+  "screen": "timeline",
+  "width": 1440,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1124,
+  "emptyRight": 316,
+  "emptyShare": 22,
+  "overflowX": 0,
+  "pageScreens": 1.2,
+  "longestLines": [
+   {
+    "chars": 137,
+    "px": 916,
+    "lines": 2,
+    "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior s"
+   }
+  ],
+  "bars": [
+   {
+    "name": "print-queue-worker",
+    "barPx": 113,
+    "namePx": 110,
+    "shown": 0.9552897936151106,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Workshop manager",
+    "barPx": 659,
+    "namePx": 109,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "map-tiles-proxy",
+    "barPx": 129,
+    "namePx": 87,
+    "shown": 1,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Interim operations lead for order systems and print automation",
+    "barPx": 28,
+    "namePx": 347,
+    "shown": 0.05892091250900577,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Frame builder and tools developer",
+    "barPx": 378,
+    "namePx": 186,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "tube-miter-core",
+    "barPx": 84,
+    "namePx": 89,
+    "shown": 0.8632093360408236,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "orders-sync-api-v2",
+    "barPx": 257,
+    "namePx": 101,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "react-spoke-calc",
+    "barPx": 12,
+    "namePx": 90,
+    "shown": 0.04965413411458333,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Jig planner",
+    "barPx": 193,
+    "namePx": 59,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "jig-planner-cli",
+    "barPx": 48,
+    "namePx": 76,
+    "shown": 0.534833406147204,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "frame-geometry-wasm",
+    "barPx": 28,
+    "namePx": 130,
+    "shown": 0.15930511911485837,
+    "openEnd": false,
+    "textPx": 14
+   }
+  ],
+  "undatedSentence": {
+   "chars": 274,
+   "y": 764,
+   "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior software developer, Evening class teacher, Consultant, Volunteer mechanic, Board treasurer, Guest lecturer, eslint-config-bench, parts-db-migrations, shop-site-next, dotfiles, tmp-cutlist-test-2."
+  },
+  "running": [],
+  "contrast": {
+   "checked": 15,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    ".pilcrow",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]",
+    "text[x=\"154\"]",
+    "text[x=\"205.09000684462697\"]",
+    "text[x=\"256.18001368925394\"]",
+    "text[x=\"307.40999315537306\"]",
+    "text[x=\"358.5\"]",
+    "text[x=\"409.59000684462694\"]",
+    "text[x=\"460.68001368925394\"]",
+    "text[x=\"511.909993155373\"]",
+    "text[x=\"563\"]",
+    "text[x=\"614.0900068446269\"]",
+    "text[x=\"665.1800136892539\"]",
+    "text[x=\"716.4099931553731\"]",
+    "text[x=\"767.5\"]",
+    "text[x=\"818.5900068446269\"]",
+    "text[x=\"869.680013689254\"]",
+    "text[x=\"920.9099931553731\"]",
+    ".tl-chart > .lab[y=\"80\"][x=\"0\"]",
+    "text[x=\"170.59753593429159\"]",
+    "text[x=\"277.1167008898015\"]",
+    "text[x=\"319.6683778234086\"]",
+    "text[x=\"520.249144421629\"]",
+    "text[x=\"575.2583846680357\"]",
+    "text[x=\"639.2258726899383\"]",
+    "text[x=\"703.3333333333333\"]",
+    "text[x=\"733.0075290896646\"]",
+    "text[x=\"771.5\"]",
+    "text[x=\"775.839151266256\"]",
+    "text[x=\"839.3867214236824\"]",
+    ".tl-chart > .lab[y=\"260\"][x=\"0\"]",
+    "g[aria-label=\"TypeScript, 1 moment shown\"] > .tl-name[y=\"311\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Brazing, 1 moment shown\"] > .tl-name[y=\"371\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Kubernetes, 0 moments shown\"] > .tl-name[y=\"431\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Perl, 0 moments shown\"] > .tl-name[y=\"491\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"SQL, 0 moments shown\"] > .tl-name[y=\"551\"][clip-path=\"url(#tl-names)\"]"
+   ]
+  }
+ },
+ {
+  "screen": "record",
+  "width": 1440,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1124,
+  "emptyRight": 316,
+  "emptyShare": 22,
+  "overflowX": 0,
+  "pageScreens": 1.1,
+  "longestLines": [],
+  "running": [],
+  "contrast": {
+   "checked": 69,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    ".pilcrow",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]"
+   ]
+  }
+ },
+ {
+  "screen": "settings",
+  "width": 1440,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 768,
+  "emptyRight": 672,
+  "emptyShare": 47,
+  "overflowX": 0,
+  "pageScreens": 4,
+  "longestLines": [
+   {
+    "chars": 77,
+    "px": 562,
+    "lines": 2,
+    "text": "Open your twin from your phone or another computer on your Tailscale network. So"
+   },
+   {
+    "chars": 55,
+    "px": 556,
+    "lines": 2,
+    "text": "This copy runs from the command line or a checkout. Look now to see releases; in"
+   },
+   {
+    "chars": 50,
+    "px": 555,
+    "lines": 2,
+    "text": "Chosen: made-up-large:8b, on this computer. Ollama is not running, so answers wa"
+   },
+   {
+    "chars": 24,
+    "px": 389,
+    "lines": 2,
+    "text": "Fetch a model, for example ollama pull llama3.2."
+   },
+   {
+    "chars": 21,
+    "px": 151,
+    "lines": 2,
+    "text": "Your twin: records, documents, recordings"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 81,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]",
+    ".pilcrow",
+    "a[href$=\"#/sides\"]",
+    "a[href$=\"#/seen\"]",
+    "a[href$=\"#/public\"]",
+    "a[href$=\"#/neighbours\"]"
+   ]
+  }
+ },
+ {
+  "screen": "voice-hand",
+  "width": 1440,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1091,
+  "emptyRight": 349,
+  "emptyShare": 24,
+  "overflowX": 0,
+  "pageScreens": 1,
+  "longestLines": [
+   {
+    "chars": 51,
+    "px": 421,
+    "lines": 2,
+    "text": "The frame will be ready on Thursday, two days late. The paint needed a second co"
+   },
+   {
+    "chars": 29,
+    "px": 250,
+    "lines": 2,
+    "text": "They come here as you give them. You can change every one."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 10,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    ".pilcrow",
+    "a[href$=\"#/settings\"]",
+    "b",
+    "u",
+    ".vc-back-text",
+    ".vc-which",
+    "#vc-q",
+    ".vc-to",
+    ".vc-hint",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "voice-both",
+  "width": 1440,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1091,
+  "emptyRight": 349,
+  "emptyShare": 24,
+  "overflowX": 0,
+  "pageScreens": 1,
+  "longestLines": [
+   {
+    "chars": 29,
+    "px": 250,
+    "lines": 2,
+    "text": "They come here as you give them. You can change every one."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 11,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    ".pilcrow",
+    "a[href$=\"#/settings\"]",
+    ".vc-sides > button:nth-child(1)",
+    ".vc-sides > button:nth-child(2)",
+    "#vc-q",
+    ".vc-to",
+    ".vc-hint",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "voice-one",
+  "width": 1440,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1091,
+  "emptyRight": 349,
+  "emptyShare": 24,
+  "overflowX": 0,
+  "pageScreens": 1,
+  "longestLines": [
+   {
+    "chars": 29,
+    "px": 250,
+    "lines": 2,
+    "text": "They come here as you give them. You can change every one."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 10,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    ".pilcrow",
+    "a[href$=\"#/settings\"]",
+    "#vc-q",
+    ".vc-to",
+    ".vc-corner",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "home",
+  "width": 390,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 3.1,
+  "longestLines": [
+   {
+    "chars": 28,
+    "px": 292,
+    "lines": 2,
+    "text": "Each sentence of the answer links to where it came from."
+   },
+   {
+    "chars": 27,
+    "px": 301,
+    "lines": 2,
+    "text": "Five short cards about how you sound, about a minute."
+   },
+   {
+    "chars": 20,
+    "px": 308,
+    "lines": 2,
+    "text": "“What am I best at, and what shows it?”"
+   },
+   {
+    "chars": 19,
+    "px": 291,
+    "lines": 2,
+    "text": "See everything that waits for your yes"
+   },
+   {
+    "chars": 15,
+    "px": 190,
+    "lines": 2,
+    "text": "and 34 more wait for your yes"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 71,
+   "failures": [],
+   "review": [
+    ".sample-question",
+    "li:nth-child(4) > .mo-link",
+    "a[href=\"#/record?view=facts\"] > .count-go > span[aria-hidden=\"true\"]",
+    ".count-card[href$=\"#/record\"] > .count-go > span[aria-hidden=\"true\"]",
+    "a[href=\"#/record?view=evidence\"] > .count-go > span[aria-hidden=\"true\"]",
+    "a[href=\"#/record?view=recordings\"] > .count-go > span[aria-hidden=\"true\"]",
+    ".home-go"
+   ]
+  }
+ },
+ {
+  "screen": "timeline",
+  "width": 390,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 5.9,
+  "longestLines": [
+   {
+    "chars": 48,
+    "px": 349,
+    "lines": 2,
+    "text": "Interim operations lead for order systems and print automation from February 201"
+   },
+   {
+    "chars": 46,
+    "px": 331,
+    "lines": 6,
+    "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior s"
+   },
+   {
+    "chars": 37,
+    "px": 350,
+    "lines": 2,
+    "text": "Frame builder and tools developer from March 2018; the end is not on file"
+   },
+   {
+    "chars": 37,
+    "px": 350,
+    "lines": 2,
+    "text": "Frame builder and tools developer from March 2018; the end is not on file"
+   },
+   {
+    "chars": 37,
+    "px": 350,
+    "lines": 2,
+    "text": "Frame builder and tools developer from March 2018; the end is not on file"
+   }
+  ],
+  "undatedSentence": {
+   "chars": 274,
+   "y": 4382,
+   "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior software developer, Evening class teacher, Consultant, Volunteer mechanic, Board treasurer, Guest lecturer, eslint-config-bench, parts-db-migrations, shop-site-next, dotfiles, tmp-cutlist-test-2."
+  },
+  "running": [],
+  "contrast": {
+   "checked": 150,
+   "failures": [],
+   "review": []
+  }
+ },
+ {
+  "screen": "timeline-chart",
+  "width": 390,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 736,
+  "emptyRight": -346,
+  "emptyShare": -89,
+  "overflowX": 0,
+  "pageScreens": 1.6,
+  "longestLines": [
+   {
+    "chars": 46,
+    "px": 331,
+    "lines": 6,
+    "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior s"
+   },
+   {
+    "chars": 34,
+    "px": 346,
+    "lines": 2,
+    "text": "Slide the chart sideways to see every year. It opens on the newest."
+   },
+   {
+    "chars": 34,
+    "px": 335,
+    "lines": 2,
+    "text": "Pick a moment to see its words. Pick a theme to see when it came up."
+   }
+  ],
+  "bars": [
+   {
+    "name": "print-queue-worker",
+    "barPx": 87,
+    "namePx": 86,
+    "shown": 0.9439212788286926,
+    "openEnd": false,
+    "textPx": 11
+   },
+   {
+    "name": "Workshop manager",
+    "barPx": 509,
+    "namePx": 86,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 11
+   },
+   {
+    "name": "map-tiles-proxy",
+    "barPx": 99,
+    "namePx": 69,
+    "shown": 1,
+    "openEnd": false,
+    "textPx": 11
+   },
+   {
+    "name": "Interim operations lead for order systems and print automation",
+    "barPx": 22,
+    "namePx": 273,
+    "shown": 0.05785529168097527,
+    "openEnd": false,
+    "textPx": 11
+   },
+   {
+    "name": "Frame builder and tools developer",
+    "barPx": 292,
+    "namePx": 150,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 11
+   },
+   {
+    "name": "tube-miter-core",
+    "barPx": 65,
+    "namePx": 68,
+    "shown": 0.8727792832132525,
+    "openEnd": false,
+    "textPx": 11
+   },
+   {
+    "name": "orders-sync-api-v2",
+    "barPx": 199,
+    "namePx": 80,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 11
+   },
+   {
+    "name": "react-spoke-calc",
+    "barPx": 9,
+    "namePx": 69,
+    "shown": 0.050034675045289856,
+    "openEnd": false,
+    "textPx": 11
+   },
+   {
+    "name": "Jig planner",
+    "barPx": 149,
+    "namePx": 48,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 11
+   },
+   {
+    "name": "jig-planner-cli",
+    "barPx": 37,
+    "namePx": 62,
+    "shown": 0.5064628354964718,
+    "openEnd": false,
+    "textPx": 12
+   },
+   {
+    "name": "frame-geometry-wasm",
+    "barPx": 22,
+    "namePx": 98,
+    "shown": 0.16324973592952807,
+    "openEnd": false,
+    "textPx": 11
+   }
+  ],
+  "undatedSentence": {
+   "chars": 274,
+   "y": 794,
+   "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior software developer, Evening class teacher, Consultant, Volunteer mechanic, Board treasurer, Guest lecturer, eslint-config-bench, parts-db-migrations, shop-site-next, dotfiles, tmp-cutlist-test-2."
+  },
+  "running": [],
+  "contrast": {
+   "checked": 22,
+   "failures": [],
+   "review": [
+    "text[x=\"154\"]",
+    "text[x=\"205.09000684462697\"]",
+    "text[x=\"256.18001368925394\"]",
+    "text[x=\"307.40999315537306\"]",
+    "text[x=\"358.5\"]",
+    "text[x=\"409.59000684462694\"]",
+    "text[x=\"460.68001368925394\"]",
+    "text[x=\"511.909993155373\"]",
+    "text[x=\"563\"]",
+    "text[x=\"614.0900068446269\"]",
+    "text[x=\"665.1800136892539\"]",
+    "text[x=\"716.4099931553731\"]",
+    "text[x=\"767.5\"]",
+    "text[x=\"818.5900068446269\"]",
+    "text[x=\"869.680013689254\"]",
+    "text[x=\"920.9099931553731\"]",
+    ".tl-chart > .lab[y=\"80\"][x=\"0\"]",
+    "text[x=\"170.59753593429159\"]",
+    "text[x=\"277.1167008898015\"]",
+    "text[x=\"319.6683778234086\"]",
+    "text[x=\"520.249144421629\"]",
+    "text[x=\"575.2583846680357\"]",
+    "text[x=\"639.2258726899383\"]",
+    "text[x=\"703.3333333333333\"]",
+    "text[x=\"733.0075290896646\"]",
+    "text[x=\"771.5\"]",
+    "text[x=\"775.839151266256\"]",
+    "text[x=\"839.3867214236824\"]",
+    ".tl-chart > .lab[y=\"260\"][x=\"0\"]",
+    "g[aria-label=\"TypeScript, 1 moment shown\"] > .tl-name[y=\"311\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Brazing, 1 moment shown\"] > .tl-name[y=\"371\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Kubernetes, 0 moments shown\"] > .tl-name[y=\"431\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Perl, 0 moments shown\"] > .tl-name[y=\"491\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"SQL, 0 moments shown\"] > .tl-name[y=\"551\"][clip-path=\"url(#tl-names)\"]",
+    ".tl-pinned > .lab[y=\"80\"][x=\"0\"]",
+    ".tl-pinned > .lab[y=\"260\"][x=\"0\"]",
+    ".tl-pinned > .tl-name[y=\"311\"][clip-path=\"url(#tl-names)\"]",
+    ".tl-pinned > .tl-name[y=\"371\"][clip-path=\"url(#tl-names)\"]",
+    ".tl-pinned > .tl-name[y=\"431\"][clip-path=\"url(#tl-names)\"]",
+    ".tl-pinned > .tl-name[y=\"491\"][clip-path=\"url(#tl-names)\"]",
+    ".tl-pinned > .tl-name[y=\"551\"][clip-path=\"url(#tl-names)\"]"
+   ]
+  }
+ },
+ {
+  "screen": "record",
+  "width": 390,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 3,
+  "longestLines": [
+   {
+    "chars": 37,
+    "px": 335,
+    "lines": 2,
+    "text": "“Not on file” does not mean no. It means nothing in the twin says it yet."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 70,
+   "failures": [],
+   "review": []
+  }
+ },
+ {
+  "screen": "settings",
+  "width": 390,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 5.1,
+  "longestLines": [
+   {
+    "chars": 55,
+    "px": 350,
+    "lines": 2,
+    "text": "This copy runs from the command line or a checkout. Look now to see releases; in"
+   },
+   {
+    "chars": 51,
+    "px": 356,
+    "lines": 3,
+    "text": "Open your twin from your phone or another computer on your Tailscale network. So"
+   },
+   {
+    "chars": 50,
+    "px": 353,
+    "lines": 2,
+    "text": "Chosen: made-up-large:8b, on this computer. Ollama is not running, so answers wa"
+   },
+   {
+    "chars": 42,
+    "px": 336,
+    "lines": 3,
+    "text": "When you ask, check a draft or press Read it for me: what the twin finds for it,"
+   },
+   {
+    "chars": 41,
+    "px": 330,
+    "lines": 2,
+    "text": "This fallback uses the computer’s existing Tailscale connection and an HTTPS por"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 87,
+   "failures": [],
+   "review": [
+    "a[href$=\"#/sides\"]",
+    "a[href$=\"#/seen\"]",
+    "a[href$=\"#/public\"]",
+    "a[href$=\"#/neighbours\"]"
+   ]
+  }
+ },
+ {
+  "screen": "voice-hand",
+  "width": 390,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 1.1,
+  "longestLines": [
+   {
+    "chars": 34,
+    "px": 288,
+    "lines": 3,
+    "text": "The frame will be ready on Thursday, two days late. The paint needed a second co"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 13,
+   "failures": [],
+   "review": [
+    "b",
+    "u",
+    ".vc-back-text",
+    ".vc-which",
+    "#vc-q",
+    ".vc-to",
+    ".vc-hint",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "voice-both",
+  "width": 390,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 1.2,
+  "longestLines": [
+   {
+    "chars": 33,
+    "px": 289,
+    "lines": 2,
+    "text": "To a client, about a late frame. Throw it away and keep the other."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 14,
+   "failures": [],
+   "review": [
+    ".vc-sides > button:nth-child(1)",
+    ".vc-sides > button:nth-child(2)",
+    "#vc-q",
+    ".vc-to",
+    ".vc-hint",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "voice-one",
+  "width": 390,
+  "theme": "light",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 1.2,
+  "longestLines": [],
+  "running": [],
+  "contrast": {
+   "checked": 13,
+   "failures": [],
+   "review": [
+    "#vc-q",
+    ".vc-to",
+    ".vc-corner",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "home",
+  "width": 390,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 3.1,
+  "longestLines": [
+   {
+    "chars": 28,
+    "px": 292,
+    "lines": 2,
+    "text": "Each sentence of the answer links to where it came from."
+   },
+   {
+    "chars": 27,
+    "px": 301,
+    "lines": 2,
+    "text": "Five short cards about how you sound, about a minute."
+   },
+   {
+    "chars": 20,
+    "px": 308,
+    "lines": 2,
+    "text": "“What am I best at, and what shows it?”"
+   },
+   {
+    "chars": 19,
+    "px": 291,
+    "lines": 2,
+    "text": "See everything that waits for your yes"
+   },
+   {
+    "chars": 15,
+    "px": 190,
+    "lines": 2,
+    "text": "and 34 more wait for your yes"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 71,
+   "failures": [],
+   "review": [
+    ".sample-question",
+    "li:nth-child(4) > .mo-link",
+    "a[href=\"#/record?view=facts\"] > .count-go > span[aria-hidden=\"true\"]",
+    ".count-card[href$=\"#/record\"] > .count-go > span[aria-hidden=\"true\"]",
+    "a[href=\"#/record?view=evidence\"] > .count-go > span[aria-hidden=\"true\"]",
+    "a[href=\"#/record?view=recordings\"] > .count-go > span[aria-hidden=\"true\"]",
+    ".home-go"
+   ]
+  }
+ },
+ {
+  "screen": "timeline",
+  "width": 390,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 5.9,
+  "longestLines": [
+   {
+    "chars": 48,
+    "px": 349,
+    "lines": 2,
+    "text": "Interim operations lead for order systems and print automation from February 201"
+   },
+   {
+    "chars": 46,
+    "px": 331,
+    "lines": 6,
+    "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior s"
+   },
+   {
+    "chars": 37,
+    "px": 350,
+    "lines": 2,
+    "text": "Frame builder and tools developer from March 2018; the end is not on file"
+   },
+   {
+    "chars": 37,
+    "px": 350,
+    "lines": 2,
+    "text": "Frame builder and tools developer from March 2018; the end is not on file"
+   },
+   {
+    "chars": 37,
+    "px": 350,
+    "lines": 2,
+    "text": "Frame builder and tools developer from March 2018; the end is not on file"
+   }
+  ],
+  "undatedSentence": {
+   "chars": 274,
+   "y": 4382,
+   "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior software developer, Evening class teacher, Consultant, Volunteer mechanic, Board treasurer, Guest lecturer, eslint-config-bench, parts-db-migrations, shop-site-next, dotfiles, tmp-cutlist-test-2."
+  },
+  "running": [],
+  "contrast": {
+   "checked": 150,
+   "failures": [],
+   "review": []
+  }
+ },
+ {
+  "screen": "timeline-chart",
+  "width": 390,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 736,
+  "emptyRight": -346,
+  "emptyShare": -89,
+  "overflowX": 0,
+  "pageScreens": 1.6,
+  "longestLines": [
+   {
+    "chars": 46,
+    "px": 331,
+    "lines": 6,
+    "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior s"
+   },
+   {
+    "chars": 34,
+    "px": 346,
+    "lines": 2,
+    "text": "Slide the chart sideways to see every year. It opens on the newest."
+   },
+   {
+    "chars": 34,
+    "px": 335,
+    "lines": 2,
+    "text": "Pick a moment to see its words. Pick a theme to see when it came up."
+   }
+  ],
+  "bars": [
+   {
+    "name": "print-queue-worker",
+    "barPx": 87,
+    "namePx": 86,
+    "shown": 0.9439212788286926,
+    "openEnd": false,
+    "textPx": 11
+   },
+   {
+    "name": "Workshop manager",
+    "barPx": 509,
+    "namePx": 86,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 11
+   },
+   {
+    "name": "map-tiles-proxy",
+    "barPx": 99,
+    "namePx": 69,
+    "shown": 1,
+    "openEnd": false,
+    "textPx": 11
+   },
+   {
+    "name": "Interim operations lead for order systems and print automation",
+    "barPx": 22,
+    "namePx": 273,
+    "shown": 0.05785529168097527,
+    "openEnd": false,
+    "textPx": 11
+   },
+   {
+    "name": "Frame builder and tools developer",
+    "barPx": 292,
+    "namePx": 150,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 11
+   },
+   {
+    "name": "tube-miter-core",
+    "barPx": 65,
+    "namePx": 68,
+    "shown": 0.8727792832132525,
+    "openEnd": false,
+    "textPx": 11
+   },
+   {
+    "name": "orders-sync-api-v2",
+    "barPx": 199,
+    "namePx": 80,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 11
+   },
+   {
+    "name": "react-spoke-calc",
+    "barPx": 9,
+    "namePx": 69,
+    "shown": 0.050034675045289856,
+    "openEnd": false,
+    "textPx": 11
+   },
+   {
+    "name": "Jig planner",
+    "barPx": 149,
+    "namePx": 48,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 11
+   },
+   {
+    "name": "jig-planner-cli",
+    "barPx": 37,
+    "namePx": 62,
+    "shown": 0.5064628354964718,
+    "openEnd": false,
+    "textPx": 12
+   },
+   {
+    "name": "frame-geometry-wasm",
+    "barPx": 22,
+    "namePx": 98,
+    "shown": 0.16324973592952807,
+    "openEnd": false,
+    "textPx": 11
+   }
+  ],
+  "undatedSentence": {
+   "chars": 274,
+   "y": 794,
+   "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior software developer, Evening class teacher, Consultant, Volunteer mechanic, Board treasurer, Guest lecturer, eslint-config-bench, parts-db-migrations, shop-site-next, dotfiles, tmp-cutlist-test-2."
+  },
+  "running": [],
+  "contrast": {
+   "checked": 22,
+   "failures": [],
+   "review": [
+    "text[x=\"154\"]",
+    "text[x=\"205.09000684462697\"]",
+    "text[x=\"256.18001368925394\"]",
+    "text[x=\"307.40999315537306\"]",
+    "text[x=\"358.5\"]",
+    "text[x=\"409.59000684462694\"]",
+    "text[x=\"460.68001368925394\"]",
+    "text[x=\"511.909993155373\"]",
+    "text[x=\"563\"]",
+    "text[x=\"614.0900068446269\"]",
+    "text[x=\"665.1800136892539\"]",
+    "text[x=\"716.4099931553731\"]",
+    "text[x=\"767.5\"]",
+    "text[x=\"818.5900068446269\"]",
+    "text[x=\"869.680013689254\"]",
+    "text[x=\"920.9099931553731\"]",
+    ".tl-chart > .lab[y=\"80\"][x=\"0\"]",
+    "text[x=\"170.59753593429159\"]",
+    "text[x=\"277.1167008898015\"]",
+    "text[x=\"319.6683778234086\"]",
+    "text[x=\"520.249144421629\"]",
+    "text[x=\"575.2583846680357\"]",
+    "text[x=\"639.2258726899383\"]",
+    "text[x=\"703.3333333333333\"]",
+    "text[x=\"733.0075290896646\"]",
+    "text[x=\"771.5\"]",
+    "text[x=\"775.839151266256\"]",
+    "text[x=\"839.3867214236824\"]",
+    ".tl-chart > .lab[y=\"260\"][x=\"0\"]",
+    "g[aria-label=\"TypeScript, 1 moment shown\"] > .tl-name[y=\"311\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Brazing, 1 moment shown\"] > .tl-name[y=\"371\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Kubernetes, 0 moments shown\"] > .tl-name[y=\"431\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Perl, 0 moments shown\"] > .tl-name[y=\"491\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"SQL, 0 moments shown\"] > .tl-name[y=\"551\"][clip-path=\"url(#tl-names)\"]",
+    ".tl-pinned > .lab[y=\"80\"][x=\"0\"]",
+    ".tl-pinned > .lab[y=\"260\"][x=\"0\"]",
+    ".tl-pinned > .tl-name[y=\"311\"][clip-path=\"url(#tl-names)\"]",
+    ".tl-pinned > .tl-name[y=\"371\"][clip-path=\"url(#tl-names)\"]",
+    ".tl-pinned > .tl-name[y=\"431\"][clip-path=\"url(#tl-names)\"]",
+    ".tl-pinned > .tl-name[y=\"491\"][clip-path=\"url(#tl-names)\"]",
+    ".tl-pinned > .tl-name[y=\"551\"][clip-path=\"url(#tl-names)\"]"
+   ]
+  }
+ },
+ {
+  "screen": "record",
+  "width": 390,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 3,
+  "longestLines": [
+   {
+    "chars": 37,
+    "px": 335,
+    "lines": 2,
+    "text": "“Not on file” does not mean no. It means nothing in the twin says it yet."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 70,
+   "failures": [],
+   "review": []
+  }
+ },
+ {
+  "screen": "settings",
+  "width": 390,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 5.1,
+  "longestLines": [
+   {
+    "chars": 55,
+    "px": 350,
+    "lines": 2,
+    "text": "This copy runs from the command line or a checkout. Look now to see releases; in"
+   },
+   {
+    "chars": 51,
+    "px": 356,
+    "lines": 3,
+    "text": "Open your twin from your phone or another computer on your Tailscale network. So"
+   },
+   {
+    "chars": 50,
+    "px": 353,
+    "lines": 2,
+    "text": "Chosen: made-up-large:8b, on this computer. Ollama is not running, so answers wa"
+   },
+   {
+    "chars": 42,
+    "px": 336,
+    "lines": 3,
+    "text": "When you ask, check a draft or press Read it for me: what the twin finds for it,"
+   },
+   {
+    "chars": 41,
+    "px": 330,
+    "lines": 2,
+    "text": "This fallback uses the computer’s existing Tailscale connection and an HTTPS por"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 87,
+   "failures": [],
+   "review": [
+    "a[href$=\"#/sides\"]",
+    "a[href$=\"#/seen\"]",
+    "a[href$=\"#/public\"]",
+    "a[href$=\"#/neighbours\"]"
+   ]
+  }
+ },
+ {
+  "screen": "voice-hand",
+  "width": 390,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 1.1,
+  "longestLines": [
+   {
+    "chars": 34,
+    "px": 288,
+    "lines": 3,
+    "text": "The frame will be ready on Thursday, two days late. The paint needed a second co"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 13,
+   "failures": [],
+   "review": [
+    "b",
+    "u",
+    ".vc-back-text",
+    ".vc-which",
+    "#vc-q",
+    ".vc-to",
+    ".vc-hint",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "voice-both",
+  "width": 390,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 1.2,
+  "longestLines": [
+   {
+    "chars": 33,
+    "px": 289,
+    "lines": 2,
+    "text": "To a client, about a late frame. Throw it away and keep the other."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 14,
+   "failures": [],
+   "review": [
+    ".vc-sides > button:nth-child(1)",
+    ".vc-sides > button:nth-child(2)",
+    "#vc-q",
+    ".vc-to",
+    ".vc-hint",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "voice-one",
+  "width": 390,
+  "theme": "dark",
+  "motion": "no-preference",
+  "window": 390,
+  "contentLeft": 16,
+  "contentRight": 374,
+  "emptyRight": 16,
+  "emptyShare": 4,
+  "overflowX": 0,
+  "pageScreens": 1.2,
+  "longestLines": [],
+  "running": [],
+  "contrast": {
+   "checked": 13,
+   "failures": [],
+   "review": [
+    "#vc-q",
+    ".vc-to",
+    ".vc-corner",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "home",
+  "width": 1440,
+  "theme": "light",
+  "motion": "reduce",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1124,
+  "emptyRight": 316,
+  "emptyShare": 22,
+  "overflowX": 0,
+  "pageScreens": 2.2,
+  "longestLines": [
+   {
+    "chars": 20,
+    "px": 402,
+    "lines": 2,
+    "text": "“What am I best at, and what shows it?”"
+   },
+   {
+    "chars": 19,
+    "px": 292,
+    "lines": 2,
+    "text": "Done Choose who thinks with your twin"
+   },
+   {
+    "chars": 19,
+    "px": 291,
+    "lines": 2,
+    "text": "See everything that waits for your yes"
+   },
+   {
+    "chars": 15,
+    "px": 190,
+    "lines": 2,
+    "text": "and 34 more wait for your yes"
+   },
+   {
+    "chars": 12,
+    "px": 162,
+    "lines": 2,
+    "text": "Ask your twin something"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 65,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    ".pilcrow",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    ".mo-link[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "li:nth-child(7) > .mo-link[href$=\"#/waiting\"]",
+    ".mo-link[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]",
+    ".sample-question",
+    "ol > li:nth-child(4) > .mo-link",
+    "a[href=\"#/record?view=facts\"] > .count-go > span[aria-hidden=\"true\"]",
+    ".count-card[href$=\"#/record\"] > .count-go > span[aria-hidden=\"true\"]",
+    "a[href=\"#/record?view=evidence\"] > .count-go > span[aria-hidden=\"true\"]",
+    "a[href=\"#/record?view=recordings\"] > .count-go > span[aria-hidden=\"true\"]",
+    ".home-go"
+   ]
+  }
+ },
+ {
+  "screen": "timeline",
+  "width": 1440,
+  "theme": "light",
+  "motion": "reduce",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1124,
+  "emptyRight": 316,
+  "emptyShare": 22,
+  "overflowX": 0,
+  "pageScreens": 1.2,
+  "longestLines": [
+   {
+    "chars": 137,
+    "px": 916,
+    "lines": 2,
+    "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior s"
+   }
+  ],
+  "bars": [
+   {
+    "name": "print-queue-worker",
+    "barPx": 113,
+    "namePx": 110,
+    "shown": 0.9552897936151106,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Workshop manager",
+    "barPx": 659,
+    "namePx": 109,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "map-tiles-proxy",
+    "barPx": 129,
+    "namePx": 87,
+    "shown": 1,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Interim operations lead for order systems and print automation",
+    "barPx": 28,
+    "namePx": 347,
+    "shown": 0.05892091250900577,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Frame builder and tools developer",
+    "barPx": 378,
+    "namePx": 186,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "tube-miter-core",
+    "barPx": 84,
+    "namePx": 89,
+    "shown": 0.8632093360408236,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "orders-sync-api-v2",
+    "barPx": 257,
+    "namePx": 101,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "react-spoke-calc",
+    "barPx": 12,
+    "namePx": 90,
+    "shown": 0.04965413411458333,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "Jig planner",
+    "barPx": 193,
+    "namePx": 59,
+    "shown": 1,
+    "openEnd": true,
+    "textPx": 14
+   },
+   {
+    "name": "jig-planner-cli",
+    "barPx": 48,
+    "namePx": 76,
+    "shown": 0.534833406147204,
+    "openEnd": false,
+    "textPx": 14
+   },
+   {
+    "name": "frame-geometry-wasm",
+    "barPx": 28,
+    "namePx": 130,
+    "shown": 0.15930511911485837,
+    "openEnd": false,
+    "textPx": 14
+   }
+  ],
+  "undatedSentence": {
+   "chars": 274,
+   "y": 764,
+   "text": "12 of what you did has no date, so it is not drawn: Software developer, Senior software developer, Evening class teacher, Consultant, Volunteer mechanic, Board treasurer, Guest lecturer, eslint-config-bench, parts-db-migrations, shop-site-next, dotfiles, tmp-cutlist-test-2."
+  },
+  "running": [],
+  "contrast": {
+   "checked": 15,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    ".pilcrow",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]",
+    "text[x=\"154\"]",
+    "text[x=\"205.09000684462697\"]",
+    "text[x=\"256.18001368925394\"]",
+    "text[x=\"307.40999315537306\"]",
+    "text[x=\"358.5\"]",
+    "text[x=\"409.59000684462694\"]",
+    "text[x=\"460.68001368925394\"]",
+    "text[x=\"511.909993155373\"]",
+    "text[x=\"563\"]",
+    "text[x=\"614.0900068446269\"]",
+    "text[x=\"665.1800136892539\"]",
+    "text[x=\"716.4099931553731\"]",
+    "text[x=\"767.5\"]",
+    "text[x=\"818.5900068446269\"]",
+    "text[x=\"869.680013689254\"]",
+    "text[x=\"920.9099931553731\"]",
+    ".tl-chart > .lab[y=\"80\"][x=\"0\"]",
+    "text[x=\"170.59753593429159\"]",
+    "text[x=\"277.1167008898015\"]",
+    "text[x=\"319.6683778234086\"]",
+    "text[x=\"520.249144421629\"]",
+    "text[x=\"575.2583846680357\"]",
+    "text[x=\"639.2258726899383\"]",
+    "text[x=\"703.3333333333333\"]",
+    "text[x=\"733.0075290896646\"]",
+    "text[x=\"771.5\"]",
+    "text[x=\"775.839151266256\"]",
+    "text[x=\"839.3867214236824\"]",
+    ".tl-chart > .lab[y=\"260\"][x=\"0\"]",
+    "g[aria-label=\"TypeScript, 1 moment shown\"] > .tl-name[y=\"311\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Brazing, 1 moment shown\"] > .tl-name[y=\"371\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Kubernetes, 0 moments shown\"] > .tl-name[y=\"431\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"Perl, 0 moments shown\"] > .tl-name[y=\"491\"][clip-path=\"url(#tl-names)\"]",
+    "g[aria-label=\"SQL, 0 moments shown\"] > .tl-name[y=\"551\"][clip-path=\"url(#tl-names)\"]"
+   ]
+  }
+ },
+ {
+  "screen": "record",
+  "width": 1440,
+  "theme": "light",
+  "motion": "reduce",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1124,
+  "emptyRight": 316,
+  "emptyShare": 22,
+  "overflowX": 0,
+  "pageScreens": 1.1,
+  "longestLines": [],
+  "running": [],
+  "contrast": {
+   "checked": 69,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    ".pilcrow",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]"
+   ]
+  }
+ },
+ {
+  "screen": "settings",
+  "width": 1440,
+  "theme": "light",
+  "motion": "reduce",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 768,
+  "emptyRight": 672,
+  "emptyShare": 47,
+  "overflowX": 0,
+  "pageScreens": 4,
+  "longestLines": [
+   {
+    "chars": 77,
+    "px": 562,
+    "lines": 2,
+    "text": "Open your twin from your phone or another computer on your Tailscale network. So"
+   },
+   {
+    "chars": 55,
+    "px": 556,
+    "lines": 2,
+    "text": "This copy runs from the command line or a checkout. Look now to see releases; in"
+   },
+   {
+    "chars": 50,
+    "px": 555,
+    "lines": 2,
+    "text": "Chosen: made-up-large:8b, on this computer. Ollama is not running, so answers wa"
+   },
+   {
+    "chars": 24,
+    "px": 389,
+    "lines": 2,
+    "text": "Fetch a model, for example ollama pull llama3.2."
+   },
+   {
+    "chars": 21,
+    "px": 151,
+    "lines": 2,
+    "text": "Your twin: records, documents, recordings"
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 81,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    "a[href$=\"#/settings\"]",
+    ".pilcrow",
+    "a[href$=\"#/sides\"]",
+    "a[href$=\"#/seen\"]",
+    "a[href$=\"#/public\"]",
+    "a[href$=\"#/neighbours\"]"
+   ]
+  }
+ },
+ {
+  "screen": "voice-hand",
+  "width": 1440,
+  "theme": "light",
+  "motion": "reduce",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1091,
+  "emptyRight": 349,
+  "emptyShare": 24,
+  "overflowX": 0,
+  "pageScreens": 1,
+  "longestLines": [
+   {
+    "chars": 51,
+    "px": 419,
+    "lines": 2,
+    "text": "The frame will be ready on Thursday, two days late. The paint needed a second co"
+   },
+   {
+    "chars": 29,
+    "px": 250,
+    "lines": 2,
+    "text": "They come here as you give them. You can change every one."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 10,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    ".pilcrow",
+    "a[href$=\"#/settings\"]",
+    "b",
+    "u",
+    ".vc-which",
+    "#vc-q",
+    ".vc-to",
+    ".vc-hint",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "voice-both",
+  "width": 1440,
+  "theme": "light",
+  "motion": "reduce",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1091,
+  "emptyRight": 349,
+  "emptyShare": 24,
+  "overflowX": 0,
+  "pageScreens": 1,
+  "longestLines": [
+   {
+    "chars": 29,
+    "px": 250,
+    "lines": 2,
+    "text": "They come here as you give them. You can change every one."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 11,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    ".pilcrow",
+    "a[href$=\"#/settings\"]",
+    ".vc-sides > button:nth-child(1)",
+    ".vc-sides > button:nth-child(2)",
+    "#vc-q",
+    ".vc-to",
+    ".vc-hint",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ },
+ {
+  "screen": "voice-one",
+  "width": 1440,
+  "theme": "light",
+  "motion": "reduce",
+  "window": 1440,
+  "contentLeft": 192,
+  "contentRight": 1091,
+  "emptyRight": 349,
+  "emptyShare": 24,
+  "overflowX": 0,
+  "pageScreens": 1,
+  "longestLines": [
+   {
+    "chars": 29,
+    "px": 250,
+    "lines": 2,
+    "text": "They come here as you give them. You can change every one."
+   }
+  ],
+  "running": [],
+  "contrast": {
+   "checked": 10,
+   "failures": [],
+   "review": [
+    "a[href=\"#/\"]",
+    "a[href$=\"#/talk\"]",
+    "a[href$=\"#/timeline\"]",
+    "a[href$=\"#/record\"]",
+    "a[href$=\"#/map\"]",
+    "a[href$=\"#/add\"]",
+    "a[href$=\"#/waiting\"]",
+    "a[href$=\"#/voice\"]",
+    ".pilcrow",
+    "a[href$=\"#/settings\"]",
+    "#vc-q",
+    ".vc-to",
+    ".vc-corner",
+    "#vc-msg",
+    ".vc-tools > .lk"
+   ]
+  }
+ }
+]

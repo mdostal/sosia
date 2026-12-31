@@ -1,0 +1,12 @@
+{
+ "prioritiesVersion": 1,
+ "target": "sosia",
+ "rules": [
+  {
+   "match": {
+    "route": "/#/timeline*"
+   },
+   "weight": 1000
+  }
+ ]
+}
