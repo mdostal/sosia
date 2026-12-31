@@ -584,6 +584,14 @@ export function recordingHoldOf(db: DatabaseSync, id: number): string | null {
   return recording ? recordingOf(db, recording, () => ownerNames(db)).held : null;
 }
 
+/** Whether a source link (recording or Circleback episode) points to a held or missing recording. */
+export function sourceHeld(db: DatabaseSync, source: string): string | null {
+  const origin = originOf(db, { source, sourceKind: "document" });
+  if (origin.from === "recording that cannot be found") return "its recording cannot be found";
+  if (origin.from !== "recording") return null;
+  return recordingHoldOf(db, Number(origin.link.split("/")[1]));
+}
+
 /** Owner window only: certificate numbers never belong to the program door. */
 export function openSource(db: DatabaseSync, link: string) {
   const result = open(db, link);

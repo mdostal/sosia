@@ -15,15 +15,18 @@ import { makeDemo } from "../demo.ts";
 import { addCareerEvidence, linkCareerNodes, upsertCareerNode } from "../graph/index.ts";
 import { indexFacts } from "../import-gigradar.ts";
 import { openTwin, setMeta, twinDbPath } from "../home.ts";
-import { accept, addDocument, addTranscript, DecisionError, holdRecording, listSuggestions, MirrorError, releaseRecording, suggest, takeBack, write, type Change } from "../record.ts";
+import { accept, addDocument, addTranscript, DecisionError, holdRecording, listSuggestions, MirrorError, releaseRecording, sayNoToFact, suggest, takeBack, write, type Change } from "../record.ts";
 
-let root: string, home: string;
+let root: string, home: string, twins = 0;
+function fresh(): string {
+  const dir = path.join(root, `twin-${++twins}`);
+  makeDemo({ home: dir });
+  write(dir, (db) => { db.exec("UPDATE career_nodes SET confirmation_state = 'owner_confirmed' WHERE kind IN ('employer','role','project','outcome'); DELETE FROM suggestions"); });
+  return dir;
+}
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-career-"));
-  home = path.join(root, "twin");
-  makeDemo({ home });
-  // The demo's own career would be on the cards too: these tests bring their own.
-  write(home, (db) => { db.exec("UPDATE career_nodes SET confirmation_state = 'owner_confirmed' WHERE kind IN ('employer','role','project','outcome'); DELETE FROM suggestions"); });
+  home = fresh();
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -112,11 +115,59 @@ describe("what a card holds", () => {
     for (let at = 1; at <= 5; at++) for (let n = 0; n < at; n++) role(paper(), "Potter", `Firm ${at}`);
     const first = read((db) => careerCards(db));
     expect(first.cards.map((one) => [one.employer, one.sources])).toEqual([["Firm 5", 5], ["Firm 4", 4], ["Firm 3", 3]]);
-    // The card the cursor names is answered meanwhile.
+    expect(first.more).toBe(true);
+    // The last card on page 1 is answered meanwhile.
     saved({ key: first.cards[2]!.lines[0]!.key, yes: false });
-    const second = read((db) => careerCards(db, { after: first.next! }));
+    const seen = first.cards.flatMap((one) => one.seen);
+    const second = read((db) => careerCards(db, { seen }));
     expect(second.cards.map((one) => one.employer)).toEqual(["Firm 2", "Firm 1"]);
-    expect(second.next).toBeNull();
+    expect(second.more).toBe(false);
+  });
+
+  it("pages by seen employer keys without repeating or skipping after partial answer, employer confirmation, or cleared rival claim", () => {
+    // 1. Partial answer drops source count of Firm A from 3 to 1; Firm A must not repeat on page 2.
+    for (let n = 0; n < 3; n++) role(paper(), "Potter", "Firm A");
+    role(paper(), "Smith", "Firm A");
+    for (let n = 0; n < 2; n++) role(paper(), "Potter", "Firm B");
+    for (let n = 0; n < 2; n++) role(paper(), "Potter", "Firm C");
+    role(paper(), "Potter", "Firm D");
+    const page1 = read((db) => careerCards(db, { limit: 3 }));
+    expect(page1.cards.map((c) => c.employer)).toEqual(["Firm A", "Firm B", "Firm C"]);
+    saved({ key: page1.cards[0]!.lines.find((l) => l.name === "Potter")!.key, yes: true });
+    const page2 = read((db) => careerCards(db, { limit: 3, seen: page1.cards.flatMap((c) => c.seen) }));
+    expect(page2.cards.map((c) => c.employer)).toEqual(["Firm D"]);
+    expect(page2.more).toBe(false);
+
+    // 2. Confirming an employer line changes its internal node id; seen uses name keys so it never repeats.
+    home = fresh();
+    for (const firm of ["Alpha Works", "Beta Works", "Gamma Works", "Zebra Works"]) {
+      const d1 = paper(), d2 = paper();
+      say(d1, { kind: "employer", name: firm });
+      role(d1, "Potter", firm); role(d2, "Potter", firm);
+    }
+    const p1 = read((db) => careerCards(db, { limit: 3 }));
+    expect(p1.cards.map((c) => c.employer)).toEqual(["Alpha Works", "Beta Works", "Gamma Works"]);
+    saved({ key: p1.cards[0]!.lines.find((l) => l.kind === "employer")!.key, yes: true });
+    const p2 = read((db) => careerCards(db, { limit: 3, seen: p1.cards.flatMap((c) => c.seen) }));
+    expect(p2.cards.map((c) => c.employer)).toEqual(["Zebra Works"]);
+
+    // 3. Clearing a rival claim lets Zeta absorb an unconfirmed employer-less fact; Zeta must not be skipped.
+    home = fresh();
+    const docF1 = paper(), docF2 = paper();
+    write(home, (db) => {
+      const node = upsertCareerNode({ kind: "role", name: "Potter", confirmationState: "proposed" }, { db, now: "2026-01-01T00:00:00Z" });
+      addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: docF1, passage: "Potter 1", ownerConfirmed: false }, { db, now: "2026-01-01T00:00:00Z" });
+      addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: docF2, passage: "Potter 2", ownerConfirmed: false }, { db, now: "2026-01-01T00:00:00Z" });
+    });
+    for (let n = 0; n < 3; n++) role(paper(), "Potter", "Alpha");
+    for (let n = 0; n < 2; n++) role(paper(), "Potter", "Beta");
+    for (let n = 0; n < 2; n++) role(paper(), "Potter", "Gamma");
+    role(paper(), "Potter", "Zeta");
+    const r1 = read((db) => careerCards(db, { limit: 3 }));
+    expect(r1.cards.map((c) => c.employer)).toEqual(["Alpha", "Beta", "Gamma"]);
+    saved({ key: r1.cards[0]!.lines[0]!.key, yes: false });
+    const r2 = read((db) => careerCards(db, { limit: 3, seen: r1.cards.flatMap((c) => c.seen) }));
+    expect(r2.cards.map((c) => c.employer)).toEqual(["Zeta"]);
   });
 });
 
@@ -407,21 +458,27 @@ describe("/api/career-cards", () => {
     role(paper(), "Potter", "Quill Kilns"); role(paper(), "Smith", "Quill Kilns");
     const key = await start();
     const got = await call("GET", "/api/career-cards", undefined, key);
-    expect(got).toMatchObject({ status: 200, json: { cards: [{ employer: "Quill Kilns" }], next: null } });
+    expect(got).toMatchObject({ status: 200, json: { cards: [{ employer: "Quill Kilns" }], more: false } });
+    const next = await call("POST", "/api/career-cards/next", { seen: got.json.cards[0].seen }, key);
+    expect(next).toMatchObject({ status: 200, json: { cards: [], more: false } });
     const [a, b] = got.json.cards[0].lines;
     expect(await call("POST", "/api/career-cards", { lines: [{ key: a.key, yes: true }] }, key)).toMatchObject({ status: 200, json: { lines: [{ state: "saved" }] } });
     expect(await call("POST", "/api/career-cards", { lines: [{ key: a.key, yes: true }, { key: b.key, yes: false }] }, key)).toMatchObject({ status: 409, json: { error: { code: "changed" }, lines: [{ state: "changed" }, { state: "saved" }] } });
   });
 
-  it("refuses strangers, anything but an answer, and a large body", async () => {
+  it("refuses strangers, anything but an answer, years before 1000, and a large body", async () => {
     const key = await start(), line = { key: "0".repeat(32), yes: true };
     expect((await call("GET", "/api/career-cards")).status).toBe(401);
     expect((await call("POST", "/api/career-cards", { lines: [line] })).status).toBe(401);
+    expect((await call("POST", "/api/career-cards/next", { seen: [] })).status).toBe(401);
     expect((await call("POST", "/api/career-cards", { lines: [line] }, { ...key, origin: "https://evil.example" })).status).toBe(403);
-    for (const bad of [{}, { lines: [] }, { lines: [line], all: true }, { lines: [{ ...line, ids: [1] }] }, { lines: [{ ...line, from: "2019-13" }] }, { lines: [{ ...line, yes: "true" }] }, { lines: [line, line] }]) expect((await call("POST", "/api/career-cards", bad, key)).status).toBe(400);
+    expect((await call("POST", "/api/career-cards/next", { seen: [] }, { ...key, origin: "https://evil.example" })).status).toBe(403);
+    for (const bad of [{}, { lines: [] }, { lines: [line], all: true }, { lines: [{ ...line, ids: [1] }] }, { lines: [{ ...line, from: "2019-13" }] }, { lines: [{ ...line, from: "0000" }] }, { lines: [{ ...line, from: "0999" }] }, { lines: [{ ...line, yes: "true" }] }, { lines: [line, line] }]) expect((await call("POST", "/api/career-cards", bad, key)).status).toBe(400);
+    for (const bad of [{ seen: "a" }, { seen: [""] }, { seen: Array.from({ length: 301 }, (_, i) => `k${i}`) }, { seen: [], extra: 1 }]) expect((await call("POST", "/api/career-cards/next", bad, key)).status).toBe(400);
     expect((await call("POST", "/api/career-cards", { lines: [line], more: "x".repeat(20_000) }, key)).status).toBe(413);
-    for (const query of ["after=x", "limit=9", "after=1~a&after=1~b"]) expect((await call("GET", `/api/career-cards?${query}`, undefined, key)).status).toBe(400);
+    for (const query of ["after=x", "limit=9"]) expect((await call("GET", `/api/career-cards?${query}`, undefined, key)).status).toBe(400);
     expect((await call("DELETE", "/api/career-cards", undefined, key)).status).toBeGreaterThanOrEqual(400);
+    expect((await call("GET", "/api/career-cards/next", undefined, key)).status).toBe(404);
   });
 
   it("is refused on a mirror, both ways", async () => {
@@ -429,6 +486,105 @@ describe("/api/career-cards", () => {
     makeDemo({ home, mode: "mirror" });
     const key = await start();
     expect(await call("GET", "/api/career-cards", undefined, key)).toMatchObject({ status: 409, json: { error: { code: "mirror" } } });
+    expect(await call("POST", "/api/career-cards/next", { seen: [] }, key)).toMatchObject({ status: 409, json: { error: { code: "mirror" } } });
     expect(await call("POST", "/api/career-cards", { lines: [{ key: "0".repeat(32), yes: true }] }, key)).toMatchObject({ status: 409, json: { error: { code: "mirror" } } });
+  });
+});
+
+describe("review fixes (withdrawn, held recordings, LinkedIn, spanning dates)", () => {
+  it("never resurrects a withdrawn fact (with or without employer) when saying yes to a fact: null line", () => {
+    const d0 = paper(), d1 = paper();
+    const withdrawnId = write(home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Quill Kilns", confirmationState: "owner_confirmed" }, { db, now: "2026-01-01T00:00:00Z" });
+      const node = upsertCareerNode({ kind: "role", name: "Potter", validFrom: "2019", validTo: "2021", confirmationState: "proposed" }, { db, now: "2026-01-01T00:00:00Z" });
+      linkCareerNodes({ fromId: node.id, toId: emp.id, relation: "role_at", confirmationState: "owner_confirmed" }, { db, now: "2026-01-01T00:00:00Z" });
+      addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: d0, passage: "Potter, on file", ownerConfirmed: false }, { db, now: "2026-01-01T00:00:00Z" });
+      return node.id;
+    });
+    role(d1, "Potter", "Quill Kilns", "2019", "2021");
+    sayNoToFact(home, withdrawnId);
+    const shownLine = line("Quill Kilns", "Potter");
+    expect(shownLine.fact).toBeNull();
+    const res = saved({ key: shownLine.key, yes: true });
+    expect(res.fact).not.toBe(withdrawnId);
+    const oldRow = read((db) => db.prepare("SELECT invalidated_at FROM career_nodes WHERE id = ?").get(withdrawnId) as { invalidated_at: string | null });
+    expect(oldRow.invalidated_at).not.toBeNull();
+
+    // Also when the withdrawn fact had no employer:
+    home = fresh();
+    const d2 = paper(), d3 = paper();
+    const noEmpId = write(home, (db) => {
+      const node = upsertCareerNode({ kind: "role", name: "Potter", validFrom: "2019", validTo: "2021", confirmationState: "proposed" }, { db, now: "2026-01-01T00:00:00Z" });
+      addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: d2, passage: "Potter, no employer", ownerConfirmed: false }, { db, now: "2026-01-01T00:00:00Z" });
+      return node.id;
+    });
+    role(d3, "Potter", "Quill Kilns", "2019", "2021");
+    sayNoToFact(home, noEmpId);
+    const res2 = saved({ key: line("Quill Kilns", "Potter").key, yes: true });
+    expect(res2.fact).not.toBe(noEmpId);
+    const oldNoEmp = read((db) => db.prepare("SELECT invalidated_at FROM career_nodes WHERE id = ?").get(noEmpId) as { invalidated_at: string | null });
+    expect(oldNoEmp.invalidated_at).not.toBeNull();
+  });
+
+  it("drops held recording sources (sosia:recording and episode:circleback), invalidates old key (409), and never confirms held evidence", () => {
+    const doc = paper("Potter at Quill Kilns");
+    const recId = write(home, (db) => {
+      const res = db.prepare("INSERT INTO episodes (source, external_id, title, body, content_hash, occurred_at, ingested_at, updated_at, metadata) VALUES ('circleback', 'cb-secret', 'Private chat', 'I was a Potter at Quill Kilns', 'hash-cb-secret', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '{}')").run();
+      const id = Number(res.lastInsertRowid);
+      db.prepare("INSERT INTO passages (recording_id, seq, speaker, text, own) VALUES (?, 0, 'Robin Vale', 'I was a Potter at Quill Kilns', 1)").run(id);
+      return id;
+    });
+    // Multi-source suggestion combining doc + recording
+    suggest(home, { change: { do: "fact", kind: "role", name: "Potter", employer: "Quill Kilns" }, source: `${doc}#line=1`, passage: "Potter at Quill Kilns", program: "gigradar" });
+    write(home, (db) => {
+      const row = db.prepare("SELECT id FROM suggestions ORDER BY id DESC LIMIT 1").get() as { id: number };
+      const sources = JSON.stringify([
+        { source: `${doc}#line=1`, passage: "Potter at Quill Kilns" },
+        { source: `sosia:recording/${recId}#turn=0`, passage: "I was a Potter at Quill Kilns" },
+      ]);
+      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(sources, row.id);
+    });
+    const before = line("Quill Kilns", "Potter");
+    expect(before.sources).toBe(2);
+    expect(before.ticked).toBe(true);
+
+    holdRecording(home, recId);
+    // Old key is now stale (changed)
+    expect(answerCard(home, { lines: [{ key: before.key, yes: true }] }).lines[0]).toMatchObject({ state: "changed" });
+    const after = line("Quill Kilns", "Potter");
+    expect(after.sources).toBe(1);
+    expect(after.ticked).toBe(false);
+    const res = saved({ key: after.key, yes: true });
+    const ev = read((db) => db.prepare("SELECT source FROM career_evidence WHERE target = ?").all(`node:${res.fact}`) as Array<{ source: string }>);
+    expect(ev.some((e) => e.source.includes(`recording/${recId}`))).toBe(false);
+
+    // Circleback episode source pointing to a held recording is left out completely
+    suggest(home, { change: { do: "fact", kind: "role", name: "Baker", employer: "Quill Kilns" }, source: "episode:circleback:cb-secret", passage: "Baker at Quill Kilns" });
+    expect(read((db) => careerCards(db)).cards).toEqual([]);
+  });
+
+  it("counts LinkedIn profile evidence on file and a LinkedIn export document as one source", () => {
+    write(home, (db) => {
+      const emp = upsertCareerNode({ kind: "employer", name: "Quill Kilns", confirmationState: "proposed" }, { db, now: "2026-01-01T00:00:00Z" });
+      const node = upsertCareerNode({ kind: "role", name: "Potter", confirmationState: "proposed" }, { db, now: "2026-01-01T00:00:00Z" });
+      linkCareerNodes({ fromId: node.id, toId: emp.id, relation: "role_at", confirmationState: "proposed" }, { db, now: "2026-01-01T00:00:00Z" });
+      addCareerEvidence({ nodeId: node.id }, { sourceKind: "linkedin", source: "profile", passage: "Potter at Quill Kilns", ownerConfirmed: false }, { db, now: "2026-01-01T00:00:00Z" });
+    });
+    const liDoc = paper("LinkedIn export: Positions.csv\nPotter, Quill Kilns", "Positions.csv");
+    role(`${liDoc}#line=2`, "Potter", "Quill Kilns");
+    expect(line("Quill Kilns", "Potter")).toMatchObject({ sources: 1, ticked: false });
+  });
+
+  it("keeps a spanning range separate and unticked instead of merging two separate stays", () => {
+    role(paper(), "Potter", "Quill Kilns", "2010", "2012");
+    role(paper(), "Potter", "Quill Kilns", "2010", "2018");
+    role(paper(), "Potter", "Quill Kilns", "2016", "2018");
+    const lines = read((db) => careerCards(db)).cards[0]!.lines;
+    expect(lines).toHaveLength(3);
+    const unplaced = lines.filter((l) => l.unplaced);
+    expect(unplaced).toHaveLength(1);
+    expect(unplaced[0]!.ticked).toBe(false);
+    expect(unplaced[0]!.from.map((d) => d.at)).toEqual(["2010"]);
+    expect(unplaced[0]!.to.map((d) => d.at)).toEqual(["2018"]);
   });
 });
