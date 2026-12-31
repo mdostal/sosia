@@ -1,0 +1,132 @@
+id: rt-56-group-once-one-page
+epic: real-twin
+title: Group once, read one page
+status: pending
+tracker_id: PANT-4849
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-29-release-a
+parallel_allowed: false
+description: |-
+  Make the lists stay fast at 30,000 waiting suggestions. Three places do work again and again.
+
+  - src/career-cards.ts: answerIn calls groupLines for every line of a card, so one card of 20 lines groups the whole twin 20 times. Group once per card (or pass) and correct the groups after each write.
+  - src/owner.ts, listWaiting: the waitingByName query reads and parses every waiting row to fill one page. Read only the rows whose name stands on the page.
+  - suggestionBatch (src/record.ts:170) is built once and passed by every caller of suggestIn that runs in a loop (src/material/suggest.ts and src/interview/session.ts today call suggestIn without it where they loop).
+
+  Limits, as tests on a made-up load: a page of 50 waiting rows in 0.5 s (S6); the career cards in 1 s and the next question in 1 s (S1), at 30,000 waiting.
+
+  Do:
+  - keep every answer the same as today: order, counts, against lists, matches
+  - add the timed tests to src/__tests__/search-speed.test.ts or a new career-speed.test.ts
+
+  Do not change:
+  - what a card, a page or a suggestion says
+  - the route shapes
+  - the badge count
+  - no new index or column (rt-40b adds the indexes)
+
+  Run:
+  - npx vitest run src/__tests__/career-speed.test.ts src/__tests__/career-cards.test.ts src/__tests__/owner.test.ts src/__tests__/record.test.ts src/__tests__/review.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: career-cards.ts and owner.ts are queued after this story by rt-46b, rt-51 and rt-05.
+acceptance_criteria:
+- Given a made-up card with 20 lines, when it is answered in one call, then groupLines runs once and each line's result equals what today's code gives.
+- Given two lines on one card that are the same job, when the first is answered, then the second answers "changed" or saved exactly as today.
+- Given 30,000 made-up waiting suggestions, when a page of 50 is listed with against, then it takes at most 0.5 s and equals the page today's code gives.
+- Given the same load, when the career cards and then the next question are asked, then each takes at most 1 s.
+- Given a document of 90 made-up suggestions read by the scripted model, when it is read, then suggestionBatch is built once.
+steps:
+- id: research
+  description: Read groupLines, answerCard and answerIn in src/career-cards.ts, listWaiting in src/owner.ts, suggestionBatch and suggestIn in src/record.ts, and every loop that calls suggestIn.
+  agent: researcher
+- id: test-spec
+  description: Write career-speed.test.ts with the made-up load and golden tests that record today's card, page and answers before anything changes.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Group once and update in place; narrow the query by the names on the page; pass the batch.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Check the golden tests are unchanged and each limit has a test that would fail on today's code.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Rebase on dev, run the named tests and npm test, open the draft pull request with the before and after times.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/career-cards.ts
+    purpose: groupLines, answerIn
+  - path: src/owner.ts
+    purpose: listWaiting and waitingByName
+  - path: src/record.ts
+    purpose: suggestionBatch and suggestIn
+  - path: src/material/suggest.ts
+    purpose: calls suggestIn in a loop
+  - path: src/interview/session.ts
+    purpose: calls suggestIn
+files_to_modify:
+- file: src/career-cards.ts
+  change: group once, correct after a write
+- file: src/owner.ts
+  change: waitingByName reads only the names on the page
+- file: src/material/suggest.ts
+  change: one suggestionBatch per reading
+- file: src/interview/session.ts
+  change: one suggestionBatch per loop
+- file: src/__tests__/career-speed.test.ts
+  change: 'new: golden and timed tests'
+- file: docs/ARCHITECTURE.md
+  change: one paragraph under a new heading
+code_examples:
+- from: src/career-cards.ts
+  snippet: |-
+    function answerIn(db: DatabaseSync, read: Reader, answer: LineAnswer, now: string): LineResult {
+      const facts = factIdentities(db), groups = groupLines(db, read, facts);
+      const line = groups.flatMap((group) => group.lines).find((one) => one.key === answer.key);
+      if (!line) return { key: answer.key, state: "changed", message: "This line changed since it was shown. Look at it again" };
+- from: src/owner.ts
+  snippet: |2-
+        const waitingByName = new Map<string, Array<{ id: number; from_source: string; passage: string; change: Change; key: string | null }>>();
+        if (opts.against !== false) {
+          for (const row of db.prepare("SELECT id, from_source, what, passage FROM suggestions WHERE state = 'waiting'").all() as Array<{ id: number; from_source: string; what: string; passage: string }>) {
+            const change = KeptChangeSchema.parse(JSON.parse(row.what));
+            const name = nameKey(change), group = waitingByName.get(name) ?? [];
+            group.push({ ...row, change, key: changeKey(change, db, facts) }); waitingByName.set(name, group);
+          }
+        }
+- from: src/record.ts
+  snippet: |-
+    export function suggestionBatch(db: DatabaseSync) {
+      db.exec("CREATE INDEX IF NOT EXISTS suggestions_kind ON suggestions(json_extract(what, '$.kind')); CREATE INDEX IF NOT EXISTS suggestions_state ON suggestions(state, id)");
+      const certificates = new Map<string, SuggestionRow[]>();
+      for (const row of db.prepare("SELECT * FROM suggestions WHERE json_extract(what, '$.kind') = 'certification'").all() as SuggestionRow[]) {
+design_decisions:
+- 'D78 defaults: the limits S1 and S6 are tests, not hopes.'
+- SQLite calls block the one server process, so nothing may be quadratic per request.
+cross_cutting:
+- concern: documentation
+  action: 'docs/ARCHITECTURE.md: one short paragraph under a new heading "How the waiting lists stay fast"; no other paragraph changed.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- 'Correcting groups in place can drift from a fresh grouping: a test compares both after every answer.'
+- 'nameKey is computed from the parsed change, so narrowing in SQL needs the same key: keep the parse and narrow by kind first if SQL cannot say the key.'
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '#### rt-56 Group once, read one page'
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: '**Performance.** SQLite calls block the one server process. So: group once, read one page, transactions of a few lines, nothing quadratic per request. Limits S1 to S8 are tests, not hopes.'

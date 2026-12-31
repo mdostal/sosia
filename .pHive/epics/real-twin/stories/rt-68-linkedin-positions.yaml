@@ -1,0 +1,114 @@
+id: rt-68-linkedin-positions
+epic: real-twin
+title: LinkedIn positions, volunteering, projects
+status: pending
+tracker_id: PANT-4861
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-26-linkedin-rest
+- rt-41-employer-edges
+description: |-
+  A LinkedIn export says a title and an employer in two columns, and today Sosia glues them into one name: "Systems developer at Gullwing Ferries". Such a job never meets the same job from a resume. This story reads positions and volunteering as a title and an employer, adds the export's projects, and lets an old glued name match the job it means.
+
+  Do:
+  - `Positions.csv` and `Volunteering.csv` in src/material/linkedin.ts: name is the title, employer is the company or organization
+  - add "Projects.csv" to LINKEDIN_PARTS (Title, Description, Url, Started On, Finished On). It names no employer, so none is given
+  - in src/suggestion-identity.ts: a role with no employer that is named "`title` at `employer`" is surely the role with that title and employer, when such a one is on file or waits. "at" as a whole word, the last one in the name
+  - raise LINKEDIN_READER by one, so that an export that was read before is read again at the next sync
+  - give the reader only what stands in the column: an empty company gives a role with no employer
+
+  Do not change:
+  - the name of any fact on file: no fact is renamed
+  - which parts are other people's words, and that messages and contacts are never read
+  - the order and names of the other parts
+  - a guess: "Developer at large" with no such employer stays as it is
+
+  Run:
+  - npx vitest run src/__tests__/linkedin.test.ts src/__tests__/linkedin-rest.test.ts src/__tests__/linkedin-positions.test.ts src/__tests__/load.test.ts src/__tests__/suggestions-from-before.test.ts src/__tests__/career-cards.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: src/suggestion-identity.ts is also touched by rt-59: rt-59 first, then this one. rt-71a and rt-72a run beside it in other files. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77), so a merge there is two added blocks.
+acceptance_criteria:
+- Given a made-up export with "Systems developer" and "Gullwing Ferries" (Apr 2009 to Aug 2012), when it is read, then one role is suggested with name "Systems developer" and employer "Gullwing Ferries".
+- Given a resume that says the same job, then the card of Gullwing Ferries has one line for it with sources 2.
+- Given a twin that read this export before and has "Systems developer at Gullwing Ferries" on file with the owner's yes, when the export is read again, then no second job appears, and the fact keeps its name.
+- Given that old name waits as a suggestion, then the new one joins its line and does not stand beside it.
+- Given "Volunteer mechanic" at "Harbour Bike Kitchen" in Volunteering.csv, then title and employer are apart.
+- Given Projects.csv with "Tide table", then a project is suggested with its dates and no employer.
+- Given a role named "Developer at large" and no employer "large", then nothing is matched.
+- Given the same export read a third time, then nothing is added.
+- Given an export without Projects.csv, then it is read as before.
+steps:
+- id: research
+  description: Read src/material/linkedin.ts and text-identity.ts as pull request 208 leaves them, `suggestionIdentity` and `factMatches` in src/suggestion-identity.ts, and where LINKEDIN_READER is compared in src/load.ts.
+  agent: researcher
+- id: test-spec
+  description: Write src/__tests__/linkedin-positions.test.ts from the criteria, with exports made in the test. Change the expectations of the old glued names and say why.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Change the reader, add the part, then the title rule as one small function with its own table of names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Try titles that hold "at" themselves, an employer with "at" in its name, a company only in capitals, and two stays at one employer. Read an export twice, with a sync between.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/material/linkedin.ts
+    purpose: what each part becomes; LINKEDIN_READER
+  - path: src/material/text-identity.ts
+    purpose: LINKEDIN_PARTS (moved here by pull request 208)
+  - path: src/suggestion-identity.ts
+    purpose: when two claims are one fact
+  - path: src/load.ts
+    purpose: reads an export again when the reader changed
+files_to_modify:
+- file: src/material/linkedin.ts
+  change: title and employer; Projects.csv; the reader's number
+- file: src/material/text-identity.ts
+  change: '"Projects.csv" in LINKEDIN_PARTS'
+- file: src/suggestion-identity.ts
+  change: the title rule
+- file: src/__tests__/linkedin-positions.test.ts
+  change: new
+- file: src/__tests__/linkedin.test.ts
+  change: the glued names
+- file: CHANGELOG.md
+  change: one line
+- file: docs/ARCHITECTURE.md
+  change: 'one short paragraph under a new heading "LinkedIn: a title and an employer"; no other paragraph changed'
+code_examples:
+- from: src/material/linkedin.ts
+  snippet: '      return fact("role", both(get("title"), " at ", get("company name")), { summary: get("description"), from: linkedInDate(get("started on")), to: linkedInDate(get("finished on")) });'
+- from: src/suggestion-identity.ts
+  snippet: // Matching is centralized here. Titles are words, never parsed for an employer.
+design_decisions:
+- LinkedIn positions become title and employer, volunteering too, and Projects.csv is read (D5, O7).
+- A role on file as "Title at Company" with no employer matches a role with that title and employer; no fact is renamed (design discussion, Upgrade).
+- The export as a whole stays one source (rt-62).
+cross_cutting:
+- concern: documentation
+  action: 'A paragraph "LinkedIn: a title and an employer"; the first comment of src/suggestion-identity.ts, which says that titles are never parsed, is corrected.'
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- The rule parses a title for the first time. It only joins with an employer that is on file or waits, never makes one.
+- LinkedIn may name the columns of Projects.csv otherwise in another language; unknown headers are refused as today.
+references:
+- path: .pHive/epics/real-twin/docs/career-structured-outline.md
+  relevant_excerpt: 'rt-68: "a role with no employer named `title at employer` is sure … the same card line as a resume; no doubled job on a second import".'

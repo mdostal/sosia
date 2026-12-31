@@ -1,0 +1,14 @@
+run_id: plan-real-twin-2026-12-31
+skill: plan
+timestamp: "2026-12-31T18:45:00Z"
+gate_lift_fired: false
+methodology: tdd
+methodology_source: epic-yaml
+story_specs_produced: 109
+nonsensical_defaults: []
+warnings_emitted: 0
+grill_rounds: 3
+not_run:
+  - "concept illustration (step 17b): the image tool is not connected on this machine"
+  - "diagrams in the html copies stay as text: no diagram program is installed"
+  - "user sign-off gates: skipped by the owner's order (--skip-sign-off)"

@@ -1,0 +1,134 @@
+id: rt-94-forget-rebuilds-layers
+epic: real-twin
+title: Forget and hold rebuild the layers
+status: pending
+tracker_id: PANT-4890
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-92-own-layers
+description: |-
+  What the owner forgets or holds is gone from the layers too: the index is thrown away and built anew, and the app says so honestly when it could not.
+
+  A forgotten word can stay in an index file after a single delete, so the whole folder goes.
+
+  src/layers/rebuild.ts (new):
+  - rebuildFor(home, act: () => T): Promise<T>, used by forget:
+    1. write <home>/layers/REBUILD (0600, no words in it) and flush it;
+    2. stop both servers (stopLayers, rt-92);
+    3. delete instance/, every instance-<n>/ and sent.json, without following links, and look that they are gone;
+    4. act(): forget in twin.db, backups and snapshots, as today;
+    5. start again and index from the beginning; REBUILD is removed once the new instance has its id and before the first piece is sent.
+  - finishRebuild(home): called before the layers start. A start that finds REBUILD begins at step 2.
+  - If step 3 fails, forget stops there: nothing was forgotten yet, and it says "Sosia could not remove its search index, so nothing was forgotten. Close other programs that use the twin's folder and try again." It claims no success.
+  - wantRebuild(home): for a hold. It writes the mark at once and stops lookups by meaning at once, then does steps 2, 3 and 5 when no request has come for 30 s; many holds in a row are one rebuild.
+
+  Callers: the forget route and `sosia forget` in src/cli.ts (the CLI does steps 1, 3 and 4 when no app runs, and refuses with today's busy sentence when one does); holdPaper and the hold of a recording; the withdrawal of a piece from others does not need it, since the index is the owner's own.
+  While it is being built, words answer and Settings says "Being built" (rt-93). Forget itself does not wait for the new index.
+
+  Do:
+  - keep the order: stop, delete, look, then forget
+  - test with real bytes: read every file under layers/ for the word
+
+  Do not change:
+  - what forget does in twin.db, backups and snapshots
+  - POST /forget of Mnemosyne: it is not used for this, since words can stay in its log file
+  - an instance the owner runs themselves (meaning.json): it gets its /forget as today
+
+  Run:
+  - npx vitest run src/__tests__/layers-rebuild.test.ts src/__tests__/forget.test.ts src/__tests__/paper-hold.test.ts src/__tests__/layers-run.test.ts src/__tests__/marker-everywhere.test.ts
+  - npm run typecheck && npm test
+
+  Rules for this story: branch from dev, open a draft pull request to dev. Made-up people, firms and products only. No agent opens a real twin, reads SOSIA_HOME or /pantheon/state; tests make their own folders. Run scripts/check-public before each commit. Scratch goes under /pantheon/scratch (TMPDIR=/pantheon/scratch/tmp), never /tmp or a home folder.
+
+  Side by side: not marked parallel: src/forget.ts is also written by rt-99, src/layers/ by rt-93. docs/ARCHITECTURE.md is shared: each story only adds its own heading (D77).
+acceptance_criteria:
+- Given an index that holds a made-up word, when its paper is forgotten, then the word is in no file under layers/, twin.db, the snapshots and the backups, and the other pieces can be found by meaning again afterwards.
+- Given the app is killed after each of the five steps, when it starts again, then REBUILD is worked off, the word is nowhere, or the forget did not happen and the owner can press it again.
+- Given a file in instance/ that cannot be deleted, when forget is pressed, then it says that nothing was forgotten, twin.db is unchanged, and the source is still listed.
+- Given five papers held one after the other, when 30 s are over, then the index was built once and none of their words is under layers/.
+- Given a paper was just held, when searched by meaning a second later, then it is not found.
+- Given a forget on a twin whose layers are off or absent, when pressed, then it works as today.
+- Given `sosia forget` while no app runs, when done, then layers/ has no instance and REBUILD is there for the next start.
+- Given REBUILD, when it is read, then it holds a date and no word and no link.
+steps:
+- id: research
+  description: Read forget and prepareSoundForget in src/forget.ts, the forget route in src/app/server.ts, holdPaper (src/paper-hold.ts), holding a recording, and src/layers/run.ts.
+  agent: researcher
+- id: test-spec
+  description: Write layers-rebuild.test.ts with a stand-in instance that writes what it gets into two files, one of them a log it never cleans. Kill between the steps with a `stop` option, as src/upgrade.ts has it.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: rebuildFor and finishRebuild, then forget, then the CLI, then holds.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Try every order of kill, forget and hold. Check each sentence for a claim that is not proven.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Draft pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/forget.ts
+    purpose: what forget does and in which order
+  - path: src/layers/run.ts
+    purpose: new, from rt-92
+  - path: src/paper-hold.ts
+    purpose: new, from rt-54a
+  - path: src/app/server.ts
+    purpose: the forget route, holds
+  - path: src/cli.ts
+    purpose: sosia forget
+  - path: src/upgrade.ts
+    purpose: how a test stops between steps
+files_to_modify:
+- file: src/layers/rebuild.ts
+  change: new
+- file: src/layers/run.ts
+  change: finishRebuild before a start
+- file: src/forget.ts
+  change: inside rebuildFor
+- file: src/app/server.ts
+  change: the forget route waits for it
+- file: src/cli.ts
+  change: sosia forget
+- file: src/paper-hold.ts
+  change: wantRebuild
+- file: src/record.ts
+  change: the hold of a recording, where it is written
+- file: src/__tests__/layers-rebuild.test.ts
+  change: new
+- file: src/__tests__/forget.test.ts
+  change: new cases
+- file: docs/ARCHITECTURE.md
+  change: one short paragraph under a new heading "Forgetting and the layers"; no other paragraph changed
+code_examples:
+- from: src/forget.ts
+  snippet: |-
+    // Do not upgrade or forget while an active backup still holds plaintext.
+    withLock(home, "forget", () => { assertSoundIdle(home, "own"); cleanupBackupLeftovers(home, { requireIdle: true }); });
+design_decisions:
+- 'The folder is a cache: deleted and built again when something is forgotten (D11).'
+- A failed delete says so and claims no success (security item 10).
+- A hold does the same, once, when the app is idle (architect part 6).
+cross_cutting:
+- concern: documentation
+  action: A paragraph under "Forgetting and the layers" in docs/ARCHITECTURE.md; new words go into .pHive/CONTEXT.md. CHANGELOG.md is written by the release story.
+- concern: open-source
+  action: 'The repo is public: nothing that points at a real person, firm or private address. scripts/check-public passes.'
+risks:
+- Building again costs minutes on a large twin; words answer meanwhile.
+- 'Forget becomes asynchronous in the route: every caller of the synchronous one must be found.'
+references:
+- path: .pHive/epics/real-twin/docs/career-architect-review.md
+  relevant_excerpt: Forget and hold. (1) write layers/REBUILD; (2) stop both; (3) delete instance/ and the sent list, and check they are gone; (4) forget in twin.db; (5) start and index again.
