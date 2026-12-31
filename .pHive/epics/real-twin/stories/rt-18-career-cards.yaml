@@ -1,0 +1,71 @@
+id: rt-18-career-cards
+epic: real-twin
+title: One card per employer, to clean it all up
+status: pending
+complexity: high
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-13-feed-from-gigradar
+- rt-15-old-documents
+- rt-16-certificates
+- rt-04-one-drawing
+description: |-
+  After the intake there are many suggestions for few jobs. One card per employer: the titles used, the dates with how many distinct sources say so, the projects and certificates as lines. Every line can be opened and unticked; a line found in only one source starts unticked. The best date is offered, never written. The same card takes the owner's yes to what GigRadar marked. Employers most sources name come first, a few at a time; answers are saved one by one and can be taken back. The rest stays findable and unasked.
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner's yes.
+acceptance_criteria:
+- Given one title at two employers, when suggested, then there are two jobs.
+- Given sources that disagree on a date, when shown, then each date has its count of distinct sources.
+- Given a card half done, when the app closes, then every answer so far is kept.
+- Given a refused line, when another file says it again, then the owner is not asked again.
+- Given one yes to a card, when saved, then it counts only for the lines that were ticked on it.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/review.ts
+    purpose: How suggestions are shown today.
+files_to_modify:
+- file: src/review.ts
+  change: the cards
+- file: web/src/screens/Waiting.tsx
+  change: the cards on screen
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/design-discussion.md
+  relevant_excerpt: One card per employer. Votes count distinct contents. The winner is offered, never written.
+- path: .pHive/epics/real-twin/docs/architect-review.md
+  relevant_excerpt: The architect's shape for this change.
