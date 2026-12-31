@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 const NOW = "2026-07-01T10:00:00.000Z";
-const EIGHT = ["Brazing", "TIG welding", "Fortran", "Laser cutting", "Kubernetes", "Terraform", "Salesforce", "Perl"];
+const EIGHT = ["Brazing", "TIG welding", "Julia", "Laser cutting", "Kubernetes", "Terraform", "Salesforce", "Perl"];
 
 function twin(mode: "own" | "mirror" = "own"): string {
   const home = path.join(root, `twin-${mode}`);
@@ -154,13 +154,13 @@ describe("reading an answer back", () => {
 
   it("reads levels named one by one, in the owner's own words", () => {
     const home = eight();
-    const answer = "Brazing and TIG welding: expert. Fortran is basic, laser cutting intermediate; Kubernetes, Terraform advanced. Salesforce beginner, Perl proficient.";
+    const answer = "Brazing and TIG welding: expert. Julia is basic, laser cutting intermediate; Kubernetes, Terraform advanced. Salesforce beginner, Perl proficient.";
     const shown = back(home, answer);
     const got = Object.fromEntries(shown.store.map((item) => [item.name, item.level]));
     expect(got).toEqual({
       Brazing: "expert",
       "TIG welding": "expert",
-      Fortran: "entry",
+      Julia: "entry",
       "Laser cutting": "intermediate",
       Kubernetes: "advanced",
       Terraform: "advanced",
@@ -172,9 +172,9 @@ describe("reading an answer back", () => {
 
   it("a half clear answer: the clear part is stored, the unclear part stays waiting", () => {
     const home = eight();
-    const answer = "Brazing expert, Fortran advanced. Perl, not sure. Kubernetes maybe intermediate or advanced.";
+    const answer = "Brazing expert, Julia advanced. Perl, not sure. Kubernetes maybe intermediate or advanced.";
     const shown = back(home, answer);
-    expect(Object.fromEntries(shown.store.map((item) => [item.name, item.level]))).toEqual({ Brazing: "expert", Fortran: "advanced" });
+    expect(Object.fromEntries(shown.store.map((item) => [item.name, item.level]))).toEqual({ Brazing: "expert", Julia: "advanced" });
     expect(shown.unclear.map((item) => item.name).sort()).toEqual(["Kubernetes", "Laser cutting", "Perl", "Salesforce", "TIG welding", "Terraform"].sort());
     storeAnswer(home, answer, shown.token, { now: NOW });
     const left = waiting(home).map((row) => row.change.name).sort();
@@ -305,15 +305,15 @@ describe("many yeses in one transaction", () => {
   it("decide: all or nothing", () => {
     const home = twin();
     say(home, "https://notes.example/a", level("Brazing"));
-    say(home, "https://notes.example/b", level("Fortran"));
+    say(home, "https://notes.example/b", level("Julia"));
     const [a, b] = waiting(home);
     const before = rows(home);
     expect(() => decide(home, { yes: [{ id: a!.id }, { id: 9999 }], now: NOW })).toThrow();
     expect(rows(home)).toBe(before);
     // A change of wording must stay on the same fact.
-    expect(() => decide(home, { yes: [{ id: a!.id, change: level("Fortran", "expert") }], now: NOW })).toThrow(/same fact/);
+    expect(() => decide(home, { yes: [{ id: a!.id, change: level("Julia", "expert") }], now: NOW })).toThrow(/same fact/);
     expect(rows(home)).toBe(before);
-    const done = decide(home, { yes: [{ id: a!.id, change: level("Brazing", "expert") }], no: [b!.id], said: "Brazing expert, no Fortran.", now: NOW });
+    const done = decide(home, { yes: [{ id: a!.id, change: level("Brazing", "expert") }], no: [b!.id], said: "Brazing expert, no Julia.", now: NOW });
     expect(done.yes).toHaveLength(1);
     expect(done.no).toEqual([b!.id]);
     read(home, (db) => expect(prove(db, "Brazing")).toMatchObject({ level: "expert", confirmed: true }));

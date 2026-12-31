@@ -107,6 +107,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
             {evidence.map((piece) => (
               <li key={piece.id}>
                 <blockquote className="mo-exact">{piece.passage}</blockquote>
+                {piece.context?.map((context, i) => <p key={i} className="soft">{context}</p>)}
                 <p className="soft">
                   {piece.sourceKind}: {piece.source}
                   {piece.stance === "denies" ? " · says it is not so" : ""}
@@ -133,6 +134,7 @@ function Body({ link, found, onSessionEnded }: { link: string; found: Opened; on
     return (
       <div className="source-body">
         <p className="soft">Evidence</p>
+        {found.context?.map((context, i) => <p key={i} className="soft">{context}</p>)}
         <blockquote className="mo-exact">{found.evidence.passage}</blockquote>
         <p className="soft">
           {found.evidence.source_kind}: {found.evidence.source}

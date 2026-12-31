@@ -913,7 +913,7 @@ function chatsRoute(req: IncomingMessage, res: ServerResponse, opts: ServerOptio
 const SuggestionId = z.number().int().positive();
 const DECISIONS = {
   // One yes at a time, and at most one other side refused with it: there is no yes to everything.
-  accept: z.object({ id: SuggestionId, change: EditedChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional() }).strict(),
+  accept: z.object({ id: SuggestionId, target: z.union([SuggestionId, z.literal("new")]).optional(), change: EditedChangeSchema.optional(), refuse: z.array(SuggestionId).max(20).optional() }).strict(),
   refuse: z.object({ id: SuggestionId }).strict(),
   "take-back": z.object({ id: SuggestionId }).strict(),
 } as const;
@@ -932,8 +932,8 @@ async function suggestionsRoute(req: IncomingMessage, res: ServerResponse, opts:
   const { id } = parsed.data;
   try {
     if (which === "accept") {
-      const { change, refuse: others } = parsed.data as z.infer<typeof DECISIONS.accept>;
-      const [done] = accept(opts.home, [id], { ...(change ? { change } : {}), ...(others?.length ? { refuse: others } : {}) });
+      const { change, target, refuse: others } = parsed.data as z.infer<typeof DECISIONS.accept>;
+      const [done] = accept(opts.home, [id], { ...(target===undefined?{}:{target}), ...(change ? { change } : {}), ...(others?.length ? { refuse: others } : {}) });
       return json(res, 200, { id, state: "yes", fact: done!.link, refused: others ?? [] });
     }
     if (which === "refuse") {
@@ -1030,6 +1030,7 @@ async function reviewRoute(req: IncomingMessage, res: ServerResponse, opts: Serv
 }
 
 function decisionError(error: unknown): AppError {
+  if (error instanceof Error && /Start must not be after end|validFrom .* is after validTo|earned date must not be after/.test(error.message)) return new AppError(400, "bad_request", "Start must not be after end. Nothing was changed.");
   if (error instanceof z.ZodError) return badRequest();
   if (error instanceof ForgottenError) return new AppError(409, "forgotten", `${error.message}.`);
   if (error instanceof MirrorError) return new AppError(409, "mirror", "This twin is a mirror: GigRadar owns it, so nothing is changed here. Say it in GigRadar.");

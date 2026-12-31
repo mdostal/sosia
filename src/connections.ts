@@ -7,7 +7,7 @@
 // held, naming a fact by its whole name. A mention found by name is a
 // mention, never proof: proof stays what the evidence says (src/twin.ts).
 import type { DatabaseSync } from "node:sqlite";
-import { documentTextIdentity } from "./material/text-identity.ts";
+import { documentCopyOf, documentTextIdentity } from "./material/text-identity.ts";
 
 import { endOfPeriod, listCareerNodes, RATIONALE_RELATIONS, type CareerEdgeRelation, type CareerNode, type CareerNodeKind, type ConfirmationState } from "./graph/index.ts";
 import { foldText, keyTokens } from "./graph/text-key.ts";
@@ -152,13 +152,16 @@ function gather(db: DatabaseSync, opts: Options): { nodes: Map<number, CareerNod
   /** How many mentions each (theme, source) holds. */
   const counts = new Map<string, number>();
   const documents = new Map<string, string>();
+  const copies = new Set<string>();
   if (hasTable(db, "documents")) {
-    for (const row of db.prepare("SELECT id, text FROM documents").iterate() as Iterable<{ id: number; text: string }>) {
+    for (const row of db.prepare("SELECT id, hash, text FROM documents").iterate() as Iterable<{ id: number; hash: string; text: string }>) {
+      if (documentCopyOf(db, row.hash)) copies.add(`sosia:document/${row.id}`);
       const identity = documentTextIdentity(row.text);
       if (identity) documents.set(`sosia:document/${row.id}`, identity);
     }
   }
   const add = (mention: Mention, times = 1) => {
+    if (copies.has(mention.source)) return;
     if (opts.visible && !opts.visible(mention.link)) return;
     mention.identity = documents.get(mention.source) ?? mention.source;
     mentions.push(mention);

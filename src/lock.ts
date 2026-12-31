@@ -9,7 +9,7 @@ import path from "node:path";
 
 export const LOCK_FILE = "sosia.lock";
 
-export type LockWhat = "import" | "restore" | "upgrade" | "switch" | "backup" | "record" | "forget" | "public";
+export type LockWhat = "feed" | "import" | "restore" | "upgrade" | "switch" | "backup" | "record" | "forget" | "public";
 
 export interface LockHolder {
   what: LockWhat;
@@ -18,6 +18,7 @@ export interface LockHolder {
 }
 
 const SAYS: Readonly<Record<LockWhat, string>> = {
+  feed: "A feed is being read",
   import: "An import runs",
   restore: "A restore runs",
   upgrade: "The twin is being upgraded",

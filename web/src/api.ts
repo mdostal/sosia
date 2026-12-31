@@ -263,7 +263,7 @@ export type Recording =
 export type Level = "entry" | "intermediate" | "advanced" | "expert";
 /** What a yes writes (record.ts ChangeSchema). */
 export type Change =
-  | { do: "fact"; kind: string; name: string; summary?: string; from?: string; to?: string; issuer?: string; credentialId?: string; skills?: string[] }
+  | { do: "fact"; kind: string; name: string; employer?: string | null; summary?: string; from?: string; to?: string; issuer?: string; credentialId?: string; skills?: string[] }
   | { do: "level"; kind: string; name: string; level: Level }
   | { do: "test"; kind: string; name: string; level: Level; test: string }
   | { do: "evidence"; kind: string; name: string; stance: "affirms" | "denies" }
@@ -283,7 +283,9 @@ export interface AgainstRow {
 }
 
 export interface WaitingRow {
-  sources?: Array<{ source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
+  matches?: Array<{link:string;name:string;employer:string|null;from:string|null;to:string|null;summary?:string|null;confirmed?:boolean}>;
+  existing?: { confirmed?: boolean; name: string; employer?: string | null; summary: string | null; from: string | null; to: string | null };
+  sources?: Array<{ change?: Change; source: string; passage: string | null; place: string | null; held: string | null; sourceName: string | null }>;
   id: number;
   /** "suggestion": the owner says yes or no here. "proposal": it came with an import and only waits. */
   type: "suggestion" | "proposal";
@@ -332,6 +334,7 @@ export interface Accepted {
 export type Origin = { from: "recording"; link: string } | { from: "episode"; source: string } | { from: string; link?: undefined; source?: undefined };
 
 export interface Opened {
+  context?: string[];
   link: string;
   withdrawn?: boolean;
   /** A fact's answer, the same as prove()'s. */
@@ -341,7 +344,7 @@ export interface Opened {
     certificate?: { issuer: string | null; credentialId: string | null };
     node: { id: number; kind: string; name: string; summary: string | null; validFrom?: string | null; validTo?: string | null; attributes?: Record<string, unknown> };
     certificates?: LinkedCertificate[];
-    evidence: Array<{ id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;
+    evidence: Array<{ context?: string[]; id: number; sourceKind: string; source: string; passage: string; stance?: "affirms" | "denies" | "transferable" | "unclear" | null; createdAt: string }>;
   };
   evidence?: { source: string; source_kind: string; passage: string } | null;
   origin?: Origin | null;
