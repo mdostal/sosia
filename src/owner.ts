@@ -1,3 +1,4 @@
+import { factIdentities, matchingFact } from "./suggestion-identity.ts";
 // The owner's own reads: everything in the twin, a page at a time. For the
 // owner's eyes only. Never offered through src/mcp.ts or to a model. All of
 // it only reads. A held piece shows its link, date and reason. Its words come
@@ -446,6 +447,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
       made_at: string;
       sources: string;
     }>;
+    const facts = factIdentities(db);
     const waitingByKey = new Map<string, Array<{ id: number; from_source: string; passage: string; change: Change }>>();
     if (opts.against !== false) {
       for (const row of db.prepare("SELECT id, from_source, what, passage FROM suggestions WHERE state = 'waiting'").all() as Array<{ id: number; from_source: string; what: string; passage: string }>) {
@@ -458,8 +460,8 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
       const change = KeptChangeSchema.parse(JSON.parse(row.what));
       const recording = RECORDING_SOURCE.exec(row.from_source);
       const held = recording ? heldOf(Number(recording[1])).held : null;
-      const key = changeKey(change, db);
-      const existing = key === null ? undefined : db.prepare("SELECT name, summary, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ?").get(change.kind, key) as WaitingRow['existing'];
+      const key = changeKey(change, db, facts);
+      const existing = key === null ? undefined : db.prepare("SELECT name, summary, valid_from AS 'from', valid_to AS 'to' FROM career_nodes WHERE kind = ? AND key = ? AND invalidated_at IS NULL AND confirmation_state = 'owner_confirmed'").get(change.kind, key) as WaitingRow['existing'];
       items.push({
         ...(held || !existing ? {} : { existing }),
         id: row.id,
@@ -471,7 +473,7 @@ export function listWaiting(db: DatabaseSync, opts: Paging & { against?: boolean
         }),
         link: `sosia:suggestion/${row.id}`,
         kind: change.kind,
-        label: held ? null : wording(change),
+        label: held ? null : `${existing && change.do === "fact" ? "Another source for " : ""}${wording(change)}`,
         date: row.made_at,
         from: row.from_source,
         fromName: sourceNameOf(db, row.from_source),

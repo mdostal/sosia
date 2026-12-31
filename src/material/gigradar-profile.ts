@@ -181,12 +181,15 @@ async function consume(home: string, dir: string, opts: { now?: string }): Promi
   const items: FeedItem[] = [...profile.roles.map(({ title, employer, ...rest }) => ({ ...rest, kind: 'role', name: `${title} at ${employer}`, employer })), ...(profile.items ?? [])];
   items.sort((a, b) => careerNodeKey('employer', a.employer ?? (a.kind === 'employer' ? a.name : '')).localeCompare(careerNodeKey('employer', b.employer ?? (b.kind === 'employer' ? b.name : ''))) || (a.from ?? '').localeCompare(b.from ?? '') || (a.kind === 'role' ? -1 : b.kind === 'role' ? 1 : 0));
   report.forgotten = forgottenHashes.size + skipRecordings.size;
-  const ready: Array<{ item: FeedItem; change: Change; holders: string[] }> = [];
+  const ready: Array<{ item: FeedItem; change: Change; holders: string[]; lines: Map<string, number> }> = [];
   const counted = new Set<string>();
   for (const item of items) {
+    const lines = new Map<string, number>();
     for (const name of item.in) {
       if (!fileByName.has(name)) throw new Error('Profile names a file absent from the manifest.');
-      if (!findPassage(loaded.get(name)!.text, item.passage)) throw new Error('Profile passage is absent from its file.');
+      const found = findPassage(loaded.get(name)!.text, item.passage);
+      if (!found) throw new Error('Profile passage is absent from its file.');
+      lines.set(name, found.from);
     }
     const kind = aliases[item.kind] ?? item.kind;
     if (!(CAREER_NODE_KINDS as readonly string[]).includes(kind)) { report.unsupported++; continue; }
@@ -196,7 +199,7 @@ async function consume(home: string, dir: string, opts: { now?: string }): Promi
     const { from, to, issuer, credentialId, skills, summary } = item;
     const change = ChangeSchema.parse({ do: 'fact', kind, name: item.name, employer: item.employer, from, to, issuer, credentialId, skills, summary });
     if (from && to && from.slice(0, Math.min(from.length, to.length)) > to.slice(0, Math.min(from.length, to.length))) throw new Error('Profile dates are reversed.');
-    ready.push({ item, change, holders });
+    ready.push({ item, change, holders, lines });
     if (holders.length) counted.add(squeeze(item.passage));
   }
   unchanged(dir, entries);
@@ -216,10 +219,10 @@ async function consume(home: string, dir: string, opts: { now?: string }): Promi
         if (file.copyOf) setMeta(twin, `gigradar-copy:${file.hash}`, file.copyOf);
       }
     }
-    for (const { item, change, holders } of ready) {
+    for (const { item, change, holders, lines } of ready) {
       const mark = item.confirmed === undefined ? 'owner confirmation unknown there' : item.confirmed ? 'owner confirmed there' : 'not confirmed there';
       const place = ['GigRadar', mark, item.employer, ...(item.usedIn ?? [])].filter(Boolean).join('; ');
-      const sources = holders.length ? [...new Set(holders.map(n => `${links.get(n)}#line=${findPassage(loaded.get(n)!.text, item.passage)!.from}`))] : [`gigradar:${hashOf(squeeze(item.passage))}`];
+      const sources = holders.length ? [...new Set(holders.map(n => `${links.get(n)}#line=${lines.get(n)}`))] : [`gigradar:${hashOf(squeeze(item.passage))}`];
       let added = false;
       for (const source of sources) {
         const touched = new Set<number>();

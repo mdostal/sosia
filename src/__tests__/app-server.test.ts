@@ -389,7 +389,7 @@ describe("the owner's yes and no (ap-23)", () => {
   function suggested(): string {
     const home = demoHome();
     suggest(home, { source: "https://notes.example/a", change: { do: "fact", kind: "skill", name: "Brazing" }, passage: "I braze bike frames." });
-    suggest(home, { source: "https://notes.example/b", change: { do: "fact", kind: "skill", name: "Fortran" }, passage: "Fortran came back for the jig maths." });
+    suggest(home, { source: "https://notes.example/b", change: { do: "fact", kind: "skill", name: "Julia" }, passage: "Julia came back for the jig maths." });
     suggest(home, { source: "https://code.example/site", change: { do: "evidence", kind: "skill", name: "Terraform", stance: "affirms" }, passage: "infra/main.tf" });
     suggest(home, { source: "https://notes.example/c", change: { do: "evidence", kind: "skill", name: "Terraform", stance: "denies" }, passage: "Never touched Terraform." });
     return home;
@@ -398,7 +398,7 @@ describe("the owner's yes and no (ap-23)", () => {
   it("says yes, and the skill is proven at the next read; takes it back; says no", async () => {
     const home = suggested();
     const { server, key } = await start(home);
-    const { Brazing, Fortran } = ids(home);
+    const { Brazing, Julia } = ids(home);
     const yes = await decide(server.port, key, "accept", { id: Brazing!.id });
     expect(yes.status).toBe(200);
     expect(yes.json()).toMatchObject({ id: Brazing!.id, state: "yes", fact: expect.stringMatching(/^sosia:fact\/\d+$/), refused: [] });
@@ -406,8 +406,8 @@ describe("the owner's yes and no (ap-23)", () => {
     expect((await decide(server.port, key, "accept", { id: Brazing!.id })).json()).toMatchObject({ error: { code: "decided" } });
     expect((await decide(server.port, key, "take-back", { id: Brazing!.id })).json()).toEqual({ id: Brazing!.id, state: "waiting" });
     expect(proof(home, "Brazing").answer).not.toBe("proven");
-    expect((await decide(server.port, key, "refuse", { id: Fortran!.id })).json()).toEqual({ id: Fortran!.id, state: "no" });
-    expect(ids(home).Fortran!.state).toBe("no");
+    expect((await decide(server.port, key, "refuse", { id: Julia!.id })).json()).toEqual({ id: Julia!.id, state: "no" });
+    expect(ids(home).Julia!.state).toBe("no");
   });
 
   it.each(["role", "project", "education", "certification"] as const)("Change it preserves legacy dates for %s but rejects newly written invalid dates", async (kind) => {
@@ -431,10 +431,10 @@ describe("the owner's yes and no (ap-23)", () => {
   it("takes the owner's own wording", async () => {
     const home = suggested();
     const { server, key } = await start(home);
-    const { Fortran } = ids(home);
-    const answer = await decide(server.port, key, "accept", { id: Fortran!.id, change: { do: "level", kind: "skill", name: "Fortran", level: "intermediate" } });
+    const { Julia } = ids(home);
+    const answer = await decide(server.port, key, "accept", { id: Julia!.id, change: { do: "level", kind: "skill", name: "Julia", level: "intermediate" } });
     expect(answer.status).toBe(200);
-    expect(proof(home, "Fortran")).toMatchObject({ answer: "proven", level: "intermediate" });
+    expect(proof(home, "Julia")).toMatchObject({ answer: "proven", level: "intermediate" });
   });
 
   it("settles a dispute: one side yes, the other no, and the set-aside evidence still opens", async () => {

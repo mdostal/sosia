@@ -32,6 +32,7 @@ export interface Plan {
   links: string[];
   evidence: Set<number>;
   suggestions: number[];
+  retainedSuggestions: Array<{id:number; sources:string; nodeId:number; seq?:number}>;
   nodesGone: Array<{ id: number; name: string }>;
   weaker: Array<{ id: number; name: string }>;
   edgesGone: number[];
@@ -61,6 +62,7 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
     links,
     evidence: new Set(),
     suggestions: [],
+    retainedSuggestions: [],
     nodesGone: [],
     weaker: [],
     edgesGone: [],
@@ -82,13 +84,17 @@ export function plan(db: DatabaseSync, prints: ReadonlySet<string>): Plan {
 
   if (hasTable(db, "suggestions")) {
     const sourceColumn = hasColumn(db, "suggestions", "sources") ? "sources" : "'[]' AS sources";
-    result.suggestions = (db.prepare(`SELECT id, from_source, ${sourceColumn} FROM suggestions`).all() as Array<{ id: number; from_source: string; sources: string }>)
-      // Metadata was gathered from these sources together. Drop the combined
-      // question when any is forgotten, rather than retaining its private fields.
-      .filter((row) => [row.from_source, ...(JSON.parse(row.sources) as Array<{ source: string }>).map((item) => item.source)].some((source) => links.some((link) => startsWith(source, link))))
-      .map((row) => Number(row.id));
+    for (const row of db.prepare(`SELECT id, state, from_source, undo, ${sourceColumn} FROM suggestions`).all() as Array<{id:number;state:string;from_source:string;undo:string|null;sources:string}>) {
+      const sources=JSON.parse(row.sources) as Array<{source:string;change?:unknown}>;
+      const gone=(source:string)=>links.some(link=>startsWith(source,link));
+      if(!gone(row.from_source) && !sources.some(s=>gone(s.source))) continue;
+      const left=sources.filter(s=>!gone(s.source));
+      const undo=row.undo ? JSON.parse(row.undo) : null;
+      if(row.state==='yes' && left.length && left.every(s=>s.change) && undo?.nodeId) result.retainedSuggestions.push({id:Number(row.id),sources:JSON.stringify(left),nodeId:undo.nodeId,seq:undo.seq});
+      else result.suggestions.push(Number(row.id));
+    }
   }
-  const ownerEvidence = new Set(result.suggestions.map((id) => `sosia:suggestion/${id}`));
+  const ownerEvidence = new Set([...result.suggestions,...result.retainedSuggestions.map(s=>s.id)].map((id) => `sosia:suggestion/${id}`));
   const rows = db.prepare("SELECT id, target, source, passage FROM career_evidence").all() as Array<{ id: number; target: string; source: string; passage: string }>;
   const targets = new Set<string>();
   for (const row of rows) {
@@ -170,6 +176,11 @@ export function apply(db: DatabaseSync, p: Plan): void {
       if (left === null) run("DELETE FROM career_facets WHERE node_id = ? AND facet = ?", undo.nodeId, undo.change.facet!);
       else run("UPDATE career_facets SET value = ?, source = ? WHERE node_id = ? AND facet = ?", left, !gone(at.source) ? at.source : undo.facet.had && !gone(undo.facet.had.source) ? undo.facet.had.source : `sosia:fact/${undo.nodeId}`, undo.nodeId, undo.change.facet!);
     }
+  }
+  for(const row of p.retainedSuggestions) {
+    const first=JSON.parse(row.sources)[0];
+    // Keep only surviving source context, never a snapshot that could restore forgotten words.
+    run("UPDATE suggestions SET from_source=?,what=?,passage=?,place=?,sources=?,undo=? WHERE id=?",first.source,JSON.stringify(first.change),first.passage,first.place,row.sources,JSON.stringify({nodeId:row.nodeId,seq:row.seq,forgotten:true}),row.id);
   }
   for (const id of p.suggestions) {
     ifTable("evidence_set_aside", "DELETE FROM evidence_set_aside WHERE suggestion_id = ?", id);

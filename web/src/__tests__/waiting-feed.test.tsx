@@ -28,3 +28,12 @@ it('shows current dates and words, every alias range, and explicit date editing'
   await userEvent.click(screen.getByRole('button', { name: 'Yes, as changed' }));
   expect(JSON.parse(String(calls.find(c => c.url.pathname === '/api/suggestions/accept')!.init.body)).change.from).toBe('2018-02');
 });
+
+it('keeps announcing the remaining pages after the loaded page is answered', async () => {
+  fakeServer({ '/api/status': { body: { twin: { ...STATUS, mode: 'own' } } }, '/api/facts': { body: { items: [], next: null } }, '/api/waiting': { body: { items: [item()], next: 's1' } }, '/api/suggestions/accept': { body: { id: 1, fact: 'sosia:fact/1', state: 'yes', refused: [] } } });
+  render(<Waiting onSessionEnded={() => {}} />);
+  await screen.findByRole('heading', { name: 'Kiln upgrade 1' });
+  await userEvent.click(screen.getByRole('button', { name: /^Yes, Kiln upgrade 1/ }));
+  expect(await screen.findByRole('heading', { name: 'More things wait for your yes' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
+});

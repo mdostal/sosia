@@ -226,7 +226,7 @@ All JSON objects reject unlisted fields. `manifest.json` contains:
 - `files`: up to 500 `{hash, name, kind, copyOf?}` entries. `hash` and
   `copyOf` are 64 lowercase hexadecimal SHA-256 characters. `name` is a unique
   basename (no slashes, control characters, `.` or `..`), up to 200 characters;
-  keep its original extension. `kind` is `original` or `resume`. `copyOf` names
+  keep its original extension. `kind` is `original` or `resume`, an informational label only; both follow the same reader and intake rules. `copyOf` names
   the base original's hash, even when the base is already held elsewhere.
   A tailored resume retains its original bytes and base relationship but its
   claims do not become independent sources. Multiple filenames may share a hash; their bytes count once toward the total limit. Every entry for one hash must agree on `copyOf` (including its absence). A hash cannot copy itself. The base need not occur in this export; `kind: "resume"` alone does not mean tailored—only `copyOf` marks a copy.
@@ -242,13 +242,33 @@ that context in the suggestion's origin, without asserting graph relationships.
 Names are nonempty strings of at most 200 characters; passages and summaries
 at most 4000. `in`, `usedIn` and `skills` contain at most 100 names each.
 
-`in` is required and names manifest files containing the quoted passage. Matching collapses whitespace but is otherwise exact and case-sensitive, without Unicode normalization. Quote the text returned by Sosia’s extractor (`src/material/read.ts`), not an independent PDF/OCR extractor whose reading order, ligatures or punctuation may differ.
+`in` is required and names manifest files containing the quoted passage. Matching collapses whitespace but is otherwise exact and case-sensitive, without Unicode normalization. Extraction follows these rules; an exporter using another library must account for them:
+
+| Format | Text and reading order |
+| --- | --- |
+| UTF-8 text | Remove a leading BOM; normalize CRLF/CR to LF; remove trailing spaces, tabs and nonbreaking spaces per line and leading/trailing empty lines. Preserve spelling, case, punctuation and Unicode code points. |
+| PDF | Read text objects, not OCR or accessibility tags. Group text by page coordinates into rows, top to bottom and left to right; a consistent wide gutter separates columns, read one column after the other. Full-width rows interrupt the column groups. Text-item gaps can insert spaces; pages with text are separated by a blank line. There is no dehyphenation or Unicode normalization. |
+| DOCX | Read body paragraphs from `word/document.xml` in XML order, joining text runs with decoded entities; tabs become tabs and explicit breaks become LF. Paragraphs become lines. Do not expect comments, text in drawings or separate header/footer parts. |
+| Legacy DOC | Read the Word binary document's text pieces in document order using the file's encoding; unsupported/damaged structures fail. This is text extraction, not a rendering of the page. |
+| ODT | Read visible body paragraphs and headings in document order, with explicit spaces, tabs and line breaks; include distinct visible master-page header/footer stories. Ignore tracked deletions, hidden text and annotations. No external entities/DTDs. |
+| RTF | Decode text using group-local code pages and Unicode escapes, skipping Unicode fallback bytes. Paragraph/line controls give line breaks and tab controls give tabs. Omit hidden/deleted text and metadata, pictures, objects and field instructions; retain field result text and distinct header/footer stories. |
+| HTML | Decode entities; emit block/table-cell and `br` boundaries as lines, collapse whitespace outside `pre`. Exclude hidden/aria-hidden/display:none/visibility:hidden content, scripts, styles, head/title, templates and embedded executable/media markup. Read no external resources and perform no CSS layout. |
+
+After extraction, the same text line cleanup as UTF-8 is applied. Passage lookup
+collapses all whitespace on both sides to single spaces, then searches an exact
+substring; the source link points to the first matching line. Prefer a short,
+unique quotation within one logical paragraph or PDF column. Cross-line PDF,
+RTF or HTML quotations from another extractor can fail because of reading order,
+ligatures, hidden content, inserted spaces or punctuation; visually identical
+Unicode sequences need not match. Whitespace differences alone do not fail.
+A failed quotation rejects the export before graph writes; supply a verified
+quotation or leave `in: []` for a genuinely fileless claim, not a fabricated link.
 It may be empty: the suggestion then names GigRadar as its place, with no invented
 file evidence. Dates, if known, are valid ISO `YYYY`, `YYYY-MM` or `YYYY-MM-DD`;
 omit unknown dates and unknown `confirmed` marks. A boolean `confirmed` is only
 GigRadar's account of the owner's decision there. True, false and absent remain
 distinct in the origin text; **all suggestions wait for the owner's yes here**.
-A refused fact does not return through another program, export or file, including withdrawn imported facts and employer legal-suffix aliases. Only an explicit owner addition can revive it.
+A refused fact identity stays refused across programs and files, including withdrawn imported facts and employer aliases. A refused level/test covers only that level/test; a refused facet or denial covers only that exact request. Set-aside denial evidence does not count. A later explicit owner addition or confirmation supersedes an earlier refusal.
 
 The supported kinds are the graph's existing kinds: project, employer, role,
 client, skill, domain, deployment, outcome, education, coursework, concept,
@@ -281,14 +301,30 @@ be omitted. Required `roles` cannot be omitted even when empty. Unknown
 Do not use empty strings for unknown dates. Dates must be calendar-valid and
 `from` must not be later than `to` at their shared precision.
 
-A role's proposed name is `title at employer`. Its graph identity also includes
-the normalized employer and date range, so two periods in the same title are
-separate roles. Projects and outcomes with an employer are scoped to that
-employer; a same-named project at another employer is separate. Employer legal
-suffix normalization is unchanged. All source spellings and ranges remain on
-the Waiting card and in the accepted fact's source panel. The feed is ordered
-by normalized employer, then start date, with roles first on equal dates.
-Waiting offers Show more pages; this is not the full employer card planned for rt-18.
+A `roles` entry proposes the display name `title at employer`; an `items` entry
+with `kind: "role"` keeps its supplied `name`. Both use one identity: kind,
+normalized name key, employer key for roles/projects/outcomes, and the start date
+for roles when known. The end date is evidence, not identity. Role start scoping
+also applies when `items[].employer` is absent. Supply `employer` explicitly for
+scoped work. Only an exact trailing ` at <employer>` is separated from a supplied
+title; embedded ` at ` words remain intact. Legacy role names ending in an
+employer suffix are recognized when matching existing records.
+
+Internal keys never become display names. Existing facts match through their
+`part_of` employer or trailing employer suffix; a unique existing fact without
+employer context is reused rather than duplicated. A same-named project at a
+different known employer stays separate. Employer legal-suffix normalization is
+unchanged. All source spellings and date ranges remain visible on the Waiting
+card and in the accepted fact's source panel. The feed is ordered by normalized
+employer, then start date, with roles first on equal dates. Waiting offers Show
+more pages; this is not the full employer card planned for rt-18.
+
+After acceptance, a new file, spelling or date range returns to Waiting as
+“Another source for …”. Repeating a source with the same claim adds nothing.
+Sources awaiting the same fact are collected on one card, retaining their
+individual words and dates. A quotation from an already-linked file that adds
+no new spelling, words or dates does not ask again. Conversational review names
+the employer and role start so equal titles can be distinguished.
 
 An ordinary Yes adds the source and confirmation without replacing an existing
 fact's words, dates, side or origin. The card shows existing and proposed values;
@@ -296,8 +332,12 @@ Change it first starts with the existing values, and only that explicit owner
 edit replaces them. Existing originals/recordings likewise retain ownership.
 New evidence points directly to `sosia:document/<id>#line=<n>`; GigRadar is origin
 metadata, not an alternative document address. Evidence inherits its program's
-side. Forgetting a document removes dependent suggestions/evidence and origins;
-taking a Yes back removes origins of the facts/evidence that Yes created.
+side. Forgetting a document removes its evidence/origins and any unaccepted
+grouped suggestion. An accepted group retains only its surviving sources and
+context; its undo snapshot is discarded, so it cannot restore forgotten content.
+Taking an ordinary Yes back removes origins of the facts/evidence that Yes created.
+An explicit edit keeps the exact submitted dates (including a cleared date),
+also for certificates; it never restores an older, more precise value.
 
 Limits: each JSON file is at most 2 MiB, each original at most 50 MiB, the
 manifest's total payload at most 100 MiB, and the tree at most 2000 entries

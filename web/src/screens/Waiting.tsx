@@ -88,6 +88,7 @@ function onKeys(event: KeyboardEvent<HTMLUListElement>) {
 function title(loaded: Loaded, left: number): string {
   if (loaded.state !== "ready") return "Waiting for your yes";
   const more = loaded.facts.next !== null || loaded.suggestions.next !== null;
+  if (left === 0 && more) return "More things wait for your yes";
   if (left === 0) return "Nothing waits for your yes";
   if (more) return `More than ${left.toLocaleString("en")} things wait for your yes`;
   return left === 1 ? "One thing waits for your yes" : `${left.toLocaleString("en")} things wait for your yes`;

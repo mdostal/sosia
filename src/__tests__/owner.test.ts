@@ -286,7 +286,7 @@ describe("what waits for a yes", () => {
     try {
       const rows = listWaiting(db).items;
       expect(rows.map((row) => [row.type, row.label])).toEqual([
-        ["suggestion", "Brazing"],
+        ["suggestion", "Another source for Brazing"],
         ["suggestion", "Terraform"],
         ["suggestion", "Not Terraform"],
         ["proposal", "Laser cutting"],
@@ -326,7 +326,7 @@ describe("what waits for a yes", () => {
       expect(yes.against).toContainEqual(expect.objectContaining({ link: no.link, suggestion: no.id, stance: "denies", says: "Never touched Terraform." }));
       expect(no.against).toContainEqual(expect.objectContaining({ link: yes.link, suggestion: yes.id, stance: "affirms" }));
       expect(no.against.some((side) => side.link.startsWith("sosia:evidence/") && side.stance === "affirms")).toBe(true);
-      expect(rows.find((row) => row.label === "Brazing")!.against).toEqual([]);
+      expect(rows.find((row) => row.label === "Another source for Brazing")!.against).toEqual([]);
     } finally {
       db.close();
     }

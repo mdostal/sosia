@@ -22,9 +22,11 @@ try {
     for (const [i, kind] of ['skill', 'project', 'outcome', 'certificate', 'role'].entries()) {
       const passage = `Fictional ${kind} ${f}-${i} was used at ${employer} in 2020.`;
       lines.push(passage);
-      feed.items!.push({ kind, name: `Made-up ${kind} ${f}`, employer, passage, in: [name], from: '2020', ...(kind === 'certificate' ? { issuer: 'Imaginary Guild' } : {}) });
+      if (kind === 'role') feed.roles.push({ title: `Made-up role ${f}`, employer, passage, in: [name], from: '2020' });
+      else feed.items!.push({ kind, name: `Made-up ${kind} ${f}`, employer, passage, in: [name], from: '2020', ...(kind === 'certificate' ? { issuer: 'Imaginary Guild' } : {}) });
     }
-    feed.files.push({ name, text: lines.join('\n'), kind: 'original' });
+    const prose = `Imaginary workshop ${f} kept fictional notes about the kiln, materials and practice. `.repeat(48);
+    feed.files.push({ name, text: prose + '\n' + lines.join('\n'), kind: 'original' });
   }
   writeForSosia(dir, feed);
   let start = performance.now();

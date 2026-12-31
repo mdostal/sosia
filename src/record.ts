@@ -33,6 +33,8 @@ import { readTranscript, recordingPrint, writeTranscript } from "./recordings.ts
 import type { Level } from "./twin.ts";
 import { sayYes } from "./yes.ts";
 
+import { suggestionKey, identityKey, graphKey, factIdentities, matchingFact, type FactIdentities } from "./suggestion-identity.ts";
+
 const kind = z.enum(CAREER_NODE_KINDS);
 const name = z.string().trim().min(1);
 const date = z.string().trim().refine((value) => {
@@ -136,23 +138,9 @@ function activeCertificates(db: DatabaseSync): Array<CertificateIdentity & { key
   });
 }
 
-/** Keep graph key rules; context is part of the display name for scoped work. */
-export function scopedName(c: Change): string {
-  if (c.do !== "fact" || !c.employer || !["project", "outcome", "role"].includes(c.kind)) return c.name;
-  const employer = careerNodeKey("employer", c.employer);
-  const ownName = c.kind === "role" ? c.name.replace(/ at .+$/i, "") : c.name;
-  return `${ownName} at ${employer}${c.kind === "role" ? ` [${c.from ?? "?"} – ${c.to ?? "?"}]` : ""}`;
-}
-export function refusalKey(c: Change): string {
-  if (c.kind === "role") {
-    const parts = scopedName(c).replace(/ \[.*?\]$/, "").split(/ at /i);
-    if (parts.length > 1) return `role:${careerNodeKey("role", parts.slice(0, -1).join(" at "))} at ${careerNodeKey("employer", parts.at(-1)!)}`;
-  }
-  return `${c.kind}:${c.kind === "certification" ? certificateNameKey(c.name) : changeKey(c)}`;
-}
 /** The graph key used by a suggestion and the waiting list's conflict lookup. */
-export function changeKey(change: Change, db?: DatabaseSync): string | null {
-  if (change.kind !== "certification") return careerNodeKey(change.kind, scopedName(change));
+export function changeKey(change: Change, db?: DatabaseSync, facts?: FactIdentities): string | null {
+  if (change.kind !== "certification") return db ? matchingFact(change, facts ?? factIdentities(db))?.key ?? graphKey(change) : graphKey(change);
   if (!db) return change.do === "fact" ? certificateKey(change) : null;
   const matches = activeCertificates(db).filter((node) => sameCertificate(change.do === "fact" ? change : { name: change.name }, node));
   if (matches.length === 1) return matches[0]!.key;
@@ -171,7 +159,7 @@ export function changeKey(change: Change, db?: DatabaseSync): string | null {
 export function fingerprint(s: Pick<NewSuggestion, "source" | "change" | "program">): string {
   const c = s.change;
   if (c.do === "fact" && c.kind === "certification") return createHash("sha256").update(certificateKey(c)).digest("hex");
-  const value = c.do === "level" || c.do === "test" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null;
+  const value = c.do === "test" ? [c.level,c.test] : c.do === "level" ? c.level : c.do === "evidence" ? c.stance : c.do === "facet" ? [c.facet, c.value] : null;
   // A feed suggestion is the fact, not the file it was copied into, so one refusal covers every source.
   const source = s.program === "gigradar" ? "gigradar" : s.source.trim();
   return createHash("sha256").update(JSON.stringify([source, c.do, c.kind, changeKey(c), value])).digest("hex");
@@ -187,20 +175,34 @@ export function noteProgram(db: DatabaseSync, piece: string, program: string, sa
   db.prepare("INSERT INTO piece_origin (piece, program, said_yes) VALUES (?, ?, ?) ON CONFLICT (piece) DO UPDATE SET program = excluded.program, said_yes = max(piece_origin.said_yes, excluded.said_yes)").run(piece, program, saidYes ? 1 : 0);
 }
 
-/** True when the owner already said no to this fact, from any source. */
-export function refusalIndex(db: DatabaseSync): Map<string, Change[]> {
-  const found = new Map<string, Change[]>();
-  const add = (c: Change) => { const key = refusalKey(c); const list = found.get(key) ?? []; list.push(c); found.set(key, list); };
-  for (const row of db.prepare("SELECT what FROM suggestions WHERE state = 'no'").all() as Array<{ what: string }>) add(KeptChangeSchema.parse(JSON.parse(row.what)));
-  const nodes = db.prepare("SELECT DISTINCT n.kind, n.name, n.attributes, n.valid_from, n.valid_to FROM career_nodes n LEFT JOIN career_evidence e ON e.target = 'node:' || n.id WHERE n.invalidated_at IS NOT NULL OR (e.owner_confirmed = 1 AND e.stance = 'denies')").all() as Array<{ kind: Change["kind"]; name: string; attributes: string; valid_from: string | null; valid_to: string | null }>;
-  for (const n of nodes) {
-    const attr = JSON.parse(n.attributes);
-    add({ do: "fact", kind: n.kind, name: n.name, ...(n.kind === "certification" ? { issuer: attr.issuer ?? undefined, credentialId: attr.credentialId ?? undefined, from: n.valid_from ?? undefined, to: n.valid_to ?? undefined } : {}) });
+type Refusal = { change: Change; source?: string; at: string };
+export function refusalIndex(db: DatabaseSync) {
+  const facts = factIdentities(db);
+  const found = new Map<string, Refusal[]>();
+  const add = (key: string, refusal: Refusal) => { const list=found.get(key)??[]; list.push(refusal); found.set(key,list); };
+  for (const row of db.prepare("SELECT what, from_source, decided_at FROM suggestions WHERE state = 'no'").all() as Array<{what:string;from_source:string;decided_at:string}>) {
+    const change=KeptChangeSchema.parse(JSON.parse(row.what));
+    add(suggestionKey(change),{change,source:row.from_source,at:row.decided_at});
   }
-  return found;
+  for (const {row,identity} of facts.entries) {
+    if(row.invalidated_at) add(identityKey(identity), {change:{do:'fact',kind:row.kind,name:row.name},at:row.invalidated_at});
+  }
+  for (const row of db.prepare("SELECT e.target,e.created_at FROM career_evidence e WHERE e.owner_confirmed = 1 AND e.stance = 'denies' AND NOT EXISTS (SELECT 1 FROM evidence_set_aside a WHERE a.evidence_id=e.id)").all() as Array<{target:string;created_at:string}>) {
+    for(const entry of (facts.byId.get(Number(row.target.slice(5))) ?? [])) add(identityKey(entry.identity),{change:{do:'fact',kind:entry.row.kind,name:entry.row.name},at:row.created_at});
+  }
+  return {found,facts};
 }
-export function refusedAcross(db: DatabaseSync, change: Change, index = refusalIndex(db)): boolean {
-  return (index.get(refusalKey(change)) ?? []).some(kept => kept.kind !== "certification" || (kept.do === "fact" && change.do === "fact" && certificateCovers(normalizedDates(kept) as CertificateIdentity, change)));
+export function refusedAcross(db: DatabaseSync, change: Change, index = refusalIndex(db), source?: string): boolean {
+  const node=matchingFact(change,index.facts);
+  const keys=new Set([suggestionKey(change), ...(index.facts.byId.get(node?.id ?? -1) ?? []).map(e=>identityKey(e.identity))]);
+  return [...keys].some(key=>(index.found.get(key)??[]).some(refusal=>{
+    if(node && !node.invalidated_at && node.confirmation_state==='owner_confirmed' && node.said_at && Date.parse(node.said_at)>Date.parse(refusal.at)) return false;
+    const kept=refusal.change;
+    if(kept.do==='fact') return kept.kind!=='certification' || (change.do==='fact' && certificateCovers(normalizedDates(kept) as CertificateIdentity,change));
+    if(kept.do==='level') return change.do==='level' && kept.level===change.level;
+    if(kept.do==='test') return change.do==='test' && kept.level===change.level && kept.test===change.test;
+    return refusal.source===source && JSON.stringify(kept)===JSON.stringify(change);
+  }));
 }
 
 /** Per-transaction index, never reused across writes. */
@@ -211,7 +213,11 @@ export function suggestionBatch(db: DatabaseSync) {
     const key = certificateNameKey((JSON.parse(row.what) as Change).name);
     const list = certificates.get(key) ?? []; list.push(row); certificates.set(key, list);
   }
-  return { certificates, refusals: refusalIndex(db) };
+  const waves=new Map<string,SuggestionRow[]>();
+  for(const row of db.prepare("SELECT s.* FROM suggestions s WHERE EXISTS (SELECT 1 FROM piece_origin p WHERE p.piece='sosia:suggestion/' || s.id AND p.program='gigradar') OR s.from_source LIKE 'gigradar:%' OR EXISTS (SELECT 1 FROM json_each(s.sources) WHERE json_extract(value,'$.program')='gigradar')").all() as SuggestionRow[]) {
+    const key=suggestionKey(KeptChangeSchema.parse(JSON.parse(row.what))), list=waves.get(key)??[]; list.push(row); waves.set(key,list);
+  }
+  return { certificates, waves, refusals: refusalIndex(db) };
 }
 
 /** A document, or one line of it (1 is the first). */
@@ -304,7 +310,7 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   if (!passage || !s.source.trim()) return "refused";
   if (change.kind === "certification" && change.do !== "fact" && changeKey(change, db) === null) return "refused";
   let print = fingerprint({ source: s.source, change, program: s.program });
-  if (change.do !== "facet" && !(change.do === "evidence" && change.stance === "denies") && refusedAcross(db, change, opts.batch?.refusals)) return "seen";
+  if (refusedAcross(db, change, opts.batch?.refusals, s.source.trim())) return "seen";
   if (change.do === "facet" && !interviewTurn(db, s.source)) return "refused";
   const turn = RECORDING_TURN.exec(s.source.trim());
   if (turn) {
@@ -329,7 +335,7 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
     const rows = opts.batch?.certificates.get(certificateNameKey(change.name)) ?? (opts.batch ? [] : db.prepare("SELECT * FROM suggestions WHERE json_extract(what, '$.kind') = 'certification' ORDER BY id").all() as unknown as SuggestionRow[]);
     const matches = rows.filter((row) => { const old = KeptChangeSchema.parse(JSON.parse(row.what)); return old.do === "fact" && old.kind === "certification" && sameCertificate(normalizedDates(old) as CertificateIdentity, change); });
     // A no covers its own detail, not every later credential with that name.
-    if (matches.some((row) => row.state === "no" && certificateCovers(normalizedDates(KeptChangeSchema.parse(JSON.parse(row.what))) as CertificateIdentity, change)) || matches.some((row) => row.state === "yes" && sourcesOf(row).some((item) => item.source === s.source.trim() && item.passage === passage))) return "seen";
+    if (matches.some((row) => row.state === "yes" && sourcesOf(row).some((item) => item.source === s.source.trim() && item.passage === passage && JSON.stringify(item.change) === JSON.stringify(change)))) return "seen";
     const touched = opts.touched ?? new Set<number>();
     const result = regroupCertificates(db, rows.filter((row) => row.state === "waiting"), { source: s.source.trim(), passage, place: s.place ?? null, change, ...(s.program ? { program: s.program } : {}) }, opts.now ?? new Date().toISOString(), touched);
     if (opts.batch) {
@@ -339,23 +345,29 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
     }
     return result;
   }
+  if (s.program === "gigradar") {
+    const batch=opts.batch ?? suggestionBatch(db), key=suggestionKey(change), rows=batch.waves.get(key)??[];
+    const incoming: SuggestionSource={source:s.source.trim(),passage,place:s.place??null,change,program:s.program};
+    const same=(old:SuggestionSource)=>old.source===incoming.source && old.passage===incoming.passage && JSON.stringify(old.change)===JSON.stringify(change);
+    if(rows.some(row=>row.state==='yes' && sourcesOf(row).some(same))) return "seen";
+    const known=matchingFact(change,batch.refusals.facts);
+    if(known && known.confirmation_state==='owner_confirmed' && !known.invalidated_at && change.do==='fact' && change.name===known.name && (change.summary===undefined || change.summary===known.summary) && (change.from===undefined || change.from===known.valid_from) && (change.to===undefined || change.to===known.valid_to) && db.prepare("SELECT 1 FROM career_evidence WHERE target=? AND source=?").get(`node:${known.id}`,incoming.source)) return "seen";
+    const waiting=rows.find(row=>row.state==='waiting');
+    if(waiting) {
+      const sources=sourcesOf(waiting);
+      if(!sources.some(same)) { sources.push(incoming); waiting.sources=JSON.stringify(sources); db.prepare("UPDATE suggestions SET sources=? WHERE id=?").run(waiting.sources,waiting.id); opts.touched?.add(waiting.id); }
+      return "seen";
+    }
+    const made=db.prepare("INSERT INTO suggestions (from_source,what,passage,place,sources,fingerprint,made_at) VALUES (?,?,?,?,?,?,?)").run(incoming.source,JSON.stringify(change),passage,incoming.place,JSON.stringify([incoming]),createHash("sha256").update(JSON.stringify([key,rows.length,incoming])).digest("hex"),opts.now??new Date().toISOString());
+    const row=db.prepare("SELECT * FROM suggestions WHERE id=?").get(made.lastInsertRowid) as SuggestionRow;
+    rows.push(row); batch.waves.set(key,rows); opts.touched?.add(row.id); return "added";
+  }
   const added = db
     .prepare("INSERT INTO suggestions (from_source, what, passage, place, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint) DO NOTHING")
     .run(s.source.trim(), JSON.stringify(change), passage, s.place ?? null, print, opts.now ?? new Date().toISOString());
   if (Number(added.changes)) {
     opts.touched?.add(Number(added.lastInsertRowid));
     if (s.program) db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify([{ source: s.source.trim(), passage, place: s.place ?? null, change, program: s.program }]), Number(added.lastInsertRowid));
-  }
-  if (!Number(added.changes) && s.program === "gigradar") {
-    const row = db.prepare("SELECT * FROM suggestions WHERE fingerprint = ?").get(print) as SuggestionRow;
-    opts.touched?.add(row.id);
-    if (row.state === "waiting") {
-      const sources = sourcesOf(row);
-      if (!sources.some(old => old.source === s.source.trim() && old.passage === passage && old.place === (s.place ?? null) && JSON.stringify(old.change) === JSON.stringify(change))) {
-        sources.push({ source: s.source.trim(), passage, place: s.place ?? null, change, ...(s.program ? { program: s.program } : {}) });
-        db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(JSON.stringify(sources), row.id);
-      }
-    }
   }
   return Number(added.changes) ? "added" : "seen";
 }
@@ -454,6 +466,7 @@ interface Marked {
 }
 
 interface Undo {
+  forgotten?: boolean;
   /** Counts every yes, so a yes taken back knows whether a later one changed the same fact. */
   seq: number;
   nodeId: number;
@@ -565,7 +578,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const key = originalKey !== null && db.prepare("SELECT 1 FROM career_nodes WHERE kind = ? AND key = ?").get(kept.kind, originalKey) ? originalKey : changeKey(change, db);
   if (key === null) throw new DecisionError("not_found", "This certificate name does not identify one record. Review the individual certificate in Record.");
   const before = one(db, "SELECT * FROM career_nodes WHERE kind = ? AND key = ?", change.kind, key);
-  if (certificate && before) {
+  if (certificate && before && !edited) {
     const known = activeCertificates(db).find((node) => node.key === key);
     if (known) { certificate = exactCertificate(certificate, known); change = certificate; }
   }
@@ -577,13 +590,14 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   const node = upsertCareerNode(
     {
       kind: change.kind,
-      name: before ? String(before.name) : scopedName(change),
-      ...(change.kind === "certification" ? { identityKey: key } : {}),
+      name: before ? String(before.name) : change.name,
+      identityKey: key,
+      ...(!before && change.do === "fact" && change.employer ? { attributes: { suggestionEmployer: change.employer } } : {}),
       ...(certificate && (!before || edited) ? { attributes: { issuer: certificate.issuer ?? null, credentialId: certificate.credentialId ?? null } } : {}),
       ...(change.do === "fact" ? {
-        summary: before && !edited ? before.summary as string | null : change.summary ?? null,
-        validFrom: before && !edited ? before.valid_from as string | null : change.from ?? null,
-        validTo: before && !edited ? before.valid_to as string | null : change.to ?? null,
+        summary: before ? before.summary as string | null : change.summary ?? null,
+        validFrom: before ? before.valid_from as string | null : change.from ?? null,
+        validTo: before ? before.valid_to as string | null : change.to ?? null,
       } : {}),
       ...(change.do === "level" || change.do === "test" ? { fluencyTier: TIER_OF[change.level] } : {}),
       confirmationState: "owner_confirmed",
@@ -591,6 +605,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     { db, now },
   );
   if (before && edited && change.do === "fact" && kept.do === "fact") {
+    if(change.from && change.to && change.from.slice(0, Math.min(change.from.length, change.to.length)) > change.to.slice(0, Math.min(change.from.length, change.to.length))) throw new Error("Start must not be after end");
+    db.prepare("UPDATE career_nodes SET attributes = json_remove(attributes, '$.start', '$.end') WHERE id=?").run(node.id);
     for (const [field, column] of [["summary", "summary"], ["from", "valid_from"], ["to", "valid_to"]] as const) {
       db.prepare(`UPDATE career_nodes SET ${column} = ? WHERE id = ?`).run(change[field] ?? null, node.id);
     }
@@ -782,6 +798,7 @@ export function takeBack(home: string, id: number): void {
     if (!row) throw new DecisionError("not_found", `No suggestion ${id}`);
     if (row.state !== "yes" || !row.undo) throw new DecisionError("decided", `Suggestion ${id} has no yes to take back`);
     const undo = JSON.parse(row.undo) as Undo;
+    if (undo.forgotten) throw new DecisionError("decided", "Part of this decision was forgotten; it cannot be restored");
     const later = db.prepare("SELECT id FROM suggestions WHERE state = 'yes' AND id <> ? AND json_extract(undo, '$.nodeId') = ? AND json_extract(undo, '$.seq') > ? LIMIT 1").get(id, undo.nodeId, undo.seq) as { id: number } | undefined;
     if (later) throw new DecisionError("decided", `A later yes (suggestion ${later.id}) changed the same fact; take that one back first`);
 

@@ -113,13 +113,14 @@ export function waitingGroups(db: DatabaseSync): Group[] {
     if (c.do === "evidence" && c.stance === "denies") disputed.add(key);
     let group = groups.get(key);
     if (!group) {
-      group = { kind: c.kind, name: c.name, asks, ids: [], suggested: [], passages: [], names: [], changes: [] };
+      const display = c.do === "fact" && c.employer && ["project", "outcome", "role"].includes(c.kind) ? `${c.name} (${c.employer}${c.kind === "role" && c.from ? `, ${c.from}` : ""})` : c.kind === "role" && c.do === "fact" && c.from ? `${c.name} (${c.from})` : c.name;
+      group = { kind: c.kind, name: display, asks, ids: [], suggested: [], passages: [], names: [], changes: [] };
       groups.set(key, group);
     }
     group.ids.push(row.id);
     group.changes.push({ id: row.id, change: c });
     if ((c.do === "level" || c.do === "test") && !group.suggested.includes(c.level)) group.suggested.push(c.level);
-    if (!group.names.includes(c.name)) group.names.push(c.name);
+    if (!group.names.includes(group.name)) group.names.push(group.name);
     if (group.passages.length < 3) group.passages.push({ source: row.from, passage: row.passage });
   }
   return [...groups]
