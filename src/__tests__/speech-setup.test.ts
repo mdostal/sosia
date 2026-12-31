@@ -92,7 +92,7 @@ describe("speech-setup (PANT-4741)", () => {
     expect(mac.items.map((item) => item.id)).toEqual(["whisper", "model", "ffmpeg"]);
     expect(mac.items.every((item) => item.licence.length > 0 && item.sha256.length === 64)).toBe(true);
     expect(mac.items.find((item) => item.id === "ffmpeg")?.licence).toBe("LGPL-2.1+");
-    expect(mac.totalBytes).toBe(mac.items.reduce((sum, item) => sum + item.sizeBytes, 0));
+    expect(mac.totalBytes).toBe(mac.items.filter((item) => !item.installed).reduce((sum, item) => sum + item.sizeBytes, 0));
 
     const intel = speechSetupStatus(home, { platform: "darwin", arch: "x64" });
     expect(intel.manualSteps.join(" ")).toMatch(/brew install ffmpeg whisper-cpp/);
