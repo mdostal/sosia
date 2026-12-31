@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { ApiError, get, send, type Opened, type PieceSide, type Recording, type Seen, type SeenAnswer, type Side, type WhatGoes } from "../api.ts";
 import { openHref, recordingHref } from "../route.ts";
+import { usePhone } from "./Frame.tsx";
 import type { Piece } from "./explain-words.ts";
 import { ExplainHead } from "./Explain.tsx";
 import { Mark } from "./Marks.tsx";
@@ -20,9 +21,10 @@ type Loaded = { state: "loading" } | { state: "open"; found: Opened } | { state:
 const LINK = /^sosia:(fact|evidence|recording)\/(\d+)(?:#(turn|t)=(\d+))?$/;
 
 /** about: the piece that was pressed. Then the title and the lines under it are the words of its explanation box, and not only "Source". */
-export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, onSessionEnded, onForgotten, onChanged }: { link: string; about?: Piece; canAnswer?: boolean; onForgotten?: () => void; onChanged?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
+export function SourcePanel({ link, about, canAnswer, fromBar = false, mirror = false, onClose, onSessionEnded, onForgotten, onChanged }: { link: string; about?: Piece; canAnswer?: boolean; fromBar?: boolean; onForgotten?: () => void; onChanged?: () => void; mirror?: boolean; onClose: () => void; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   const heading = useRef<HTMLHeadingElement>(null);
+  const phone = usePhone();
 
   useEffect(() => {
     let live = true;
@@ -46,7 +48,7 @@ export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, o
   /** Marking a fact changes which sides may see it, so that part reads again. */
   const [marks, setMarks] = useState(0);
   const confirmation = useRef<HTMLParagraphElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => heading.current?.focus(), [link]);
   useEffect(() => confirmation.current?.focus(), [loaded.state]);
 
   const forgotten = (goes: WhatGoes) => {
@@ -62,7 +64,7 @@ export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, o
   }, [onClose]);
 
   return (
-    <aside className="source mo-source" aria-label="Source">
+    <aside className="source mo-source" role={phone && fromBar ? "dialog" : undefined} aria-modal={phone && fromBar ? true : undefined} aria-label="Source">
       <div className="source-head">
         {about ? (
           <ExplainHead piece={about} canAnswer={canAnswer} ref={heading} />
@@ -76,6 +78,11 @@ export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, o
         </button>
       </div>
       {mirror && <State kind="mirror" />}
+      {fromBar && (
+        <p className="soft">
+          {mirror ? "You cannot answer here: this twin is a copy." : "This version cannot take your answer yet."}
+        </p>
+      )}
       {loaded.state === "loading" && <p role="status">Opening…</p>}
       {loaded.state === "forgotten" && (
         <p ref={confirmation} tabIndex={-1} role="status" className="source-body">
@@ -84,6 +91,7 @@ export function SourcePanel({ link, about, canAnswer, mirror = false, onClose, o
       )}
       {loaded.state === "failed" && <p role="alert">{loaded.message}</p>}
       {loaded.state === "open" && <Body link={link} found={loaded.found} onSessionEnded={onSessionEnded} />}
+      {fromBar && !mirror && <p className="wrong">Is this wrong? Hold the paper, and what was found in it goes from here.</p>}
       {loaded.state === "open" && !mirror && loaded.found.fact && !loaded.found.withdrawn && MARKED.has(loaded.found.fact.node.kind) && (
         <LifeMark
           key={`life ${link}`}

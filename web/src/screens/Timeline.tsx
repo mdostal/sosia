@@ -5,12 +5,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, get, type FactRow, type Moment, type Opened, type Page, type Status, type Theme } from "../api.ts";
+import type { SpansAnswer } from "../api/spans.ts";
 import { getStatus, whyNotOpen } from "../parts/cannot-open.ts";
+import type { Piece } from "../parts/explain-words.ts";
+import { focusQuietly } from "../parts/Explain.tsx";
 import { usePhone } from "../parts/Frame.tsx";
 import { SourcePanel } from "../parts/SourcePanel.tsx";
 import { State } from "../parts/State.tsx";
 import { Tabs } from "../parts/Tabs.tsx";
 import { heldSays } from "../parts/Turns.tsx";
+import { YearsOfUse, type OpenBarRequest, type SpansLoaded } from "../parts/YearsOfUse.tsx";
 
 type Loaded = { state: "loading" } | { state: "none" } | { state: "newer" } | { state: "failed"; why: string } | { state: "ready"; twin: Status; themes: Theme[]; did: FactRow[] };
 type Scale = "years" | "months" | "days";
@@ -153,21 +157,78 @@ function barsOf(did: FactRow[]): { bars: Bar[]; undated: FactRow[] } {
 
 const ribbonFor = (theme: Theme) => theme.kind !== "role" && theme.kind !== "project" && theme.factKind !== "education" && theme.factKind !== "certification";
 
+function useWide(): boolean {
+  const query = "(min-width: 1100px)";
+  const [wide, setWide] = useState(() => (typeof window.matchMedia === "function" ? window.matchMedia(query).matches : true));
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia(query);
+    setWide(mq.matches);
+    const on = (e: MediaQueryListEvent) => setWide(e.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return wide;
+}
+
 interface Pick {
   theme: string;
   link: string;
 }
 
+interface OpenSource {
+  link: string;
+  id: string | null;
+  about?: Piece;
+  fromBar: boolean;
+}
+
 export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionEnded: () => void }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const [spansLoaded, setSpansLoaded] = useState<SpansLoaded>({ state: "loading" });
   const [shown, setShown] = useState<string[]>([]);
   const [scale, setScale] = useState<Scale>("years");
   const [zoom, setZoom] = useState<"" | "mo-closer" | "mo-further">("");
   const [focus, setFocus] = useState<number | null>(null);
   const [theme, setTheme] = useState<string | null>(null);
   const [picked, setPicked] = useState<Pick | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<OpenSource | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const openerId = useRef<string | null>(null);
+
+  const fetchSpans = useCallback(async (): Promise<SpansLoaded> => {
+    try {
+      const data = await get<SpansAnswer>("/api/spans");
+      let hasPaper = false;
+      if (data.rows.length === 0 && data.undrawn === 0 && data.held === 0) {
+        try {
+          const added = await get<Page<{ kind: string }>>("/api/added", { limit: 20 });
+          hasPaper = added.items.some((item) => item.kind === "document");
+        } catch {
+          hasPaper = false;
+        }
+      }
+      return { state: "ready", data, hasPaper };
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "session_ended") {
+        onSessionEnded();
+        return { state: "loading" };
+      }
+      return { state: "error" };
+    }
+  }, [onSessionEnded]);
+
+  const tiedCheck = useCallback((spans: SpansLoaded) => {
+    const links = new Set<string>();
+    const names = new Set<string>();
+    if (spans.state === "ready") {
+      for (const row of spans.data.rows) {
+        if (row.skill > 0) links.add(`sosia:fact/${row.skill}`);
+        names.add(row.name.toLowerCase());
+      }
+    }
+    return (t: Theme) => links.has(t.link) || names.has(t.name.toLowerCase());
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -184,9 +245,11 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
         } while (after);
         return items;
       };
-      const [themes, ...did] = await Promise.all([get<Theme[]>("/api/themes"), ...DID.map(all)]);
+      const [themes, spansRes, ...did] = await Promise.all([get<Theme[]>("/api/themes"), fetchSpans(), ...DID.map(all)]);
       if (!live) return;
-      setShown(themes.filter(ribbonFor).slice(0, SHOWN).map((t) => t.link));
+      const isTied = tiedCheck(spansRes);
+      setSpansLoaded(spansRes);
+      setShown(themes.filter((t) => ribbonFor(t) && !isTied(t)).slice(0, SHOWN).map((t) => t.link));
       setLoaded({ state: "ready", twin, themes, did: did.flat().filter((f) => !f.withdrawn) });
     })().catch((error: unknown) => {
       if (!live) return;
@@ -198,9 +261,28 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
     return () => {
       live = false;
     };
-  }, [onSessionEnded]);
+  }, [fetchSpans, onSessionEnded, tiedCheck]);
+
+  const retrySpans = useCallback(async (): Promise<boolean> => {
+    const res = await fetchSpans();
+    setSpansLoaded(res);
+    if (res.state === "ready" && loaded.state === "ready") {
+      const isTied = tiedCheck(res);
+      setShown((current) => {
+        const kept = current.filter((link) => {
+          const found = loaded.themes.find((t) => t.link === link);
+          return found ? !isTied(found) : false;
+        });
+        if (kept.length >= SHOWN) return kept;
+        const more = loaded.themes.filter((t) => ribbonFor(t) && !isTied(t) && !kept.includes(t.link)).slice(0, SHOWN - kept.length).map((t) => t.link);
+        return [...kept, ...more];
+      });
+    }
+    return res.state === "ready";
+  }, [fetchSpans, loaded, tiedCheck]);
 
   const themes = loaded.state === "ready" ? loaded.themes : [];
+  const isTied = useMemo(() => tiedCheck(spansLoaded), [spansLoaded, tiedCheck]);
 
   // A claim's link: pick its moment, and show its theme if it was not among the five.
   useEffect(() => {
@@ -228,11 +310,25 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
 
   const close = useCallback(() => {
     setOpen(null);
-    opener.current?.focus();
+    const el = opener.current?.isConnected
+      ? opener.current
+      : openerId.current
+        ? document.querySelector<HTMLElement>(`[data-explain="${CSS.escape(openerId.current)}"]`)
+        : null;
+    if (el) focusQuietly(el);
+    else if (openerId.current) focusQuietly(document.getElementById("yu-h"));
+    opener.current = null;
+    openerId.current = null;
   }, []);
   const openSource = (link: string, from: HTMLElement) => {
     opener.current = from;
-    setOpen(link);
+    openerId.current = null;
+    setOpen({ link, id: null, fromBar: false });
+  };
+  const openBar = (req: OpenBarRequest) => {
+    opener.current = req.opener;
+    openerId.current = req.id;
+    setOpen({ link: req.link, id: req.id, about: req.about, fromBar: req.fromBar });
   };
 
   const mirror = loaded.state === "ready" && loaded.twin.mode === "mirror";
@@ -253,6 +349,10 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
           <Drawn
             themes={themes}
             did={loaded.did}
+            spansLoaded={spansLoaded}
+            isTied={isTied}
+            mirror={mirror}
+            openId={open?.id ?? null}
             shown={shown}
             scale={scale}
             zoom={zoom}
@@ -265,11 +365,13 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
             onPick={pick}
             onShow={(link) => setShown((list) => (list.includes(link) ? list : [...list, link]))}
             onOpen={openSource}
+            onOpenBar={openBar}
+            onRetrySpans={retrySpans}
             onSessionEnded={onSessionEnded}
           />
         </div>
       )}
-      {open && <SourcePanel link={open} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
+      {open && <SourcePanel link={open.link} about={open.about} canAnswer={open.about ? false : undefined} fromBar={open.fromBar} mirror={mirror} onClose={close} onSessionEnded={onSessionEnded} />}
     </>
   );
 }
@@ -277,6 +379,10 @@ export function Timeline({ at, onSessionEnded }: { at: string | null; onSessionE
 interface DrawnProps {
   themes: Theme[];
   did: FactRow[];
+  spansLoaded: SpansLoaded;
+  isTied: (t: Theme) => boolean;
+  mirror: boolean;
+  openId: string | null;
   shown: string[];
   scale: Scale;
   zoom: "" | "mo-closer" | "mo-further";
@@ -289,11 +395,13 @@ interface DrawnProps {
   onPick: (p: Pick, date: string | null) => void;
   onShow: (link: string) => void;
   onOpen: (link: string, from: HTMLElement) => void;
+  onOpenBar: (req: OpenBarRequest) => void;
+  onRetrySpans: () => Promise<boolean>;
   onSessionEnded: () => void;
 }
 
 function Drawn(props: DrawnProps) {
-  const { themes, did, shown, scale, zoom, focus, theme, picked, onScale, onFocus, onTheme, onPick, onShow, onOpen, onSessionEnded } = props;
+  const { themes, did, spansLoaded, isTied, mirror, openId, shown, scale, zoom, focus, theme, picked, onScale, onFocus, onTheme, onPick, onShow, onOpen, onOpenBar, onRetrySpans, onSessionEnded } = props;
   const ribbons = useMemo(() => shown.map((link) => themes.find((t) => t.link === link)).filter((t): t is Theme => t !== undefined), [shown, themes]);
   const { bars, undated: notDrawn } = useMemo(() => barsOf(did), [did]);
 
@@ -305,8 +413,16 @@ function Drawn(props: DrawnProps) {
       if (bar.end !== null) years.push(new Date(bar.end - 1).getUTCFullYear());
     }
     for (const t of themes) for (const m of t.moments) if (m.date) years.push(Number(yearOf(m.date)));
+    if (spansLoaded.state === "ready") {
+      for (const row of spansLoaded.data.rows) {
+        for (const s of row.spans) {
+          if (s.from) years.push(Number(yearOf(s.from)));
+          if (s.to && s.end === "known") years.push(Number(yearOf(s.to)));
+        }
+      }
+    }
     return years.length ? { first: Math.min(...years), last: Math.max(...years) } : null;
-  }, [bars, themes]);
+  }, [bars, themes, spansLoaded]);
 
   const latest = useMemo(() => {
     const dates = ribbons.flatMap((t) => t.moments.flatMap((m) => (m.date ? [when(m.date)!.t] : [])));
@@ -326,12 +442,18 @@ function Drawn(props: DrawnProps) {
     return [...pieces.values()];
   }, [themes]);
 
+  const workKinds = useMemo(() => new Map(did.map((f) => [f.link, f.kind])), [did]);
+
   return (
     <>
       {span ? (
         <Chart
           ribbons={ribbons}
           bars={bars}
+          workKinds={workKinds}
+          spansLoaded={spansLoaded}
+          mirror={mirror}
+          openId={openId}
           win={windowOf(scale, focus ?? latest, span.first, span.last)}
           scale={scale}
           zoom={zoom}
@@ -341,9 +463,25 @@ function Drawn(props: DrawnProps) {
           onStep={(by) => onFocus(step(scale, focus ?? latest, by))}
           onTheme={onTheme}
           onPick={onPick}
+          onOpenBar={onOpenBar}
+          onRetrySpans={onRetrySpans}
+          onSessionEnded={onSessionEnded}
         />
       ) : (
-        <p>Nothing on file has a date yet, so there are no years to show. That does not mean nothing happened.</p>
+        <>
+          <YearsOfUse
+            loaded={spansLoaded}
+            workKinds={workKinds}
+            mode="list"
+            win={null}
+            mirror={mirror}
+            openId={openId}
+            onOpen={onOpenBar}
+            onRetry={onRetrySpans}
+            onSessionEnded={onSessionEnded}
+          />
+          <p>Nothing on file has a date yet, so there are no years to show. That does not mean nothing happened.</p>
+        </>
       )}
       {notDrawn.length > 0 && (
         <p className="soft">
@@ -354,7 +492,7 @@ function Drawn(props: DrawnProps) {
         <MomentWords themes={themes} picked={picked} onOpen={onOpen} onSessionEnded={onSessionEnded} />
         <ThemeAbout theme={themes.find((t) => t.link === theme) ?? null} />
       </div>
-      <AddTheme themes={themes} shown={shown} onShow={onShow} />
+      <AddTheme themes={themes} shown={shown} isTied={isTied} onShow={onShow} />
       <Undated pieces={undated} onOpen={onOpen} />
     </>
   );
@@ -363,6 +501,10 @@ function Drawn(props: DrawnProps) {
 interface ChartProps {
   ribbons: Theme[];
   bars: Bar[];
+  workKinds: ReadonlyMap<string, FactRow["kind"]>;
+  spansLoaded: SpansLoaded;
+  mirror: boolean;
+  openId: string | null;
   win: Window;
   scale: Scale;
   zoom: "" | "mo-closer" | "mo-further";
@@ -372,13 +514,17 @@ interface ChartProps {
   onStep: (by: number) => void;
   onTheme: (link: string) => void;
   onPick: (p: Pick, date: string | null) => void;
+  onOpenBar: (req: OpenBarRequest) => void;
+  onRetrySpans: () => Promise<boolean>;
+  onSessionEnded: () => void;
 }
 
-function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep, onTheme, onPick }: ChartProps) {
+function Chart({ ribbons, bars, workKinds, spansLoaded, mirror, openId, win, scale, zoom, theme, picked, onScale, onStep, onTheme, onPick, onOpenBar, onRetrySpans, onSessionEnded }: ChartProps) {
   const stretch = useRef<SVGGElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   // A phone gets the same years as a list, newest first, as the map does; the chart is one press away.
   const phone = usePhone();
+  const wide = useWide();
   const [chosen, setChosen] = useState<"chart" | "list" | null>(null);
   const view = chosen ?? (phone ? "list" : "chart");
   const x = (t: number) => LEFT + ((Math.min(Math.max(t, win.start), win.end) - win.start) / (win.end - win.start)) * (RIGHT - LEFT);
@@ -387,9 +533,14 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
   const seen = bars.filter((b) => b.start < win.end && (b.end === null || b.end > win.start) && (b.fact.kind !== "certification" || when(b.fact.validFrom)!.known >= win.needs));
   const lanes = seen.length ? Math.max(...seen.map((b) => b.lane)) + 1 : 0;
   const barsTop = 60;
-  const cameTop = barsTop + Math.max(lanes, 1) * LANE + 20;
-  const ribbonsTop = cameTop + 16;
-  const height = ribbonsTop + Math.max(ribbons.length, 1) * ROW + 10;
+  const splitChart = wide && view === "chart";
+  const cameRow = splitChart ? 40 : ROW;
+  const cameThick = splitChart ? 18 : THICK;
+  const topHeight = barsTop + Math.max(lanes, 1) * LANE + 6;
+  const cameTop = splitChart ? 18 : barsTop + Math.max(lanes, 1) * LANE + 20;
+  const ribbonsTop = splitChart ? cameTop + 10 : cameTop + 16;
+  const bottomHeight = ribbonsTop + Math.max(ribbons.length, 1) * cameRow + 8;
+  const height = bottomHeight;
 
   // Moments per period, the only thing a ribbon's thickness says.
   const counts = ribbons.map((t) =>
@@ -405,7 +556,7 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
         let cx = x(when(m.date!)!.t);
         while (placed.some((p) => Math.abs(p - cx) < 6)) cx += 6;
         placed.push(cx);
-        return { theme: t, moment: m, cx, cy: ribbonsTop + row * ROW + ROW / 2, key: `${t.link}|${m.link}` };
+        return { theme: t, moment: m, cx, cy: ribbonsTop + row * cameRow + cameRow / 2, key: `${t.link}|${m.link}` };
       });
   });
   const pin = picked ? dots.flat().find((d) => d.theme.link === picked.theme && d.moment.link === picked.link) : undefined;
@@ -438,18 +589,122 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
 
   const units = scale === "years" ? plural(win.periods.length, "year", "years") : scale === "months" ? `${win.periods.length} months of ${win.label}` : `${win.periods.length} days of ${win.label}`;
   const label = `${units}: what you did, and how often ${plural(ribbons.length, "theme", "themes")} came up`;
+  const yearsWin = useMemo(() => ({ label: win.label, periods: win.periods, start: win.start, end: win.end, scale }), [win, scale]);
+
+  const didBars = seen.map((bar) => {
+    const x1 = x(bar.start);
+    const x2 = bar.end === null ? RIGHT : x(bar.end);
+    const y = barsTop + bar.lane * LANE;
+    const id = `tl-bar-${bar.fact.link.replace(/\W/g, "-")}`;
+    const range = rangeOf(bar.fact);
+    return (
+      <g key={bar.fact.link} data-work={bar.fact.link} className={openEnd(bar) ? "tl-bar tl-open" : "tl-bar"}>
+        <title>{`${nameOf(bar.fact)}, ${range}`}</title>
+        <clipPath id={id}>
+          <rect x={x1} y={y} width={bar.fact.kind === "certification" ? Math.max(RIGHT - x1, 1) : Math.max(x2 - x1, 1)} height={BAR} />
+        </clipPath>
+        {bar.fact.kind === "certification" ? <circle className="job" cx={x1} cy={y + BAR / 2} r={6} /> : <rect className="job" x={x1} y={y} width={Math.max(x2 - x1, 1)} height={BAR} rx="4" />}
+        <text className="tl-job-name" x={x1 + 8} y={y + 20} clipPath={`url(#${id})`}>
+          {nameOf(bar.fact)}
+        </text>
+      </g>
+    );
+  });
+
+  const cameUpBody = (
+    <>
+      <text className="lab" x="0" y={cameTop}>
+        What came up
+      </text>
+      <g ref={stretch} key={`${scale}|${win.start}`} className={`tl-ribbons ${zoom}`.trim()} aria-hidden="true">
+        {ribbons.map((t, row) => (
+          <path key={t.link} className={t.link === theme ? "tl-ribbon is-picked" : "tl-ribbon"} d={ribbonPath(win, x, counts[row]!, most, ribbonsTop + row * cameRow + cameRow / 2, cameThick)} />
+        ))}
+      </g>
+      {ribbons.map((t, row) => {
+        const n = counts[row]!.reduce((a, b) => a + b, 0);
+        const cy = ribbonsTop + row * cameRow + cameRow / 2;
+        return (
+          <g
+            key={t.link}
+            className="tl-theme"
+            role="button"
+            tabIndex={0}
+            aria-label={`${t.name}, ${plural(n, "moment", "moments")} shown`}
+            aria-pressed={t.link === theme}
+            onClick={() => onTheme(t.link)}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" && e.key !== " ") return;
+              e.preventDefault();
+              onTheme(t.link);
+            }}
+          >
+            <rect className="hit" x="0" y={cy - cameRow / 2} width={W} height={cameRow} />
+            <line className="tl-base" x1={LEFT} x2={RIGHT} y1={cy} y2={cy} />
+            <text className={t.link === theme ? "tl-name is-picked" : "tl-name"} x="0" y={cy + 5} clipPath="url(#tl-names)">
+              {t.name}
+            </text>
+          </g>
+        );
+      })}
+      {pin && <line key={pin.key} className="tl-pin mo-pin" x1={pin.cx} x2={pin.cx} y1={pin.cy} y2={bottomHeight} />}
+      {dots.map((list, row) =>
+        list.map((d, i) => {
+          const on = picked?.link === d.moment.link;
+          return (
+            <g
+              key={d.key}
+              data-dot={d.key}
+              className="tl-moment"
+              role="button"
+              tabIndex={0}
+              aria-label={`${d.theme.name}: ${longDay(d.moment.date!)}, ${sourceSays(d.moment)}`}
+              aria-pressed={on}
+              onClick={() => onPick({ theme: d.theme.link, link: d.moment.link }, d.moment.date)}
+              onKeyDown={(e) => keyOnDot(e, row, i)}
+            >
+              <circle className="tl-hit" cx={d.cx} cy={d.cy} r="9" />
+              <circle key={on ? "on" : "off"} className={on ? "tl-dot is-picked mo-pop" : "tl-dot"} cx={d.cx} cy={d.cy} r={on ? 4 : 2.5} />
+            </g>
+          );
+        }),
+      )}
+    </>
+  );
 
   return (
     <>
-      <Tabs
-        label="Show"
-        tabs={[
-          { id: "chart", label: "Chart" },
-          { id: "list", label: "List" },
-        ]}
-        on={view}
-        onPick={setChosen}
-      />
+      {!wide && (
+        <>
+          <p className="yu-to-years">
+            <a className="to-years" href="#tl-years-view">
+              Skip to your jobs, year by year
+            </a>
+          </p>
+          <YearsOfUse
+            loaded={spansLoaded}
+            workKinds={workKinds}
+            mode="list"
+            win={yearsWin}
+            mirror={mirror}
+            openId={openId}
+            onOpen={onOpenBar}
+            onRetry={onRetrySpans}
+            onSessionEnded={onSessionEnded}
+          />
+        </>
+      )}
+      <div id="tl-years-view">
+        <Tabs
+          label="Show"
+          tabs={[
+            { id: "chart", label: "Chart" },
+            { id: "list", label: "List" },
+          ]}
+          on={view}
+          onPick={setChosen}
+        />
+      </div>
       <div className="tl-tools">
         <Tabs label="How close" tabs={SCALES} on={scale} onPick={onScale} />
         <p className="tl-window">{win.label}</p>
@@ -464,8 +719,64 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
           </div>
         )}
       </div>
+      {wide && view === "list" && (
+        <YearsOfUse
+          loaded={spansLoaded}
+          workKinds={workKinds}
+          mode="list"
+          win={yearsWin}
+          mirror={mirror}
+          openId={openId}
+          onOpen={onOpenBar}
+          onRetry={onRetrySpans}
+          onSessionEnded={onSessionEnded}
+        />
+      )}
       {view === "list" ? (
         <PeriodList ribbons={ribbons} bars={bars} win={win} scale={scale} units={units} theme={theme} picked={picked} onTheme={onTheme} onPick={onPick} />
+      ) : splitChart ? (
+        <div className="tl-scroll tl-scroll-split" ref={scroller}>
+          <div className="tl-chart-wrap" role="group" aria-label={label}>
+            <svg className="tl-chart tl-chart-top" viewBox={`0 0 ${W} ${topHeight}`}>
+              {win.periods.map((p, i) => (
+                <g key={p.start}>
+                  <line className="tl-grid" x1={x(p.start)} x2={x(p.start)} y1={26} y2={topHeight} />
+                  {(scale !== "days" || i % 2 === 0 || win.periods.length < 20) && (
+                    <text className="yr" x={x(p.start) + 4} y={18}>
+                      {p.label}
+                    </text>
+                  )}
+                </g>
+              ))}
+              <text className="lab" x="0" y={barsTop + 20}>
+                What you did
+              </text>
+              {didBars}
+            </svg>
+            <YearsOfUse
+              loaded={spansLoaded}
+              workKinds={workKinds}
+              mode="chart"
+              win={yearsWin}
+              mirror={mirror}
+              openId={openId}
+              onOpen={onOpenBar}
+              onRetry={onRetrySpans}
+              onSessionEnded={onSessionEnded}
+            />
+            <svg ref={svg} id="tl-came-up" className="tl-chart tl-chart-bottom" viewBox={`0 0 ${W} ${bottomHeight}`}>
+              <defs>
+                <clipPath id="tl-names">
+                  <rect x="0" y="0" width={LEFT - 8} height={bottomHeight} />
+                </clipPath>
+              </defs>
+              {win.periods.map((p) => (
+                <line key={p.start} className="tl-grid" x1={x(p.start)} x2={x(p.start)} y1={0} y2={bottomHeight} />
+              ))}
+              {cameUpBody}
+            </svg>
+          </div>
+        </div>
       ) : (
       <>
       <p className="tl-slide soft">Slide the chart sideways to see every year. It opens on the newest.</p>
@@ -489,81 +800,8 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
           <text className="lab" x="0" y={barsTop + 20}>
             What you did
           </text>
-          {seen.map((bar) => {
-            const x1 = x(bar.start);
-            const x2 = bar.end === null ? RIGHT : x(bar.end);
-            const y = barsTop + bar.lane * LANE;
-            const id = `tl-bar-${bar.fact.link.replace(/\W/g, "-")}`;
-            const range = rangeOf(bar.fact);
-            return (
-              <g key={bar.fact.link} className={openEnd(bar) ? "tl-bar tl-open" : "tl-bar"}>
-                <title>{`${nameOf(bar.fact)}, ${range}`}</title>
-                <clipPath id={id}>
-                  <rect x={x1} y={y} width={bar.fact.kind === "certification" ? Math.max(RIGHT - x1, 1) : Math.max(x2 - x1, 1)} height={BAR} />
-                </clipPath>
-                {bar.fact.kind === "certification" ? <circle className="job" cx={x1} cy={y + BAR / 2} r={6} /> : <rect className="job" x={x1} y={y} width={Math.max(x2 - x1, 1)} height={BAR} rx="4" />}
-                <text className="tl-job-name" x={x1 + 8} y={y + 20} clipPath={`url(#${id})`}>
-                  {nameOf(bar.fact)}
-                </text>
-              </g>
-            );
-          })}
-          <text className="lab" x="0" y={cameTop}>
-            What came up
-          </text>
-          <g ref={stretch} key={`${scale}|${win.start}`} className={`tl-ribbons ${zoom}`.trim()} aria-hidden="true">
-            {ribbons.map((t, row) => (
-              <path key={t.link} className={t.link === theme ? "tl-ribbon is-picked" : "tl-ribbon"} d={ribbonPath(win, x, counts[row]!, most, ribbonsTop + row * ROW + ROW / 2)} />
-            ))}
-          </g>
-          {ribbons.map((t, row) => {
-            const n = counts[row]!.reduce((a, b) => a + b, 0);
-            const cy = ribbonsTop + row * ROW + ROW / 2;
-            return (
-              <g
-                key={t.link}
-                className="tl-theme"
-                role="button"
-                tabIndex={0}
-                aria-label={`${t.name}, ${plural(n, "moment", "moments")} shown`}
-                aria-pressed={t.link === theme}
-                onClick={() => onTheme(t.link)}
-                onKeyDown={(e) => {
-                  if (e.key !== "Enter" && e.key !== " ") return;
-                  e.preventDefault();
-                  onTheme(t.link);
-                }}
-              >
-                <rect className="hit" x="0" y={cy - ROW / 2} width={W} height={ROW} />
-                <line className="tl-base" x1={LEFT} x2={RIGHT} y1={cy} y2={cy} />
-                <text className={t.link === theme ? "tl-name is-picked" : "tl-name"} x="0" y={cy + 5} clipPath="url(#tl-names)">
-                  {t.name}
-                </text>
-              </g>
-            );
-          })}
-          {pin && <line key={pin.key} className="tl-pin mo-pin" x1={pin.cx} x2={pin.cx} y1={pin.cy} y2={height} />}
-          {dots.map((list, row) =>
-            list.map((d, i) => {
-              const on = picked?.link === d.moment.link;
-              return (
-                <g
-                  key={d.key}
-                  data-dot={d.key}
-                  className="tl-moment"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`${d.theme.name}: ${longDay(d.moment.date!)}, ${sourceSays(d.moment)}`}
-                  aria-pressed={on}
-                  onClick={() => onPick({ theme: d.theme.link, link: d.moment.link }, d.moment.date)}
-                  onKeyDown={(e) => keyOnDot(e, row, i)}
-                >
-                  <circle className="tl-hit" cx={d.cx} cy={d.cy} r="9" />
-                  <circle key={on ? "on" : "off"} className={on ? "tl-dot is-picked mo-pop" : "tl-dot"} cx={d.cx} cy={d.cy} r={on ? 4 : 2.5} />
-                </g>
-              );
-            }),
-          )}
+          {didBars}
+          {cameUpBody}
         </svg>
         {/* On a narrow window the names stay at the left edge while the years slide under them. */}
         <svg className="tl-pinned" viewBox={`0 0 ${LEFT} ${height}`} aria-hidden="true">
@@ -581,6 +819,9 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
           ))}
         </svg>
       </div>
+      </>
+      )}
+      {view === "chart" && (
       <div className="tl-table">
         <table>
           <caption>The same years and themes, as a table: moments in each period</caption>
@@ -613,7 +854,6 @@ function Chart({ ribbons, bars, win, scale, zoom, theme, picked, onScale, onStep
           </tbody>
         </table>
       </div>
-      </>
       )}
     </>
   );
@@ -723,8 +963,8 @@ function PeriodList({ ribbons, bars, win, scale, units, theme, picked, onTheme, 
 }
 
 /** A smooth band around its middle line, half as thick above as below, from the moments in each period. */
-function ribbonPath(win: Window, x: (t: number) => number, counts: number[], most: number, y: number): string {
-  const pts = [{ x: LEFT, h: 0 }, ...win.periods.map((p, i) => ({ x: (x(p.start) + x(p.end)) / 2, h: (counts[i]! / most) * (THICK / 2) })), { x: RIGHT, h: 0 }];
+function ribbonPath(win: Window, x: (t: number) => number, counts: number[], most: number, y: number, thick = THICK): string {
+  const pts = [{ x: LEFT, h: 0 }, ...win.periods.map((p, i) => ({ x: (x(p.start) + x(p.end)) / 2, h: (counts[i]! / most) * (thick / 2) })), { x: RIGHT, h: 0 }];
   const r = (n: number) => Math.round(n * 10) / 10;
   const edge = (list: typeof pts, sign: 1 | -1) =>
     list
@@ -822,10 +1062,10 @@ function ThemeAbout({ theme }: { theme: Theme | null }) {
   );
 }
 
-function AddTheme({ themes, shown, onShow }: { themes: Theme[]; shown: string[]; onShow: (link: string) => void }) {
+function AddTheme({ themes, shown, isTied, onShow }: { themes: Theme[]; shown: string[]; isTied: (t: Theme) => boolean; onShow: (link: string) => void }) {
   const [query, setQuery] = useState("");
   const [said, setSaid] = useState<string | null>(null);
-  const rest = themes.filter((t) => ribbonFor(t) && !shown.includes(t.link));
+  const rest = themes.filter((t) => ribbonFor(t) && !isTied(t) && !shown.includes(t.link));
   if (rest.length === 0) return null;
   const add = (event: React.FormEvent) => {
     event.preventDefault();

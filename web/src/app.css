@@ -3848,3 +3848,838 @@ fieldset.seen-it {
     margin-bottom: 28px;
   }
 }
+
+/* ---------- What you worked with, on the timeline (rt-50, briefs A & B) ---------- */
+@media (min-width: 1100px) {
+  main:has(.timeline):has(.source) {
+    max-width: 980px;
+    padding-right: var(--space-6);
+  }
+  .tl-scroll-split {
+    overflow: visible;
+    display: block;
+  }
+}
+
+@media (max-width: 760px) {
+  .tl-chart {
+    min-width: 800px;
+  }
+  .frame-phone .source {
+    bottom: 0;
+    z-index: 10;
+  }
+}
+
+.tl-chart-wrap {
+  position: relative;
+}
+
+.tl-chart-bottom .tl-name {
+  font-size: 14px;
+}
+
+.yu-to-years {
+  margin: 0;
+}
+
+.to-years {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: var(--text-sm);
+}
+
+.tl-ribbon {
+  opacity: 0.65;
+}
+
+.tl-ribbon.is-picked {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.tl-dot {
+  stroke: var(--paper);
+  stroke-width: 1.5;
+  paint-order: stroke;
+}
+
+.source .wrong {
+  margin: 22px 0 0;
+  font-size: var(--text-sm);
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.yu {
+  --names: calc(100% * 150 / 988);
+  --gut: calc(100% * 20 / 988);
+  position: relative;
+}
+
+.yu-skip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-medium);
+  background: var(--lift);
+  color: var(--ink);
+  clip-path: inset(50%);
+}
+
+.yu-skip:focus {
+  clip-path: none;
+}
+
+.yu-head {
+  position: relative;
+  padding: 10px 0 6px;
+}
+
+.yu-head h2 {
+  display: inline;
+  margin: 0 14px 0 0;
+  font: 700 var(--text-base) / 1.25 var(--font-heading);
+}
+
+.yu-head h2:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.yu-head .cnt {
+  display: inline-block;
+  margin: 0 12px 0 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--soft);
+}
+
+.yu-head .say1 {
+  margin: 4px 0 0;
+  max-width: 98ch;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.yu-head .say1 .mk-alone {
+  margin: 0 1px;
+}
+
+.yu-head .keys {
+  margin-top: 7px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 26px;
+}
+
+.bars-key i {
+  display: block;
+  box-sizing: border-box;
+  width: 28px;
+  height: 10px;
+  margin-top: 0.35em;
+}
+
+.from-job {
+  box-sizing: border-box;
+  background: var(--lift);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+}
+
+.yu .keys .bars-key i.thin {
+  border-radius: 3px;
+  background: var(--edge);
+}
+
+.yu .keys .bars-key i.fuzzy {
+  border: 1.5px dashed var(--edge);
+  border-radius: 3px;
+  background: var(--paper);
+}
+
+.yu .keys .bars-key i.open {
+  border: 1.5px dashed var(--edge);
+  border-left: 4px solid var(--edge);
+  border-right: 0;
+  background: var(--paper);
+}
+
+.yu .keys .bars-key .use-tip {
+  flex: none;
+  margin-top: 0.35em;
+}
+
+.yu .ic {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.yu [aria-expanded="true"] > .ic {
+  transform: rotate(90deg);
+}
+
+/* Sticky year axis and vertical grid lines aligned with the chart columns; labels via attr(data-label) keep DOM text unique to SVG. */
+.yu-grid-wrap {
+  position: relative;
+}
+
+.yu-grid {
+  position: absolute;
+  inset: 24px var(--gut) 0 var(--names);
+  pointer-events: none;
+}
+
+.yu-grid i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--line);
+}
+
+.yu-axis {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 24px;
+  margin-left: var(--names);
+  margin-right: var(--gut);
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  pointer-events: none;
+}
+
+.yu-axis b {
+  position: absolute;
+  top: 2px;
+  padding-left: 4px;
+  font: 400 var(--text-xs) / 1.2 var(--font-body);
+  color: var(--soft);
+  white-space: nowrap;
+}
+
+.yu-axis b::after {
+  content: attr(data-label);
+}
+
+.yu-rows {
+  position: relative;
+  z-index: 1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.know2 .row {
+  display: grid;
+  grid-template-columns: var(--names) minmax(0, 1fr) var(--gut);
+  align-items: center;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.know2 .nm {
+  margin: 0;
+  padding-right: 21px;
+  min-width: 0;
+  font: 700 var(--text-sm) / 1.25 var(--font-heading);
+}
+
+.know2 .nm .skill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  min-width: 24px;
+  max-width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.know2 .nm b {
+  overflow-wrap: break-word;
+  hyphens: auto;
+  text-align: left;
+  line-height: 1.2;
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+.know2 .nm .skill[aria-expanded="true"] b {
+  text-decoration-color: var(--ink);
+  text-decoration-thickness: 3px;
+}
+
+.know2 .plot {
+  position: relative;
+  min-width: 0;
+}
+
+.know2 .lanes {
+  position: relative;
+  width: 100%;
+}
+
+.it.use {
+  position: absolute;
+  height: 26px;
+  min-width: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.it.use .s {
+  position: absolute;
+  top: 8px;
+  height: 9px;
+  box-sizing: border-box;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+
+.it.use .thin {
+  background: var(--edge);
+  border-radius: 3px;
+}
+
+.it.use .fuzzy {
+  border: 1px dashed var(--edge);
+  border-radius: 3px;
+  background: var(--paper);
+}
+
+.it.use .open {
+  border: 1px dashed var(--edge);
+  border-left: 4px solid var(--edge);
+  border-right: 0;
+  background: var(--paper);
+}
+
+.it.use .tip {
+  position: absolute;
+  top: 8px;
+  box-shadow: 0 0 0 2px var(--paper);
+}
+
+.use-tip {
+  fill: var(--lift);
+  stroke: var(--edge);
+  stroke-width: 1;
+}
+
+.use-tip.is-full {
+  fill: var(--edge);
+}
+
+.it.use .mk-alone {
+  position: absolute;
+  left: 0;
+  top: calc(12.5px - 0.5rem);
+  vertical-align: 0;
+}
+
+.it.use.cut-l > .mk-alone + .s,
+.it.use.cut-l > .s:first-child {
+  border-left: 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.it.use.cut-r > .s:last-child {
+  border-right: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.it.use[aria-expanded="true"] .from-job,
+.it.use[aria-expanded="true"] .fuzzy {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.it.use[aria-expanded="true"] .thin:not(.fuzzy) {
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.it.use[aria-expanded="true"] .thin.fuzzy {
+  background: var(--paper);
+}
+
+@media (hover: hover) {
+  .it.use:hover .from-job,
+  .it.use:hover .fuzzy {
+    border-color: var(--ink);
+  }
+  .it.use:hover .thin:not(.fuzzy) {
+    background: var(--ink);
+  }
+  .it.use:hover .tip {
+    stroke: var(--ink);
+  }
+  .know2 .nm .skill:hover b,
+  .yu-items .skill:hover b,
+  .nm1:hover b {
+    text-decoration-color: currentColor;
+    text-decoration-thickness: 3px;
+  }
+  .yu-all:hover span {
+    text-decoration-thickness: 3px;
+  }
+}
+
+.names-above.know2 .row {
+  display: block;
+}
+
+.names-above.know2 .plot {
+  margin-left: var(--names);
+  margin-right: var(--gut);
+}
+
+.names-above.know2 .nm {
+  position: relative;
+  z-index: 1;
+  padding-right: 0;
+}
+
+.yu-all {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 10px 0 0;
+  border: 0;
+  background: var(--paper);
+  color: inherit;
+  font: 700 var(--text-sm) / 1.2 var(--font-body);
+  cursor: pointer;
+}
+
+.yu-all span {
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
+.yu .lk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 400 var(--text-sm) / 1.3 var(--font-body);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.yu .yu-fewer {
+  position: relative;
+  z-index: 1;
+  padding: 0 10px 0 0;
+  background: var(--paper);
+}
+
+.yu-blank {
+  position: relative;
+  z-index: 1;
+  max-width: 660px;
+  padding: 16px 20px;
+  border: 1.5px dashed var(--edge);
+  border-radius: var(--radius-large);
+  background: var(--paper);
+  margin: 2px 0 14px;
+}
+
+.yu-blank p {
+  margin: 0;
+}
+
+.yu-blank p + p {
+  margin-top: 12px;
+}
+
+.yu-wait {
+  margin: 0;
+  padding: 4px 0 16px;
+  color: var(--soft);
+}
+
+.yu .btn[aria-disabled="true"] {
+  opacity: 1;
+  border-style: dashed;
+  color: var(--soft);
+  cursor: default;
+}
+
+.yu-others {
+  margin: 8px 0 0;
+  font-size: var(--text-sm);
+  color: var(--soft);
+}
+
+.yu-undrawn {
+  position: relative;
+  z-index: 1;
+  background: var(--paper);
+  padding: 6px 0 10px;
+  font-size: var(--text-sm);
+}
+
+.yu-undrawn p {
+  margin: 0;
+}
+
+.yu-undrawn > p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.yu-undrawn .btn {
+  margin-top: 8px;
+}
+
+.yu-undrawn .cnt {
+  margin-top: 6px;
+  color: var(--soft);
+  font-size: var(--text-xs);
+}
+
+.yu .names {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 0 28px;
+}
+
+.yu .names li {
+  border-top: 1px solid var(--line);
+}
+
+.nm1 {
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 400 var(--text-sm) / 1.3 var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.nm1 b {
+  font: 700 1.0625rem / 1.25 var(--font-heading);
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+.nm1 small {
+  color: var(--soft);
+  font-size: var(--text-xs);
+  margin-left: 4px;
+}
+
+/* ---- List form (phone, < 1100 px, List view) ---- */
+.yu-list {
+  margin-bottom: 24px;
+  border-bottom: 1.5px solid var(--edge);
+  padding-bottom: 10px;
+}
+
+.yu-list .yu-head {
+  padding-top: 6px;
+}
+
+.yu-list .scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--soft);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+}
+
+.yu-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.yu-items .em {
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.yu-items h3 {
+  margin: 0;
+}
+
+.yu-items .skill {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: 700 1.1875rem / 1.25 var(--font-heading);
+}
+
+.yu-items .skill b {
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
+.yu-items .skill[aria-expanded="true"] b {
+  text-decoration-thickness: 3px;
+}
+
+.yu-items .u ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.yu-items .u li + li {
+  border-top: 1px dotted var(--line);
+}
+
+.yu-items .role {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: 400 var(--text-sm) / 1.35 var(--font-body);
+}
+
+.yu-items .role .m {
+  flex: none;
+  width: 1rem;
+  height: 1.3em;
+  display: flex;
+  align-items: center;
+}
+
+.yu-items .role .w {
+  min-width: 0;
+}
+
+.yu-items .role b {
+  display: block;
+  font-weight: 400;
+  text-decoration: underline;
+  text-decoration-color: var(--edge);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+}
+
+@media (hover: hover) {
+  .yu-items .role:hover b {
+    text-decoration-color: currentColor;
+    text-decoration-thickness: 3px;
+  }
+}
+
+.yu-items .role small {
+  display: block;
+  color: var(--soft);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
+.yu-items .role small .mk {
+  color: var(--ink);
+  margin-left: 4px;
+}
+
+.strip.use-strip {
+  position: relative;
+  height: 14px;
+  margin: 6px 0 4px;
+  background: var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.strip.use-strip i {
+  position: absolute;
+  top: 2px;
+  height: 10px;
+  box-sizing: border-box;
+}
+
+.strip.use-strip .thin {
+  background: var(--edge);
+  border-radius: 2px;
+}
+
+.strip.use-strip .from-job {
+  border-radius: 2px;
+  border-width: 1px;
+}
+
+.strip.use-strip .fuzzy {
+  border: 1px dashed var(--edge);
+  border-radius: 2px;
+  background: var(--paper);
+}
+
+.strip.use-strip .open {
+  width: 18px;
+  border: 1px dashed var(--edge);
+  border-left: 3px solid var(--edge);
+  border-right: 0;
+  background: var(--paper);
+}
+
+.strip.use-strip svg {
+  position: absolute;
+  right: 0;
+  top: 2px;
+  fill: var(--lift);
+  stroke: var(--edge);
+  stroke-width: 1.25;
+}
+
+.strip.use-strip svg.is-full {
+  fill: var(--edge);
+}
+
+@media (min-width: 761px) {
+  .yu-items .role {
+    align-items: center;
+  }
+  .yu-items .role b,
+  .yu-items .role small {
+    display: inline;
+  }
+  .yu-items .role b {
+    margin-right: 10px;
+  }
+  .yu-items .em > div {
+    display: grid;
+    grid-template-columns: minmax(150px, 1fr) 3.4fr;
+    gap: 0 24px;
+    align-items: start;
+  }
+  .yu-list .scale {
+    margin-left: calc((100% - 24px) / 4.4 + 24px);
+  }
+}
+
+@media (max-width: 760px) {
+  .yu-items .use-strip {
+    margin: 0 0 4px;
+  }
+}
+
+@media (forced-colors: active) {
+  .tl-chart text,
+  .tl-chart tspan,
+  .tl-pinned text {
+    fill: CanvasText !important;
+  }
+  .tl-chart .job {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+  .tl-grid,
+  .tl-base {
+    stroke: GrayText;
+  }
+  .tl-ribbon {
+    fill: Canvas;
+    stroke: CanvasText;
+    stroke-width: 1.5;
+    opacity: 1;
+  }
+  .tl-dot {
+    fill: CanvasText;
+    stroke: Canvas;
+  }
+  .tl-pinned-bg {
+    fill: Canvas;
+  }
+  .tl-chart .tl-moment:focus-visible .tl-hit,
+  .tl-chart .tl-theme:focus-visible .hit {
+    stroke: Highlight;
+  }
+  .it.use .s,
+  .it.use .tip {
+    box-shadow: none !important;
+  }
+  .it.use[aria-expanded="true"] .s,
+  .it.use[aria-expanded="true"] .tip {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+  .it.use .use-tip,
+  .use-tip {
+    fill: Canvas;
+    stroke: CanvasText !important;
+  }
+  .it.use .fuzzy,
+  .yu .keys .bars-key i.fuzzy,
+  .yu .keys .bars-key i.open {
+    background: Canvas !important;
+    border-color: CanvasText !important;
+    forced-color-adjust: none;
+  }
+  .it.use .from-job,
+  .from-job {
+    border-color: CanvasText !important;
+  }
+  .it.use .thin:not(.fuzzy),
+  .yu .keys .bars-key i.thin,
+  .strip.use-strip .thin {
+    background: CanvasText !important;
+    forced-color-adjust: none;
+  }
+}
