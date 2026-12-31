@@ -155,8 +155,11 @@ beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-tie-yes-"));
   home = path.join(root, "twin");
   const db = createTwin(twinDbPath(home), "own");
-  setMeta(db, "owner_names", JSON.stringify(["Marlo Finch"]));
-  db.close();
+  try {
+    setMeta(db, "owner_names", JSON.stringify(["Marlo Finch"]));
+  } finally {
+    db.close();
+  }
 });
 
 afterEach(() => {

@@ -206,7 +206,9 @@ function read(line: string): Reading {
   // "eTern" is a name.
   if (/^\p{Ll}(?!\p{Lu})/u.test(text) || (/[.!?…]$/.test(text) && !ABBREVIATION.test(text)) || words.length > 14) return as(BODY);
   if (head.date || head.role || words.length <= 2 || (words.length <= 5 && FIRM.has(words.at(-1)!.toLowerCase()))) return as(head);
-  return as(words.every((word) => !/^\p{Ll}(?!\p{Lu})/u.test(word) || JOINING.has(word)) ? head : BODY);
+  // "Full-time", "Part-time", "Self-employed": a hyphenated tail on a capital word is still one heading word.
+  const titleWords = wordsOf(text.replace(/(?<=\p{Lu}\p{L}*)-(?=\p{Ll})/gu, ""));
+  return as(titleWords.every((word) => !/^\p{Ll}(?!\p{Lu})/u.test(word) || JOINING.has(word)) ? head : BODY);
 }
 
 /** A paper, read once: what holds whatever names are asked for. Every line number is from 1. */
@@ -598,10 +600,10 @@ class Headings {
 const linesOf = ({ block, employer }: Heading): number[] =>
   [...new Set([...employer, ...block.firm, block.role, block.date].filter((n): n is number => n !== undefined))].sort((a, b) => a - b);
 
-/** The nearest line above line `at` that is a heading and names one of these employers or roles, when it still reaches; otherwise null. */
-export function headingAbove(lines: string[], at: number, names: readonly string[]): string | null {
+/** The nearest line above line `at` that is a heading and names one of these employers or roles, when it still reaches; otherwise null. `others`: known employers on file; a line that names one ends the reach of the heading above. */
+export function headingAbove(lines: string[], at: number, names: readonly string[], others: readonly string[] = []): string | null {
   const paper = paperOf(lines);
-  const heading = new Headings(paper, names).reaching(at);
+  const heading = new Headings(paper, [...names, ...others]).reaching(at);
   const line = heading && linesOf(heading).findLast((n) => at - n <= HEADING_REACH && names.some((name) => placesOf(paper.reading(n).text, "employer", name, "heading").length > 0));
   return line ? lines[line - 1]! : null;
 }
@@ -611,9 +613,9 @@ export function headingAbove(lines: string[], at: number, names: readonly string
  * starts at line `at`; null when none does. For partsOf, before anybody read
  * which names the paper has: so it goes by form, and proves nothing by itself.
  */
-export function headingInto(lines: string[], at: number): string | null {
+export function headingInto(lines: string[], at: number, others: readonly string[] = []): string | null {
   const paper = paperOf(lines);
-  const headings = new Headings(paper, []);
+  const headings = new Headings(paper, others);
   const first = paper.full(at, 1);
   if (first > lines.length || headings.shape(first, true).is !== "body") return null;
   const over = headings.reaching(first);

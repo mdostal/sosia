@@ -215,7 +215,59 @@ export function suggestionBatch(db: DatabaseSync) {
   for(const row of db.prepare("SELECT s.* FROM suggestions s WHERE COALESCE(json_extract(s.what, '$.do'), '') <> 'tie' AND (EXISTS (SELECT 1 FROM piece_origin p WHERE p.piece='sosia:suggestion/' || s.id AND p.program='gigradar') OR s.from_source LIKE 'gigradar:%' OR EXISTS (SELECT 1 FROM json_each(s.sources) WHERE json_extract(value,'$.program')='gigradar'))").all() as SuggestionRow[]) {
     const key=suggestionBucket(KeptChangeSchema.parse(JSON.parse(row.what)),refusals.facts), list=waves.get(key)??[]; list.push(row); waves.set(key,list);
   }
-  return { certificates, waves, refusals, holds: sourceHolds(db) };
+  return {
+    certificates,
+    waves,
+    refusals,
+    holds: sourceHolds(db),
+    documents: new Map<number, CachedDocument | null>(),
+    paperTies: new Map<string, SuggestionRow[]>(),
+  };
+}
+
+interface CachedDocument {
+  name: string;
+  text: string;
+  words: string;
+  lineOf: number[];
+  lines: string[];
+  slides: number | null;
+}
+
+function squeezeWithLines(text: string): { words: string; lineOf: number[] } {
+  let words = "";
+  const lineOf: number[] = [];
+  let line = 1;
+  let space = false;
+  for (const ch of text) {
+    if (/\s/.test(ch)) {
+      if (ch === "\n") line++;
+      space = words.length > 0;
+      continue;
+    }
+    if (space) {
+      words += " ";
+      lineOf.push(line);
+      space = false;
+    }
+    words += ch;
+    for (let i = 1; i < ch.length; i++) lineOf.push(line);
+    lineOf.push(line);
+  }
+  return { words, lineOf };
+}
+
+function cachedDocument(db: DatabaseSync, id: number, batch?: ReturnType<typeof suggestionBatch>): CachedDocument | null {
+  if (batch?.documents.has(id)) return batch.documents.get(id)!;
+  const row = db.prepare("SELECT name, text FROM documents WHERE id = ?").get(id) as { name: string; text: string } | undefined;
+  if (!row) {
+    batch?.documents.set(id, null);
+    return null;
+  }
+  const lines = row.text.split("\n");
+  const entry: CachedDocument = { name: row.name, text: row.text, ...squeezeWithLines(row.text), lines, slides: slideNumbers(row.name, lines)?.at(-1) ?? null };
+  batch?.documents.set(id, entry);
+  return entry;
 }
 
 /** A document, or one line or slide of it (1 is the first). */
@@ -333,7 +385,7 @@ export function suggest(home: string, s: NewSuggestion, opts: { now?: string } =
 }
 
 /** Whether the passage stands word for word in its source (recording turn, commit, or document) and its line/slide is in range. */
-function passageHolds(db: DatabaseSync, source: string, passage: string, holds?: ReturnType<typeof sourceHolds>): boolean {
+function passageHolds(db: DatabaseSync, source: string, passage: string, holds?: ReturnType<typeof sourceHolds>, batch?: ReturnType<typeof suggestionBatch>): boolean {
   const trimmed = source.trim();
   const turn = RECORDING_TURN.exec(trimmed);
   if (turn) {
@@ -349,42 +401,22 @@ function passageHolds(db: DatabaseSync, source: string, passage: string, holds?:
   }
   const doc = DOCUMENT.exec(trimmed);
   if (doc) {
-    const row = db.prepare("SELECT name, text FROM documents WHERE id = ?").get(Number(doc[1])) as { name: string; text: string } | undefined;
+    const entry = cachedDocument(db, Number(doc[1]), batch);
     // Nothing is taken from a held paper: nobody reads it.
-    if (!row || (holds ?? sourceHolds(db))(trimmed) !== null || !squeeze(row.text).includes(squeeze(passage))) return false;
+    if (!entry || (holds ?? sourceHolds(db))(trimmed) !== null || !entry.words.includes(squeeze(passage))) return false;
     if (doc[2]) {
       // The place must be one that opens: a slide of a presentation, or a line of any document.
-      const lines = row.text.split("\n");
-      const last = /#slide=/.test(doc[0]) ? (slideNumbers(row.name, lines)?.at(-1) ?? 0) : lines.length;
+      const last = /#slide=/.test(doc[0]) ? (entry.slides ?? 0) : entry.lines.length;
       if (Number(doc[2]) < 1 || Number(doc[2]) > last) return false;
     }
   }
   return true;
 }
 
-/** Every line span (1-indexed) where `passage` stands in `text`, apart from spaces and line breaks. */
-function passageSpans(text: string, passage: string): Array<{ from: number; to: number }> {
+/** Every line span (1-indexed) where `passage` stands in `words`/`lineOf`, apart from spaces and line breaks. */
+function passageSpansIn(words: string, lineOf: number[], passage: string): Array<{ from: number; to: number }> {
   const want = squeeze(passage);
   if (!want) return [];
-  let words = "";
-  const lineOf: number[] = [];
-  let line = 1;
-  let space = false;
-  for (const ch of text) {
-    if (/\s/.test(ch)) {
-      if (ch === "\n") line++;
-      space = words.length > 0;
-      continue;
-    }
-    if (space) {
-      words += " ";
-      lineOf.push(line);
-      space = false;
-    }
-    words += ch;
-    for (let i = 1; i < ch.length; i++) lineOf.push(line);
-    lineOf.push(line);
-  }
   const spans: Array<{ from: number; to: number }> = [];
   for (let at = words.indexOf(want); at >= 0; at = words.indexOf(want, at + 1)) {
     spans.push({ from: lineOf[at]!, to: lineOf[at + want.length - 1]! });
@@ -392,17 +424,22 @@ function passageSpans(text: string, passage: string): Array<{ from: number; to: 
   return spans;
 }
 
+/** Every line span (1-indexed) where `passage` stands in `text`, apart from spaces and line breaks. */
+function passageSpans(text: string, passage: string): Array<{ from: number; to: number }> {
+  const { words, lineOf } = squeezeWithLines(text);
+  return passageSpansIn(words, lineOf, passage);
+}
+
 /** Whether the source's passage (and reaching job heading, for documents/commits) names both ends of the tie. */
-function tieEndsNamed(db: DatabaseSync, source: string, passage: string, tie: Tie): boolean {
+function tieEndsNamed(db: DatabaseSync, source: string, passage: string, tie: Tie, batch?: ReturnType<typeof suggestionBatch>): boolean {
   const doc = DOCUMENT.exec(source);
   if (doc) {
-    const row = db.prepare("SELECT text FROM documents WHERE id = ?").get(Number(doc[1])) as { text: string } | undefined;
-    if (!row) return false;
-    const lines = row.text.split("\n");
-    const all = passageSpans(row.text, passage);
+    const entry = cachedDocument(db, Number(doc[1]), batch);
+    if (!entry) return false;
+    const all = passageSpansIn(entry.words, entry.lineOf, passage);
     const lineNum = doc[2] && /#line=/.test(doc[0]) ? Number(doc[2]) : null;
     const spans = lineNum !== null ? all.filter((span) => span.from <= lineNum && lineNum <= span.to) : all;
-    return spans.some((span) => endsNamed(lines, span.from, span.to, tie));
+    return spans.some((span) => endsNamed(entry.lines, span.from, span.to, tie));
   }
   const commit = COMMIT.exec(source);
   if (commit) {
@@ -460,20 +497,24 @@ function suggestTie(
   const holds = opts.batch?.holds ?? sourceHolds(db);
   if (holds(source) !== null) return "refused";
   if (refusedTie(tie, refusals)) return "seen";
-  if (!passageHolds(db, source, passage, holds)) return "refused";
-  if (!tieEndsNamed(db, source, passage, tie)) return "refused";
+  if (!passageHolds(db, source, passage, holds, opts.batch)) return "refused";
+  if (!tieEndsNamed(db, source, passage, tie, opts.batch)) return "refused";
 
   const paper = source.split("#")[0]!;
-  const likePaper = `${paper.replace(/[\\%_]/g, (c) => `\\${c}`)}#%`;
-  const fromPaper = db
-    .prepare(
-      `SELECT * FROM suggestions
-       WHERE json_extract(what, '$.do') = 'tie'
-         AND state IN ('waiting', 'yes')
-         AND (from_source = ? OR from_source LIKE ? ESCAPE '\\')
-       ORDER BY id`,
-    )
-    .all(paper, likePaper) as unknown as SuggestionRow[];
+  let fromPaper = opts.batch?.paperTies.get(paper);
+  if (!fromPaper) {
+    const likePaper = `${paper.replace(/[\\%_]/g, (c) => `\\${c}`)}#%`;
+    fromPaper = db
+      .prepare(
+        `SELECT * FROM suggestions
+         WHERE json_extract(what, '$.do') = 'tie'
+           AND state IN ('waiting', 'yes')
+           AND (from_source = ? OR from_source LIKE ? ESCAPE '\\')
+         ORDER BY id`,
+      )
+      .all(paper, likePaper) as unknown as SuggestionRow[];
+    opts.batch?.paperTies.set(paper, fromPaper);
+  }
   const matches = fromPaper.filter((row) => {
     const kept = KeptChangeSchema.parse(JSON.parse(row.what));
     return kept.do === "tie" && sameTie(kept, tie, refusals.facts);
@@ -526,35 +567,57 @@ function suggestTie(
         }
         const nextPrint = fingerprint({ source: nextSource, change: nextWhat, ...(storedProgram ? { program: storedProgram } : {}) });
         const taken = db.prepare("SELECT 1 FROM suggestions WHERE fingerprint = ? AND id <> ?").get(nextPrint, row.id);
+        const finalPrint = taken ? row.fingerprint : nextPrint;
+        const serializedWhat = JSON.stringify(nextWhat);
         db.prepare("UPDATE suggestions SET from_source = ?, what = ?, passage = ?, place = ?, sources = ?, fingerprint = ? WHERE id = ?").run(
           nextSource,
-          JSON.stringify(nextWhat),
+          serializedWhat,
           nextPassage,
           nextPlace,
           nextSources,
-          taken ? row.fingerprint : nextPrint,
+          finalPrint,
           row.id,
         );
+        row.from_source = nextSource;
+        row.what = serializedWhat;
+        row.passage = nextPassage;
+        row.place = nextPlace;
+        row.sources = nextSources;
+        row.fingerprint = finalPrint;
         opts.touched?.add(row.id);
       }
     }
     return "seen";
   }
 
+  const now = opts.now ?? new Date().toISOString();
   const print = fingerprint({ source, change: tie, ...(s.program ? { program: s.program } : {}) });
+  const serializedWhat = JSON.stringify(tie);
   const added = db
     .prepare("INSERT INTO suggestions (from_source, what, passage, place, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fingerprint) DO NOTHING")
-    .run(source, JSON.stringify(tie), passage, s.place ?? null, print, opts.now ?? new Date().toISOString());
+    .run(source, serializedWhat, passage, s.place ?? null, print, now);
   if (Number(added.changes)) {
     const id = Number(added.lastInsertRowid);
     opts.touched?.add(id);
+    let storedSources = "[]";
     if (s.program) {
       noteProgram(db, `sosia:suggestion/${id}`, s.program);
-      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(
-        JSON.stringify([{ source, passage, place: s.place ?? null, change: tie, program: s.program }]),
-        id,
-      );
+      storedSources = JSON.stringify([{ source, passage, place: s.place ?? null, change: tie, program: s.program }]);
+      db.prepare("UPDATE suggestions SET sources = ? WHERE id = ?").run(storedSources, id);
     }
+    fromPaper.push({
+      id,
+      from_source: source,
+      what: serializedWhat,
+      passage,
+      place: s.place ?? null,
+      fingerprint: print,
+      state: "waiting",
+      made_at: now,
+      decided_at: null,
+      undo: null,
+      sources: storedSources,
+    });
   }
   return Number(added.changes) ? "added" : "seen";
 }
@@ -579,7 +642,7 @@ export function suggestIn(db: DatabaseSync, s: NewSuggestion, opts: { now?: stri
   }
   if (refusedAcross(db, change, refusals, s.source.trim())) return "seen";
   if (change.do === "facet" && !interviewTurn(db, s.source)) return "refused";
-  if (!passageHolds(db, s.source, passage, opts.batch?.holds)) return "refused";
+  if (!passageHolds(db, s.source, passage, opts.batch?.holds, opts.batch)) return "refused";
   if (change.do === "fact" && change.kind === "certification") {
     if (change.from && change.to && change.from.slice(0, Math.min(change.from.length, change.to.length)) > change.to.slice(0, Math.min(change.from.length, change.to.length))) throw new QuestionError("Certificate earned date must not be after its expiry date");
     const rows = opts.batch?.certificates.get(certificateNameKey(change.name)) ?? (opts.batch ? [] : db.prepare("SELECT * FROM suggestions WHERE json_extract(what, '$.kind') = 'certification' ORDER BY id").all() as unknown as SuggestionRow[]);
