@@ -1,0 +1,84 @@
+id: rt-23-the-first-load
+epic: real-twin
+title: Everything goes in, and the owner sees what came
+status: pending
+complexity: medium
+methodology: tdd
+repo: sosia
+depends_on:
+- rt-11-own-now
+- rt-13-feed-from-gigradar
+- rt-15-old-documents
+- rt-16-certificates
+- rt-17-sound-and-video
+- rt-19-slides-and-own-pages
+- rt-20-notes-about-me
+description: 'One command and one page for loading a lot at once: name folders, see what would be read (counts by type, what is skipped and why), start, stop, go on later. At the end a plain report: what came in, what waits for the owner, what could not be read, what was the same as something already there. It never says yes for the owner. A folder can hold files that must stay out: a list of names to leave out is asked first, and mail, transcripts and health papers are left out by default when their type can be told; what cannot be told is listed, not read. The owner''s own load is run by the owner''s agent with this command, on the owner''s computer, and only counts leave it.
+
+
+  Rules: Made-up people only. No agent opens a real twin or reads SOSIA_HOME; tests make their own. Unknown is never "no". Nothing becomes true without the owner''s yes.'
+acceptance_criteria:
+- Given a made-up folder with many types and doubles, when looked at, then the counts are right and nothing is stored.
+- Given a load that was stopped half way or killed, when started again, then it goes on and nothing is in twice.
+- Given a file on the leave-out list, when loaded, then it is not opened.
+- 'Given a finished load, when the report is read, then every file is in exactly one of: came in, the same as, left out, could not be read (with the reason).'
+- Given a finished load, when the facts are counted, then no new fact has the owner's yes.
+- Given the report as text, when written for sharing, then it holds counts and no names.
+- Given the finished work, when scripts/verify runs, then it ends with VERIFY OK.
+steps:
+- id: research
+  description: Read CLAUDE.md, docs/ARCHITECTURE.md, the design discussion and the key files.
+  agent: researcher
+- id: ui-design
+  description: Delegate to /design for the screen parts (atomic external call). In the words and tokens of the rt-04 drawing; the owner's yes comes before the screen is built. Everything without a screen can go first, as its own pull request.
+  agent: ui-designer
+  delegates_to: design
+  depends_on:
+  - research
+- id: test-spec
+  description: Write failing tests from the criteria, without reading an implementation.
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them. Update the docs the story names.
+  agent: developer
+  depends_on:
+  - test-spec
+  - ui-design
+- id: review
+  description: Thorough review against the criteria and CLAUDE.md. Run scripts/verify.
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: One pull request to dev with the block from scripts/gate-summary.
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: the root of this repo
+  key_files:
+  - path: src/intake.ts
+    purpose: The intake as it is today.
+  - path: src/cli.ts
+    purpose: The commands.
+files_to_modify:
+- file: src/load.ts
+  change: 'new: look, load, go on, report'
+- file: src/cli.ts
+  change: sosia load
+- file: web/src
+  change: the page in Add
+design_decisions: []
+cross_cutting:
+- concern: documentation
+  action: README.md, docs/ARCHITECTURE.md and .pHive/CONTEXT.md where behaviour or words change.
+- concern: open-source
+  action: Nothing that points at a person or a private address. scripts/check-public passes.
+metric:
+  applies: false
+  justification: The criteria of this story are decided by tests on made-up data; how the owner's own twin looks is judged only by the owner.
+references:
+- path: .pHive/epics/real-twin/docs/full-load.md
+  relevant_excerpt: What the first load brings in is told to the owner in counts.
