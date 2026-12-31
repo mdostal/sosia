@@ -16,7 +16,7 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 
 import { certificateNameKey, certificateKey, certificateCovers, sameCertificate, exactCertificate, type CertificateIdentity } from "./certificates.ts";
-import { unfinishedRestores } from "./backup.ts";
+import { unfinishedRestores } from "./backup-leftovers.ts";
 import { forgottenIn, ForgottenError } from "./choices.ts";
 import { COMMIT, commitKey } from "./commit-link.ts";
 import { joinWords, withoutWords } from "./facet-words.ts";
