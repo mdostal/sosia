@@ -215,7 +215,12 @@ function isSqlite(file: string): boolean {
 
 function backupsIn(home: string): string[] {
   const dir = path.join(home, BACKUPS_DIR);
-  if (!fs.existsSync(dir)) return [];
+  try {
+    if (!fs.lstatSync(dir).isDirectory()) throw new Error("The backup folder must not be a link; nothing was forgotten.");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
   const folders = [dir];
   const automatic = path.join(dir, "automatic");
   // This is a local backup too. Never follow a link to a disk outside the twin.
@@ -417,6 +422,9 @@ export function whatGoes(home: string, link: string): WhatGoes {
  */
 export function forget(home: string, link: string, opts: { now?: string } = {}): WhatGoes {
   parse(link);
+  home = fs.realpathSync(home);
+  // Refuse a redirected backup tree before even an upgrade can change the twin.
+  backupsIn(home);
   const left = unfinishedRestores(home);
   if (left.length) throw new Error(`A restore was stopped before it finished; nothing was forgotten. ${left[0]!.say}`);
   // An older twin is upgraded first, under its own lock, so its snapshot is there to be cleaned too.

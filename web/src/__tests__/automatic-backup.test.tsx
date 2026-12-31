@@ -37,3 +37,15 @@ it("shows backup failures while retaining the last successful date", async () =>
   expect((await screen.findByRole("alert")).textContent).toContain("No space left on the backup disk.");
   expect(screen.getByText(/2026-06-01/)).toBeTruthy();
 });
+
+
+it("shows a plain privacy notice without marking a successful backup as failed", async () => {
+  const warning = "This disk cannot keep backup files private from other users.";
+  fakeServer({ "/api/backup/automatic": { body: {
+    destination: "/made-up/disk/Sosia backups", lastSuccess: "2026-06-01T12:00:00.000Z", lastFile: "/made-up/disk/Sosia backups/good.sosia", error: null, warning,
+  } } });
+  render(<AutomaticBackups onSessionEnded={() => {}} />);
+  expect(await screen.findByText(warning)).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText(/2026-06-01/)).toBeTruthy();
+});

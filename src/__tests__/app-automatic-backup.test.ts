@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Session } from "../app/launch.ts";
 import { startServer, type AppServer } from "../app/server.ts";
+import { takeLock } from "../lock.ts";
 import { makeDemo } from "../demo.ts";
 
 let root: string;
@@ -30,11 +31,11 @@ function call(port: number, method: string, route: string, key?: string, body?: 
   });
 }
 
-async function begin(mode: "own" | "mirror") {
+async function begin(mode?: "own" | "mirror") {
   const home = path.join(root, "home");
-  makeDemo({ home, mode });
+  if (mode) makeDemo({ home, mode });
   const session = new Session();
-  server = await startServer({ home, session });
+  server = await startServer({ home, session, demoHome: path.join(root, "demo") });
   const port = server.port;
   const traded = await call(port, "POST", "/api/start", undefined, { code: session.pageCode });
   const key = traded.json().key as string;
@@ -72,4 +73,33 @@ it("saves an existing external folder, rejects a missing folder, and requires lo
   expect((await call(port, "GET", "/api/backup/automatic")).status).toBe(401);
   expect((await call(port, "PUT", "/api/backup/automatic", undefined, { destination })).status).toBe(401);
   expect((await call(port, "PUT", "/api/backup/automatic", key, { destination }, "https://untrusted.example")).status).toBe(403);
+});
+
+
+it.each(["record", "backup", "forget", "public"] as const)("returns busy without changing saved state when %s holds the folder", async (operation) => {
+  const { home, send } = await begin("own");
+  const destination = path.join(root, "other-disk");
+  fs.mkdirSync(destination);
+  const before = fs.readFileSync(path.join(home, "automatic-backup.json"));
+  const release = takeLock(home, operation);
+  try {
+    const result = await send("PUT", { destination });
+    expect(result.status).toBe(409);
+    expect(result.json().error.code).toBe("busy");
+    expect(fs.readFileSync(path.join(home, "automatic-backup.json"))).toEqual(before);
+  } finally { release(); }
+});
+
+it("refuses a folder change in the demo and leaves it deletable", async () => {
+  const { home, port, key, send } = await begin();
+  const destination = path.join(root, "other-disk");
+  fs.mkdirSync(destination);
+  expect((await call(port, "POST", "/api/demo", key)).status).toBe(200);
+  expect((await send("PUT", { destination })).status).toBe(409);
+  expect(fs.existsSync(path.join(home, "automatic-backup.json"))).toBe(false);
+  expect(fs.existsSync(path.join(root, "demo", "automatic-backup.json"))).toBe(false);
+  expect(fs.readdirSync(destination)).toEqual([]);
+  const removed = await call(port, "DELETE", "/api/demo", key);
+  expect(removed.json()).toEqual({ demo: false, deleted: true });
+  expect(fs.existsSync(path.join(root, "demo"))).toBe(false);
 });

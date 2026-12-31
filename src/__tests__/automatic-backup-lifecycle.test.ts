@@ -17,7 +17,7 @@ let root: string;
 let server: AppServer | undefined;
 let release: (() => void) | undefined;
 let flight: Promise<AutomaticBackupState> | undefined;
-const unchanged: AutomaticBackupState = { destination: "", lastSuccess: null, lastFile: null, error: null };
+const unchanged: AutomaticBackupState = { destination: "", lastSuccess: null, lastFile: null, error: null, warning: null };
 function stall(): Promise<AutomaticBackupState> {
   flight = new Promise(resolve => { release = () => resolve(unchanged); });
   return flight;

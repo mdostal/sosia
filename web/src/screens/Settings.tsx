@@ -955,7 +955,7 @@ function TryPart({ model, stopped = false, ended }: { model: ModelView; stopped?
 }
 
 
-type AutomaticBackup = { destination: string; lastSuccess: string | null; lastFile: string | null; error: string | null };
+type AutomaticBackup = { destination: string; lastSuccess: string | null; lastFile: string | null; error: string | null; warning: string | null };
 
 /** Copies belong to this computer, so another disk is chosen by its local folder path. */
 export function AutomaticBackups({ onSessionEnded }: { onSessionEnded: () => void }) {
@@ -995,14 +995,15 @@ export function AutomaticBackups({ onSessionEnded }: { onSessionEnded: () => voi
   return <section aria-labelledby="automatic-backups">
     <h2 id="automatic-backups">Automatic backups</h2>
     <p>While Sosia is open, an own twin is backed up once a day. A mirror needs no automatic copy. Each copy is restored in a throwaway folder and its twin's counts checked before it is kept.</p>
-    <p>The last seven copies and the first copy of each month stay. Backups you make yourself are never removed by this schedule.</p>
+    <p>Copies from the last seven local calendar days and the first copy of each month stay. Backups you make yourself are never removed by this schedule.</p>
     {view && <>
       <p>Last checked backup: {view.lastSuccess ?? "None yet"}</p>
       <p>Backup folder: {view.destination}</p>
       <label htmlFor={id}>Backup folder</label>
       <input id={id} value={folder} onChange={event => setFolder(event.target.value)} disabled={saving} />
-      <p className="soft">Use the full path of an existing folder, including a folder on another disk. Keep that disk connected.</p>
+      <p className="soft">Use the full path of an existing folder, including a folder on another disk. Sosia keeps its copies in a private “Sosia backups” folder inside it. Keep that disk connected.</p>
       <button type="button" className="btn mo-press" disabled={saving} onClick={() => void save()}>Use backup folder</button>
+      {view.warning && <p>{view.warning}</p>}
       {view.error && <p role="alert">{view.error}</p>}
     </>}
     {problem && <p role="alert">{problem}</p>}

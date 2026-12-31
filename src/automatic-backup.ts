@@ -5,8 +5,10 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { makeBackup, restoreBackup, BACKUPS_DIR, isLeftOut, type BackupReport } from "./backup.ts";
 import { getMeta, isBusy, twinDbPath } from "./home.ts";
-import { withLock, withLockAsync } from "./lock.ts";
+import { BusyError, withLock, withLockAsync } from "./lock.ts";
 import { privateFolder, renameLocked } from "./private-folder.ts";
+
+import { BACKUP_PRIVACY_WARNING, backupDiskHasNoPermissions, checkBackupParent, privateBackupFolder, privateBackupFile } from "./backup-privacy.ts";
 
 const FILE = "automatic-backup.json";
 const DAY = 24 * 60 * 60 * 1000;
@@ -15,22 +17,34 @@ export interface AutomaticBackupState {
   lastSuccess: string | null;
   lastFile: string | null;
   error: string | null;
+  warning: string | null;
 }
 interface Saved extends AutomaticBackupState {
   attempted: string | null;
   copies: Array<{ file: string; made: string }>;
 }
 const unsaved = new Map<string, Saved>();
+const changedAttempts = new Map<string, number>();
+class SourceChanged extends Error {}
+const canonicalHome = (home: string) => fs.existsSync(home) ? fs.realpathSync(home) : path.resolve(home);
 const flights = new Map<string, Promise<AutomaticBackupState>>();
 const defaultDestination = (home: string) => path.join(home, BACKUPS_DIR, "automatic");
 function read(home: string): Saved {
-  home = path.resolve(home);
+  home = canonicalHome(home);
   const memory = unsaved.get(home);
   if (memory) return memory;
-  const empty: Saved = { destination: defaultDestination(home), lastSuccess: null, lastFile: null, error: null, attempted: null, copies: [] };
+  const empty: Saved = { destination: defaultDestination(home), lastSuccess: null, lastFile: null, error: null, warning: null, attempted: null, copies: [] };
   try {
     const saved = JSON.parse(fs.readFileSync(path.join(home, FILE), "utf8")) as Saved;
     if (typeof saved.destination !== "string" || !path.isAbsolute(saved.destination) || !Array.isArray(saved.copies)) return empty;
+    // An older version may have saved the default through an aliased home path.
+    const previous = saved.destination;
+    const previousHome = path.dirname(path.dirname(previous));
+    if (path.basename(previous) === "automatic" && path.basename(path.dirname(previous)) === BACKUPS_DIR && canonicalHome(previousHome) === home) {
+      saved.destination = defaultDestination(home);
+      if (typeof saved.lastFile === "string" && saved.lastFile.startsWith(previous + path.sep)) saved.lastFile = saved.destination + saved.lastFile.slice(previous.length);
+      saved.copies = saved.copies.map(copy => typeof copy.file === "string" && copy.file.startsWith(previous + path.sep) ? { ...copy, file: saved.destination + copy.file.slice(previous.length) } : copy);
+    }
     return { ...empty, ...saved, copies: saved.copies.filter(c => typeof c.file === "string" && typeof c.made === "string" && Number.isFinite(Date.parse(c.made))) };
   } catch { return empty; }
 }
@@ -48,8 +62,8 @@ function save(home: string, state: Saved): void {
   }
 }
 export function readAutomaticBackup(home: string): AutomaticBackupState {
-  const { destination, lastSuccess, lastFile, error } = read(home);
-  return { destination, lastSuccess, lastFile, error };
+  const { destination, lastSuccess, lastFile, error, warning } = read(home);
+  return { destination, lastSuccess, lastFile, error, warning };
 }
 
 /** Refuse redirects, including an ancestor changed after the owner chose a folder. */
@@ -69,16 +83,22 @@ function unlinked(folder: string, allowMissing = false): void {
   }
 }
 /** The chosen disk must exist. Never recreate an unplugged destination. */
-function destination(home: string, chosen: string): string {
+function destination(home: string, chosen: string): { chosen: string; folder: string; noPermissions: boolean } {
   const wanted = path.resolve(chosen);
-  unlinked(wanted, wanted === defaultDestination(home));
-  if (wanted === defaultDestination(home)) fs.mkdirSync(wanted, { recursive: true, mode: 0o700 });
+  const isDefault = wanted === defaultDestination(home);
+  unlinked(wanted, isDefault);
+  if (isDefault) fs.mkdirSync(wanted, { recursive: true, mode: 0o700 });
   unlinked(wanted);
   fs.accessSync(wanted, fs.constants.W_OK);
   const real = fs.realpathSync(wanted);
-  const own = fs.realpathSync(home);
-  if ((real === own || real.startsWith(own + path.sep)) && real !== path.join(own, BACKUPS_DIR, "automatic")) throw new Error("Choose a backup folder outside the twin's folder.");
-  return wanted;
+  if ((real === home || real.startsWith(home + path.sep)) && !isDefault) throw new Error("Choose a backup folder outside the twin's folder.");
+  const noPermissions = backupDiskHasNoPermissions(wanted);
+  if (!isDefault) checkBackupParent(wanted, noPermissions);
+  const folder = isDefault ? wanted : path.join(wanted, "Sosia backups");
+  unlinked(folder, true);
+  privateBackupFolder(folder, noPermissions);
+  unlinked(folder);
+  return { chosen: wanted, folder, noPermissions };
 }
 function identity(folder: string): string {
   unlinked(folder);
@@ -90,11 +110,13 @@ function guardFolder(folder: string): () => void {
   return () => { if (identity(folder) !== original) throw new Error("The backup folder changed."); };
 }
 export function setAutomaticBackupDestination(home: string, chosen: string): AutomaticBackupState {
-  home = path.resolve(home);
+  home = canonicalHome(home);
   if (!path.isAbsolute(chosen) || chosen.includes("\0")) throw new Error("Give the full path of an existing backup folder.");
   return withLock(home, "backup", () => {
     const state = read(home);
-    state.destination = destination(home, chosen);
+    const selected = destination(home, chosen);
+    state.destination = selected.chosen;
+    state.warning = selected.noPermissions ? BACKUP_PRIVACY_WARNING : null;
     state.attempted = null;
     state.error = null;
     save(home, state);
@@ -112,21 +134,33 @@ function counts(file: string): string {
 /** Caller holds the source folder lock. Publish only after the throwaway restore counts equal. */
 export async function makeVerifiedBackupLocked(input: { home: string; now?: Date; to?: string }): Promise<BackupReport> {
   const now = input.now ?? new Date();
-  const target = input.to ?? path.join(input.home, BACKUPS_DIR, `sosia-${now.toISOString().replaceAll(":", "-")}-${randomUUID()}.sosia`);
-  const candidate = `${target}.part-${randomUUID()}`;
-  const scratch = path.join(input.home, `.backup-check.part-${randomUUID()}`);
+  const home = canonicalHome(input.home);
+  const target = input.to ?? path.join(home, BACKUPS_DIR, `sosia-${now.toISOString().replaceAll(":", "-")}-${randomUUID()}.sosia`);
+  unlinked(path.dirname(target), true);
+  fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+  const checkTarget = guardFolder(path.dirname(target));
+  const scratch = path.join(home, `.backup-check.part-${randomUUID()}`);
+  privateFolder(scratch, true);
+  const checkScratch = guardFolder(scratch);
+  const candidate = path.join(scratch, "candidate.sosia");
+  const part = `${target}.part-${randomUUID()}`;
   try {
-    const expected = counts(twinDbPath(input.home));
-    const report = await makeBackup({ ...input, to: candidate, alreadyLocked: true });
-    privateFolder(scratch, true);
+    const expected = counts(twinDbPath(home));
+    const report = await makeBackup({ home, now, to: candidate, alreadyLocked: true });
+    checkScratch();
     const restored = path.join(scratch, "restored");
     await restoreBackup({ file: candidate, home: restored, now });
+    checkScratch();
     if (expected !== counts(twinDbPath(restored))) throw new Error("The restored backup's counts did not match.");
-    renameLocked(candidate, target);
+    checkTarget();
+    await fs.promises.copyFile(candidate, part, fs.constants.COPYFILE_EXCL);
+    checkTarget();
+    privateBackupFile(part, false);
+    renameLocked(part, target);
     return { ...report, file: target };
   } finally {
-    fs.rmSync(candidate, { force: true });
-    fs.rmSync(scratch, { recursive: true, force: true });
+    try { checkTarget(); fs.rmSync(part, { force: true }); } catch { /* Do not follow a replaced destination. */ }
+    try { checkScratch(); fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* Do not follow a replaced home. */ }
   }
 }
 
@@ -135,7 +169,7 @@ function localDate(made: string): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 /** Only existing regular files in this folder can claim a day or month. */
-function prune(copies: Saved["copies"], folder: string, check: () => void): Set<string> {
+function prune(copies: Saved["copies"], folder: string, check: () => void, now: Date, newest: string): Set<string> {
   const eligible: Saved["copies"] = [];
   const removed = new Set<string>();
   check();
@@ -145,10 +179,11 @@ function prune(copies: Saved["copies"], folder: string, check: () => void): Set<
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") removed.add(copy.file); }
   }
   eligible.sort((a, b) => Date.parse(a.made) - Date.parse(b.made));
-  const days = [...new Set(eligible.map(copy => localDate(copy.made)))].sort().slice(-7);
-  const keep = new Set(eligible.filter(copy => days.includes(localDate(copy.made))).map(copy => copy.file));
+  const current = eligible.filter(copy => Date.parse(copy.made) <= now.getTime());
+  const days = [...new Set(current.map(copy => localDate(copy.made)))].sort().slice(-7);
+  const keep = new Set([newest, ...eligible.filter(copy => Date.parse(copy.made) > now.getTime() || days.includes(localDate(copy.made))).map(copy => copy.file)]);
   const months = new Set<string>();
-  for (const copy of eligible) {
+  for (const copy of current) {
     const month = localDate(copy.made).slice(0, 7);
     if (!months.has(month)) { months.add(month); keep.add(copy.file); }
   }
@@ -188,7 +223,7 @@ function recently(at: string | null, now: Date, interval: number): boolean {
   return elapsed >= 0 && elapsed < interval;
 }
 export function runAutomaticBackup(input: { home: string; now?: Date; signal?: AbortSignal }): Promise<AutomaticBackupState> {
-  const home = path.resolve(input.home);
+  const home = canonicalHome(input.home);
   const existing = flights.get(home);
   if (existing) return existing;
   const run = async () => {
@@ -200,15 +235,13 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
     let part: string | undefined;
     let checkDestination: (() => void) | undefined;
     try {
-      const captured = await withLockAsync(home, "backup", async () => {
+      const capture = async () => {
         input.signal?.throwIfAborted();
         const db = new DatabaseSync(twinDbPath(home), { readOnly: true });
         try { if (getMeta(db, "mode") !== "own") return null; } finally { db.close(); }
         const latest = read(home);
         if (recently(latest.lastSuccess, now, DAY) || recently(latest.attempted, now, 60 * 60 * 1000)) return null;
-        latest.attempted = now.toISOString();
-        save(home, latest);
-        const folder = destination(home, latest.destination);
+        const { folder, noPermissions } = destination(home, latest.destination);
         checkDestination = guardFolder(folder);
         scratch = path.join(home, `.backup-check.part-${randomUUID()}`);
         privateFolder(scratch, true);
@@ -217,9 +250,9 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
         const expected = counts(twinDbPath(home));
         await makeBackup({ home, now, to: candidate, alreadyLocked: true });
         input.signal?.throwIfAborted();
-        return { folder, candidate, expected, version: sourceVersion(home), target: path.join(folder, `automatic-${randomUUID()}.sosia`) };
-      });
-      if (!captured) return readAutomaticBackup(home);
+        return { folder, noPermissions, candidate, expected, version: sourceVersion(home), target: path.join(folder, `automatic-${randomUUID()}.sosia`) };
+      };
+      const complete = async (captured: NonNullable<Awaited<ReturnType<typeof capture>>>, locked: boolean) => {
       input.signal?.throwIfAborted();
       checkScratch!();
       const restored = path.join(scratch!, "restored");
@@ -233,20 +266,31 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
       await fs.promises.copyFile(captured.candidate, part, fs.constants.COPYFILE_EXCL);
       input.signal?.throwIfAborted();
       checkDestination!();
-      withLock(home, "backup", () => {
+      privateBackupFile(part, captured.noPermissions);
+      const publish = () => {
         input.signal?.throwIfAborted();
-        if (sourceVersion(home) !== captured.version) throw new Error("The source changed while its backup was checked.");
+        if (sourceVersion(home) !== captured.version) throw new SourceChanged("The source changed while its backup was checked.");
         checkDestination!();
         renameLocked(part!, captured.target);
         const latest = read(home);
         latest.lastSuccess = now.toISOString();
         latest.lastFile = captured.target;
         latest.error = null;
+        latest.attempted = null;
+        latest.warning = captured.noPermissions ? BACKUP_PRIVACY_WARNING : null;
         latest.copies.push({ file: captured.target, made: now.toISOString() });
         save(home, latest);
-      });
+      };
+      if (locked) publish(); else withLock(home, "backup", publish);
+      changedAttempts.delete(home);
+      return captured;
+      };
+      const published = (changedAttempts.get(home) ?? 0) >= 3
+        ? await withLockAsync(home, "backup", async () => { const captured = await capture(); return captured ? complete(captured, true) : null; })
+        : await (async () => { const captured = await withLockAsync(home, "backup", capture); return captured ? complete(captured, false) : null; })();
+      if (!published) return readAutomaticBackup(home);
       input.signal?.throwIfAborted();
-      const removed = prune(read(home).copies, captured.folder, checkDestination!);
+      const removed = prune(read(home).copies, published.folder, checkDestination!, now, published.target);
       if (removed.size) withLock(home, "backup", () => {
         input.signal?.throwIfAborted();
         const latest = read(home);
@@ -254,10 +298,14 @@ export function runAutomaticBackup(input: { home: string; now?: Date; signal?: A
         save(home, latest);
       });
     } catch (error) {
-      if (!input.signal?.aborted && !isBusy(error)) {
+      const retry = error instanceof SourceChanged || error instanceof BusyError || isBusy(error);
+      if (error instanceof SourceChanged) changedAttempts.set(home, (changedAttempts.get(home) ?? 0) + 1);
+      else changedAttempts.delete(home);
+      if (!input.signal?.aborted) {
         try { withLock(home, "backup", () => {
           const latest = read(home);
-          latest.error = "The automatic backup could not be made and checked. Check that its folder is connected, writable and has free space. The last good copy was kept.";
+          latest.attempted = retry ? null : now.toISOString();
+          latest.error = retry ? null : "The automatic backup could not be made and checked. Check that its folder is connected, writable and has free space. The last good copy was kept.";
           save(home, latest);
         }); } catch { /* A live writer owns the folder; do not overwrite its state. */ }
       }

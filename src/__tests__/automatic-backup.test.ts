@@ -5,10 +5,12 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as privacy from "../backup-privacy.ts";
+import childProcess from "node:child_process";
 import * as backup from "../backup.ts";
 import { makeDemo } from "../demo.ts";
 import { addWriting, listWriting, openWriting, SOSIA_CHAT } from "../writing.ts";
-import { withLockAsync } from "../lock.ts";
+import { BusyError, lockHolder, takeLock, withLockAsync } from "../lock.ts";
 import { forget } from "../forget.ts";
 import { addFile } from "../record.ts";
 import { makeVerifiedBackupLocked, readAutomaticBackup, runAutomaticBackup, setAutomaticBackupDestination } from "../automatic-backup.ts";
@@ -21,7 +23,7 @@ beforeEach(() => {
   home = path.join(root, "home");
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }); });
-const archives = (folder: string) => fs.existsSync(folder) ? fs.readdirSync(folder).filter(name => name.endsWith(".sosia")).sort() : [];
+const archives = (folder: string): string[] => fs.existsSync(folder) ? [...fs.readdirSync(folder).filter(name => name.endsWith(".sosia")), ...(fs.existsSync(path.join(folder, "Sosia backups")) ? archives(path.join(folder, "Sosia backups")) : [])].sort() : [];
 
 describe("automatic backups", () => {
   it("backs up an own twin once per day and remembers the deadline across calls", async () => {
@@ -117,7 +119,7 @@ describe("automatic backups", () => {
     const destination = path.join(root, "removable-disk");
     fs.mkdirSync(destination);
     setAutomaticBackupDestination(home, destination);
-    fs.rmdirSync(destination);
+    fs.rmSync(destination, { recursive: true });
     await runAutomaticBackup({ home, now: day("2026-06-02") });
     const failed = readAutomaticBackup(home);
     expect(failed.destination).toBe(destination);
@@ -161,7 +163,8 @@ describe("automatic backups", () => {
 describe("automatic backup review regressions", () => {
   function seed(folder: string, dates: string[]) {
     fs.mkdirSync(folder, { recursive: true });
-    const copies = dates.map(made => ({ made, file: path.join(folder, `automatic-${randomUUID()}.sosia`) }));
+    const actual = path.join(folder, "Sosia backups"); fs.mkdirSync(actual, { recursive: true });
+    const copies = dates.map(made => ({ made, file: path.join(actual, `automatic-${randomUUID()}.sosia`) }));
     for (const copy of copies) fs.writeFileSync(copy.file, "synthetic retained copy");
     fs.writeFileSync(path.join(home, "automatic-backup.json"), JSON.stringify({ destination: folder, lastSuccess: null, lastFile: null, error: null, attempted: null, copies }));
     return copies;
@@ -334,6 +337,167 @@ describe("automatic backup review regressions", () => {
     expect(readAutomaticBackup(home).lastSuccess).toBe(good.lastSuccess);
     expect(archives(good.destination)).toEqual(before);
     expect(fs.readdirSync(home).some(name => name.startsWith(".backup-check"))).toBe(false);
+  });
+
+});
+
+
+describe("second-review regressions", () => {
+  it("never prunes the new copy after clock rollback or lets future copies take slots", async () => {
+    makeDemo({ home, mode: "own" });
+    for (let n = 1; n <= 7; n++) await runAutomaticBackup({ home, now: day(`2027-01-0${n}`) });
+    await runAutomaticBackup({ home, now: day("2026-12-30") });
+    const newest = await runAutomaticBackup({ home, now: day("2026-12-31") });
+    expect(fs.existsSync(newest.lastFile!)).toBe(true);
+    const recent: string[] = [];
+    for (let n = 2; n <= 9; n++) recent.push((await runAutomaticBackup({ home, now: day(`2026-12-0${n}`) })).lastFile!);
+    for (const file of recent.slice(-7)) expect(fs.existsSync(file)).toBe(true);
+  });
+  it("accepts an unchanged 0755 parent and writes into a private child with private files", async () => {
+    makeDemo({ home, mode: "own" });
+    const folder = path.join(root, "normal"); fs.mkdirSync(folder, { mode: 0o755 }); fs.chmodSync(folder, 0o755);
+    setAutomaticBackupDestination(home, folder);
+    const state = await runAutomaticBackup({ home, now: day("2026-06-01") });
+    expect(state.destination).toBe(folder);
+    expect(path.dirname(state.lastFile!)).toBe(path.join(folder, "Sosia backups"));
+    expect(fs.statSync(folder).mode & 0o777).toBe(0o755);
+    expect(fs.statSync(path.dirname(state.lastFile!)).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(state.lastFile!).mode & 0o777).toBe(0o600);
+  });
+  it("rejects nonsticky folders writable by others without changing their rights", () => {
+    makeDemo({ home, mode: "own" });
+    const folder = path.join(root, "shared"); fs.mkdirSync(folder); fs.chmodSync(folder, 0o777);
+    expect(() => setAutomaticBackupDestination(home, folder)).toThrow();
+    expect(fs.statSync(folder).mode & 0o777).toBe(0o777);
+  });
+  it("retries publication lock contention next tick without a disk error", async () => {
+    makeDemo({ home, mode: "own" });
+    const copy = fs.promises.copyFile;
+    let release: (() => void) | undefined;
+    vi.spyOn(fs.promises, "copyFile").mockImplementationOnce(async (...args) => { await copy(...args); release = takeLock(home, "record"); });
+    const first = await runAutomaticBackup({ home, now: day("2026-06-01") });
+    release!();
+    expect(first.error).toBeNull();
+    const next = await runAutomaticBackup({ home, now: new Date("2026-06-01T12:01:00Z") });
+    expect(next.lastSuccess).toBe("2026-06-01T12:01:00.000Z");
+  });
+  it("retries source changes without an error and holds the lock after three conflicts", async () => {
+    makeDemo({ home, mode: "own" });
+    const restore = backup.restoreBackup;
+    let conflicts = 0, locked = false;
+    vi.spyOn(backup, "restoreBackup").mockImplementation(async options => {
+      const result = await restore(options);
+      if (lockHolder(home)) locked = true;
+      else { fs.writeFileSync(path.join(home, "theme"), `invented-${++conflicts}`); }
+      return result;
+    });
+    for (let n = 0; n < 3; n++) {
+      const state = await runAutomaticBackup({ home, now: new Date(`2026-06-01T12:0${n}:00Z`) });
+      expect(state.error).toBeNull(); expect(state.lastSuccess).toBeNull();
+    }
+    const state = await runAutomaticBackup({ home, now: new Date("2026-06-01T12:03:00Z") });
+    expect(conflicts).toBe(3); expect(locked).toBe(true);
+    expect(state.lastSuccess).toBe("2026-06-01T12:03:00.000Z");
+  });
+  it("refuses linked switch backup folders before writing outside home", async () => {
+    makeDemo({ home, mode: "own" });
+    const elsewhere = path.join(root, "elsewhere"); fs.mkdirSync(elsewhere);
+    fs.symlinkSync(elsewhere, path.join(home, "backups"), "dir");
+    await expect(withLockAsync(home, "switch", () => makeVerifiedBackupLocked({ home }))).rejects.toThrow();
+    expect(fs.readdirSync(elsewhere)).toEqual([]);
+  });
+  it("backs up a home reached through a linked ancestor", async () => {
+    makeDemo({ home, mode: "own" });
+    const link = path.join(root, "linked-parent"); fs.symlinkSync(root, link, "dir");
+    const state = await runAutomaticBackup({ home: path.join(link, "home"), now: day("2026-06-01") });
+    expect(state.error).toBeNull(); expect(state.lastSuccess).not.toBeNull();
+  });
+  it("accepts sticky shared parents without changing their mode", () => {
+    makeDemo({ home, mode: "own" });
+    const folder = path.join(root, "sticky"); fs.mkdirSync(folder); fs.chmodSync(folder, 0o1777);
+    expect(setAutomaticBackupDestination(home, folder).destination).toBe(folder);
+    expect(fs.statSync(folder).mode & 0o7777).toBe(0o1777);
+  });
+  it("warns for a recognized permissionless disk, but rejects an unknown privacy failure", async () => {
+    makeDemo({ home, mode: "own" });
+    const folder = path.join(root, "portable"); fs.mkdirSync(folder); fs.chmodSync(folder, 0o777);
+    const disk = vi.spyOn(privacy, "backupDiskHasNoPermissions").mockReturnValue(true);
+    setAutomaticBackupDestination(home, folder);
+    const state = await runAutomaticBackup({ home, now: day("2026-06-01") });
+    expect(state.warning).toBe(privacy.BACKUP_PRIVACY_WARNING);
+    expect(state.lastSuccess).not.toBeNull();
+    disk.mockReturnValue(false);
+    const strict = path.join(root, "strict"); fs.mkdirSync(strict);
+    vi.spyOn(fs, "chmodSync").mockImplementation(() => { throw new Error("synthetic permissions failure"); });
+    expect(() => setAutomaticBackupDestination(home, strict)).toThrow("synthetic permissions failure");
+  });
+  it("rejects linked or foreign-owned private children before changing rights", () => {
+    makeDemo({ home, mode: "own" });
+    const folder = path.join(root, "chosen"), elsewhere = path.join(root, "elsewhere"); fs.mkdirSync(folder); fs.mkdirSync(elsewhere);
+    const child = path.join(folder, "Sosia backups"); fs.symlinkSync(elsewhere, child, "dir");
+    expect(() => setAutomaticBackupDestination(home, folder)).toThrow();
+    fs.unlinkSync(child); fs.mkdirSync(child);
+    const lstat = fs.lstatSync;
+    vi.spyOn(fs, "lstatSync").mockImplementation((file, options) => {
+      const stat = lstat(file, options as undefined);
+      if (String(file) === child) Object.defineProperty(stat, "uid", { value: process.getuid!() + 1 });
+      return stat;
+    });
+    const chmod = vi.spyOn(fs, "chmodSync");
+    expect(() => setAutomaticBackupDestination(home, folder)).toThrow("own backup folder");
+    expect(chmod).not.toHaveBeenCalled();
+  });
+  it("recognizes only explicit filesystem capabilities", () => {
+    const statfs = fs.statfsSync;
+    vi.spyOn(fs, "statfsSync").mockImplementation(folder => ({ ...statfs(folder), type: 0x2011bab0 }));
+    expect(privacy.backupDiskHasNoPermissions(root, "linux")).toBe(true);
+    vi.spyOn(childProcess, "execFileSync").mockImplementation(command => {
+      if (command === "/bin/df") return "Filesystem 512-blocks Used Available Capacity Mounted on\n/dev/disk9 100 50 50 50% /invented\n";
+      return "<key>FilesystemType</key><string>exfat</string>";
+    });
+    expect(privacy.backupDiskHasNoPermissions(root, "darwin")).toBe(true);
+    vi.mocked(childProcess.execFileSync).mockImplementation(() => { throw new Error("probe unavailable"); });
+    expect(privacy.backupDiskHasNoPermissions(root, "darwin")).toBe(false);
+  });
+  it("keeps working with an existing default destination saved under a linked home ancestor", async () => {
+    makeDemo({ home, mode: "own" });
+    const link = path.join(root, "linked-parent"); fs.symlinkSync(root, link, "dir");
+    const aliased = path.join(link, "home");
+    fs.writeFileSync(path.join(home, "automatic-backup.json"), JSON.stringify({ destination: path.join(aliased, "backups", "automatic"), copies: [] }));
+    const state = await runAutomaticBackup({ home: aliased, now: day("2026-06-01") });
+    expect(state.error).toBeNull(); expect(state.lastSuccess).not.toBeNull();
+  });
+
+  it("accepts read-only Windows parent ACLs and refuses other-user write access", () => {
+    vi.stubEnv("SystemRoot", root);
+    const exec = vi.spyOn(childProcess, "execFileSync");
+    const acl = (rights: number) => JSON.stringify({ user: "S-1-5-21-100", rules: [{ sid: "S-1-5-32-545", allow: true, rights }] });
+    exec.mockReturnValue(acl(0x1200a9)); // ReadAndExecute + Synchronize.
+    expect(() => privacy.checkBackupParent(root, false, "win32")).not.toThrow();
+    exec.mockReturnValue(acl(0x1200ab)); // Also CreateFiles.
+    expect(() => privacy.checkBackupParent(root, false, "win32")).toThrow("other users");
+    for (const rights of [0x40000000, 0x10000000]) {
+      exec.mockReturnValue(acl(rights));
+      expect(() => privacy.checkBackupParent(root, false, "win32")).toThrow("other users");
+    }
+    exec.mockReturnValue(acl(0x80000000));
+    expect(() => privacy.checkBackupParent(root, false, "win32")).not.toThrow();
+    exec.mockReturnValue("exFAT");
+    expect(privacy.backupDiskHasNoPermissions(root, "win32")).toBe(true);
+    exec.mockReturnValue("NTFS");
+    expect(privacy.backupDiskHasNoPermissions(root, "win32")).toBe(false);
+  });
+  it("does not write switch backup candidates through a folder replaced during capture", async () => {
+    makeDemo({ home, mode: "own" });
+    const folder = path.join(home, "backups"), moved = path.join(home, "moved-backups"), outside = path.join(root, "outside");
+    fs.mkdirSync(folder); fs.mkdirSync(outside);
+    const make = backup.makeBackup;
+    vi.spyOn(backup, "makeBackup").mockImplementation(async options => {
+      fs.renameSync(folder, moved); fs.symlinkSync(outside, folder, "dir");
+      return make(options);
+    });
+    await expect(withLockAsync(home, "switch", () => makeVerifiedBackupLocked({ home }))).rejects.toThrow();
+    expect(fs.readdirSync(outside)).toEqual([]);
   });
 
 });

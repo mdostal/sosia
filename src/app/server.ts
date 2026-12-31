@@ -2054,10 +2054,12 @@ async function handle(
   if (pathname === "/api/backup/automatic" && (req.method === "GET" || req.method === "PUT")) {
     if (remote) return fail(res, 403, "forbidden", "Choose the backup folder on this computer.");
     if (req.method === "GET") return json(res, 200, readAutomaticBackup(opts.home));
+    if (looking.on) return fail(res, 409, "forbidden", "Leave the made-up twin before choosing a backup folder.");
     const input = await readJson(req, 8192, "a backup folder") as { destination?: unknown } | null;
     if (!input || typeof input.destination !== "string") return fail(res, 400, "bad_request", "Give the full path of an existing backup folder.");
     try { return json(res, 200, setAutomaticBackupDestination(opts.home, input.destination)); }
     catch (error) {
+      if (error instanceof BusyError) return fail(res, 409, "busy", error.message);
       if (isBusy(error)) throw error;
       return fail(res, 400, "bad_request", "Choose an existing, writable backup folder outside the twin's folder.");
     }

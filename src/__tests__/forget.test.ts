@@ -235,3 +235,28 @@ describe("what goes", () => {
     expect(() => whatGoes(home, "sosia:document/999")).toThrow(/no document 999/i);
   });
 });
+
+
+it("refuses linked backups before changing the source or outside copies", async () => {
+  const home = twin();
+  const notes = await rakuNotes(home);
+  const outside = path.join(root, "outside");
+  fs.mkdirSync(outside);
+  await makeBackup({ home, to: path.join(outside, "saved.sosia"), now: new Date(NOW) });
+  fs.symlinkSync(outside, path.join(home, "backups"), "dir");
+  const ownBefore = everyFile(home);
+  const outsideBefore = everyFile(outside);
+  expect(() => forget(home, notes.link, { now: NOW })).toThrow(/backup.*link/i);
+  expect(everyFile(home)).toEqual(ownBefore);
+  expect(everyFile(outside)).toEqual(outsideBefore);
+});
+
+it("allows a home beneath a linked parent when its backup folder is real", async () => {
+  const home = twin();
+  const notes = await rakuNotes(home);
+  await makeBackup({ home, now: new Date(NOW) });
+  const alias = path.join(root, "alias");
+  fs.symlinkSync(root, alias, "dir");
+  forget(path.join(alias, path.basename(home)), notes.link, { now: NOW });
+  expect(holding(home, MARKER)).toEqual([]);
+});
