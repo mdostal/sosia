@@ -530,7 +530,8 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
   if(edited && change.do!=='fact' && change.name!==kept.name) throw new DecisionError('decided','Rename the fact in Record before editing this evidence or level');
   if (edited && change.kind !== kept.kind) throw new DecisionError("decided", "An edit must keep the kind of fact");
   if (change.do === 'fact' && change.from && change.to && change.from.slice(0,Math.min(change.from.length,change.to.length)) > change.to.slice(0,Math.min(change.from.length,change.to.length))) throw new Error('Start must not be after end');
-  const candidates=matchingFacts(kept,factIdentities(db));
+  const identities=factIdentities(db);
+  const candidates=matchingFacts(kept,identities);
   const selected=targetId===undefined?undefined:candidates.find(node=>node.id===targetId && !node.invalidated_at);
   if(targetId!==undefined && !selected) throw new DecisionError('decided','That record is not one of the matching facts. Reload Waiting and choose again');
   if(kept.kind !== 'certification' && candidates.length>1 && !selected) throw new DecisionError('decided','This could be more than one fact. Review both records and give the employer and start before saying yes');
@@ -553,7 +554,7 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
       kind: change.kind,
       name: before ? String(before.name) : change.name,
       identityKey: key,
-      ...(change.do === "fact" && change.employer ? { attributes: { suggestionEmployer: change.employer } } : {}),
+      ...(change.do === "fact" && change.employer ? { attributes: { suggestionEmployer: change.employer, ...(identities.employerKeys.get(careerNodeKey("employer",change.employer))?.startsWith("node:") ? {suggestionEmployerId:Number(identities.employerKeys.get(careerNodeKey("employer",change.employer))!.slice(5))}: {}) } } : {}),
       ...(certificate && (!before || edited) ? { attributes: { issuer: certificate.issuer ?? null, credentialId: certificate.credentialId ?? null } } : {}),
       ...(change.do === "fact" ? {
         summary: before ? before.summary as string | null : change.summary ?? null,
@@ -576,6 +577,11 @@ function acceptOne(db: DatabaseSync, row: SuggestionRow, change: Change, now: st
     const newKey = change.kind === 'certification' ? certificateKey(change) : graphKey({...change,employer});
     const collision=db.prepare('SELECT id FROM career_nodes WHERE kind=? AND key=? AND id<>?').get(change.kind,newKey,node.id);
     if(collision) throw new DecisionError('decided','That name and dates already identify another fact. Review both facts separately');
+    if(change.kind==='employer' && change.name!==before.name) {
+      const attributes=JSON.parse(String(before.attributes));
+      const aliases=[...new Set([...(Array.isArray(attributes.aliases)?attributes.aliases:[]),String(before.name)])];
+      db.prepare("UPDATE career_nodes SET attributes=json_set(attributes,'$.aliases',json(?)) WHERE id=?").run(JSON.stringify(aliases),node.id);
+    }
     db.prepare('UPDATE career_nodes SET key=? WHERE id=?').run(newKey,node.id);
   }
   // The graph never clears a withdrawal: the owner's yes does.

@@ -114,3 +114,22 @@ This is a local measurement, not a production guarantee. The script stays opt-in
 | `web/src/__tests__/review.test.tsx` | 4 |
 | `web/src/__tests__/waiting-feed.test.tsx` | 3 |
 | `web/src/__tests__/waiting-keys.test.tsx` | 12 |
+
+
+## Third review — dev 0.8.0
+
+Merged `origin/dev` (`d3efb89`) before implementation. Each of B1–B7 was reproduced by a failing test before its repair: `suggestion-rules.test.ts` (B1–B3, B5–B7) and `app-gigradar-feed.test.ts` (B4, HTTP 500 instead of 400). The identity/refusal tables and subsequent boundary cases now live in one file. The seven blocking findings, four small findings, and six writer-contract gaps are addressed.
+
+- Identity and graph matching: `src/suggestion-identity.ts`; refusal decisions and persisted typed targets: `src/suggestion-refusals.ts`. Titles are not split. Employer edges/aliases and shared start precision match; ambiguous records require the owner's explicit choice. Renames keep node IDs and links.
+- Existing unconfirmed values are shown before Yes; accepted changes correspond to the displayed values. Same-key spelling edits, renamed nodes, cleared dates, legacy certificates and rejected conflicting edits are covered.
+- Refused later-source claims do not suppress other sources, tests or levels. Edge denials do not become node denials. A retained grouped source keeps the owner's evidence and `prove` result after forgetting another file. Same-node disputes stay out of bulk review.
+- HTTP exercises import, Waiting, accept/refuse, edits and reversed dates on new/existing facts, open, forget, and fact refusal. UI covers original-name initialization, 4000-character summaries, unconfirmed wording, ambiguous choices, and explicit target submission.
+- The documented complete made-up export at `src/__tests__/fixtures/gigradar-export/` is imported by `gigradar-feed.test.ts`, including its PDF and recording. The writer contract now states receipt uniqueness, certificate-only fields and skill-link ordering, roles versus items, optional empty folders, transcript grammar/limits/deduplication, twin selection, usedIn storage, and copy-only behavior.
+
+Validation uses selected related files, `--maxWorkers=2`, with 30000 ms test/hook timeouts. Across the 55 backend files and five UI files: **1,086 tests pass** after the affected-file reruns and separate dev repair. Initial broad run: 1,008/1,015 backend tests passed; its seven failures were repaired and rerun (new choice and employer-rename cases bring the backend total to 1,017). Final focused backend run: 13 files / 248 tests passed; final identity/certificate/owner/HTTP rerun: 4 files / 64 tests passed. Final UI run: 5 files / 69 tests passed. Both typechecks pass. No dev tests were rewritten; two prior feature-branch tests were updated for the operator's new explicit-title and visible-unconfirmed contracts.
+
+Two independent failures in the newly merged dev backup code were reproduced on a clean `d3efb89` worktree. Repair: [PR #186](https://github.com/mdostal/sosia/pull/186), also merged into this feature branch. Its unchanged `second-review`, `backup` and `automatic-backup` suites pass: 3 files / 93 tests. The earlier prerequisite repairs remain in PR #180.
+
+Synthetic one-shot measurement: 400 files, 2,000 suggestions, 400 certificates, 20 employers; import **378 ms**, first Waiting page **25 ms**, HTTP review **122 ms**. These are local observations, not latency guarantees. No real twin or SOSIA_HOME was read. Full `scripts/verify` and `scripts/gate-summary` remain operator-owned and were not run here.
+
+Final checks: both typechecks, `scripts/check-public` (822 files), and `git diff --check` pass. After merging PR #186 locally, the 10 targeted backup/link/publication checks pass on the feature branch too. Employer renames also retain the stable employer node reference for scoped work.

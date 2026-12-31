@@ -168,3 +168,11 @@ it('B2 the owner can select one ambiguous record, but cannot nominate an unrelat
  expect(()=>accept(home,[id],{target:1})).toThrow(/not one of the matching facts/);
  expect(accept(home,[id],{target:Number(first.link.split('/')[1])})[0]!.link).toBe(first.link);
 });
+it('B3 renaming an employer keeps scoped work attached to that employer node',()=>{
+ const employer=addOwnFact(home,{do:'fact',kind:'employer',name:'Northwind'});
+ const role=addOwnFact(home,{do:'fact',kind:'role',name:'Potter',employer:'Northwind',from:'2019'});
+ offer({do:'fact',kind:'employer',name:'Northwind'});
+ expect(accept(home,[waiting()[0]!.id],{change:{do:'fact',kind:'employer',name:'Eastwind'}})[0]!.link).toBe(employer.link);
+ offer({do:'fact',kind:'role',name:'Potter',employer:'Eastwind',from:'2019'},'fiction:renamed');
+ expect(accept(home,[waiting()[0]!.id])[0]!.link).toBe(role.link);
+});

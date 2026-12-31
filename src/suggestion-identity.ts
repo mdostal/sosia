@@ -64,7 +64,8 @@ export function factIdentities(db: DatabaseSync): FactIdentities {
     for (const row of rows) {
         const attr = JSON.parse(row.attributes);
         const identity = suggestionIdentity({ do: 'fact', kind: row.kind, name: row.name, employer: attr.suggestionEmployer, from: row.valid_from ?? undefined }, facts);
-        const scopes = SCOPED.has(row.kind) ? employers.get(row.id) ?? [identity.employer] : [null];
+        const storedEmployer=typeof attr.suggestionEmployerId==='number' && rows.some(n=>n.id===attr.suggestionEmployerId&&n.kind==='employer') ? `node:${attr.suggestionEmployerId}` : identity.employer;
+        const scopes = SCOPED.has(row.kind) ? employers.get(row.id) ?? [storedEmployer] : [null];
         for (const employer of new Set(scopes)) {
             const entry = { row, identity: { ...identity, employer } };
             facts.entries.push(entry);
