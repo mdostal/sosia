@@ -12,7 +12,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { CAREER_EVIDENCE_KINDS } from "./graph/schema.ts";
 import { holdEvidence } from "./held.ts";
-import { assertTwin, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
+import { assertTwin, ORIGIN_TABLE, getMeta, setMeta, INTERVIEW_TABLES, SUGGESTION_TABLES, TWIN_FORMAT, twinDbPath } from "./home.ts";
 import { indexFacts } from "./import-gigradar.ts";
 import { takeLock } from "./lock.ts";
 import { find, open, prove, status } from "./twin.ts";
@@ -59,6 +59,11 @@ export const UPGRADE_STEPS: Readonly<Record<number, (db: DatabaseSync) => void>>
   // 5 (so-24): where a career interview stands. Starts empty.
   4: (db) => {
     db.exec(INTERVIEW_TABLES);
+  },
+  // 6: piece provenance and identity for a checked backup. Ownership is unchanged.
+  5: (db) => {
+    db.exec(ORIGIN_TABLE);
+    if (!getMeta(db, "twin_id")) setMeta(db, "twin_id", randomBytes(16).toString("hex"));
   },
 };
 
@@ -133,6 +138,7 @@ export function upgradeTwin(home: string, opts: { now?: Date; stop?: (step: Upgr
     try {
       db.exec("PRAGMA foreign_keys = ON");
       const before = counts(db);
+      if (from < 6 && !getMeta(db, "twin_id")) before.set("twin_meta", (before.get("twin_meta") ?? 0) + 1);
       db.exec("BEGIN IMMEDIATE");
       try {
         for (let format = from; format < TWIN_FORMAT; format++) {

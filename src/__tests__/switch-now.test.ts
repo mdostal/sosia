@@ -1,0 +1,250 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
+import { upsertCareerNode, addCareerEvidence } from '../graph/index.ts';
+import { importGigradar, importGigradarHourly } from '../import-gigradar.ts';
+import { makeBackup } from '../backup.ts';
+import { openTwin, getMeta } from '../home.ts';
+import { switchNow, switchBack, switchState } from '../switch.ts';
+import { sayYesToFact } from '../record.ts';
+import { listFacts } from '../owner.ts';
+import { openChoices, addSide, setSourceSide } from '../choices.ts';
+import { sideOf } from '../sides.ts';
+import { forget } from '../forget.ts';
+import { open } from '../twin.ts';
+
+const now = new Date('2026-12-30T12:00:00Z');
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+function capability(directory: string, body = 'console.log(JSON.stringify({keepsCollecting:true,version:1}))') {
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({scripts:{'sosia:capabilities':'node capabilities.cjs'}}));
+  writeFileSync(join(directory, 'capabilities.cjs'), body);
+}
+async function fixture() {
+  const root = mkdtempSync(join(tmpdir(), 'sosia-own-now-')); roots.push(root);
+  const home = join(root, 'twin'), source = join(root, 'gigradar.db'), gigradar = join(root, 'gigradar');
+  const db = new DatabaseSync(source);
+  const skill = upsertCareerNode({kind:'skill',name:'Soldering',fluencyTier:'working',confirmationState:'owner_confirmed'}, {db});
+  addCareerEvidence({nodeId:skill.id}, {sourceKind:'repo',source:'drone-board',passage:'Hand-soldered flight controller',ownerConfirmed:true}, {db});
+  db.exec(`CREATE TABLE episodes (id INTEGER PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, occurred_at TEXT NOT NULL, body TEXT NOT NULL, metadata TEXT NOT NULL);
+    INSERT INTO episodes VALUES(1,'circleback','Kiln project','2026-10-02T15:00:00Z','# Call\n\n## Transcript\n\n- [0:05] **Robin Vale:** I rebuilt the kiln controller.\n','{}');`);
+  db.exec("ALTER TABLE episodes ADD COLUMN external_id TEXT NOT NULL DEFAULT 'call-1'; ALTER TABLE episodes ADD COLUMN content_hash TEXT NOT NULL DEFAULT 'fixture-kiln-hash'; ALTER TABLE episodes ADD COLUMN file_path TEXT");
+  db.close();
+  importGigradar({source,home,ownerNames:['Robin Vale'],now:now.toISOString()});
+  capability(gigradar);
+  const {file:backup} = await makeBackup({home,to:join(root, 'fresh-backup'),now:new Date(now.getTime()-60000)});
+  return {root,home,source,gigradar,backup,skill:skill.id};
+}
+function state(home: string) {
+  const db = openTwin(home);
+  try { return {mode:getMeta(db,'mode'), nodes:db.prepare('SELECT * FROM career_nodes ORDER BY id').all()}; }
+  finally {db.close();}
+}
+
+function activeBytes(home: string) {
+  return Object.fromEntries(readdirSync(home).filter(name => /\.db$|^switch.*\.json$/.test(name))
+    .map(name => [name, readFileSync(join(home,name)).toString('base64')]));
+}
+
+describe('rt-11 own now', () => {
+  it('keeps imported links, takes a final import and opens the fourteen day way back', async () => {
+    const f = await fixture();
+    const source = new DatabaseSync(f.source);
+    const fresh = upsertCareerNode({kind:'skill',name:'Glazing'}, {db:source}); source.close();
+    const result = await switchNow({...f,solid:true,now});
+    expect(result.snapshot).toBeTruthy();
+    expect(result.wayBackUntil).toBe('2027-01-13T12:00:00.000Z');
+    const db = openTwin(f.home);
+    try {
+      expect(getMeta(db,'mode')).toBe('own');
+      expect(db.prepare('SELECT id FROM career_nodes WHERE id IN (?,?) ORDER BY id').all(f.skill,fresh.id)).toHaveLength(2);
+    } finally {db.close();}
+  });
+
+  it.each(['consent','missing backup','stale backup','future backup','corrupt backup','wrong twin backup','missing sign'])(
+    'refuses %s and leaves the mirror unchanged', async (reason) => {
+      const f = await fixture(); let solid = true;
+      if (reason === 'consent') solid = false;
+      if (reason === 'missing backup') f.backup = join(f.root,'absent');
+      if (reason === 'missing sign') f.gigradar = join(f.root,'absent-program');
+      if (reason === 'stale backup' || reason === 'future backup') {
+        f.backup = join(f.root,'bad-time');
+        f.backup = (await makeBackup({home:f.home,to:f.backup,now:new Date(now.getTime() + (reason === 'stale backup' ? -3600001 : 60000))})).file;
+      }
+      if (reason === 'corrupt backup') {f.backup = join(f.root,'broken'); writeFileSync(f.backup,'not a backup');}
+      if (reason === 'wrong twin backup') {const other = await fixture(); f.backup = other.backup;}
+      const before = state(f.home); const bytes = activeBytes(f.home);
+      await expect(switchNow({...f,solid,now})).rejects.toThrow(/owner|solid|backup|hour|fresh|GigRadar|collect|capabilit|sign|future|twin/i);
+      expect(activeBytes(f.home)).toEqual(bytes);
+      expect(state(f.home)).toEqual(before);
+    });
+
+  it.each([
+    ['malformed','console.log("broken")'],
+    ['extra output','console.log(JSON.stringify({keepsCollecting:true,version:1})); console.log("extra")'],
+    ['nonzero','console.log(JSON.stringify({keepsCollecting:true,version:1})); process.exit(2)'],
+    ['not collecting','console.log(JSON.stringify({keepsCollecting:false,version:1}))'],
+    ['old version','console.log(JSON.stringify({keepsCollecting:true,version:0}))'],
+    ['future version','console.log(JSON.stringify({keepsCollecting:true,version:2}))'],
+  ])('refuses a %s capability without changing the twin', async (_name, body) => {
+    const f = await fixture(); capability(f.gigradar,body); const before = state(f.home); const bytes = activeBytes(f.home);
+    await expect(switchNow({...f,solid:true,now})).rejects.toThrow(/GigRadar|collect|capabilit|sign|version/i);
+    expect(activeBytes(f.home)).toEqual(bytes);
+    expect(state(f.home)).toEqual(before);
+  });
+
+  it('lowers imported confirmation, retains its provenance, and accepts one owner yes', async () => {
+    const f = await fixture(); await switchNow({...f,solid:true,now});
+    let db = openTwin(f.home);
+    try {
+      expect(db.prepare('SELECT confirmation_state FROM career_nodes WHERE id=?').get(f.skill)).toMatchObject({confirmation_state:'proposed'});
+      expect(listFacts(db, {waiting:true}).items.find(fact => fact.link === `sosia:fact/${f.skill}`)).toMatchObject({confirmed:false,saidByGigradar:true});
+      expect(db.prepare('SELECT program,said_yes FROM piece_origin WHERE piece=?').get(`sosia:fact/${f.skill}`)).toMatchObject({program:'gigradar',said_yes:1});
+    } finally {db.close();}
+    sayYesToFact(f.home,f.skill,{now:now.toISOString()});
+    db = openTwin(f.home);
+    try { expect(db.prepare('SELECT confirmation_state FROM career_nodes WHERE id=?').get(f.skill)).toMatchObject({confirmation_state:'owner_confirmed'}); }
+    finally {db.close();}
+  });
+
+  it.each(['imported','checked','snapshot','committed','published'] as const)('reopens wholly mirror or own after a crash at %s', async (stage) => {
+    const f = await fixture();
+    await expect(switchNow({...f,solid:true,now,stop:(at: string) => {if(at===stage) throw new Error('simulated crash');}})).rejects.toThrow('simulated crash');
+    // Opening the public state reader must recover an interrupted publication.
+    switchState(f.home,now);
+    const db = openTwin(f.home);
+    try {
+      const mode = getMeta(db,'mode');
+      const fact = db.prepare('SELECT confirmation_state FROM career_nodes WHERE id=?').get(f.skill);
+      expect(['mirror','own']).toContain(mode);
+      expect(fact).toMatchObject({confirmation_state:mode==='own'?'proposed':'owner_confirmed'});
+      if(mode==='own') expect(db.prepare('SELECT count(*) AS n FROM piece_origin').get()).toMatchObject({n:expect.any(Number)});
+    } finally {db.close();}
+  });
+
+  it('preserves source sides on imported recordings while new own facts have no imported origin', async () => {
+    const f = await fixture(); const choices = openChoices(f.home);
+    const side = addSide(choices,{name:'Work',tone:'Clear'}); setSourceSide(choices,'gigradar',side.id);
+    let db = openTwin(f.home); const before = sideOf(db,choices,'sosia:recording/1'); expect(before).toMatchObject({side:side.id,from:'source'}); db.close(); choices.close();
+    await switchNow({...f,solid:true,now});
+    db = new DatabaseSync(join(f.home,'twin.db')); const afterChoices = openChoices(f.home);
+    try {
+      expect(sideOf(db,afterChoices,'sosia:recording/1')).toEqual(before);
+      const own = upsertCareerNode({kind:'skill',name:'Weaving'}, {db});
+      expect(db.prepare('SELECT * FROM piece_origin WHERE piece=?').get(`sosia:fact/${own.id}`)).toBeUndefined();
+    } finally {db.close(); afterChoices.close();}
+  });
+
+  it('going back within fourteen days restores the mirror and names and keeps own additions', async () => {
+    const f = await fixture(); const before = state(f.home);
+    await switchNow({...f,solid:true,now});
+    const db = new DatabaseSync(join(f.home,'twin.db')); const own = upsertCareerNode({kind:'skill',name:'Weaving'}, {db}); db.close();
+    const result = await switchBack({home:f.home,yes:true,now:new Date('2027-01-05T12:00:00Z')});
+    expect(result.done).toBe(true); expect(result.writtenSince.length).toBeGreaterThan(0);
+    expect(result.keptAs).toBeTruthy(); expect(state(f.home)).toEqual(before);
+    const kept = new DatabaseSync(join(f.home,result.keptAs!));
+    try {expect(kept.prepare('SELECT id FROM career_nodes WHERE id=?').get(own.id)).toMatchObject({id:own.id});}
+    finally {kept.close();}
+  });
+
+  it('opening a format five twin migrates to six and keeps a readable format five copy', async () => {
+    const f = await fixture(); let db = new DatabaseSync(join(f.home,'twin.db'));
+    db.exec('DROP TABLE IF EXISTS piece_origin; PRAGMA user_version=5'); db.close();
+    db = openTwin(f.home);
+    try {expect(db.prepare('PRAGMA user_version').get()).toMatchObject({user_version:6});}
+    finally {db.close();}
+    const copy = readdirSync(f.home).find(name => name.startsWith('twin.db.before-format-5-'));
+    expect(copy).toBeTruthy();
+    const saved = new DatabaseSync(join(f.home,copy!));
+    try {expect(saved.prepare('PRAGMA user_version').get()).toMatchObject({user_version:5});}
+    finally {saved.close();}
+  });
+
+  it.each(['accepted','rejected'])('settled %s interviews do not block the step', async (status) => {
+    const f = await fixture(); const db = new DatabaseSync(f.source);
+    db.exec('CREATE TABLE interview_proposals (id INTEGER PRIMARY KEY, session_id INTEGER, status TEXT NOT NULL)');
+    db.prepare('INSERT INTO interview_proposals VALUES(1,1,?)').run(status); db.close();
+    await switchNow({...f,solid:true,now}); expect(state(f.home).mode).toBe('own');
+  });
+
+  it('an interview still waiting refuses before changing the mirror', async () => {
+    const f = await fixture(); const db = new DatabaseSync(f.source);
+    db.exec("CREATE TABLE interview_proposals (id INTEGER PRIMARY KEY, session_id INTEGER, status TEXT NOT NULL); INSERT INTO interview_proposals VALUES(1,1,'waiting')"); db.close();
+    const before = state(f.home); const bytes = activeBytes(f.home);
+    await expect(switchNow({...f,solid:true,now})).rejects.toThrow(/proposal|interview|waiting|open/i);
+    expect(activeBytes(f.home)).toEqual(bytes);
+    expect(state(f.home)).toEqual(before);
+  });
+
+  it.each(['imported','checked','snapshot','committed','published'] as const)('survives actual SIGKILL at %s and can finish or roll back', async (stage) => {
+    const f = await fixture();
+    const script = `import {switchNow} from ${JSON.stringify(new URL('../switch.ts', import.meta.url).href)};
+      await switchNow({...${JSON.stringify(f)},solid:true,now:new Date(${JSON.stringify(now.toISOString())}),stop:(at)=>{if(at===${JSON.stringify(stage)}) process.kill(process.pid,'SIGKILL')}});`;
+    const child = spawnSync(process.execPath,['--input-type=module','--eval',script],{timeout:15000,encoding:'utf8'});
+    expect(child.error).toBeUndefined(); expect(child.signal,child.stderr).toBe('SIGKILL');
+    switchState(f.home,now);
+    const db = openTwin(f.home);
+    try {
+      const own = getMeta(db,'mode') === 'own';
+      expect(getMeta(db,'mode')).toBe(stage==='published'?'own':'mirror');
+      expect(db.prepare('SELECT confirmation_state FROM career_nodes WHERE id=?').get(f.skill)).toMatchObject({confirmation_state:own?'proposed':'owner_confirmed'});
+      const origins = db.prepare('SELECT count(*) AS n FROM piece_origin').get()!;
+      if(own) expect(Number(origins.n)).toBeGreaterThan(0); else expect(Number(origins.n)).toBe(0);
+      for(const link of [`sosia:fact/${f.skill}`,'sosia:evidence/1','sosia:recording/1','sosia:recording/1#turn=0','sosia:recording/1#t=5']) expect(open(db,link),link).not.toBeNull();
+    } finally {db.close();}
+    if(stage!=='published') await switchNow({...f,solid:true,now});
+    expect(state(f.home).mode).toBe('own');
+    expect((await switchBack({home:f.home,yes:true,now:new Date('2027-01-01T12:00:00Z')})).done).toBe(true);
+    expect(state(f.home).mode).toBe('mirror');
+  });
+
+  it.each(['consent','backup','capability','waiting'])('a format five refusal for %s preserves active bytes without migrating', async (reason) => {
+    const f = await fixture(); const db = new DatabaseSync(join(f.home,'twin.db'));
+    db.exec('DROP TABLE IF EXISTS piece_origin; PRAGMA user_version=5'); db.close();
+    if(reason==='capability') capability(f.gigradar,'console.log("broken")');
+    if(reason==='waiting') {const source=new DatabaseSync(f.source);source.exec("CREATE TABLE interview_proposals (id INTEGER PRIMARY KEY, session_id INTEGER, status TEXT NOT NULL); INSERT INTO interview_proposals VALUES(1,1,'waiting')");source.close();}
+    const bytes = activeBytes(f.home);
+    await expect(switchNow({...f,solid:reason!=='consent',backup:reason==='backup'?join(f.root,'absent'):f.backup,now})).rejects.toThrow();
+    expect(activeBytes(f.home)).toEqual(bytes);
+    const raw = new DatabaseSync(join(f.home,'twin.db'),{readOnly:true});
+    try {expect(raw.prepare('PRAGMA user_version').get()).toMatchObject({user_version:5});} finally {raw.close();}
+  });
+
+  it('opens every imported link class before and after ownership with unchanged recording content', async () => {
+    const f = await fixture(); const links = [`sosia:fact/${f.skill}`,'sosia:evidence/1','sosia:recording/1','sosia:recording/1#turn=0','sosia:recording/1#t=5'];
+    let db = openTwin(f.home); const before = links.map(link => open(db,link)); db.close();
+    before.forEach((piece,index) => expect(piece,links[index]).not.toBeNull());
+    await switchNow({...f,solid:true,now}); db = openTwin(f.home);
+    try {
+      links.forEach((link,index) => {
+        const piece = open(db,link); expect(piece,link).not.toBeNull();
+        if(link.startsWith('sosia:recording/')) expect(piece).toEqual(before[index]);
+        else expect(piece?.link).toEqual(before[index]?.link);
+      });
+    } finally {db.close();}
+  });
+
+  it('forgotten source recordings stay excluded through the final import', async () => {
+    const f = await fixture(); const link = 'sosia:recording/1';
+    forget(f.home,link,{now:now.toISOString()});
+    await switchNow({...f,solid:true,now});
+    const db = openTwin(f.home);
+    try {expect(open(db,link)).toBeNull(); expect(open(db,'sosia:recording/1#turn=0')).toBeNull();}
+    finally {db.close();}
+  });
+
+  it('normal import still refuses an own twin', async () => {
+    const f = await fixture(); await switchNow({...f,solid:true,now});
+    expect(() => importGigradar({home:f.home,source:f.source,ownerNames:['Robin Vale']})).toThrow(/own/i);
+  });
+
+  it('hourly import skips an own twin without needing the source', async () => {
+    const f = await fixture(); await switchNow({...f,solid:true,now});
+    expect(await importGigradarHourly({home:f.home,source:join(f.root,'does-not-exist.db'),ownerNames:['Robin Vale'],now:now.toISOString()})).toEqual({skipped:true});
+    expect(state(f.home).mode).toBe('own');
+  });
+});

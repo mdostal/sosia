@@ -4,11 +4,14 @@
 // and only when every copied table and every link matches. For two weeks
 // after, the way back names everything written since, and keeps it.
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import { BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, setMeta, twinDbPath, type TwinMode } from "./home.ts";
-import { readForSwitch, type TableMatch } from "./import-gigradar.ts";
+import { assertTwin, BUSY_WAIT_MS, busyAsBusyError, getMeta, openTwin, setMeta, twinDbPath, type TwinMode } from "./home.ts";
+import { buildForSwitch, readForSwitch, type TableMatch } from "./import-gigradar.ts";
+import { checkSwitchBackup } from "./backup.ts";
 import { withLock } from "./lock.ts";
 import { open } from "./twin.ts";
 
@@ -176,10 +179,123 @@ export function switchOver(input: { home: string; source: string; solid: boolean
   });
 }
 
+export type SwitchNowStage = "imported" | "checked" | "snapshot" | "committed" | "published";
+
+/** The explicitly early switch. All checks and publication share one folder lock. */
+export async function switchNow(input: {
+  home: string; source: string; solid: boolean; backup: string; gigradar: string;
+  now?: Date; stop?: (stage: SwitchNowStage) => void;
+}): Promise<{snapshot: string; wayBackUntil: string; skipped: string}> {
+  if (!input.solid) throw new Error("The owner must call Sosia solid (sosia switch now --solid)");
+  const now = input.now ?? new Date();
+  if (!Number.isFinite(now.getTime())) throw new Error("The switch needs a valid time");
+  return withLock(input.home, "switch", () => {
+    const current = new DatabaseSync(twinDbPath(input.home), {readOnly: true});
+    let ownerNames: string[];
+    let oldLinks: string[];
+    try {
+      assertTwin(current, "The twin", {olderIsFine: true});
+      if (getMeta(current, "mode") !== "mirror") throw new Error("This twin already owns its records or its mode is unknown");
+      checkSwitchBackup(input.backup, getMeta(current, "twin_id"), now);
+      const names: unknown = JSON.parse(getMeta(current, "owner_names") ?? "null");
+      if (!Array.isArray(names) || !names.length || !names.every(n => typeof n === "string" && n.trim())) throw new Error("The twin has no owner names for the final import");
+      ownerNames = names as string[];
+      if (current.prepare("PRAGMA journal_mode").get()?.journal_mode !== "delete") throw new Error("The twin needs DELETE journal mode before switching; nothing was changed");
+      oldLinks = openingLinks(current);
+    } finally { current.close(); }
+    try {
+      const stdout = execFileSync(process.platform === "win32" ? "cmd.exe" : "npm", process.platform === "win32" ? ["/d", "/c", "npm", "run", "--silent", "sosia:capabilities"] : ["run", "--silent", "sosia:capabilities"], {
+        cwd: input.gigradar, encoding: "utf8", timeout: 5000, maxBuffer: 4096, stdio: ["ignore", "pipe", "pipe"],
+      });
+      const lines = stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+      const sign: unknown = lines.length === 1 ? JSON.parse(lines[0]!) : null;
+      if (!sign || typeof sign !== "object" || Object.keys(sign).sort().join(",") !== "keepsCollecting,version" || (sign as {keepsCollecting?:unknown}).keepsCollecting !== true || (sign as {version?:unknown}).version !== 1) throw new Error("unsupported sign");
+    } catch { throw new Error("GigRadar gave no valid version 1 capability sign that it keeps collecting; nothing was changed"); }
+    const snapshot = `twin.db.before-switch-${stamp(now)}-${randomBytes(4).toString("hex")}`;
+    const snapshotFile = path.join(input.home, snapshot);
+    const wayBackUntil = new Date(now.getTime() + QUIET).toISOString();
+    let published = false;
+    try {
+      buildForSwitch({home: input.home, source: input.source, ownerNames, now: now.toISOString()}, (file, read) => {
+        input.stop?.("imported");
+        const db = new DatabaseSync(file);
+        try {
+          if (read.interviews.openProposals) throw new Error("GigRadar still holds open interview proposals; finish them first");
+          const links = brokenLinks(db, [...oldLinks, ...(read.differences ?? []).map(d => d.link)]);
+          if (links.broken.length) throw new Error(`Links do not open: ${links.broken.join(", ")}`);
+          if (db.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" || db.prepare("PRAGMA foreign_key_check").all().length) throw new Error("The final import did not check whole");
+          input.stop?.("checked");
+          fs.copyFileSync(file, snapshotFile, fs.constants.COPYFILE_EXCL);
+          fs.chmodSync(snapshotFile, 0o600);
+          syncFile(snapshotFile);
+          syncFolder(input.home);
+          input.stop?.("snapshot");
+          db.exec("BEGIN IMMEDIATE");
+          for (const [table, kind] of [["career_nodes", "fact"], ["career_edges", "edge"], ["career_skill_versions", "version"], ["career_evidence", "evidence"], ["episodes", "recording"]]) {
+            const cols = columnsOf(db, table!);
+            const mark = cols.includes("confirmation_state") ? "confirmation_state = 'owner_confirmed'" : cols.includes("owner_confirmed") ? "owner_confirmed = 1" : "0";
+            db.exec(`INSERT INTO piece_origin (piece, program, said_yes) SELECT 'sosia:${kind}/' || id, 'gigradar', (${mark}) FROM ${quote(table!)}`);
+            if (cols.includes("confirmation_state")) db.exec(`UPDATE ${quote(table!)} SET confirmation_state = 'proposed' WHERE confirmation_state = 'owner_confirmed'`);
+            if (cols.includes("owner_confirmed")) db.exec(`UPDATE ${quote(table!)} SET owner_confirmed = 0 WHERE owner_confirmed = 1`);
+          }
+          setMeta(db, "mode", "own");
+          setMeta(db, "switched_at", now.toISOString());
+          setMeta(db, "way_back_until", wayBackUntil);
+          setMeta(db, "switch_snapshot", snapshot);
+          setMeta(db, "switch_skipped", "two quiet weeks");
+          db.exec("COMMIT");
+          input.stop?.("committed");
+        } finally { if (db.isTransaction) db.exec("ROLLBACK"); db.close(); }
+        syncFile(file);
+      });
+      published = true;
+      syncFolder(input.home);
+      input.stop?.("published");
+      return {snapshot, wayBackUntil, skipped: "two quiet weeks"};
+    } finally {
+      if (!published) {
+        // A failure while closing the old connection can follow a successful rename.
+        // Never remove the way back of a file already published.
+        const active = new DatabaseSync(twinDbPath(input.home), {readOnly: true});
+        try {
+          if (getMeta(active, "switch_snapshot") !== snapshot) fs.rmSync(snapshotFile, {force: true});
+        } finally { active.close(); }
+      }
+    }
+  });
+}
+
+/** Existing addresses that opened before the last import must still resolve. */
+function openingLinks(db: DatabaseSync): string[] {
+  const links = new Set<string>();
+  for (const [table, kind] of [["career_nodes", "fact"], ["career_evidence", "evidence"], ["episodes", "recording"], ["documents", "document"]]) {
+    if (!hasTable(db, table!)) continue;
+    for (const row of db.prepare(`SELECT id FROM ${quote(table!)}`).all() as Array<{id:number}>) links.add(`sosia:${kind}/${row.id}`);
+  }
+  if (hasTable(db, "passages")) for (const row of db.prepare("SELECT recording_id, seq, at_seconds FROM passages").all() as Array<{recording_id:number;seq:number;at_seconds:number|null}>) {
+    links.add(`sosia:recording/${row.recording_id}#turn=${row.seq}`);
+    if (row.at_seconds !== null) links.add(`sosia:recording/${row.recording_id}#t=${row.at_seconds}`);
+  }
+  if (hasTable(db, "find_index")) for (const row of db.prepare("SELECT DISTINCT link FROM find_index").all() as Array<{link:string}>) links.add(row.link);
+  return [...links].filter(link => { try { return open(db, link) !== null; } catch { return false; } });
+}
+
+function syncFolder(folder: string): void {
+  if (process.platform === "win32") return; // Windows does not open directory handles through fs.openSync.
+  syncFile(folder);
+}
+
+function syncFile(file: string): void {
+  const fd = fs.openSync(file, "r");
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+
 /** How one changed row is named: by its twin link where it has one. */
 function nameRow(table: string, row: Record<string, unknown>): string {
   const n = (key: string) => String(row[key]);
   switch (table) {
+    case "piece_origin":
+      return n("piece");
     case "career_nodes":
       return `sosia:fact/${n("id")}`;
     case "career_skill_versions":

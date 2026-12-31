@@ -11,7 +11,7 @@ import { assertTwin, createTwin, getMeta, setMeta, twinDbPath } from "./home.ts"
 import { forgottenIn } from "./choices.ts";
 import { keepForgottenOut } from "./forget-twin.ts";
 import { holdEvidence } from "./held.ts";
-import { withLock } from "./lock.ts";
+import { lockHolder, withLock } from "./lock.ts";
 import { indexRecordings } from "./index-recordings.ts";
 
 /** Parents first, so foreign keys hold while copying. */
@@ -117,18 +117,42 @@ export function importGigradar(input: {
   return withLock(input.home, "import", () => build(input));
 }
 
-function build(input: Parameters<typeof importGigradar>[0]): ImportReport {
+/** Internal composition point: caller holds the folder lock; validation happens before publication. */
+export function buildForSwitch(input: Parameters<typeof importGigradar>[0], finish: (file: string, read: GigradarForSwitch) => void): ImportReport {
+  const holder = lockHolder(input.home);
+  if (holder?.pid !== process.pid || holder.what !== "switch") throw new Error("The switch must hold the twin folder lock");
+  return build(input, finish);
+}
+
+export function importGigradarHourly(input: Parameters<typeof importGigradar>[0]): ImportReport | { skipped: true } {
+  return withLock(input.home, "import", () => {
+    const db = new DatabaseSync(twinDbPath(input.home), { readOnly: true });
+    try {
+      assertTwin(db, "The twin", { olderIsFine: true });
+      const mode = getMeta(db, "mode");
+      if (mode === "own") return { skipped: true };
+      if (mode !== "mirror") throw new Error("The twin's mode is unknown; import refused");
+    } finally { db.close(); }
+    if (!input.ownerNames.some(name => name.trim())) throw new Error("Name the owner for the import");
+    return build(input);
+  });
+}
+
+function build(input: Parameters<typeof importGigradar>[0], finish?: (file: string, read: GigradarForSwitch) => void): ImportReport {
   const file = twinDbPath(input.home);
+  let identity: string | null = null;
   if (fs.existsSync(file)) {
     const current = new DatabaseSync(file, { readOnly: true });
     try {
       assertReplaceable(current, file);
+      identity = getMeta(current, "twin_id");
     } finally {
       current.close();
     }
   }
   const building = `${file}.new`;
   fs.rmSync(building, { force: true });
+  fs.rmSync(`${building}-journal`, { force: true });
   const source = new DatabaseSync(input.source, { readOnly: true });
   let twin: DatabaseSync | null = null;
   try {
@@ -151,12 +175,15 @@ function build(input: Parameters<typeof importGigradar>[0]): ImportReport {
     const spoken = indexRecordings(twin, input.ownerNames);
     const heldEvidence = holdEvidence(twin);
     indexFacts(twin);
+    if (identity) setMeta(twin, "twin_id", identity);
     setMeta(twin, "imported_at", input.now ?? new Date().toISOString());
     setMeta(twin, "owner_names", JSON.stringify(input.ownerNames));
     twin.exec("COMMIT");
     if (forgotten) twin.exec("VACUUM");
+    const read = finish ? readSwitchSnapshot(source, twin) : null;
     twin.close();
     twin = null;
+    if (finish && read) finish(building, read);
     input.beforeReplace?.();
     replace(building, file);
     return { file, tables, ...spoken, heldEvidence };
@@ -184,7 +211,7 @@ export interface GigradarForSwitch {
   /** Null when GigRadar has no log of differences. */
   differences: Array<{ matters: boolean; askedAt: string; link: string | null }> | null;
   /** GigRadar's interviews: sessions carried, and proposals the import does not carry. Both move only once the interview runs in Sosia (so-24). */
-  interviews: { sessions: number; proposals: number };
+  interviews: { sessions: number; proposals: number; openProposals: number };
 }
 
 /**
@@ -197,38 +224,43 @@ export function readForSwitch(sourceFile: string, twin: DatabaseSync): GigradarF
   const source = new DatabaseSync(sourceFile, { readOnly: true });
   try {
     source.exec("BEGIN");
-    if (!createSql(source, "career_nodes")) throw new Error(`${sourceFile} has no career_nodes table; is it a GigRadar database?`);
-    const tables: Record<string, TableMatch> = {};
-    for (const table of [...GRAPH_TABLES, ...CARRIED_TABLES]) {
-      if (!createSql(source, table)) continue;
-      const cols = columns(source, table);
-      const theirs = fingerprint(source, table, cols);
-      const known = createSql(twin, table) ? columns(twin, table) : [];
-      if (!cols.every((name) => known.includes(name))) {
-        tables[table] = { gigradar: theirs.count, twin: known.length ? (twin.prepare(`SELECT count(*) AS n FROM ${quote(table)}`).get() as { n: number }).n : 0, same: false };
-        continue;
-      }
-      const ours = fingerprint(twin, table, cols);
-      tables[table] = { gigradar: theirs.count, twin: ours.count, same: theirs.count === ours.count && theirs.hash === ours.hash };
-    }
-    const asks = createSql(source, "sosia_asks")
-      ? (source.prepare("SELECT asked, answered, asked_at FROM sosia_asks ORDER BY asked_at").all() as Array<{ asked: number; answered: number; asked_at: string }>).map((row) => ({
-          asked: Number(row.asked),
-          answered: Number(row.answered),
-          askedAt: row.asked_at,
-        }))
-      : null;
-    const differences = createSql(source, "sosia_differences")
-      ? (source.prepare("SELECT matters, asked_at, sosia_link FROM sosia_differences ORDER BY asked_at").all() as Array<{ matters: number; asked_at: string; sosia_link: string | null }>).map((row) => ({
-          matters: Number(row.matters) === 1,
-          askedAt: row.asked_at,
-          link: row.sosia_link,
-        }))
-      : null;
-    const rows = (table: string): number => (createSql(source, table) ? (source.prepare(`SELECT count(*) AS n FROM ${quote(table)}`).get() as { n: number }).n : 0);
-    return { tables, asks, differences, interviews: { sessions: rows("interview_sessions"), proposals: rows("interview_proposals") } };
+    return readSwitchSnapshot(source, twin);
   } finally {
     if (source.isTransaction) source.exec("ROLLBACK");
     source.close();
   }
+}
+
+/** Reads the same source transaction that supplied the last import. */
+function readSwitchSnapshot(source: DatabaseSync, twin: DatabaseSync): GigradarForSwitch {
+  if (!createSql(source, "career_nodes")) throw new Error(`GigRadar has no career_nodes table; is it a GigRadar database?`);
+  const tables: Record<string, TableMatch> = {};
+  for (const table of [...GRAPH_TABLES, ...CARRIED_TABLES]) {
+    if (!createSql(source, table)) continue;
+    const cols = columns(source, table);
+    const theirs = fingerprint(source, table, cols);
+    const known = createSql(twin, table) ? columns(twin, table) : [];
+    if (!cols.every((name) => known.includes(name))) {
+      tables[table] = { gigradar: theirs.count, twin: known.length ? (twin.prepare(`SELECT count(*) AS n FROM ${quote(table)}`).get() as { n: number }).n : 0, same: false };
+      continue;
+    }
+    const ours = fingerprint(twin, table, cols);
+    tables[table] = { gigradar: theirs.count, twin: ours.count, same: theirs.count === ours.count && theirs.hash === ours.hash };
+  }
+  const asks = createSql(source, "sosia_asks")
+    ? (source.prepare("SELECT asked, answered, asked_at FROM sosia_asks ORDER BY asked_at").all() as Array<{ asked: number; answered: number; asked_at: string }>).map((row) => ({
+        asked: Number(row.asked),
+        answered: Number(row.answered),
+        askedAt: row.asked_at,
+      }))
+    : null;
+  const differences = createSql(source, "sosia_differences")
+    ? (source.prepare("SELECT matters, asked_at, sosia_link FROM sosia_differences ORDER BY asked_at").all() as Array<{ matters: number; asked_at: string; sosia_link: string | null }>).map((row) => ({
+        matters: Number(row.matters) === 1,
+        askedAt: row.asked_at,
+        link: row.sosia_link,
+      }))
+    : null;
+  const rows = (table: string): number => (createSql(source, table) ? (source.prepare(`SELECT count(*) AS n FROM ${quote(table)}`).get() as { n: number }).n : 0);
+  return { tables, asks, differences, interviews: { sessions: rows("interview_sessions"), proposals: rows("interview_proposals"), openProposals: createSql(source, "interview_proposals") ? Number((source.prepare("SELECT count(*) AS n FROM interview_proposals WHERE status IS NULL OR status NOT IN ('accepted', 'rejected', 'approved', 'dismissed')").get() as {n:number}).n) : 0 } };
 }

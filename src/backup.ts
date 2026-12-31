@@ -18,6 +18,7 @@ import { privateFolder, renameLocked } from "./private-folder.ts";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { backup as copyDatabase, DatabaseSync } from "node:sqlite";
 
 import { TAILNET_NODE_DIR } from "./app/tailnet-node.ts";
@@ -183,6 +184,11 @@ export async function makeBackup(input: {
     const meta = db.prepare("INSERT INTO backup_meta (key, value) VALUES (?, ?)");
     meta.run("made_at", now.toISOString());
     meta.run("twin_format", String(TWIN_FORMAT));
+    const identityDb = new DatabaseSync(twinDbPath(home), { readOnly: true });
+    try {
+      const identity = identityDb.prepare("SELECT value FROM twin_meta WHERE key = 'twin_id'").get() as {value:string} | undefined;
+      if (identity) meta.run("twin_id", identity.value);
+    } finally { identityDb.close(); }
     const insert = db.prepare("INSERT INTO files (path, kind, mode, size, sha256, data) VALUES (?, ?, ?, ?, ?, ?)");
     const has = readKey(home)?.given;
     const key = has && "key" in has ? has.key : null;
@@ -526,4 +532,42 @@ export function unfinishedRestores(home: string): Array<{ folder: string; say: s
         say: `A restore was stopped before it was done. The twin that was here before is safe, whole, in ${folder}. Nothing was deleted. The twin here may hold only part of the backup: restore the backup again, or move the old twin's files back from that folder.`,
       };
     });
+}
+
+/** A recent, whole archive belonging to this twin, checked without restoring it. */
+export function checkSwitchBackup(file: string, twinId: string | null, now: Date): void {
+  if (!twinId) throw new Error("This twin has no backup identity; upgrade and make a fresh backup first");
+  let db: DatabaseSync | null = null;
+  let work: string | null = null;
+  try {
+    db = openBackup(file);
+    if (!integrityOk(file)) throw new Error("damaged");
+    const made = db.prepare("SELECT value FROM backup_meta WHERE key = 'made_at'").get() as {value:string} | undefined;
+    const age = now.getTime() - Date.parse(made?.value ?? "");
+    if (!Number.isFinite(age) || age < 0 || age >= 3600000) throw new Error("not less than one hour old, or in the future");
+    const identity = db.prepare("SELECT value FROM backup_meta WHERE key = 'twin_id'").get() as {value:string} | undefined;
+    if (identity?.value !== twinId) throw new Error("belongs to another twin, or its identity is unknown");
+    let twin = false;
+    for (const row of db.prepare("SELECT path, kind, size, sha256, data FROM files").all() as Array<{path:string;kind:string;size:number;sha256:string;data:Uint8Array}>) {
+      if (!safeParts(row.path)) throw new Error("invalid archive path");
+      if (row.kind === "dir") continue;
+      if (row.kind !== "file" || row.data.length !== row.size || sha256(row.data) !== row.sha256) throw new Error("damaged contents");
+      if (row.path === "twin.db") {
+        work = fs.mkdtempSync(path.join(os.tmpdir(), "sosia-backup-check-"));
+        const checked = path.join(work, "twin.db");
+        fs.writeFileSync(checked, row.data, {mode: 0o600});
+        if (!integrityOk(checked)) throw new Error("damaged twin");
+        const saved = new DatabaseSync(checked, {readOnly: true});
+        try {
+          assertTwin(saved, "The backup twin", {olderIsFine: true});
+          const id = saved.prepare("SELECT value FROM twin_meta WHERE key = 'twin_id'").get() as {value:string} | undefined;
+          if (id?.value !== twinId) throw new Error("holds another twin");
+        } finally { saved.close(); }
+        twin = true;
+      }
+    }
+    if (!twin) throw new Error("holds no twin");
+  } catch (error) {
+    throw new Error(`The backup cannot guard this switch: ${error instanceof Error ? error.message : String(error)}`);
+  } finally { db?.close(); if (work) fs.rmSync(work, {recursive:true, force:true}); }
 }

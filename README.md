@@ -40,6 +40,19 @@ node src/cli.ts prove Soldering
 node src/cli.ts mcp      # for agents: the four reads twin_find, twin_open, twin_prove, twin_status, and twin_suggest
 ```
 
+To take ownership early, first open the twin with the current Sosia (older formats are upgraded with a copy kept), make a backup, and use the GigRadar installation that advertises continued collecting:
+
+```sh
+node src/cli.ts backup --to /path/to/recent.sosia
+node src/cli.ts switch now --db /path/to/gigs.db --solid --backup /path/to/recent.sosia --gigradar /path/to/gigradar
+node src/cli.ts switch back          # names what was written since
+node src/cli.ts switch back --yes    # within fourteen days; keeps those writes in a separate copy
+```
+
+`now` explicitly skips the two quiet weeks. It requires a valid backup of this twin less than an hour old, the owner's `--solid`, and a successful GigRadar `npm run --silent sosia:capabilities` response. A final import and link checks precede the atomic switch. Imported confirmations become proposals: “GigRadar says you confirmed this” until the owner confirms each fact in Sosia. The older `switch go` keeps its quiet-period checks.
+
+An hourly job should run `node src/cli.ts import gigradar --hourly --db /path/to/gigs.db --owner "Your Name"`. It successfully skips an own twin before accessing GigRadar's database. Normal import still refuses an own twin. This command does not install or update a system scheduler; existing jobs must adopt it separately.
+
 `find` searches by words. To search by meaning too, give Sosia a Mnemosyne instance of its own on this computer. Nothing goes to any other address, and the instance's embedder must run here (none, or Ollama):
 
 ```sh

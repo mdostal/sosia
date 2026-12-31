@@ -14,8 +14,9 @@ import { upgradeTwin } from "./upgrade.ts";
 
 /** "SOSA" in ASCII. */
 export const TWIN_APPLICATION_ID = 0x534f5341;
-/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). */
-export const TWIN_FORMAT = 5;
+/** 2: held_evidence and owner_yes (so-18). 3: suggestions, documents and evidence_set_aside (so-06). 4: evidence that is a passed test (so-13). 5: interviews (so-24). 6: piece origin and backup identity (rt-11). */
+export const TWIN_FORMAT = 6;
+export const ORIGIN_TABLE = `CREATE TABLE IF NOT EXISTS piece_origin (piece TEXT PRIMARY KEY, program TEXT NOT NULL, said_yes INTEGER NOT NULL CHECK (said_yes IN (0, 1)));`;
 
 /**
  * What others suggest and the owner decides (story so-06), as format 3 adds
@@ -132,8 +133,10 @@ export function createTwin(file: string, mode: TwinMode, opts: { midway?: (db: D
     `);
     db.exec(SUGGESTION_TABLES);
     db.exec(INTERVIEW_TABLES);
+    db.exec(ORIGIN_TABLE);
     for (const sql of Object.values(RECORDING_TABLES)) db.exec(sql);
     setMeta(db, "mode", mode);
+    setMeta(db, "twin_id", randomBytes(16).toString("hex"));
     opts.midway?.(db);
     db.exec("COMMIT");
     db.close();

@@ -52,6 +52,7 @@ export interface FactRow {
   level: Level | null;
   confirmation: ConfirmationState;
   confirmed: boolean;
+  saidByGigradar: boolean;
   withdrawn: boolean;
   validFrom: string | null;
   validTo: string | null;
@@ -143,6 +144,7 @@ export function listFacts(db: DatabaseSync, opts: Paging & { kind?: CareerNodeKi
       level: row.fluency_tier ? LEVELS[row.fluency_tier] : null,
       confirmation: row.confirmation_state,
       confirmed: row.confirmation_state === "owner_confirmed",
+      saidByGigradar: row.confirmation_state !== "owner_confirmed" && db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar' AND said_yes = 1").get(`sosia:fact/${row.id}`) !== undefined,
       withdrawn: row.invalidated_at !== null,
       validFrom: node?.validFrom ?? null,
       validTo: node?.validTo ?? null,

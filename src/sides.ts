@@ -55,7 +55,7 @@ export interface PieceInfo {
 const printOf = (...parts: Array<string | null>): string => createHash("sha256").update(parts.map((part) => part ?? "").join("\u0000")).digest("hex");
 const clip = (text: string, max = 160): string => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`);
 
-/** A mirror holds only what came from GigRadar. A twin that owns its records can no longer tell, so it has no GigRadar source. */
+/** A mirror holds only what came from GigRadar. infoOf also checks each own piece’s retained origin. */
 export const fromGigradar = (db: DatabaseSync): boolean => getMeta(db, "mode") === "mirror";
 
 export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceInfo | null {
@@ -63,7 +63,8 @@ export function infoOf(db: DatabaseSync, piece: string, mirror: boolean): PieceI
   if (!match) return null;
   const [, kind, raw] = match;
   const id = Number(raw);
-  const wide: Source[] = mirror ? ["gigradar"] : [];
+  const imported = mirror || db.prepare("SELECT 1 FROM piece_origin WHERE piece = ? AND program = 'gigradar'").get(piece) !== undefined;
+  const wide: Source[] = imported ? ["gigradar"] : [];
   if (kind === "fact") {
     const row = db.prepare("SELECT kind, name, summary FROM career_nodes WHERE id = ?").get(id) as { kind: string; name: string; summary: string | null } | undefined;
     if (!row) return null;
