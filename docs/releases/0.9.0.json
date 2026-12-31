@@ -1,0 +1,12 @@
+{
+  "summary": "Recordings and video can be added, GigRadar can hand over everything it gathered, and learning programs can load your skills.",
+  "changes": [
+    "Add a folder of sound or video and Sosia writes out the words on this computer. You need to install three free parts first; the Add screen lists them. A button for that comes later.",
+    "GigRadar can hand over resumes, jobs, skills, certificates and calls in one step. Nothing counts until you say yes. GigRadar's own half of this is still being built.",
+    "Several sources for the same job or skill become one question. When Sosia is not sure which record is meant, it asks you.",
+    "When you change something first, you can also change the employer, and the job moves with it. You can take it back.",
+    "A program you connect can load your list of skills, if you turn on Skills for it in Settings. What you keep private never goes along.",
+    "A level, test or source you said no to stays away."
+  ],
+  "breaks": []
+}
