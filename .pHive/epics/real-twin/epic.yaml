@@ -141,3 +141,8 @@ stories:
   - rt-15-old-documents
   - rt-16-certificates
   - rt-23-the-first-load
+- id: rt-26-linkedin-rest
+  title: The rest of a LinkedIn export
+  complexity: medium
+  depends_on:
+  - rt-23-the-first-load
