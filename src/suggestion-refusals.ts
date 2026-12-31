@@ -1,7 +1,7 @@
 // The only refusal policy: a typed target, its claim and its source.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Change } from './record.ts';
-import { datesApart, factIdentities, factMatches, matchingFact, normalizedDates, sameSuggestionIdentity, suggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
+import { factIdentities, factMatches, firstDay, lastDay, matchingFact, normalizedDates, sameSuggestionIdentity, suggestionIdentity, type FactIdentities, type FactRow } from './suggestion-identity.ts';
 import { certificateCovers, type CertificateIdentity } from './certificates.ts';
 type Refusal = {
     change: Change;
@@ -91,7 +91,10 @@ function lineCovers(no: Refusal, line: LineRefusal, change: Change, facts: FactI
     if (refused.kind !== asked.kind || refused.key !== asked.key || refused.employer !== asked.employer)
         return false;
     const dates = change.do === 'fact' ? normalizedDates(change) as typeof change : {};
-    if (change.kind === 'role' && datesApart(line, dates))
+    if (change.kind === 'role' && anotherStay(line, dates))
         return false;
     return !factMatches(change, facts).sure.some(row => row.confirmation_state === 'owner_confirmed' && (row.id !== line.fact || (!!row.said_at && Date.parse(row.said_at) > Date.parse(no.at))));
 }
+/** It starts after the refused line ended, or ended before that started. One date is enough to show it: wrongly asking costs a question, wrongly refusing loses a job. */
+const anotherStay = (line: LineRefusal, asked: { from?: string | undefined; to?: string | undefined }): boolean =>
+    (!!asked.from && !!line.to && firstDay(asked.from) > lastDay(line.to)) || (!!asked.to && !!line.from && lastDay(asked.to) < firstDay(line.from));

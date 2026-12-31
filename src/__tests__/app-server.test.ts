@@ -79,6 +79,7 @@ const API_GETS = [
   "/api/evidence",
   "/api/recordings",
   "/api/waiting",
+  "/api/career-cards",
   "/api/recordings/1?show=1",
   "/api/themes",
   "/api/connections?of=sosia%3Afact%2F1&until=2024",
