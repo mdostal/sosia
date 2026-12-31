@@ -764,25 +764,21 @@ export interface SyncReport {
   missing: number;
 }
 
-/** Notes from another program (story rt-20): titles and dates only until ticked. */
+/** Notes from another program (story rt-20): opaque IDs, titles and dates only until ticked. */
 export interface NoteListing {
-  path: string;
+  id: string;
   title: string;
   date: string;
 }
 export interface NotesFolderList {
-  folder: string;
-  refused: boolean;
   notes: NoteListing[];
-  skippedFolders: number;
 }
 export interface ReadNotesOutcome {
-  folder: string;
   program: string;
-  read: Array<{ path: string; title: string; link: string; id: number; added: boolean; suggested: number; seen: number }>;
+  read: Array<{ id: string; title: string; link: string; documentId: number; added: boolean; suggested: number; seen: number }>;
+  skipped: Array<{ id: string; title: string; reason: string }>;
   suggested: number;
   seen: number;
-  refused: number;
 }
 
 /** GET /api/public (src/public-copy.ts): what a public copy would hold, what stays out, and the copies already made (ap-30). */

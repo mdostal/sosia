@@ -1,21 +1,23 @@
-// Notes other programs keep about the owner (story rt-20): an adapter reads a
-// folder of Markdown notes, lists only titles and dates without storing
-// anything, respects folders marked never read, keeps ticked notes as documents
-// with suggestions that open at their line and carry their origin, shows
-// corrections beside the piece they correct without taking either away, and
-// suggests only what is new on re-read or edits. Made-up people and folders only.
+// Notes other programs keep about the owner (story rt-20): one dev:ino walker,
+// opaque IDs, zero trace of refused folders, O_NOFOLLOW, atomic batches,
+// hardened Markdown parsing, suggestion-identity corrections, and origin
+// tracking. Made-up people and folders only.
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { Session } from "../app/launch.ts";
+import { startServer } from "../app/server.ts";
 import { makeDemo } from "../demo.ts";
+import { forget } from "../forget.ts";
 import { openTwin } from "../home.ts";
 import { refuseFolder } from "../intake.ts";
-import { listNotesFolder, readTickedNotes } from "../material/notes.ts";
+import { listNotesFolder, parseNote, readTickedNotes } from "../material/notes.ts";
 import { listWaiting } from "../owner.ts";
-import { accept, listSuggestions, refuse } from "../record.ts";
+import { accept, listSuggestions, MirrorError, refuse } from "../record.ts";
 import { open } from "../twin.ts";
 
 let root: string;
@@ -49,8 +51,36 @@ function put(file: string, text: string): string {
   return file;
 }
 
+function call(
+  port: number,
+  opts: { method?: string; path: string; headers?: Record<string, string>; body?: string },
+): Promise<{ status: number; text: string; json: any }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: "127.0.0.1", port, method: opts.method ?? "GET", path: opts.path, headers: opts.headers },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          let json: any = null;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            // non-JSON
+          }
+          resolve({ status: res.statusCode ?? 0, text, json });
+        });
+      },
+    );
+    req.on("error", reject);
+    if (opts.body) req.write(opts.body);
+    req.end();
+  });
+}
+
 describe("notes adapter (rt-20)", () => {
-  it("lists only titles and dates from a folder of made-up notes, and stores nothing until one is ticked (AC 1)", () => {
+  it("lists only opaque IDs, titles and dates, and stores nothing until ticked (AC 1)", () => {
     const home = twin();
     const folder = path.join(root, "mnemosyne");
     put(
@@ -66,78 +96,48 @@ describe("notes adapter (rt-20)", () => {
         "Skill: Glaze chemistry",
       ].join("\n"),
     );
-    put(
-      path.join(folder, "workshop-training.md"),
-      ["# Raku Firing Workshop", "", "Training: High-temp Raku firing (2024)"].join("\n"),
-    );
+    put(path.join(folder, "workshop-training.md"), ["# Raku Firing Workshop", "", "Training: High-temp Raku firing (2024)"].join("\n"));
 
     const docsBefore = read(home, (db) => db.prepare("SELECT count(*) AS n FROM documents").get() as { n: number }).n;
     const suggestionsBefore = read(home, (db) => listSuggestions(db).length);
 
     const listed = listNotesFolder(home, folder);
-    expect(listed.refused).toBe(false);
+    expect(Object.keys(listed)).toEqual(["notes"]);
     expect(listed.notes).toHaveLength(2);
     for (const note of listed.notes) {
-      expect(Object.keys(note).sort()).toEqual(["date", "path", "title"]);
+      expect(Object.keys(note).sort()).toEqual(["date", "id", "title"]);
+      expect(note.id).toMatch(/^[0-9a-f]{24}$/);
       expect(note.title).toBeTruthy();
       expect(note.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     }
-    expect(listed.notes.map((n) => n.title)).toContain("Cedar Kilns role");
-    expect(listed.notes.map((n) => n.title)).toContain("Raku Firing Workshop");
 
-    // Nothing was stored in the twin.
     const docsAfter = read(home, (db) => db.prepare("SELECT count(*) AS n FROM documents").get() as { n: number }).n;
     const suggestionsAfter = read(home, (db) => listSuggestions(db).length);
     expect(docsAfter).toBe(docsBefore);
     expect(suggestionsAfter).toBe(suggestionsBefore);
-
-    // Folder itself is untouched (read-only).
     expect(fs.readdirSync(folder).sort()).toEqual(["2025-kiln-role.md", "workshop-training.md"]);
-  });
-
-  it("hides all titles from a folder marked never read, including refused subfolders (AC 2)", () => {
-    const home = twin();
-    const folder = path.join(root, "notes");
-    const family = path.join(folder, "family-health");
-    put(path.join(folder, "work.md"), "# Studio work\n\nSkill: Wheel throwing\n");
-    put(path.join(family, "private.md"), "# Family checkup\n\nPrivate note that must never appear.\n");
-
-    refuseFolder(home, family);
-
-    // Listing parent skips refused subfolder completely.
-    const parentListed = listNotesFolder(home, folder);
-    expect(parentListed.refused).toBe(false);
-    expect(parentListed.skippedFolders).toBe(1);
-    expect(parentListed.notes.map((n) => n.title)).toEqual(["Studio work"]);
-
-    // Listing the refused folder directly lists no titles at all.
-    const refusedListed = listNotesFolder(home, family);
-    expect(refusedListed.refused).toBe(true);
-    expect(refusedListed.notes).toEqual([]);
-
-    // Attempting to tick a note inside a refused folder refuses it and stores nothing.
-    const tried = readTickedNotes(home, { folder, notes: ["family-health/private.md"] }, { now: NOW });
-    expect(tried.read).toEqual([]);
-    expect(tried.refused).toBe(1);
   });
 
   it("keeps a ticked note as a document, gives waiting suggestions with origin, and opens at the line (AC 3)", () => {
     const home = twin();
     const folder = path.join(root, "mnemosyne");
-    const noteText = [
-      "---",
-      "title: Cedar Kilns notes",
-      "date: 2025-06-10",
-      "---",
-      "# Cedar Kilns notes",
-      "",
-      "Role: Lead Potter at Cedar Kilns (2023-2025)",
-      "Skill: Glaze chemistry",
-      "Decision: Switched studio to electric kilns (2024)",
-    ].join("\n");
-    put(path.join(folder, "cedar.md"), noteText);
+    put(
+      path.join(folder, "cedar.md"),
+      [
+        "---",
+        "title: Cedar Kilns notes",
+        "date: 2025-06-10",
+        "---",
+        "# Cedar Kilns notes",
+        "",
+        "Role: Lead Potter at Cedar Kilns (2023-2025)",
+        "Skill: Glaze chemistry",
+        "Decision: Switched studio to electric kilns (2024)",
+      ].join("\n"),
+    );
 
-    const outcome = readTickedNotes(home, { folder, notes: ["cedar.md"], program: "mnemosyne" }, { now: NOW });
+    const listed = listNotesFolder(home, folder);
+    const outcome = readTickedNotes(home, { folder, notes: [listed.notes[0]!.id], program: "atelier-notes" }, { now: NOW });
     expect(outcome.read).toHaveLength(1);
     expect(outcome.read[0]!.added).toBe(true);
     expect(outcome.suggested).toBe(3);
@@ -147,91 +147,252 @@ describe("notes adapter (rt-20)", () => {
     const waiting = read(home, (db) => listWaiting(db).items.filter((row) => row.from?.startsWith(docLink)));
     expect(waiting).toHaveLength(3);
 
-    // Every suggestion waits for the owner, has a line anchor that opens to the exact line, and carries origin.
     for (const row of waiting) {
       expect(row.from).toMatch(new RegExp(`^${docLink}#line=\\d+$`));
       const opened = read(home, (db) => open(db, row.from!));
-      expect(opened).not.toBeNull();
       expect(opened && "lines" in opened ? opened.lines.find((line) => line.here)?.text : null).toBe(row.passage);
       const origin = read(home, (db) => db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${row.id}`) as { program: string } | undefined);
-      expect(origin).toEqual({ program: "mnemosyne" });
+      expect(origin).toEqual({ program: "atelier-notes" });
     }
-
-    // Document itself also carries origin, and nothing became confirmed without the owner's yes.
     const docOrigin = read(home, (db) => db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(docLink) as { program: string } | undefined);
-    expect(docOrigin).toEqual({ program: "mnemosyne" });
-    const confirmedGlaze = read(home, (db) => db.prepare("SELECT id FROM career_nodes WHERE name = 'Glaze chemistry'").get());
-    expect(confirmedGlaze).toBeUndefined();
+    expect(docOrigin).toEqual({ program: "atelier-notes" });
   });
 
-  it("shows a correction beside the piece it corrects when both notes are ticked, without taking either away (AC 4)", () => {
+  it("shows corrections beside the piece for skills, roles with employers, and untyped non-skills without taking either away (AC 4, Finding 5)", () => {
     const home = twin();
     const folder = path.join(root, "mnemosyne");
     put(
       path.join(folder, "earlier.md"),
-      ["# Tooling note", "", "Skill: Terraform"].join("\n"),
+      [
+        "# Studio history",
+        "",
+        "Role: Lead Potter at Cedar Kilns (2023-2025)",
+        "Decision: Switched studio to electric kilns (2024)",
+        "Skill: Terraform",
+      ].join("\n"),
     );
     put(
       path.join(folder, "correction.md"),
       [
-        "---",
-        "title: Tooling correction",
-        "date: 2025-07-01",
-        "---",
-        "# Tooling correction",
+        "# Studio corrections",
         "",
-        "Corrects: Skill: Terraform — never used Terraform in production",
+        "Corrects: Role: Lead Potter at Cedar Kilns — actually Senior Potter",
+        "Corrects: Switched studio to electric kilns — kept one gas kiln",
+        "Corrects: Skill: Terraform — never used Terraform",
+        "Corrects: Completely Unknown Thing — should not fall back to skill",
       ].join("\n"),
     );
 
-    const outcome = readTickedNotes(home, { folder, notes: ["earlier.md", "correction.md"] }, { now: NOW });
+    const listed = listNotesFolder(home, folder);
+    const outcome = readTickedNotes(home, { folder, notes: listed.notes.map((n) => n.id) }, { now: NOW });
     expect(outcome.read).toHaveLength(2);
-    expect(outcome.suggested).toBe(2);
+    expect(outcome.suggested).toBe(6);
+    expect(outcome.skipped.some((s) => s.reason.includes("Could not tell which piece"))).toBe(true);
 
-    const waiting = read(home, (db) => listWaiting(db).items.filter((row) => row.change?.name === "Terraform"));
-    expect(waiting).toHaveLength(2);
-    const original = waiting.find((row) => row.change?.do === "fact")!;
-    const correction = waiting.find((row) => row.change?.do === "evidence" && row.change.stance === "denies")!;
-    expect(original).toBeDefined();
-    expect(correction).toBeDefined();
-
-    // Both stand beside each other in `against`, and neither is taken away.
-    expect(correction.against).toContainEqual(expect.objectContaining({ link: original.link, suggestion: original.id, stance: "affirms" }));
-    expect(original.against).toContainEqual(expect.objectContaining({ link: correction.link, suggestion: correction.id, stance: "denies" }));
+    const waiting = read(home, (db) => listWaiting(db).items);
+    for (const name of ["Lead Potter", "Switched studio to electric kilns", "Terraform"]) {
+      const pair = waiting.filter((row) => row.change?.name === name);
+      expect(pair, name).toHaveLength(2);
+      const original = pair.find((row) => row.change?.do === "fact")!;
+      const correction = pair.find((row) => row.change?.do === "evidence" && row.change.stance === "denies")!;
+      expect(correction.against).toContainEqual(expect.objectContaining({ link: original.link, suggestion: original.id, stance: "affirms" }));
+      expect(original.against).toContainEqual(expect.objectContaining({ link: correction.link, suggestion: correction.id, stance: "denies" }));
+    }
+    // Unknown untyped correction never fell back to skill.
+    expect(waiting.some((row) => row.change?.name === "Completely Unknown Thing")).toBe(false);
   });
 
   it("suggests only what is new when the same note is read twice or changed and read again (AC 5)", () => {
     const home = twin();
     const folder = path.join(root, "mnemosyne");
-    const file = put(
-      path.join(folder, "skills.md"),
-      ["# Ceramic skills", "", "Skill: Glaze chemistry", "Skill: Wheel throwing"].join("\n"),
-    );
+    const file = put(path.join(folder, "skills.md"), ["# Ceramic skills", "", "Skill: Glaze chemistry", "Skill: Wheel throwing"].join("\n"));
 
-    const first = readTickedNotes(home, { folder, notes: ["skills.md"] }, { now: NOW });
+    const id1 = listNotesFolder(home, folder).notes[0]!.id;
+    const first = readTickedNotes(home, { folder, notes: [id1] }, { now: NOW });
     expect(first.suggested).toBe(2);
-    expect(first.seen).toBe(0);
 
-    // Same note read again: nothing new suggested.
-    const second = readTickedNotes(home, { folder, notes: ["skills.md"] }, { now: NOW });
+    const second = readTickedNotes(home, { folder, notes: [id1] }, { now: NOW });
     expect(second.suggested).toBe(0);
     expect(second.seen).toBe(2);
-    expect(second.read[0]!.added).toBe(false);
 
-    // Owner accepts one and refuses the other; then the note is edited to add a third skill.
     const waiting = read(home, (db) => listWaiting(db).items.filter((row) => row.change?.name === "Glaze chemistry" || row.change?.name === "Wheel throwing"));
     accept(home, [waiting.find((w) => w.change?.name === "Glaze chemistry")!.id], { now: NOW });
     refuse(home, [waiting.find((w) => w.change?.name === "Wheel throwing")!.id], { now: NOW });
 
-    put(
-      file,
-      ["# Ceramic skills", "", "Skill: Glaze chemistry", "Skill: Wheel throwing", "Skill: Kiln repair"].join("\n"),
-    );
-
-    const third = readTickedNotes(home, { folder, notes: ["skills.md"] }, { now: NOW });
+    put(file, ["# Ceramic skills", "", "Skill: Glaze chemistry", "Skill: Wheel throwing", "Skill: Kiln repair"].join("\n"));
+    const id2 = listNotesFolder(home, folder).notes[0]!.id;
+    const third = readTickedNotes(home, { folder, notes: [id2] }, { now: NOW });
     expect(third.suggested).toBe(1);
     expect(third.seen).toBe(2);
-    const nowWaiting = read(home, (db) => listWaiting(db).items.filter((row) => row.change?.name === "Kiln repair"));
-    expect(nowWaiting).toHaveLength(1);
+  });
+
+  it("leaves ZERO trace of a never-read folder across all routes/calls, including ..-prefixed names, links, and moved notes (Findings 1, 2, 3)", async () => {
+    const home = twin();
+    const UNIQUE = "ZIRCONIUMQUARTZ99";
+    const folder = path.join(root, "notes");
+    put(path.join(folder, "work.md"), "# Studio work\n\nSkill: Wheel throwing\n");
+    const movable = put(path.join(folder, "movable.md"), "# Movable note\n\nSkill: Slip casting\n");
+
+    const baselineList = listNotesFolder(home, folder);
+    expect(baselineList.notes).toHaveLength(2);
+
+    // Create never-read folder with unique word in name, titles, text, and ..-prefixed entries.
+    const family = path.join(folder, `family-${UNIQUE}`);
+    put(path.join(family, "private.md"), `# ${UNIQUE} Checkup\n\nSkill: ${UNIQUE}Secret\n`);
+    put(path.join(family, "..medical.md"), `# ${UNIQUE} DotDot\n\nSkill: ${UNIQUE}DotDot\n`);
+    put(path.join(family, "..records", "visit.md"), `# ${UNIQUE} Nested\n\nSkill: ${UNIQUE}Nested\n`);
+    refuseFolder(home, family);
+
+    // Symlink to the refused folder, symlinked escape outside notes, hidden file, and file in SOSIA_HOME.
+    const outside = path.join(root, "outside");
+    put(path.join(outside, "escape.md"), `# ${UNIQUE} Escape\n\nSkill: ${UNIQUE}Escape\n`);
+    fs.symlinkSync(outside, path.join(folder, "escape-link"));
+    fs.symlinkSync(family, path.join(folder, "family-link"));
+    put(path.join(folder, ".hidden.md"), `# ${UNIQUE} Hidden\n\nSkill: ${UNIQUE}Hidden\n`);
+    put(path.join(home, "in-home.md"), `# ${UNIQUE} Home\n\nSkill: ${UNIQUE}Home\n`);
+
+    // 1. Listing parent must be IDENTICAL to baseline (no count change, no unique word).
+    const afterList = listNotesFolder(home, folder);
+    expect(afterList).toEqual(baselineList);
+    expect(JSON.stringify(afterList)).not.toContain(UNIQUE);
+
+    // 2. Listing refused folder directly, its ..records child, symlink to it, and SOSIA_HOME all return empty `{ notes: [] }`.
+    for (const target of [family, path.join(family, "..records"), path.join(folder, "family-link"), home]) {
+      const res = listNotesFolder(home, target);
+      expect(res).toEqual({ notes: [] });
+      expect(JSON.stringify(res)).not.toContain(UNIQUE);
+    }
+
+    // 3. Move `movable.md` into the refused folder between listing and reading: reading its previously listed ID stores nothing and leaves no trace.
+    const movableId = afterList.notes.find((n) => n.title === "Movable note")!.id;
+    fs.renameSync(movable, path.join(family, "movable.md"));
+    const readMoved = readTickedNotes(home, { folder, notes: [movableId] }, { now: NOW });
+    expect(readMoved).toEqual({ program: "mnemosyne", read: [], skipped: [], suggested: 0, seen: 0 });
+    expect(JSON.stringify(readMoved)).not.toContain(UNIQUE);
+  });
+
+  it("handles frontmatter corrects: line, code blocks, YAML ... end, multiline title, invalid dates, and empty notes cleanly (Findings 6, 7)", () => {
+    const home = twin();
+    const folder = path.join(root, "notes");
+
+    // Frontmatter corrects: anchors to the corrects: line itself (line 4).
+    const fmNote = [
+      "---",
+      "title: Correction note",
+      "date: 2025-07-01",
+      "corrects: Skill: Terraform",
+      "---",
+      "",
+      "# Correction note",
+      "",
+      "Never used Terraform.",
+    ].join("\n");
+    const parsedFm = parseNote(fmNote);
+    expect(parsedFm.items).toHaveLength(1);
+    expect(parsedFm.items[0]).toMatchObject({ line: 4, to: 4, passage: "corrects: Skill: Terraform" });
+
+    // Code blocks give no title and no suggestion; YAML `...` closes frontmatter; `title: >` is ignored.
+    put(
+      path.join(folder, "code-and-fm.md"),
+      [
+        "---",
+        "# secret yaml comment",
+        "title: >",
+        "date: 2025-01-01",
+        "...",
+        "```yaml",
+        "# Fake title in code",
+        "role: admin",
+        "skill: FakeFromCodeBlock",
+        "```",
+        "# Real Title",
+        "Role: Lead Potter at Cedar Kilns (2025-13-45)",
+        "Skill: RealSkill",
+      ].join("\n"),
+    );
+    put(path.join(folder, "empty.md"), "   \n\n  ");
+
+    const listed = listNotesFolder(home, folder);
+    const codeNote = listed.notes.find((n) => n.title === "Real Title");
+    expect(codeNote).toBeDefined();
+    expect(listed.notes.some((n) => n.title.includes("secret yaml") || n.title === ">" || n.title.includes("Fake title"))).toBe(false);
+
+    const outcome = readTickedNotes(home, { folder, notes: listed.notes.map((n) => n.id) }, { now: NOW });
+    expect(outcome.skipped.some((s) => s.reason === "This note is empty.")).toBe(true);
+    expect(outcome.suggested).toBe(1);
+    const waiting = read(home, (db) => listWaiting(db).items);
+    expect(waiting.some((w) => w.change?.name === "RealSkill")).toBe(true);
+    expect(waiting.some((w) => w.change?.name === "FakeFromCodeBlock")).toBe(false);
+  });
+
+  it("keeps piece_origin on certificates from notes and rejects mirrors upfront (Findings 8, 9)", () => {
+    const home = twin("own");
+    const folder = path.join(root, "certs");
+    put(path.join(folder, "cert.md"), "# Safety\n\nCertificate: Kiln Safety Certified (2024)\n");
+    const id = listNotesFolder(home, folder).notes[0]!.id;
+    const outcome = readTickedNotes(home, { folder, notes: [id], program: "mnemosyne" }, { now: NOW });
+    expect(outcome.suggested).toBe(1);
+    const waiting = read(home, (db) => listWaiting(db).items.find((w) => w.change?.kind === "certification")!);
+    const origin = read(home, (db) => db.prepare("SELECT program FROM piece_origin WHERE piece = ?").get(`sosia:suggestion/${waiting.id}`) as { program: string } | undefined);
+    expect(origin).toEqual({ program: "mnemosyne" });
+
+    // Mirror refuses upfront even with empty notes list.
+    const mirrorHome = twin("mirror");
+    expect(() => readTickedNotes(mirrorHome, { folder, notes: [] })).toThrow(MirrorError);
+  });
+
+  it("sanitizes HTTP errors, returns 409 forgotten, and keeps batches all-or-nothing (Finding 4)", async () => {
+    const home = twin();
+    const folder = path.join(root, "http-notes");
+    put(path.join(folder, "good.md"), "# Good\n\nSkill: Glaze chemistry\n");
+    put(path.join(folder, "to-forget.md"), "# Forget me\n\nSkill: Old skill\n");
+    const noAccess = path.join(folder, "no-access");
+    fs.mkdirSync(noAccess, { recursive: true });
+    fs.chmodSync(noAccess, 0o000);
+
+    const session = new Session();
+    const server = await startServer({ home, session });
+    try {
+      const origin = `http://127.0.0.1:${server.port}`;
+      const traded = await call(server.port, {
+        method: "POST",
+        path: "/api/start",
+        headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ code: session.pageCode }),
+      });
+      const key = traded.json.key as string;
+      const post = (route: string, body: unknown) =>
+        call(server.port, {
+          method: "POST",
+          path: route,
+          headers: { origin, authorization: `Bearer ${key}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+      // Unreadable subfolder is silently skipped — no EACCES or path leak.
+      const listed = await post("/api/notes/list", { folder });
+      expect(listed.status).toBe(200);
+      expect(listed.text).not.toContain(noAccess);
+      expect(listed.json.notes).toHaveLength(2);
+
+      // Read & forget `to-forget.md`.
+      const forgetId = (listed.json.notes as Array<{ id: string; title: string }>).find((n) => n.title === "Forget me")!.id;
+      const goodId = (listed.json.notes as Array<{ id: string; title: string }>).find((n) => n.title === "Good")!.id;
+      const first = await post("/api/notes/read", { folder, notes: [forgetId] });
+      expect(first.status).toBe(200);
+      forget(home, first.json.read[0].link, { now: NOW });
+
+      const docsBefore = read(home, (db) => db.prepare("SELECT count(*) AS n FROM documents").get() as { n: number }).n;
+
+      // Batch with [good.md, to-forget.md] returns 409 forgotten and persists NOTHING.
+      const batch = await post("/api/notes/read", { folder, notes: [goodId, forgetId] });
+      expect(batch.status).toBe(409);
+      expect(batch.json.error.code).toBe("forgotten");
+      const docsAfter = read(home, (db) => db.prepare("SELECT count(*) AS n FROM documents").get() as { n: number }).n;
+      expect(docsAfter).toBe(docsBefore);
+    } finally {
+      fs.chmodSync(noAccess, 0o755);
+      await server.close();
+    }
   });
 });

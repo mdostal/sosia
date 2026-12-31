@@ -403,9 +403,12 @@ function regroupCertificates(db: DatabaseSync, waiting: SuggestionRow[], incomin
     if (row) {
       used.add(row.id); touched.add(row.id);
       db.prepare("UPDATE suggestions SET from_source = ?, what = ?, passage = ?, place = ?, sources = ?, fingerprint = ? WHERE id = ?").run(first.source, JSON.stringify(group.change), first.passage, first.place, JSON.stringify(sources), print, row.id);
+      if (first.program) noteProgram(db, `sosia:suggestion/${row.id}`, first.program);
     } else {
       const made = db.prepare("INSERT INTO suggestions (from_source, what, passage, place, sources, fingerprint, made_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(first.source, JSON.stringify(group.change), first.passage, first.place, JSON.stringify(sources), print, now);
-      touched.add(Number(made.lastInsertRowid));
+      const id = Number(made.lastInsertRowid);
+      touched.add(id);
+      if (first.program) noteProgram(db, `sosia:suggestion/${id}`, first.program);
     }
     if (group.parts.includes(incoming)) added = group.parts.length === 1;
   }

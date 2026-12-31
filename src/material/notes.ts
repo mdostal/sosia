@@ -1,8 +1,10 @@
 // Notes other programs keep about the owner (story rt-20, first: Mnemosyne).
-// An adapter reads a folder of Markdown notes, lists only titles and dates
-// without storing anything, respects folders marked never read, keeps ticked
-// notes as documents, and suggests facts and corrections from their lines with
-// their origin. Sosia reads the folder only and never writes to it.
+// One walker reads a folder of Markdown notes, compares folders by device and
+// inode (never path spelling), follows no links, skips hidden names and the
+// twin's own folder, and opens files with O_NOFOLLOW. Listing returns only
+// opaque IDs, titles and dates; reading walks again and accepts only IDs the
+// walk hands out. Refused folders leave no trace in any answer.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -11,30 +13,28 @@ import { readWrittenDate } from "../graph/dates.ts";
 import { careerNodeKey } from "../graph/index.ts";
 import { CAREER_NODE_KINDS, type CareerNodeKind } from "../graph/schema.ts";
 import { comparePartialDates } from "../graph/store.ts";
-import { openTwin } from "../home.ts";
+import { getMeta, openTwin } from "../home.ts";
 import { readIntake } from "../intake.ts";
-import { addDocument, fileName, listSuggestions, noteProgram, suggest, write, type Change } from "../record.ts";
-import { MAX_FILE_BYTES, ReadError, tidy } from "./read.ts";
+import { ChangeSchema, fileName, keptOut, listSuggestions, MirrorError, noteProgram, suggestIn, suggestionBatch, write, type Change } from "../record.ts";
+import { MAX_FILE_BYTES, tidy } from "./read.ts";
 
 export const DEFAULT_NOTES_PROGRAM = "mnemosyne";
 const MARKDOWN_TYPES = new Set([".md", ".markdown"]);
+const MAX_NAME_CHARS = 200;
 
-/** One note listed from a folder: only its relative path, title, and date. */
+/** Plain error for invalid user input; never carries filesystem paths or system errors. */
+export class NotesError extends Error {}
+
+/** One note listed from a folder: only its opaque ID, title, and date. */
 export interface NoteListing {
-  /** Path relative to the listed folder, using forward slashes. */
-  path: string;
+  id: string;
   title: string;
   date: string;
 }
 
 export interface NotesFolderList {
-  folder: string;
-  /** True when the folder itself is marked never read. */
-  refused: boolean;
   /** Titles and dates only; nothing is ticked beforehand and nothing is stored. */
   notes: NoteListing[];
-  /** Refused subfolders skipped while walking the folder. */
-  skippedFolders: number;
 }
 
 export interface NoteItem {
@@ -44,84 +44,160 @@ export interface NoteItem {
   change: Change;
 }
 
+export interface UnresolvedCorrection {
+  line: number;
+  to: number;
+  passage: string;
+  name: string;
+}
+
+export interface ParsedNote {
+  items: NoteItem[];
+  unresolvedCorrections: UnresolvedCorrection[];
+  skipped: string[];
+}
+
 export interface AddedNote {
-  path: string;
+  id: string;
   title: string;
   link: string;
-  id: number;
+  documentId: number;
   added: boolean;
   suggested: number;
   seen: number;
 }
 
+export interface SkippedNote {
+  id: string;
+  title: string;
+  reason: string;
+}
+
 export interface ReadNotesOutcome {
-  folder: string;
   program: string;
   read: AddedNote[];
+  skipped: SkippedNote[];
   suggested: number;
   seen: number;
-  /** Ticked paths skipped because they live in a refused folder, are links, or are missing. */
-  refused: number;
+}
+
+interface WalkedNote {
+  id: string;
+  name: string;
+  title: string;
+  date: string;
+  text: string;
 }
 
 function wholePath(folder: string): string {
   const raw = folder.trim();
-  if (!raw || !path.isAbsolute(raw)) throw new Error(`Give the folder's whole path, starting at ${path.parse(process.cwd()).root}`);
+  if (!raw || !path.isAbsolute(raw)) throw new NotesError("Give the folder's whole path.");
   return path.resolve(raw);
 }
 
-function realOrResolved(target: string): string {
-  try {
-    return fs.realpathSync(target);
-  } catch {
-    return path.resolve(target);
-  }
+function devIno(stat: fs.Stats | fs.BigIntStats): string {
+  return `${stat.dev}:${stat.ino}`;
 }
 
-function isUnder(target: string, parent: string): boolean {
-  const rel = path.relative(parent, target);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-}
-
-function refusedRoots(home: string, extra: readonly string[] = []): string[] {
-  const list = [...readIntake(home).refuse, ...extra];
-  const roots: string[] = [];
-  for (const item of list) {
+/** Device and inode of every folder that must never be read, including the twin's own folder. */
+function refusedIdentities(home: string, extra: readonly string[] = []): Set<string> {
+  const ids = new Set<string>();
+  const candidates = [home, ...readIntake(home).refuse, ...extra];
+  for (const item of candidates) {
     if (!item.trim()) continue;
-    roots.push(path.resolve(item));
-    const real = realOrResolved(item);
-    if (real !== path.resolve(item)) roots.push(real);
+    try {
+      const real = fs.realpathSync.native(item);
+      ids.add(devIno(fs.statSync(real)));
+    } catch {
+      // Missing refused folder: nothing to match on disk.
+    }
   }
-  return roots;
+  return ids;
 }
 
-function isRefusedPath(target: string, refused: readonly string[]): boolean {
-  const resolved = path.resolve(target);
-  const real = realOrResolved(target);
-  return refused.some((root) => isUnder(resolved, root) || isUnder(real, root));
+/** True when `dir` itself or any ancestor up to the filesystem root is in `refused`. */
+function isDirOrAncestorRefused(dir: string, refused: ReadonlySet<string>): boolean {
+  let current = dir;
+  for (;;) {
+    try {
+      const stat = fs.statSync(current);
+      if (refused.has(devIno(stat))) return true;
+    } catch {
+      return true;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
 }
 
-/** Parses simple flat YAML frontmatter (`--- ... ---`), if present at line 1. */
-function parseFrontmatter(text: string): { meta: Record<string, string>; bodyStartLine: number } {
+/** Opens a regular file without following symlinks and verifies it is still the same inode. */
+function readFileNoFollow(filePath: string, expected: fs.Stats): { text: string; mtime: Date } | null {
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, flags);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.dev !== expected.dev || stat.ino !== expected.ino) return null;
+    if (stat.size > MAX_FILE_BYTES) return null;
+    const raw = fs.readFileSync(fd, "utf8");
+    if (raw.includes("\u0000")) return null;
+    return { text: tidy(raw), mtime: stat.mtime };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
+}
+
+// ---- Frontmatter & Markdown parsing ----
+
+interface FrontmatterField {
+  value: string;
+  line: number;
+  rawLine: string;
+}
+
+interface Frontmatter {
+  fields: Map<string, FrontmatterField>;
+  bodyStartLine: number;
+}
+
+/** Parses flat YAML frontmatter starting at line 1 `---` and ending at `---` or `...`. */
+function parseFrontmatter(text: string): Frontmatter {
   const lines = text.split("\n");
-  if (lines[0]?.trim() !== "---") return { meta: {}, bodyStartLine: 1 };
-  const meta: Record<string, string> = {};
+  if (lines[0]?.trim() !== "---") return { fields: new Map(), bodyStartLine: 1 };
+  const fields = new Map<string, FrontmatterField>();
   for (let i = 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (line.trim() === "---") return { meta, bodyStartLine: i + 2 };
-    const match = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    const rawLine = lines[i]!;
+    const trimmed = rawLine.trim();
+    if (trimmed === "---" || trimmed === "...") return { fields, bodyStartLine: i + 2 };
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const match = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(rawLine);
     if (!match) continue;
     const key = match[1]!.toLowerCase();
-    const raw = match[2]!.trim().replace(/^["'](.*)["']$/, "$1").trim();
-    if (raw) meta[key] = raw;
+    const raw = match[2]!.trim();
+    // Ignore YAML multiline block indicators (`>`, `|`, `>-`, `|-`) as scalar values.
+    if (!raw || /^[>|][-+]?$/.test(raw)) continue;
+    const value = raw.replace(/^["'](.*)["']$/, "$1").trim();
+    if (value) fields.set(key, { value, line: i + 1, rawLine });
   }
-  return { meta: {}, bodyStartLine: 1 };
+  return { fields: new Map(), bodyStartLine: 1 };
 }
 
 function isoDateOf(value: string | undefined, fallback: Date): string {
   if (value) {
     const iso = /^(\d{4}-\d{2}-\d{2})/.exec(value.trim());
-    if (iso) return iso[1]!;
+    if (iso) {
+      const checked = readWrittenDate(iso[1]!);
+      if (checked && "at" in checked && checked.at === iso[1]!) return iso[1]!;
+    }
     const read = readWrittenDate(value);
     if (read && "at" in read) {
       if (/^\d{4}-\d{2}-\d{2}$/.test(read.at)) return read.at;
@@ -132,78 +208,124 @@ function isoDateOf(value: string | undefined, fallback: Date): string {
   return fallback.toISOString().slice(0, 10);
 }
 
-function titleOf(text: string, meta: Record<string, string>, filePath: string): string {
-  if (meta.title?.trim()) return meta.title.trim();
-  for (const line of text.split("\n")) {
-    const heading = /^#\s+(.+)$/.exec(line.trim());
+/** Extracts title from frontmatter `title`, or first `# Heading` in the body outside fenced code blocks. */
+function titleOf(text: string, fm: Frontmatter, filePath: string): string {
+  const fmTitle = fm.fields.get("title")?.value;
+  if (fmTitle) return fmTitle;
+  const lines = text.split("\n");
+  let fence: string | null = null;
+  for (let i = fm.bodyStartLine - 1; i < lines.length; i++) {
+    const trimmed = lines[i]!.trim();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      if (!fence) fence = fenceMatch[1]![0]!;
+      else if (trimmed.startsWith(fence.repeat(3))) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const heading = /^#\s+(.+)$/.exec(trimmed);
     if (heading?.[1]?.trim()) return heading[1].trim();
   }
   return path.basename(filePath, path.extname(filePath));
 }
 
-function readMarkdownFile(filePath: string): { text: string; mtime: Date } {
-  const stat = fs.lstatSync(filePath);
-  if (stat.isSymbolicLink() || !stat.isFile()) throw new ReadError("Sosia does not follow links.");
-  if (stat.size > MAX_FILE_BYTES) throw new ReadError(`This file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
-  const raw = fs.readFileSync(filePath, "utf8");
-  return { text: tidy(raw), mtime: stat.mtime };
-}
-
 /**
- * Lists only titles and dates of Markdown notes in `folder`.
- * Never writes to `folder` and never stores anything in `home`.
- * Folders marked never read in intake (or `opts.refuse`) are never listed.
+ * THE ONE WALKER used by both listing and reading.
+ * - Rejects symlinked root, refused root/ancestors, and twin's own folder.
+ * - Compares directories by dev:ino, never path spelling.
+ * - Skips all symlinks, hidden names (anything starting with `.`), non-Markdown files, and unreadable dirs.
+ * - Opens files with O_NOFOLLOW and verifies dev:ino.
+ * - Returns an empty array when the root is refused or unreadable (zero trace).
  */
-export function listNotesFolder(home: string, folder: string, opts: { refuse?: readonly string[] } = {}): NotesFolderList {
+function walkNotes(home: string, folder: string, opts: { refuse?: readonly string[] } = {}): WalkedNote[] {
   const root = wholePath(folder);
-  const refused = refusedRoots(home, opts.refuse);
-  if (isRefusedPath(root, refused)) {
-    return { folder: root, refused: true, notes: [], skippedFolders: 1 };
+  let rootLstat: fs.Stats;
+  try {
+    rootLstat = fs.lstatSync(root);
+  } catch {
+    return [];
   }
-  if (!fs.existsSync(root) || !fs.lstatSync(root).isDirectory()) {
-    throw new ReadError("That notes folder does not exist.");
-  }
+  if (rootLstat.isSymbolicLink() || !rootLstat.isDirectory()) return [];
 
-  const notes: NoteListing[] = [];
-  let skippedFolders = 0;
+  let rootReal: string;
+  try {
+    rootReal = fs.realpathSync.native(root);
+  } catch {
+    return [];
+  }
+  const refused = refusedIdentities(home, opts.refuse);
+  if (isDirOrAncestorRefused(rootReal, refused)) return [];
+
+  const rootStat = fs.statSync(rootReal);
+  const visitedDirs = new Set<string>([devIno(rootStat)]);
+  const walked: WalkedNote[] = [];
 
   const walk = (dir: string) => {
-    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
     for (const entry of entries) {
+      // Skip all hidden files/folders and any dot-prefixed name (including `..`-prefixed).
       if (entry.name.startsWith(".")) continue;
       if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (isRefusedPath(full, refused)) {
-          skippedFolders += 1;
-          continue;
-        }
+      let lstat: fs.Stats;
+      try {
+        lstat = fs.lstatSync(full);
+      } catch {
+        continue;
+      }
+      if (lstat.isSymbolicLink()) continue;
+
+      if (lstat.isDirectory()) {
+        const key = devIno(lstat);
+        if (refused.has(key) || visitedDirs.has(key)) continue;
+        visitedDirs.add(key);
         walk(full);
         continue;
       }
-      if (!entry.isFile()) continue;
+      if (!lstat.isFile()) continue;
       if (!MARKDOWN_TYPES.has(path.extname(entry.name).toLowerCase())) continue;
-      try {
-        const { text, mtime } = readMarkdownFile(full);
-        const { meta } = parseFrontmatter(text);
-        const rel = path.relative(root, full).split(path.sep).join("/");
-        notes.push({
-          path: rel,
-          title: titleOf(text, meta, full),
-          date: isoDateOf(meta.date ?? meta.updated ?? meta.created, mtime),
-        });
-      } catch {
-        // Skip unreadable or oversized files when listing.
-      }
+
+      const loaded = readFileNoFollow(full, lstat);
+      if (!loaded) continue;
+
+      const fm = parseFrontmatter(loaded.text);
+      const rel = path.relative(rootReal, full).split(path.sep).join("/");
+      const id = createHash("sha256")
+        .update(JSON.stringify([String(rootStat.dev), String(rootStat.ino), String(lstat.dev), String(lstat.ino), rel]))
+        .digest("hex")
+        .slice(0, 24);
+
+      walked.push({
+        id,
+        name: entry.name,
+        title: titleOf(loaded.text, fm, full),
+        date: isoDateOf(fm.fields.get("date")?.value ?? fm.fields.get("updated")?.value ?? fm.fields.get("created")?.value, loaded.mtime),
+        text: loaded.text,
+      });
     }
   };
 
-  walk(root);
-  notes.sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
-  return { folder: root, refused: false, notes, skippedFolders };
+  walk(rootReal);
+  walked.sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  return walked;
 }
 
-// ---- Parsing Markdown notes into suggestions ----
+/**
+ * Lists only opaque IDs, titles and dates of Markdown notes in `folder`.
+ * Never writes to `folder` and never stores anything in `home`.
+ * Refused folders leave no trace.
+ */
+export function listNotesFolder(home: string, folder: string, opts: { refuse?: readonly string[] } = {}): NotesFolderList {
+  const walked = walkNotes(home, folder, opts);
+  return { notes: walked.map(({ id, title, date }) => ({ id, title, date })) };
+}
+
+// ---- Structured line parsing ----
 
 const KIND_ALIASES: Readonly<Record<string, CareerNodeKind>> = {
   role: "role",
@@ -233,139 +355,185 @@ function kindFromLabel(label: string): CareerNodeKind | null {
   return null;
 }
 
-function stripDates(raw: string): { value: string; from?: string; to?: string } {
+function validIsoDate(raw: string): string | null {
+  const read = readWrittenDate(raw.trim());
+  return read && "at" in read && read.at === raw.trim() ? read.at : null;
+}
+
+function stripDates(raw: string): { value: string; from?: string; to?: string; badDate?: boolean } {
   let value = raw.trim();
   let from: string | undefined;
   let to: string | undefined;
+  let badDate = false;
 
   const parenRange = /\(\s*(\d{4}(?:-\d{2}(?:-\d{2})?)?)\s*(?:[-–—]|to)\s*(\d{4}(?:-\d{2}(?:-\d{2})?)?)\s*\)\s*$/i.exec(value);
   if (parenRange) {
-    from = parenRange[1]!;
-    to = parenRange[2]!;
+    const f = validIsoDate(parenRange[1]!);
+    const t = validIsoDate(parenRange[2]!);
     value = value.slice(0, parenRange.index).trim();
+    if (!f || !t || comparePartialDates(f, t) > 0) badDate = true;
+    else {
+      from = f;
+      to = t;
+    }
   } else {
     const parenSingle = /\(\s*(\d{4}(?:-\d{2}(?:-\d{2})?)?)\s*\)\s*$/.exec(value);
     if (parenSingle) {
-      from = parenSingle[1]!;
+      const f = validIsoDate(parenSingle[1]!);
       value = value.slice(0, parenSingle.index).trim();
+      if (!f) badDate = true;
+      else from = f;
     }
   }
-  if (from && to && comparePartialDates(from, to) > 0) {
-    from = undefined;
-    to = undefined;
-  }
-  return { value, ...(from ? { from } : {}), ...(to ? { to } : {}) };
+  return { value, ...(from ? { from } : {}), ...(to ? { to } : {}), ...(badDate ? { badDate } : {}) };
 }
 
-function parseFactValue(kind: CareerNodeKind, rawValue: string): Change | null {
-  const { value, from, to } = stripDates(rawValue);
-  if (!value) return null;
+function parseFactValue(kind: CareerNodeKind, rawValue: string): { change: Change } | { skip: string } {
+  const { value, from, to, badDate } = stripDates(rawValue);
+  if (badDate) return { skip: "Skipped a line with a date that could not be read." };
+  if (!value) return { skip: "Skipped an empty line." };
+  if (value.length > MAX_NAME_CHARS) return { skip: "Skipped a line whose name is too long." };
+
+  let candidate: Change;
   if (kind === "role") {
     const atMatch = /^(.+?)\s+at\s+(.+)$/i.exec(value);
     if (atMatch) {
       const roleName = atMatch[1]!.trim();
       const employer = atMatch[2]!.trim();
-      if (roleName && employer) {
-        return { do: "fact", kind: "role", name: roleName, employer, ...(from ? { from } : {}), ...(to ? { to } : {}) };
+      if (!roleName || !employer || roleName.length > MAX_NAME_CHARS || employer.length > MAX_NAME_CHARS) {
+        return { skip: "Skipped a role line whose name or employer is too long." };
       }
+      candidate = { do: "fact", kind: "role", name: roleName, employer, ...(from ? { from } : {}), ...(to ? { to } : {}) };
+    } else {
+      candidate = { do: "fact", kind: "role", name: value, ...(from ? { from } : {}), ...(to ? { to } : {}) };
     }
+  } else {
+    candidate = { do: "fact", kind, name: value, ...(from ? { from } : {}), ...(to ? { to } : {}) };
   }
-  return { do: "fact", kind, name: value, ...(from ? { from } : {}), ...(to ? { to } : {}) };
+
+  const parsed = ChangeSchema.safeParse(candidate);
+  if (!parsed.success) return { skip: "Skipped a line that could not be read as a suggestion." };
+  return { change: parsed.data };
 }
 
-function parseCorrectionTarget(raw: string): { kind: CareerNodeKind; name: string } | null {
-  // Strip trailing explanation after em-dash, en-dash, or " - "
+function parseCorrectionTarget(raw: string): { kind: CareerNodeKind; name: string } | { untypedName: string } | null {
   const head = raw.split(/\s+[—–-]\s+|\s*—\s*/)[0]!.trim();
   if (!head) return null;
   const typed = /^([A-Za-z]+)\s*:\s*(.+)$/.exec(head);
   if (typed) {
     const kind = kindFromLabel(typed[1]!);
-    const name = stripDates(typed[2]!).value;
-    if (kind && name) return { kind, name };
+    if (kind) {
+      const stripped = stripDates(typed[2]!).value;
+      if (!stripped || stripped.length > MAX_NAME_CHARS) return null;
+      if (kind === "role") {
+        const atMatch = /^(.+?)\s+at\s+(.+)$/i.exec(stripped);
+        if (atMatch?.[1]?.trim()) return { kind: "role", name: atMatch[1].trim() };
+      }
+      return { kind, name: stripped };
+    }
   }
-  const name = stripDates(head).value;
-  return name ? { kind: "skill", name } : null;
+  const stripped = stripDates(head).value;
+  if (!stripped || stripped.length > MAX_NAME_CHARS) return null;
+  return { untypedName: stripped };
 }
 
 /**
- * Extracts deterministic suggestions from a Markdown note, each anchored to its
- * exact line in `text`. Nothing here writes to the twin.
+ * Extracts deterministic suggestions from a Markdown note, skipping fenced code
+ * blocks and anchoring frontmatter `corrects:` to its exact line.
  */
-export function parseNote(text: string): NoteItem[] {
+export function parseNote(text: string): ParsedNote {
   const lines = text.split("\n");
-  const { meta, bodyStartLine } = parseFrontmatter(text);
+  const fm = parseFrontmatter(text);
   const items: NoteItem[] = [];
+  const unresolvedCorrections: UnresolvedCorrection[] = [];
+  const skipped: string[] = [];
 
-  for (let i = bodyStartLine - 1; i < lines.length; i++) {
+  let fence: string | null = null;
+  for (let i = fm.bodyStartLine - 1; i < lines.length; i++) {
     const rawLine = lines[i]!;
+    const trimmed = rawLine.trim();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      if (!fence) fence = fenceMatch[1]![0]!;
+      else if (trimmed.startsWith(fence.repeat(3))) fence = null;
+      continue;
+    }
+    if (fence) continue;
+
     const lineNo = i + 1;
-    const stripped = rawLine
-      .trim()
+    const stripped = trimmed
       .replace(/^[-*+]\s+/, "")
       .replace(/^\*\*([^*]+)\*\*\s*:\s*/, "$1: ")
       .replace(/^\*\*([^*:]+):\*\*\s*/, "$1: ");
     if (!stripped || stripped.startsWith("#")) continue;
 
-    // Corrections: "Corrects: ...", "Correction: ..."
     const corr = /^(?:corrects|correction)\s*:\s*(.+)$/i.exec(stripped);
     if (corr) {
       const target = parseCorrectionTarget(corr[1]!);
-      if (target) {
+      if (target && "kind" in target) {
         items.push({
           line: lineNo,
           to: lineNo,
-          passage: rawLine.trim(),
+          passage: trimmed,
           change: { do: "evidence", kind: target.kind, name: target.name, stance: "denies" },
         });
+      } else if (target && "untypedName" in target) {
+        unresolvedCorrections.push({ line: lineNo, to: lineNo, passage: trimmed, name: target.untypedName });
+      } else {
+        skipped.push("Skipped a correction that could not be read.");
       }
       continue;
     }
 
-    // Plural "Skills: a, b, c"
     const skills = /^skills\s*:\s*(.+)$/i.exec(stripped);
     if (skills) {
       for (const part of skills[1]!.split(",")) {
         const name = part.trim();
         if (!name) continue;
-        items.push({
-          line: lineNo,
-          to: lineNo,
-          passage: rawLine.trim(),
-          change: { do: "fact", kind: "skill", name },
-        });
+        if (name.length > MAX_NAME_CHARS) {
+          skipped.push("Skipped a skill name that is too long.");
+          continue;
+        }
+        items.push({ line: lineNo, to: lineNo, passage: trimmed, change: { do: "fact", kind: "skill", name } });
       }
       continue;
     }
 
-    // Singular structured lines: "Role: ...", "Training: ...", "Decision: ...", etc.
     const kv = /^([A-Za-z]+)\s*:\s*(.+)$/.exec(stripped);
     if (kv) {
       const kind = kindFromLabel(kv[1]!);
       if (kind) {
-        const change = parseFactValue(kind, kv[2]!);
-        if (change) {
-          items.push({ line: lineNo, to: lineNo, passage: rawLine.trim(), change });
-        }
+        const parsed = parseFactValue(kind, kv[2]!);
+        if ("change" in parsed) items.push({ line: lineNo, to: lineNo, passage: trimmed, change: parsed.change });
+        else skipped.push(parsed.skip);
       }
     }
   }
 
-  // Frontmatter `corrects:` fallback when no body Correction line was matched.
-  if (meta.corrects && !items.some((item) => item.change.do === "evidence" && item.change.stance === "denies")) {
-    const target = parseCorrectionTarget(meta.corrects);
-    if (target) {
-      const firstBody = Math.min(bodyStartLine, lines.length);
-      const passage = lines[firstBody - 1]?.trim() || meta.corrects;
+  // Frontmatter `corrects:` anchors directly to the `corrects:` line itself.
+  const fmCorrects = fm.fields.get("corrects");
+  if (fmCorrects && !items.some((item) => item.change.do === "evidence" && item.change.stance === "denies") && unresolvedCorrections.length === 0) {
+    const target = parseCorrectionTarget(fmCorrects.value);
+    if (target && "kind" in target) {
       items.push({
-        line: firstBody,
-        to: firstBody,
-        passage,
+        line: fmCorrects.line,
+        to: fmCorrects.line,
+        passage: fmCorrects.rawLine.trim(),
         change: { do: "evidence", kind: target.kind, name: target.name, stance: "denies" },
       });
+    } else if (target && "untypedName" in target) {
+      unresolvedCorrections.push({
+        line: fmCorrects.line,
+        to: fmCorrects.line,
+        passage: fmCorrects.rawLine.trim(),
+        name: target.untypedName,
+      });
+    } else {
+      skipped.push("Skipped a frontmatter correction that could not be read.");
     }
   }
 
-  return items;
+  return { items, unresolvedCorrections, skipped };
 }
 
 const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
@@ -379,97 +547,173 @@ const sameAs = (change: Change, passage: string): string =>
   ]);
 
 /**
- * Reads only the owner-ticked Markdown notes from `folder`, keeps each as a
- * document with its program origin, and suggests only what is new.
- * Never writes to `folder` and never confirms anything.
+ * Resolves an untyped correction against existing facts, waiting suggestions,
+ * and facts in the current batch. Only succeeds when exactly one kind matches;
+ * never falls back to "skill".
+ */
+function resolveUntypedCorrection(
+  name: string,
+  knownKindsByKey: ReadonlyMap<string, ReadonlySet<CareerNodeKind>>,
+): CareerNodeKind | null {
+  const matches = new Set<CareerNodeKind>();
+  const probeNames = [name];
+  const atMatch = /^(.+?)\s+at\s+(.+)$/i.exec(name);
+  if (atMatch?.[1]?.trim()) probeNames.push(atMatch[1].trim());
+
+  for (const probe of probeNames) {
+    const normalized = probe.toLowerCase().replace(/\s+/g, " ").trim();
+    const kinds = knownKindsByKey.get(normalized);
+    if (kinds) for (const k of kinds) matches.add(k);
+  }
+  return matches.size === 1 ? [...matches][0]! : null;
+}
+
+/**
+ * Reads only the owner-ticked Markdown notes (by opaque ID from `listNotesFolder`),
+ * checks every note first, and writes all valid notes + suggestions in ONE transaction.
+ * Refuses mirrors upfront. Never writes to `folder` and never confirms anything.
  */
 export function readTickedNotes(
   home: string,
   input: { folder: string; notes: readonly string[]; program?: string; refuse?: readonly string[] },
   opts: { now?: string } = {},
 ): ReadNotesOutcome {
-  const root = wholePath(input.folder);
-  const program = input.program?.trim() || DEFAULT_NOTES_PROGRAM;
-  const refused = refusedRoots(home, input.refuse);
-  if (isRefusedPath(root, refused)) {
-    return { folder: root, program, read: [], suggested: 0, seen: 0, refused: input.notes.length };
+  // Reject mirrors upfront before touching the filesystem.
+  const checkDb = openTwin(home);
+  try {
+    if (getMeta(checkDb, "mode") !== "own") throw new MirrorError();
+  } finally {
+    checkDb.close();
   }
 
-  const db = openTwin(home);
-  let before: Set<string>;
-  try {
-    before = new Set(
+  const program = input.program?.trim() || DEFAULT_NOTES_PROGRAM;
+  const walked = walkNotes(home, input.folder, { refuse: input.refuse });
+  const byId = new Map(walked.map((note) => [note.id, note]));
+
+  const selected: WalkedNote[] = [];
+  const seenIds = new Set<string>();
+  for (const id of input.notes) {
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    const note = byId.get(id);
+    if (note) selected.push(note);
+  }
+
+  // Phase 1: check every note before writing anything (all-or-nothing batch).
+  const valid: Array<{ note: WalkedNote; hash: string; parsed: ParsedNote }> = [];
+  const skipped: SkippedNote[] = [];
+  for (const note of selected) {
+    if (!squeeze(note.text)) {
+      skipped.push({ id: note.id, title: note.title, reason: "This note is empty." });
+      continue;
+    }
+    const hash = createHash("sha256").update(note.text).digest("hex");
+    const parsed = parseNote(note.text);
+    valid.push({ note, hash, parsed });
+  }
+
+  // Check forgotten status for every valid note before writing anything (throws ForgottenError -> 409).
+  if (valid.length > 0) {
+    keptOut(home, "document", valid.map((v) => v.hash));
+  }
+
+  if (valid.length === 0) {
+    return { program, read: [], skipped, suggested: 0, seen: 0 };
+  }
+
+  // Phase 2: write all valid notes, origins, and suggestions in ONE transaction.
+  const now = opts.now ?? new Date().toISOString();
+  return write(home, (db) => {
+    const batch = suggestionBatch(db);
+    const before = new Set(
       listSuggestions(db).flatMap((s) =>
         (s.sources ?? [{ passage: s.passage, change: s.change }]).map((source) => sameAs(source.change ?? s.change, source.passage)),
       ),
     );
-  } finally {
-    db.close();
-  }
 
-  const read: AddedNote[] = [];
-  let totalSuggested = 0;
-  let totalSeen = 0;
-  let refusedCount = 0;
-
-  for (const rel of input.notes) {
-    const cleanRel = rel.replaceAll("\\", "/").replace(/^\/+/, "");
-    const full = path.resolve(root, cleanRel);
-    if (!isUnder(full, root) || isRefusedPath(full, refused)) {
-      refusedCount += 1;
-      continue;
+    // Build name -> kinds index from existing facts, waiting suggestions, and this batch.
+    const kindsByName = new Map<string, Set<CareerNodeKind>>();
+    const addKind = (name: string, kind: CareerNodeKind) => {
+      const key = name.toLowerCase().replace(/\s+/g, " ").trim();
+      const set = kindsByName.get(key) ?? new Set<CareerNodeKind>();
+      set.add(kind);
+      kindsByName.set(key, set);
+    };
+    for (const node of db.prepare("SELECT kind, name FROM career_nodes WHERE invalidated_at IS NULL").all() as Array<{ kind: string; name: string }>) {
+      if ((CAREER_NODE_KINDS as readonly string[]).includes(node.kind)) addKind(node.name, node.kind as CareerNodeKind);
     }
-    let loaded: { text: string; mtime: Date };
-    try {
-      loaded = readMarkdownFile(full);
-    } catch {
-      refusedCount += 1;
-      continue;
+    for (const s of listSuggestions(db)) addKind(s.change.name, s.change.kind);
+    for (const entry of valid) {
+      for (const item of entry.parsed.items) addKind(item.change.name, item.change.kind);
     }
 
-    const { meta } = parseFrontmatter(loaded.text);
-    const title = titleOf(loaded.text, meta, full);
-    const docName = fileName(path.basename(full));
-    const doc = addDocument(home, { name: docName, text: loaded.text }, opts);
-    write(home, (wdb) => noteProgram(wdb, doc.link, program));
+    const read: AddedNote[] = [];
+    let totalSuggested = 0;
+    let totalSeen = 0;
 
-    const items = parseNote(loaded.text);
-    let suggested = 0;
-    let seen = 0;
-    for (const item of items) {
-      const print = sameAs(item.change, item.passage);
-      if (before.has(print)) {
-        seen += 1;
-        continue;
+    for (const { note, hash, parsed } of valid) {
+      const docName = fileName(note.name);
+      const inserted = db
+        .prepare("INSERT INTO documents (name, hash, file, text, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING")
+        .run(docName, hash, null, note.text, now);
+      const { id: documentId } = db.prepare("SELECT id FROM documents WHERE hash = ?").get(hash) as { id: number };
+      const docLink = `sosia:document/${documentId}`;
+      noteProgram(db, docLink, program);
+
+      const items = [...parsed.items];
+      for (const unresolved of parsed.unresolvedCorrections) {
+        const resolvedKind = resolveUntypedCorrection(unresolved.name, kindsByName);
+        if (resolvedKind) {
+          const atMatch = resolvedKind === "role" ? /^(.+?)\s+at\s+(.+)$/i.exec(unresolved.name) : null;
+          const name = atMatch?.[1]?.trim() || unresolved.name;
+          items.push({
+            line: unresolved.line,
+            to: unresolved.to,
+            passage: unresolved.passage,
+            change: { do: "evidence", kind: resolvedKind, name, stance: "denies" },
+          });
+        } else {
+          skipped.push({ id: note.id, title: note.title, reason: "Could not tell which piece a correction refers to." });
+        }
       }
-      before.add(print);
-      const said = suggest(
-        home,
-        {
-          source: `${doc.link}#line=${item.line}`,
-          change: item.change,
-          passage: item.passage,
-          place: item.to > item.line ? `lines ${item.line}-${item.to}` : `line ${item.line}`,
-          program,
-        },
-        opts,
-      );
-      if (said === "added") suggested += 1;
-      else if (said === "seen") seen += 1;
+
+      let suggested = 0;
+      let seen = 0;
+      for (const item of items) {
+        const print = sameAs(item.change, item.passage);
+        if (before.has(print)) {
+          seen += 1;
+          continue;
+        }
+        before.add(print);
+        const said = suggestIn(
+          db,
+          {
+            source: `${docLink}#line=${item.line}`,
+            change: item.change,
+            passage: item.passage,
+            place: item.to > item.line ? `lines ${item.line}-${item.to}` : `line ${item.line}`,
+            program,
+          },
+          { now, batch },
+        );
+        if (said === "added") suggested += 1;
+        else if (said === "seen") seen += 1;
+      }
+
+      totalSuggested += suggested;
+      totalSeen += seen;
+      read.push({
+        id: note.id,
+        title: note.title,
+        link: docLink,
+        documentId,
+        added: Number(inserted.changes) > 0,
+        suggested,
+        seen,
+      });
     }
 
-    totalSuggested += suggested;
-    totalSeen += seen;
-    read.push({
-      path: cleanRel,
-      title,
-      link: doc.link,
-      id: doc.id,
-      added: doc.added,
-      suggested,
-      seen,
-    });
-  }
-
-  return { folder: root, program, read, suggested: totalSuggested, seen: totalSeen, refused: refusedCount };
+    return { program, read, skipped, suggested: totalSuggested, seen: totalSeen };
+  });
 }

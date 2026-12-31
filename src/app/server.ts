@@ -38,7 +38,7 @@ import { BusyError, lockHolder, type LockWhat } from "../lock.ts";
 import { installRelease, installedVersion, look as lookForRelease, packageKindOf, readUpdateKey, setUpdates, updatesOn, UpdateError, RELEASES, type Get, type Look, type Offer } from "./update.ts";
 import { setTheme, themeOf, THEMES } from "../theme.ts";
 import { countWaiting, openSource, listEvidence, listFacts, listRecordings, listWaiting, readRecording } from "../owner.ts";
-import { listNotesFolder, readTickedNotes } from "../material/notes.ts";
+import { listNotesFolder, NotesError, readTickedNotes } from "../material/notes.ts";
 import { accept, addFile, addText, addTranscript, ChangeSchema, EditedChangeSchema, DecisionError, holdRecording, MirrorError, nameSpeaker, refuse, releaseRecording, sayNoToFact, sayYesToFact, suggestFromLines, takeBack, unnameSpeaker } from "../record.ts";
 import { listAdded } from "../added.ts";
 import { addLinkedIn, isZipNotWord } from "../material/linkedin.ts";
@@ -1316,20 +1316,21 @@ async function notesRoute(req: IncomingMessage, res: ServerResponse, opts: Serve
     try {
       return json(res, 200, listNotesFolder(opts.home, input.data.folder));
     } catch (error) {
-      return fail(res, 400, "bad_request", error instanceof Error ? error.message : "That notes folder could not be opened.");
+      if (error instanceof NotesError) return fail(res, 400, "bad_request", error.message);
+      return fail(res, 400, "bad_request", "That notes folder could not be opened.");
     }
   }
   if (pathname === "/api/notes/read" && req.method === "POST") {
     const input = NotesReadInput.safeParse(await readJson(req, 256 * 1024, "the ticked notes"));
     if (!input.success) return fail(res, 400, "bad_request", "Choose the notes to read.");
     try {
-      const db = openTwin(opts.home);
-      try { if (getMeta(db, "mode") !== "own") throw new MirrorError(); } finally { db.close(); }
       return json(res, 200, readTickedNotes(opts.home, input.data));
     } catch (error) {
       if (error instanceof AppError) throw error;
+      if (error instanceof ForgottenError) return fail(res, 409, "forgotten", error.message);
       if (error instanceof MirrorError || error instanceof BusyError) throw decisionError(error);
-      return fail(res, 400, "bad_request", error instanceof Error ? error.message : "Those notes could not be read.");
+      if (error instanceof NotesError) return fail(res, 400, "bad_request", error.message);
+      return fail(res, 400, "bad_request", "Those notes could not be read.");
     }
   }
   return fail(res, 404, "not_found", "Nothing is here.");
