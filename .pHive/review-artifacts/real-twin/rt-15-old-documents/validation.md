@@ -26,3 +26,22 @@ Addressed all seven findings from PR #169 at 4a9c582. Synthetic regression basel
 - Source counts: connections and frequentWords share normalized document text identity; side-filtered source lines preserve their original citation links.
 
 Independent tester: 122/122 tests across seven files, including all 47 review regressions. Independent revision code/security review: passed with no findings, 67 targeted tests and seven direct synthetic probes. Root typecheck and package inclusion of new worker/helper verified. Original full scripts/verify gate remains pending; no VERIFY OK claimed.
+
+## Second PR review revision
+
+Addressed the five findings and requested small notes from PR #169 at 26babbd. Test-first checkpoints: e9c7a43, df0fc19 and 7c909dd; implementation: 4080a5f. Merged origin/dev as 50927c2.
+
+41 synthetic regressions cover the requested behavior and adjacent reader scans. Before fixes, 32 initial failures and six independently discovered failures were captured; three preservation guards already passed. Hostile cases run in isolated child processes with two-second deadlines.
+
+- HTML: linear CSS-comment scanning; parsed, comment-aware charset declarations across the capped file; BOM-aware UTF-16 handling and valid non-ASCII UTF-8 preference; spaced important/aria-hidden values and datalist exclusion.
+- ODT/RTF: distinct headers and footers once; disabled ODT variants and hidden-text excluded. Unique RTF variants remain preserved, consistent with the previously accepted header/headerf fixture.
+- RTF: hidden/deleted/revision-table exclusion; replacement-only Unicode fallback handling; structural boundaries preserved; cached decoders; extensionless versionless RTF and ansicpg0 support. Undeclared Windows-1251 behavior is unchanged.
+- Audited adjacent untrusted-text patterns: whitespace trimming, DOCX paragraphs/text, mail senders/message IDs and transcript voice/tag parsing now use monotonic scans.
+
+Independent review found and verified two additional fixes: hidden RTF replacement characters must consume fallback without dropping the next visible character; empty WebVTT speaker annotations are rejected. Code verdict and scoped security verdict: passed, no unresolved findings.
+
+Final focused validation: 182 backend tests in 11 files and 14 Add UI tests passed, plus root/web typechecks, licence/token checks, check-public --history and git diff --check. Independent reviewer also ran 153 focused tests and then all 41 revision regressions; security reviewer ran nine small parser assertions.
+
+Full-story acceptance criterion 5 remains pending: no full scripts/verify or heavy build ran on hive, and no VERIFY OK is claimed. No real twin or SOSIA_HOME was accessed.
+
+Post-merge 50927c2: root/web typechecks, check-public --history and git diff --check passed. Four normal mail/transcript integration cases (already included in the 182) were rerun and passed.
